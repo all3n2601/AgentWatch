@@ -1257,15 +1257,36 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   replacements were vLLM in-container library paths. Host paths remain in those folders'
   scripts and logs, which `redact` does not copy. The four A07 attempt folders: 0
   replacements; all copies reviewed by hand. Open: handle paths containing spaces.
-  2026-11-26 (A07, branch `feature/evidence-redaction-check`): `check-redaction`
+  2026-11-26 (A07, branch `feature/evidence-redaction-check`, PR #113): `check-redaction`
   (`evidence-redaction-check-v1`) scans a folder or `.zip` before sharing and refuses it (exit 1)
   on any finding or any file it cannot check, including scripts, logs and hidden files that
   `redact` does not copy. Findings give the location and kind, never the value. The redaction
   limitations written into `redaction.json` were reworded: two of their examples matched the
-  rules, so every redacted copy would have been refused. Tests:
-  `services/agent/tests/test_redaction_check.py` (findings, escaped JSON paths, repeated keys,
-  unreadable and linked files, zip members, a `redact` copy passing). Not yet run on real
-  evidence bundles.
+  rules, so every redacted copy would have been refused.
+  2026-11-28 (Benoy's review of #113): the check now reads every zip member with a repeated
+  name, refuses folders it cannot list and non-regular files, finds secrets held as JSON field
+  values and secrets split across lines, and lists deeply nested JSON and damaged or unsupported
+  zip members instead of crashing. `redact` now replaces a string held under a secret name
+  (`"api_key": "..."`), leaves quoted placeholders alone so a copy redacts to itself, and
+  refuses JSON Python cannot load instead of crashing. Tests:
+  `services/agent/tests/test_redaction_check.py`, `test_redacted_copy.py` and
+  `test_redaction.py` (review regressions). An independent review then found, and the same
+  change fixes: zip data no member shows (folder entries holding data, archive and member
+  comments, bytes before or between members) passing as clean, and on a second pass the rest:
+  comments on empty folder entries, bytes after the end record, in place of a data descriptor or
+  in unknown extra fields (now every byte must belong to a known record, local and central names
+  must match, and extra fields must be of a known kind and structure, their bytes also checked
+  as text); a crash on zip names that are not UTF-8; JSON secret fields under dotted or spaced
+  names, `Authorization`/`Cookie` headers or in lists; quadratic matching in the address, URL
+  and secret-assignment rules (a 200 KB line took from a minute to over two; unquoted values are
+  now matched by a linear scan with no length limit, about 0.2 s per 200 KB at worst and up to
+  about 0.9 s per MB of evidence or logs); `redact` copies refused for a truncated private key
+  or a source folder named after a person; output lines forged by control characters in file
+  names; and the samplers' own `/proc/pressure/cpu` reasons being refused. A differential fuzz
+  of the rules against `main` (900,000 strings) differs only where intended: `/proc` paths kept,
+  truncated keys, a second pass, and credential URLs glued to a word now found. Run on the local
+  `.data` evidence (an overhead folder and 12 agent-run files, raw and as a zipped `redact`
+  copy): clean. Not yet run on a GPU-host bundle.
 - [ ] Document threat boundaries, backups, restoration, deployment, and incident procedures.
 - [ ] Set cloud budgets and measure workload, instrumentation, and serving costs.
 - [ ] Reconcile the unused Go control plane/CLI and placeholder SDK/Protobuf contracts with the

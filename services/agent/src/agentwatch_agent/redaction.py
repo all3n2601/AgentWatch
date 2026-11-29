@@ -12,39 +12,153 @@ indistinguishable from data, so shared evidence still needs review.
 
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 REDACTION_METHOD = "trace-redaction-v1"
+_MAX_PASSES = 4
 MAX_REASON_CHARS = 512
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _WHITESPACE = re.compile(r"\s+")
-_SECRET_NAME = r"[\w-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)"
+_SECRET_WORD = r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)"
+# A secret name is any name ending in a secret word (`db_password`, `X-API-KEY`). The rules
+# match only the word: the rest of the name is kept as it is, so it need not be matched, and
+# matching a name prefix at every position of a long word made matching slow.
+_SECRET_NAME = _SECRET_WORD
 # Top-level folders of macOS, Linux and container filesystems that hold host-specific paths,
-# plus the MSYS/Git Bash drive form (`/c/Users/...`).
+# plus the MSYS/Git Bash drive form (`/c/Users/...`). `/proc` and `/sys` are left out: their
+# paths are fixed kernel interfaces (`/proc/pressure/cpu`), named in the samplers' own reasons.
 _HOST_ROOTS = (
-    "Users|home|root|private|var|tmp|opt|mnt|media|Volumes|srv|etc|usr|run|proc|sys|data|app"
+    "Users|home|root|private|var|tmp|opt|mnt|media|Volumes|srv|etc|usr|run|data|app"
     "|workspaces?|Library|Applications|System|nix|snap|[A-Za-z]/Users|[A-Za-z]/home"
 )
 # Characters that end an unquoted value: whitespace, quotes, separators and call/index syntax.
 _VALUE_END = r"\s\"',;()\[\]{}"
-# The value runs to a value-ending character that is not a call or index, so a match never
+# A value runs to a value-ending character that is not a call or index, so a match never
 # stops partway through a value (`abc123def()` is code, not `<credential>f()`).
-_WHOLE = rf"(?![^{_VALUE_END}])(?![(\[])"
-# A non-empty value that is not a null or boolean literal, a `$VAR` reference or a placeholder.
-_PLAIN_VALUE = rf"(?![$<])(?!(?i:none|null|nil|true|false){_WHOLE})[^{_VALUE_END}]+{_WHOLE}"
-_ENV_SECRET_NAME = r"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)"
+_CALL_OR_INDEX = "(["
+_DIGIT = re.compile(r"\d")
+_LETTER = re.compile(r"[A-Za-z]")
+# The placeholders the rules write, such as `<credential>` and `<private-key>`.
+_PLACEHOLDER = r"<[a-z-]+>"
+SECRET_PLACEHOLDER = "<credential>"
+# A JSON field name whose value is a secret: one ending in a secret word after any separator
+# (`api_key`, `db.password`, `DB password`), or an HTTP credential header.
+_SECRET_FIELD_NAME = re.compile(
+    rf"(?i)(?:{_SECRET_WORD}|^(?:proxy-)?authorization|^(?:set-)?cookie)$"
+)
+_NOT_A_SECRET = frozenset({"none", "null", "nil", "true", "false"})
+# Field values that name a secret rather than hold one: `$VAR` or `${VAR}`, and placeholders
+# such as `<credential>` or tokenizer markers such as `<|eot_id|>`.
+_REFERENCE_OR_PLACEHOLDER = re.compile(r"\$\{?[A-Z_][A-Z0-9_]*\}?|<[^<>]*>")
+# Upper case only, as in `.env` files; like `_SECRET_NAME`, only the final word is matched.
+_ENV_SECRET_NAME = r"(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)"
+
+
+@dataclass(frozen=True)
+class _ValueRule:
+    """A secret name and separator, then an unquoted value to the next value-ending character.
+
+    `prefix` matches the name and separator; the value is everything after it up to whitespace,
+    a quote or a separator, and must not be followed by a call or index (`abc123def()` is
+    code). For a plain rule any value is a secret except a null or boolean literal or one that
+    starts with `$` or `<`; for a token-shaped rule the value needs 8+ characters with a digit
+    and a letter, whatever it starts with. Matching the
+    value in Python rather than in the pattern keeps it linear: the end of a run is found once
+    and reused by every name inside it, so values need no length limit.
+    """
+
+    kind: str
+    prefix: re.Pattern
+    template: str
+    token_shaped: bool
+    # When set, the whole name must consist of these characters (`.env` names are upper case);
+    # `prefix` matches only the name's final word, so the rest is checked backwards from it.
+    name_characters: re.Pattern | None = None
+
+
+# A name is checked backwards for at most this many characters; a longer one is accepted.
+_MAX_NAME_CHARS = 64
+_WORD_CHARACTER = re.compile(r"\w")
+
+
+def _whole_name_allowed(rule: _ValueRule, text: str, word_start: int) -> bool:
+    if rule.name_characters is None:
+        return True
+    start = word_start
+    limit = max(0, word_start - _MAX_NAME_CHARS)
+    while start > limit and rule.name_characters.fullmatch(text[start - 1]):
+        start -= 1
+    # The name must begin at a word boundary: `fooTOKEN` is not an upper-case name.
+    return start == limit or not _WORD_CHARACTER.fullmatch(text[start - 1])
+
+
+class _Lookahead:
+    """The first match of a pattern at or after a position, for positions that only increase."""
+
+    def __init__(self, pattern: re.Pattern, text: str) -> None:
+        self._pattern, self._text = pattern, text
+        self._from, self._found = -1, -1
+
+    def at_or_after(self, position: int) -> int:
+        if not (self._from <= position <= self._found):
+            match = self._pattern.search(self._text, position)
+            self._from, self._found = position, (match.start() if match else len(self._text))
+        return self._found
+
+
+def _is_secret_value(text: str, start: int, end: int, rule: _ValueRule, scan: dict) -> bool:
+    if end < len(text) and text[end] in _CALL_OR_INDEX:
+        return False
+    if rule.token_shaped:
+        # The shape alone decides: `$` or `<` may start a token, and literals have no digit.
+        return (
+            end - start >= 8
+            and scan["digit"].at_or_after(start) < end
+            and scan["letter"].at_or_after(start) < end
+        )
+    if end == start or text[start] in "$<":
+        return False
+    return not (end - start <= 5 and text[start:end].lower() in _NOT_A_SECRET)
+
+
+def _apply_value_rule(rule: _ValueRule, text: str) -> tuple[str, int]:
+    """Replace each secret value, scanning left to right like `re.subn`."""
+    runs = _Lookahead(re.compile(rf"[{_VALUE_END}]"), text)
+    scan = {"digit": _Lookahead(_DIGIT, text), "letter": _Lookahead(_LETTER, text)}
+    pieces: list[str] = []
+    copied = search_from = replaced = 0
+    while (match := rule.prefix.search(text, search_from)) is not None:
+        start = match.end()
+        end = runs.at_or_after(start)
+        if _whole_name_allowed(rule, text, match.start()) and _is_secret_value(
+            text, start, end, rule, scan
+        ):
+            pieces += [text[copied : match.start()], match.expand(rule.template)]
+            copied = search_from = end
+            replaced += 1
+        else:
+            search_from = match.start() + 1
+    if not replaced:
+        return text, 0
+    pieces.append(text[copied:])
+    return "".join(pieces), replaced
+
+
 # Applied in order; earlier rules replace text that later, broader rules would split.
-_RULES: tuple[tuple[str, re.Pattern, str], ...] = (
+_RULES: tuple[tuple[str, re.Pattern, str] | _ValueRule, ...] = (
     (
         "private_key",
         re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL
+            # Without an END line (truncated output) the key runs to the end of the text.
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*)",
+            re.DOTALL,
         ),
         "<private-key>",
     ),
     # scheme://user:password@host keeps the scheme and host.
     (
         "url_credentials",
-        re.compile(r"(\b[a-zA-Z][\w+.-]*://)[^/\s:@]+:[^/\s@]+@"),
+        re.compile(r"([a-zA-Z][\w+.-]{0,30}://)[^/\s:@]+:[^/\s@]+@"),
         r"\1<credentials>@",
     ),
     # In an Authorization header any scheme value is a credential.
@@ -69,36 +183,47 @@ _RULES: tuple[tuple[str, re.Pattern, str], ...] = (
         "<credential>",
     ),
     # `name = value` where the name ends in a secret word (so `max_tokens: 512` is not one),
-    # including a quoted JSON name (`"password": "..."`). A quoted value is always redacted.
+    # including a quoted JSON name (`"password": "..."`). A quoted value is always redacted,
+    # unless it is already a placeholder, so redacting twice changes nothing.
     (
         "secret_assignment",
-        re.compile(rf"(?i)\b({_SECRET_NAME})([\"']?)(\s*[=:]\s*)([\"'])[^\"'\n]{{4,}}\4"),
+        re.compile(
+            rf"(?i)({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"
+            rf"([\"'])(?!{_PLACEHOLDER}\4)[^\"'\n]{{4,}}\4"
+        ),
         r"\1\2\3\4<credential>\4",
     ),
     # Environment-style names (upper case, as in `.env` files, `docker compose config` or `env`
     # output) followed by `=` or `: `, and compact `name=value` in any case: any value is a
     # secret, however plain (`POSTGRES_PASSWORD=agentwatch`).
-    (
+    _ValueRule(
         "secret_assignment",
-        re.compile(rf"\b({_ENV_SECRET_NAME})(\s*=\s*|:[ \t]+){_PLAIN_VALUE}"),
+        re.compile(rf"({_ENV_SECRET_NAME})(\s*=\s*|:[ \t]+)"),
         r"\1\2<credential>",
+        token_shaped=False,
+        name_characters=re.compile(r"[A-Z0-9_]"),
     ),
-    (
+    _ValueRule(
         "secret_assignment",
-        re.compile(rf"(?i)\b({_SECRET_NAME})(=){_PLAIN_VALUE}"),
+        re.compile(rf"(?i)({_SECRET_NAME})(=)"),
         r"\1\2<credential>",
+        token_shaped=False,
     ),
     # Elsewhere an unquoted value must look like a token: 8+ characters with a letter and a
     # digit. Prose and code (`token: expired`, `next_token = self.advance()`) are kept.
-    (
+    _ValueRule(
         "secret_assignment",
-        re.compile(
-            rf"(?i)\b({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"
-            rf"(?=[^{_VALUE_END}]*\d)(?=[^{_VALUE_END}]*[A-Za-z])[^{_VALUE_END}]{{8,}}{_WHOLE}"
-        ),
+        re.compile(rf"(?i)({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"),
         r"\1\2\3<credential>",
+        token_shaped=True,
     ),
-    ("email", re.compile(r"\b[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "<email>"),
+    # Local part and domain are bounded (64 and 253 characters, as in the standards) so that long
+    # dotted text without an address is matched in linear time.
+    (
+        "email",
+        re.compile(r"\b[\w.%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}\b"),
+        "<email>",
+    ),
     # A file URL names a host path, unlike other URLs.
     ("path", re.compile(r"(?i)\bfile://[^\s'\"]*"), "<path>"),
     # UNC paths: \\server\share\...
@@ -118,8 +243,19 @@ _RULES: tuple[tuple[str, re.Pattern, str], ...] = (
     ),
 )
 # Written into every redacted copy, so the wording gives no example that a rule would match.
+# Text a rule cannot match without. A rule whose trigger is absent is skipped, so a long
+# line holding no secret word, `@`, `://` or key header is scanned in a few passes.
+_TRIGGERS: dict[str, re.Pattern] = {
+    "private_key": re.compile("PRIVATE KEY"),
+    "url_credentials": re.compile("://"),
+    "secret_assignment": re.compile(rf"(?i){_SECRET_WORD}"),
+    "email": re.compile("@"),
+}
 LIMITATIONS = (
     "Pattern-based: an unlabeled random secret is indistinguishable from data",
+    "A number held under a secret name in JSON is kept, since counts share those names",
+    "A plural JSON name such as api_keys is not read as a secret name",
+    "A string under a name ending in token, such as a tokenizer's pad_token, is replaced",
     "A path containing spaces is replaced only up to the first space; later folder names stay",
     "Host names inside URLs are kept",
     "An upper-case secret name followed by a colon and prose is redacted, as in .env output",
@@ -127,13 +263,66 @@ LIMITATIONS = (
 )
 
 
+def is_secret_name(name: str) -> bool:
+    """Whether a JSON field of this name holds a secret as its value (`"api_key": "..."`).
+
+    The assignment rules need the name and the value in one string, so a field read from
+    parsed JSON is judged by its name: one ending in a secret word after any separator
+    (`api_key`, `db.password`, `DB password`), or `Authorization`, `Proxy-Authorization`,
+    `Cookie` or `Set-Cookie`.
+    """
+    return _SECRET_FIELD_NAME.search(name) is not None
+
+
+def is_secret_value(value: object) -> bool:
+    """Whether a value under a secret name is itself a secret.
+
+    Only a string counts, and not one that is blank, a null or boolean literal, a `$VAR` or
+    `${VAR}` reference to an environment-style (upper-case) name, or a placeholder in angle
+    brackets (`<credential>`, `<|eot_id|>`).
+    Numbers are kept, since counts share these names (`eval_token`).
+    """
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    return (
+        bool(stripped)
+        and stripped.lower() not in _NOT_A_SECRET
+        and _REFERENCE_OR_PLACEHOLDER.fullmatch(stripped) is None
+    )
+
+
+def is_secret_field(name: str, value: object) -> bool:
+    """Whether a parsed JSON field holds a secret as its whole value."""
+    return is_secret_name(name) and is_secret_value(value)
+
+
 def redact_text(text: str) -> tuple[str, dict[str, int]]:
     """Return the text with sensitive values replaced, and the replacements by kind."""
     counts: Counter[str] = Counter()
-    for kind, pattern, replacement in _RULES:
-        text, replaced = pattern.subn(replacement, text)
-        if replaced:
-            counts[kind] += replaced
+    # A replacement can expose a match that was not there before (a drive letter followed by
+    # `<path>`), so passes repeat until nothing changes, and redacting the result again is a
+    # no-op. Placeholders never match a rule, so this settles within a pass or two.
+    for _ in range(_MAX_PASSES):
+        replaced_this_pass = 0
+        present: dict[str, bool] = {}
+        for rule in _RULES:
+            kind = rule.kind if isinstance(rule, _ValueRule) else rule[0]
+            if kind in _TRIGGERS:
+                if kind not in present:
+                    present[kind] = _TRIGGERS[kind].search(text) is not None
+                if not present[kind]:
+                    continue
+            if isinstance(rule, _ValueRule):
+                text, replaced = _apply_value_rule(rule, text)
+            else:
+                _, pattern, replacement = rule
+                text, replaced = pattern.subn(replacement, text)
+            if replaced:
+                counts[kind] += replaced
+                replaced_this_pass += replaced
+        if not replaced_this_pass:
+            break
     return text, dict(counts)
 
 

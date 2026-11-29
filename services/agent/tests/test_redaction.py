@@ -1,7 +1,9 @@
 """Trace redaction over synthetic strings. Every credential below is a made-up fixture."""
 
+import time
+
 import pytest
-from agentwatch_agent.redaction import LIMITATIONS, redact_reason, redact_text
+from agentwatch_agent.redaction import LIMITATIONS, is_secret_field, redact_reason, redact_text
 
 # Built from parts so no complete credential-shaped literal sits in the source.
 GITHUB_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -190,3 +192,136 @@ def test_plain_values_of_environment_style_and_compact_assignments_are_redacted(
 )
 def test_empty_null_referenced_and_code_values_are_kept(kept):
     assert redact_text(kept) == (kept, {})
+
+
+# --- Review regressions (#113) -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("placeholder", ["<credential>", "<private-key>", "<path>", "<email>"])
+def test_a_quoted_placeholder_is_not_redacted_again(placeholder):
+    for text in (f"password='{placeholder}'", f'{{"api_key": "{placeholder}"}}'):
+        assert redact_text(text) == (text, {})
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "secret"),
+    [
+        (f"POSTGRES_{PW}", PLAIN, True),
+        ("api_key", PLAIN, True),
+        ("access-token", "x", True),
+        ("max_tokens", PLAIN, False),
+        ("api_key", 12345678, False),
+        ("api_key", None, False),
+        ("api_key", "", False),
+        ("api_key", "  ", False),
+        ("api_key", "Null", False),
+        ("api_key", "$API_KEY", False),
+        ("api_key", "<credential>", False),
+        ("eos_token", "<|eot_id|>", False),
+        ("api_key", {"value": PLAIN}, False),
+    ],
+)
+def test_a_secret_field_is_a_secret_name_holding_a_plain_string(name, value, secret):
+    assert is_secret_field(name, value) is secret
+
+
+@pytest.mark.parametrize(
+    "text", ["read /proc/pressure/cpu failed", "limit /sys/fs/cgroup/cpu.max", "/proc/self/status"]
+)
+def test_kernel_interface_paths_are_kept(text):
+    assert redact_text(text) == (text, {})
+
+
+def test_a_private_key_without_its_end_line_is_redacted_to_the_end():
+    assert redact_text(f"out: -----BEGIN {KEY_LABEL}-----\nMIIEpA[truncated]") == (
+        "out: <private-key>",
+        {"private_key": 1},
+    )
+
+
+@pytest.mark.parametrize("text", ["C:\\/tmp", "/tmp\\\\srv\\s", "x C:\\/Users/a/b"])
+def test_redacting_twice_changes_nothing(text):
+    once, _ = redact_text(text)
+    assert redact_text(once) == (once, {})
+
+
+def test_an_address_still_matches_with_bounded_parts():
+    assert redact_text("to first.last+tag@mail.example.co.uk now") == (
+        "to <email> now",
+        {"email": 1},
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "secret"),
+    [
+        ("db.password", PLAIN, True),
+        ("DB password", PLAIN, True),
+        ("Authorization", "Basic abc", True),
+        ("proxy-authorization", "x", True),
+        ("Set-Cookie", "a=b", True),
+        ("password", "$" + "up3rS3cret", True),
+        ("password", "${DB_" + PW + "}", False),
+        ("authorization_mode", "strict", False),
+        ("passwords_seen", PLAIN, False),
+    ],
+)
+def test_secret_field_names_and_references(name, value, secret):
+    assert is_secret_field(name, value) is secret
+
+
+# --- Round 4 (#113): long values, glued names -----------------------------------------------------
+LONG_TOKEN = "eyJ" + "a1" * 700  # longer than OAuth tokens often are; no length limit applies
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"GCP_ACCESS_TOKEN={LONG_TOKEN}",
+        f"api_token={LONG_TOKEN}",
+        f"token: {LONG_TOKEN}",
+        f'password: "{LONG_TOKEN}"',
+    ],
+)
+def test_long_values_are_redacted_whole(text):
+    redacted, counts = redact_text(text)
+    assert counts == {"secret_assignment": 1}
+    assert LONG_TOKEN not in redacted and redacted.endswith(("<credential>", '<credential>"'))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "kind"),
+    [
+        ("a1" * 20 + "https://u:p@h/x", "a1" * 20 + "https://<credentials>@h/x", "url_credentials"),
+        (
+            "x=" + "A" * 70 + f"_{PW}=hunter2",
+            "x=" + "A" * 70 + f"_{PW}=<credential>",
+            "secret_assignment",
+        ),
+        ("x" * 100 + "_token=a1b2c3d4e5", "x" * 100 + "_token=<credential>", "secret_assignment"),
+    ],
+)
+def test_long_or_glued_names_are_still_matched(text, expected, kind):
+    assert redact_text(text) == (expected, {kind: 1})
+
+
+@pytest.mark.parametrize("text", [f"hunter22API_KEY: {PLAIN}", f"secretAPI_KEY: {PLAIN}"])
+def test_an_upper_case_word_glued_to_lower_case_is_not_an_environment_name(text):
+    # Only whole upper-case names take any value; this one needs a token-shaped value.
+    assert redact_text(text) == (text, {})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token:abc" * 22_000,
+        f"{PW}=a" * 30_000,
+        "token " + "a-" * 100_000,
+        "x" * 200_000 + "_token=a1",
+    ],
+)
+def test_repeated_secret_names_are_matched_in_linear_time(text):
+    started = time.monotonic()
+    redact_text(text)
+    # About 0.1 s each on a laptop; these took from seconds to minutes before.
+    assert time.monotonic() - started < 10

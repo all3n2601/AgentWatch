@@ -222,3 +222,94 @@ def test_a_file_with_a_replacement_is_reserialized(tmp_path):
 def test_the_manifest_states_the_redaction_limitations(tmp_path):
     manifest = write_redacted_copy(evidence_folder(tmp_path), tmp_path / "shared")
     assert any("spaces" in limitation for limitation in manifest["limitations"])
+
+
+# --- Review regressions (#113) -----------------------------------------------------------------
+PW = "PASS" + "WORD"
+PLAIN = "agent" + "watch"
+
+
+def test_a_secret_held_as_a_json_field_value_is_replaced_whole(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    document = {
+        "config": {f"POSTGRES_{PW}": PLAIN, "api_key": "$API_KEY", "max_tokens": 512},
+        "args": json.dumps({"password": PLAIN}),
+    }
+    (source / "evidence.json").write_text(json.dumps(document), encoding="utf-8")
+    manifest = write_redacted_copy(source, tmp_path / "shared")
+    copied = json.loads((tmp_path / "shared/evidence.json").read_text(encoding="utf-8"))
+    assert copied["config"] == {
+        f"POSTGRES_{PW}": "<credential>",
+        "api_key": "$API_KEY",
+        "max_tokens": 512,
+    }
+    assert json.loads(copied["args"]) == {"password": "<credential>"}
+    assert manifest["totals"] == {"secret_assignment": 2}
+    assert PLAIN not in (tmp_path / "shared/evidence.json").read_text(encoding="utf-8")
+
+
+def test_redacting_a_copy_again_changes_nothing(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    arguments = json.dumps({"password": PLAIN, "note": "password='" + PLAIN + "'"})
+    (source / "evidence.json").write_text(json.dumps({"args": arguments}), encoding="utf-8")
+    write_redacted_copy(source, tmp_path / "once")
+    (tmp_path / "once" / MANIFEST_FILE).unlink()
+    manifest = write_redacted_copy(tmp_path / "once", tmp_path / "twice")
+    assert manifest["totals"] == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("deep.json", "[" * 100_000 + "]" * 100_000, "nested too deeply"),
+        ("big.json", '{"n": ' + "9" * 5000 + "}", "not valid JSON"),
+        ("big.jsonl", '{"n": ' + "9" * 5000 + "}\n", "line 1 is not valid JSON"),
+    ],
+)
+def test_json_python_cannot_load_is_refused_rather_than_crashing(tmp_path, name, content, message):
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / name).write_text(content, encoding="utf-8")
+    with pytest.raises(RedactionError, match=message):
+        write_redacted_copy(source, tmp_path / "shared")
+    assert not (tmp_path / "shared").exists()
+
+
+def test_a_file_name_holding_a_sensitive_value_is_refused(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / "from-alice@example.test.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RedactionError, match="the name holds a sensitive value") as refused:
+        write_redacted_copy(source, tmp_path / "shared")
+    assert "alice" not in str(refused.value)
+    assert not (tmp_path / "shared").exists()
+
+
+def test_the_manifest_redacts_the_source_folder_name(tmp_path):
+    source = tmp_path / "run-alice@example.test"
+    source.mkdir()
+    (source / "evidence.json").write_text("{}", encoding="utf-8")
+    manifest = write_redacted_copy(source, tmp_path / "shared")
+    # The address rule reads `run-alice@...` as one address.
+    assert manifest["source"] == "<email>"
+
+
+def test_a_list_of_secrets_under_a_secret_name_is_replaced_item_by_item(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    # A plural name is not a secret name: `"tokens": ["Hello", ...]` is tokenizer output.
+    document = {
+        "api_key": [PLAIN, "$API_KEY", 3],
+        "tokens": ["Hello", " world"],
+        "headers": {"Authorization": "Bearer x"},
+    }
+    (source / "evidence.json").write_text(json.dumps(document), encoding="utf-8")
+    write_redacted_copy(source, tmp_path / "shared")
+    copied = json.loads((tmp_path / "shared/evidence.json").read_text(encoding="utf-8"))
+    assert copied == {
+        "api_key": ["<credential>", "$API_KEY", 3],
+        "tokens": ["Hello", " world"],
+        "headers": {"Authorization": "<credential>"},
+    }

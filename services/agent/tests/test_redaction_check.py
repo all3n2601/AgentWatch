@@ -1,7 +1,13 @@
 """Evidence bundle checks before sharing. Every credential below is a made-up fixture."""
 
+import io
 import json
+import lzma
+import os
+import struct
+import time
 import zipfile
+import zlib
 
 import pytest
 from agentwatch_agent import redaction_check
@@ -296,3 +302,538 @@ def test_the_command_exits_2_when_the_bundle_or_report_is_unusable(tmp_path, cap
     assert main(["check-redaction", str(folder), "--report", str(existing)]) == 2
     assert existing.read_text(encoding="utf-8") == "{}"
     assert "already exists" in capsys.readouterr().err
+
+
+# --- Review regressions (#113) -----------------------------------------------------------------
+
+
+def test_every_zip_member_with_a_repeated_name_is_checked(tmp_path):
+    path = tmp_path / "repeated.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("n.txt", f"{EMAIL}\n")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("n.txt", "fine\n")
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert locations(report) == [("n.txt", "line 1", {"email": 1})]
+    assert report["files_scanned"] == 2
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list a folder without permissions")
+def test_a_folder_that_cannot_be_listed_refuses_the_bundle(tmp_path):
+    folder = clean_folder(tmp_path)
+    locked = folder / "locked"
+    write(locked, "secret.txt", f"{EMAIL}\n")
+    locked.chmod(0)
+    try:
+        report = check_bundle(folder)
+    finally:
+        locked.chmod(0o755)
+    assert report["verdict"] == REFUSED
+    assert report["unscanned"] == [{"file": "locked", "reason": "folder could not be listed"}]
+
+
+def test_a_listing_error_anywhere_in_the_walk_is_recorded(tmp_path, monkeypatch):
+    folder = clean_folder(tmp_path)
+    real_walk = os.walk
+
+    def walk_with_error(top, onerror=None, followlinks=False):
+        # A subfolder deleted mid-walk: os.walk reports it only through onerror.
+        onerror(FileNotFoundError(2, "No such file or directory", str(top / "gone")))
+        yield from real_walk(top, onerror=onerror, followlinks=followlinks)
+
+    monkeypatch.setattr(redaction_check.os, "walk", walk_with_error)
+    report = check_bundle(folder)
+    assert report["verdict"] == REFUSED
+    assert report["unscanned"] == [{"file": "gone", "reason": "folder could not be listed"}]
+
+
+def test_a_file_that_is_not_a_regular_file_is_listed_not_opened(tmp_path):
+    folder = clean_folder(tmp_path)
+    os.mkfifo(folder / "pipe")  # opening it would block until a writer appears
+    report = check_bundle(folder)
+    assert report["unscanned"] == [{"file": "pipe", "reason": "not a regular file"}]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {f"POSTGRES_{PW}": PLAIN},
+        {"api_key": PLAIN},
+        {"nested": [{"access_token": f"{PLAIN}-123"}]},
+    ],
+)
+def test_a_secret_held_as_a_json_field_value_is_a_finding(tmp_path, document):
+    folder = clean_folder(tmp_path)
+    write(folder, "evidence.json", json.dumps(document))
+    write(folder, "journal.jsonl", json.dumps(document) + "\n")
+    report = check_bundle(folder)
+    assert report["verdict"] == REFUSED
+    assert {kind for finding in report["findings"] for kind in finding["kinds"]} == {
+        "secret_assignment"
+    }
+    assert [finding["file"] for finding in report["findings"]] == ["evidence.json", "journal.jsonl"]
+    assert PLAIN not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"max_tokens": 512, "eval_token": 7, "token": None, f"DB_{PW}": ""},
+        {"api_key": "$API_KEY", "secret": "null", "eos_token": "<|eot_id|>"},
+        {"api_key": "<credential>", "password": True},
+    ],
+)
+def test_counts_references_placeholders_and_literals_under_secret_names_are_kept(
+    tmp_path, document
+):
+    folder = clean_folder(tmp_path)
+    write(folder, "evidence.json", json.dumps(document))
+    assert check_bundle(folder)["verdict"] == CLEAN
+
+
+def test_a_redact_copy_of_quoted_assignments_and_secret_fields_passes(tmp_path):
+    source = tmp_path / "run"
+    arguments = json.dumps({"password": "hunter" + "22", "api_key": PLAIN})
+    write(
+        source,
+        "agent-evidence.json",
+        json.dumps(
+            {"args": arguments, "config": {f"POSTGRES_{PW}": PLAIN}, "line": f"password='{PLAIN}'"}
+        ),
+    )
+    assert check_bundle(source)["verdict"] == REFUSED
+    write_redacted_copy(source, tmp_path / "shared")
+    report = check_bundle(tmp_path / "shared")
+    assert report["verdict"] == CLEAN, locations(report)
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "reason"),
+    [
+        ("deep.json", "[" * 100_000 + "]" * 100_000, "JSON nested too deeply to check"),
+        ("deep.jsonl", "[" * 100_000 + "]" * 100_000 + "\n", "JSON nested too deeply to check"),
+    ],
+)
+def test_deeply_nested_json_is_listed_rather_than_crashing(tmp_path, name, content, reason):
+    folder = clean_folder(tmp_path)
+    write(folder, name, content)
+    assert check_bundle(folder)["unscanned"] == [{"file": name, "reason": reason}]
+
+
+def test_an_integer_over_pythons_limit_is_read_as_text_rather_than_crashing(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "big.json", '{"n": ' + "9" * 5000 + f', "to": "{EMAIL}"}}')
+    report = check_bundle(folder)
+    assert report["json_read_as_text"] == ["big.json"]
+    assert locations(report) == [("big.json", "line 1", {"email": 1})]
+
+
+def test_a_zip_member_with_an_unsupported_method_is_listed_not_fatal(tmp_path):
+    path = make_zip(tmp_path / "methods.zip", {"a.txt": "fine\n", "b.txt": "ok\n"})
+    data = bytearray(path.read_bytes())
+    # Give a.txt an unknown compression method in the central directory, which `open` reads.
+    start = data.index(b"PK\x01\x02")
+    data[start + 10 : start + 12] = (99).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+    report = check_bundle(path)
+    assert report["unscanned"] == [
+        {"file": "a.txt", "reason": "could not be read (NotImplementedError)"}
+    ]
+    assert report["files_scanned"] == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        EOFError("Compressed file ended before the end-of-stream marker was reached"),
+        lzma.LZMAError("Corrupt input data"),
+        RuntimeError("File is encrypted, password required for extraction"),
+        zlib.error("Error -3 while decompressing data"),
+        zipfile.BadZipFile("Bad CRC-32"),
+        OSError("Invalid data stream"),
+    ],
+)
+def test_every_member_read_error_is_listed_rather_than_crashing(tmp_path, monkeypatch, error):
+    def fail(archive, info):
+        raise error
+
+    monkeypatch.setattr(redaction_check, "_read_zip_member", fail)
+    report = check_bundle(make_zip(tmp_path / "bundle.zip", {"a.txt": "fine\n"}))
+    assert report["verdict"] == REFUSED
+    assert report["unscanned"] == [
+        {"file": "a.txt", "reason": f"could not be read ({type(error).__name__})"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "location", "kinds"),
+    [
+        (f'password:\n  "{PLAIN}"\n', "lines 1-2", {"secret_assignment": 1}),
+        (
+            "Authorization: Bearer\n" + "abcdefgh" + "12345678xyz\n",
+            "lines 1-2",
+            {"bearer": 1},
+        ),
+        (f'password:\n\n\n  "{PLAIN}"\n', "across several lines", {"secret_assignment": 1}),
+    ],
+)
+def test_a_secret_split_across_lines_is_found(tmp_path, content, location, kinds):
+    folder = clean_folder(tmp_path)
+    write(folder, "settings.yaml", content)
+    assert locations(check_bundle(folder)) == [("settings.yaml", location, kinds)]
+
+
+def test_line_numbers_count_newlines_only_as_an_editor_does(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "log.txt", f"a\x0bb\x0cc d\r\nreport to {EMAIL}\n")
+    assert locations(check_bundle(folder)) == [("log.txt", "line 2", {"email": 1})]
+
+
+# --- Hidden zip data, field shapes, names and timing (#113, round 2) -----------------------------
+
+
+def zip_with(path, build):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("ok.txt", "fine\n")
+        build(archive)
+    return path
+
+
+def test_a_folder_entry_holding_data_is_not_skipped(tmp_path):
+    path = zip_with(
+        tmp_path / "folder.zip",
+        lambda archive: archive.writestr(zipfile.ZipInfo("notes/"), f"mail {EMAIL}\n"),
+    )
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert report["unscanned"] == [{"file": "notes/", "reason": "folder entry that holds data"}]
+
+
+def test_an_empty_folder_entry_is_skipped_but_its_name_is_checked(tmp_path):
+    path = make_zip(tmp_path / "folders.zip", {"a/": "", f"{EMAIL}/": "", "a/run.json": "{}"})
+    report = check_bundle(path)
+    assert report["unscanned"] == []
+    assert locations(report) == [("<email>/", "file name", {"email": 1})]
+
+
+def test_archive_and_member_comments_are_checked(tmp_path):
+    def comments(archive):
+        archive.comment = f"from {EMAIL}".encode()
+        info = zipfile.ZipInfo("m.txt")
+        info.comment = f"by {EMAIL}".encode()
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "comments.zip", comments))
+    assert locations(report) == [
+        ("m.txt (zip member)", "comment line 1", {"email": 1}),
+        ("(zip archive)", "comment line 1", {"email": 1}),
+    ]
+
+
+def test_a_comment_that_is_not_text_is_not_checked(tmp_path):
+    def binary_comment(archive):
+        archive.comment = b"\xff\xfe"
+
+    report = check_bundle(zip_with(tmp_path / "comment.zip", binary_comment))
+    assert report["unscanned"] == [{"file": "(zip archive)", "reason": "comment is not UTF-8 text"}]
+
+
+def test_data_before_or_between_members_is_not_shared_unread(tmp_path):
+    plain = zip_with(tmp_path / "plain.zip", lambda archive: archive.writestr("b.txt", "ok\n"))
+    assert check_bundle(plain)["verdict"] == CLEAN
+    prefixed = tmp_path / "prefixed.zip"
+    prefixed.write_bytes(f"POSTGRES_{PW}={PLAIN} ".encode() + plain.read_bytes())
+    report = check_bundle(prefixed)
+    assert report["verdict"] == REFUSED
+    assert [item["reason"].split(":")[0] for item in report["unscanned"]] == [
+        "not part of any member"
+    ]
+
+
+class _Unseekable(io.RawIOBase):
+    """A write-only stream, so zipfile streams members with data descriptors, as `zip -` does."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, chunk):
+        self.data += chunk
+        return len(chunk)
+
+
+def test_zips_with_data_descriptors_are_accepted(tmp_path):
+    stream = _Unseekable()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in ("a.json", "b.json"):
+            with archive.open(name, "w") as member:
+                member.write(b'{"median": 0.25}')
+    path = tmp_path / "streamed.zip"
+    path.write_bytes(bytes(stream.data))
+    assert all(info.flag_bits & 0x8 for info in zipfile.ZipFile(path).infolist())
+    assert check_bundle(path)["verdict"] == CLEAN
+
+
+def test_a_zip_name_that_is_not_utf8_is_refused_without_a_traceback(tmp_path, capsys):
+    path = make_zip(tmp_path / "names.zip", {"ok.txt": "x", "BADN": "y"})
+    data = bytearray(path.read_bytes())
+    start = data.index(b"PK\x03\x04", 1)  # the second member's local header only
+    data[start + 6 : start + 8] = (0x800).to_bytes(2, "little")
+    name = data.index(b"BADN", start)
+    data[name : name + 4] = b"\xff\xfe\xfd\xfc"
+    path.write_bytes(bytes(data))
+    assert main(["check-redaction", str(path)]) == 1
+    assert "NOT CHECKED  BADN: could not be read (UnicodeDecodeError)" in capsys.readouterr().out
+
+    central = bytearray(make_zip(tmp_path / "central.zip", {"BADN": "y"}).read_bytes())
+    start = central.index(b"PK\x01\x02")
+    central[start + 8 : start + 10] = (0x800).to_bytes(2, "little")
+    name = central.index(b"BADN", start)
+    central[name : name + 4] = b"\xff\xfe\xfd\xfc"
+    (tmp_path / "central.zip").write_bytes(bytes(central))
+    assert main(["check-redaction", str(tmp_path / "central.zip")]) == 2
+    assert "not a readable zip file" in capsys.readouterr().err
+
+
+def test_a_malformed_jsonl_file_still_finds_a_secret_split_across_lines(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "log.jsonl", "password:\n  abc12345xyz\n")
+    report = check_bundle(folder)
+    assert report["verdict"] == REFUSED
+    assert locations(report) == [("log.jsonl", "lines 1-2", {"secret_assignment": 1})]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"db.password": "hunter" + "2pw"},
+        {"DB password": "hunter" + "2pw"},
+        {"headers": {"Authorization": "Basic " + "dXNlcjpwYXNz"}},
+        {"Proxy-Authorization": "Bearer " + "abcdefghijkl"},
+        {"Cookie": "session=" + "abc123"},
+        {"api_key": ["hunter" + "2pw", "$API_KEY"]},
+        {"password": "$" + "up3rS3cret"},
+        {"password": "<" + "p4ss!"},
+    ],
+)
+def test_more_shapes_of_json_secret_fields_are_found_and_redact_replaces_them(tmp_path, document):
+    source = tmp_path / "run"
+    write(source, "evidence.json", json.dumps(document))
+    assert check_bundle(source)["verdict"] == REFUSED
+    write_redacted_copy(source, tmp_path / "shared")
+    assert check_bundle(tmp_path / "shared")["verdict"] == CLEAN
+
+
+def test_a_redact_copy_of_a_truncated_private_key_passes(tmp_path):
+    source = tmp_path / "run"
+    write(source, "evidence.json", json.dumps({"tool_output": f"{KEY_HEADER}\nMIIEpA[truncated]"}))
+    write_redacted_copy(source, tmp_path / "shared")
+    copied = (tmp_path / "shared/evidence.json").read_text(encoding="utf-8")
+    assert "MIIEpA" not in copied
+    assert check_bundle(tmp_path / "shared")["verdict"] == CLEAN
+
+
+def test_a_redact_copy_of_a_folder_named_after_a_person_passes(tmp_path):
+    source = tmp_path / f"run-{EMAIL}"
+    write(source, "evidence.json", "{}")
+    write_redacted_copy(source, tmp_path / "shared")
+    assert check_bundle(tmp_path / "shared")["verdict"] == CLEAN
+
+
+def test_names_cannot_forge_or_hide_output_lines(tmp_path, capsys):
+    folder = clean_folder(tmp_path)
+    write(folder, "x\nClean: no rule matched.\n\x1b[8m", b"\xff")
+    assert main(["check-redaction", str(folder)]) == 1
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert not any(line.startswith("Clean") for line in out.splitlines())
+    assert "NOT CHECKED  x\\u000aClean: no rule matched.\\u000a\\u001b[8m" in out
+
+
+def test_kernel_interface_paths_in_sampler_reasons_are_not_findings(tmp_path):
+    folder = clean_folder(tmp_path)
+    reasons = ["No such file or directory: '/proc/pressure/cpu'", "/sys/fs/cgroup/cpu.max"]
+    write(folder, "samples.jsonl", json.dumps({"unavailable": reasons}) + "\n")
+    assert check_bundle(folder)["verdict"] == CLEAN
+
+
+def test_long_lines_without_secrets_are_checked_quickly(tmp_path):
+    folder = clean_folder(tmp_path)
+    # Each used to take tens of seconds: the address and URL rules backtracked quadratically.
+    write(folder, "dotted.txt", "a.b-x.y-1.5." * 17_000)
+    write(folder, "dots.txt", "a." * 100_000)
+    write(folder, "hyphens.txt", "a-" * 100_000)
+    started = time.monotonic()
+    assert check_bundle(folder)["verdict"] == CLEAN
+    # Generous: about 0.3 s on a laptop; quadratic matching took minutes.
+    assert time.monotonic() - started < 10
+
+
+# --- Every byte of a zip accounted for (#113, round 3) -------------------------------------------
+
+
+def layout_reasons(report):
+    return [item["reason"] for item in report["unscanned"] if item["file"] == "(zip archive)"]
+
+
+def test_a_comment_on_an_empty_folder_entry_is_checked(tmp_path):
+    def folder_comment(archive):
+        info = zipfile.ZipInfo("notes/")
+        info.comment = f"by {EMAIL}".encode()
+        archive.writestr(info, "")
+
+    report = check_bundle(zip_with(tmp_path / "folder-comment.zip", folder_comment))
+    assert locations(report) == [("notes/ (zip member)", "comment line 1", {"email": 1})]
+
+
+def test_data_after_the_end_record_is_refused(tmp_path):
+    path = zip_with(tmp_path / "trailing.zip", lambda archive: None)
+    path.write_bytes(path.read_bytes() + f"\n{EMAIL}\n".encode())
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == ["not part of any member: 20 bytes after the end record"]
+
+
+def test_an_unknown_extra_field_is_refused(tmp_path):
+    def unknown_extra(archive):
+        info = zipfile.ZipInfo("m.txt")
+        info.extra = struct.pack("<HH", 0xBEEF, len(EMAIL)) + EMAIL.encode()
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "extra.zip", unknown_extra))
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == [
+        f"not part of any member: m.txt (local): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
+        f"not part of any member: m.txt (central): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
+    ]
+
+
+def test_a_known_extra_field_larger_than_its_kind_is_refused(tmp_path):
+    def padded_timestamp(archive):
+        info = zipfile.ZipInfo("m.txt")
+        info.extra = struct.pack("<HH", 0x5455, 40) + EMAIL.encode().ljust(40, b" ")
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "padded.zip", padded_timestamp))
+    assert "not part of any member: m.txt (local): extra field 0x5455 is malformed (40 bytes)" in (
+        layout_reasons(report)
+    )
+
+
+def test_text_in_a_unicode_path_extra_field_is_checked(tmp_path):
+    def unicode_path(archive):
+        info = zipfile.ZipInfo("m.txt")
+        text = f"from-{EMAIL}.txt".encode()
+        info.extra = struct.pack("<HHBI", 0x7075, 5 + len(text), 1, 0) + text
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "unicode.zip", unicode_path))
+    assert ("m.txt (local) (Unicode path)", "line 1", {"email": 1}) in locations(report)
+
+
+def test_bytes_in_place_of_a_data_descriptor_are_refused(tmp_path):
+    stream = _Unseekable()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        with archive.open("a.json", "w") as member:
+            member.write(b'{"median": 0.25}')
+        with archive.open("b.json", "w") as member:
+            member.write(b"{}")
+    data = bytearray(stream.data)
+    # Overwrite the first member's 16-byte descriptor with text of the same length.
+    descriptor = data.index(b"PK\x07\x08")
+    data[descriptor : descriptor + 16] = b"me a@example.tst"
+    path = tmp_path / "descriptor.zip"
+    path.write_bytes(bytes(data))
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == ["not part of any member: 16 bytes before 'b.json'"]
+
+
+def test_zip64_archives_are_accepted(tmp_path):
+    path = tmp_path / "zip64.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        with archive.open("a.json", "w", force_zip64=True) as member:
+            member.write(b'{"median": 0.25}')
+        archive.writestr("b.json", "{}")
+    stream = _Unseekable()
+    with (
+        zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive,
+        archive.open("a.json", "w", force_zip64=True) as member,
+    ):
+        member.write(b'{"median": 0.25}')
+    (tmp_path / "zip64-streamed.zip").write_bytes(bytes(stream.data))
+    for bundle in (path, tmp_path / "zip64-streamed.zip"):
+        report = check_bundle(bundle)
+        assert report["verdict"] == CLEAN, report["unscanned"]
+
+
+def test_long_runs_of_secret_names_are_checked_in_linear_time(tmp_path):
+    folder = clean_folder(tmp_path)
+    # Each used to take minutes: unbounded values were retried at every secret name.
+    write(folder, "a.txt", "token:abc" * 11_000)
+    write(folder, "b.txt", f"{PW}=a" * 15_000)
+    started = time.monotonic()
+    check_bundle(folder)
+    # Generous: about 4 s on a laptop; quadratic matching took minutes.
+    assert time.monotonic() - started < 30
+
+
+# --- Names and extra fields read byte for byte (#113, round 4) ----------------------------------
+
+
+def test_a_local_name_that_differs_from_the_central_name_is_refused(tmp_path):
+    path = make_zip(tmp_path / "names.zip", {"ok.txt": "fine\n", "a" * 18 + "/": ""})
+    data = bytearray(path.read_bytes())
+    local = data.index(b"a" * 18 + b"/")  # the local header's copy comes first
+    data[local : local + 19] = f"{EMAIL}/".encode()
+    path.write_bytes(bytes(data))
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == [
+        f"not part of any member: '{'a' * 18}/': local header name differs"
+    ]
+
+
+def ntfs_extra(times: bytes) -> bytes:
+    return struct.pack("<HH", 0x000A, 32) + bytes(4) + struct.pack("<HH", 1, 24) + times
+
+
+def test_text_hidden_in_a_well_formed_numeric_extra_field_is_found(tmp_path):
+    def ntfs_with_text(archive):
+        info = zipfile.ZipInfo("m.txt")
+        info.extra = ntfs_extra(f"{EMAIL}".encode().ljust(24, b" "))
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "ntfs.zip", ntfs_with_text))
+    assert report["verdict"] == REFUSED
+    assert ("m.txt (local) (extra 0x000a)", "line 1", {"email": 1}) in locations(report)
+
+
+def test_a_malformed_numeric_extra_field_is_refused(tmp_path):
+    def free_text_ntfs(archive):
+        info = zipfile.ZipInfo("m.txt")
+        info.extra = struct.pack("<HH", 0x000A, 32) + b"PW: some free text in 32 bytes!!"
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "free.zip", free_text_ntfs))
+    assert "not part of any member: m.txt (local): extra field 0x000a is malformed (32 bytes)" in (
+        layout_reasons(report)
+    )
+
+
+def test_well_formed_windows_and_unix_extra_fields_are_accepted(tmp_path):
+    def native_extras(archive):
+        info = zipfile.ZipInfo("m.txt")
+        filetime = struct.pack("<Q", 133_000_000_000_000_000)
+        info.extra = (
+            ntfs_extra(filetime * 3)
+            + struct.pack("<HHBI", 0x5455, 5, 1, 1_700_000_000)
+            + struct.pack("<HHBBIBI", 0x7875, 11, 1, 4, 501, 4, 20)
+        )
+        archive.writestr(info, "fine\n")
+
+    report = check_bundle(zip_with(tmp_path / "native.zip", native_extras))
+    assert report["verdict"] == CLEAN, (report["unscanned"], report["findings"])

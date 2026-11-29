@@ -1,18 +1,18 @@
 """Write a redacted copy of an evidence folder for sharing (A07).
 
-Local evidence stays complete: replays resend the recorded conversation exactly, so it is
-never redacted in place. Sharing uses a copy instead. Every string value in each `.json` and
-`.jsonl` file is passed through `redact_text`, and so is every object key (a map keyed by a
-path or email would otherwise pass unchanged); numbers, booleans and nulls are kept, so the
-copy keeps its structure. Keys of one object that redact to the same text are kept apart with
-a numeric suffix (`<path>`, `<path>#2`) rather than merged, and counted in `keys_redacted`.
-A file with no replacements, no changed keys and no duplicate keys is copied byte for byte,
-so its hash is unchanged; any other file is re-serialized. A duplicate key matters because
-the parser keeps only the last value, so an earlier one is never scanned and must not be
-copied through. Files that cannot be scanned are not copied and
-are listed, and hidden files (tool state such as `.DS_Store`) are skipped. `redaction.json`
-in the copy records the method, each file's source SHA-256 and replacements by kind, without
-host paths.
+Local evidence stays complete: replays resend the recorded conversation exactly, so it is never
+redacted in place. Sharing uses a copy instead. Every string value in each `.json` and `.jsonl`
+file is passed through `redact_text`, and so is every object key (a map keyed by a path or email
+would otherwise pass unchanged); numbers, booleans and nulls are kept, so the copy keeps its
+structure. Keys of one object that redact to the same text are kept apart with a numeric suffix
+(`<path>`, `<path>#2`) rather than merged, and counted in `keys_redacted`. A string held under a
+secret name (`"api_key": "..."`) is replaced whole, since no text rule sees the name and the
+value together. A file with no replacements, no changed keys and no duplicate keys is copied
+byte for byte, so its hash is unchanged; any other file is re-serialized. A duplicate key
+matters because the parser keeps only the last value, so an earlier one is never scanned and
+must not be copied through. Files that cannot be scanned are not copied and are listed, and
+hidden files (tool state such as `.DS_Store`) are skipped. `redaction.json` in the copy records
+the method, each file's source SHA-256 and replacements by kind, without host paths.
 
 The copy is built in a hidden staging folder beside the output and renamed into place, so a
 failure leaves no partial output. An existing output is never overwritten.
@@ -25,7 +25,14 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from agentwatch_agent.redaction import LIMITATIONS, REDACTION_METHOD, redact_text
+from agentwatch_agent.redaction import (
+    LIMITATIONS,
+    REDACTION_METHOD,
+    SECRET_PLACEHOLDER,
+    is_secret_name,
+    is_secret_value,
+    redact_text,
+)
 
 MANIFEST_FILE = "redaction.json"
 SCANNED_SUFFIXES = (".json", ".jsonl")
@@ -63,9 +70,25 @@ def _redact_value(value, counts: Counter[str], keys: Counter[str]):
             redacted_key = _unique_key(_redact_string(key, counts), result)
             if redacted_key != key:
                 keys["redacted"] += 1
-            result[redacted_key] = _redact_value(item, counts, keys)
+            if is_secret_name(key):
+                result[redacted_key] = _redact_secret_field(item, counts, keys)
+            else:
+                result[redacted_key] = _redact_value(item, counts, keys)
         return result
     return value
+
+
+def _redact_secret_field(value, counts: Counter[str], keys: Counter[str]):
+    """A value under a secret name: a plain string, alone or in a list, is replaced whole.
+
+    No text rule sees the name and the value together (`"api_key": "..."`).
+    """
+    if is_secret_value(value):
+        counts["secret_assignment"] += 1
+        return SECRET_PLACEHOLDER
+    if isinstance(value, list):
+        return [_redact_secret_field(item, counts, keys) for item in value]
+    return _redact_value(value, counts, keys)
 
 
 def _load(text: str, keys: Counter[str]):
@@ -84,6 +107,8 @@ def _redact_file(data: bytes, relative: str, counts: Counter[str], keys: Counter
     """Return the bytes to write: the original when nothing changed, else the redacted text."""
     try:
         redacted = _redact_document(data, relative, counts, keys)
+    except RecursionError as error:
+        raise RedactionError(f"{relative} is nested too deeply to scan") from error
     except RedactionError as error:
         if str(error).startswith(relative):
             raise
@@ -103,6 +128,8 @@ def _redact_document(data: bytes, relative: str, counts: Counter[str], keys: Cou
             value = _load(text, keys)
         except json.JSONDecodeError as error:
             raise RedactionError(f"{relative} is not valid JSON: {error.msg}") from error
+        except ValueError as error:  # an integer longer than Python's conversion limit
+            raise RedactionError(f"{relative} is not valid JSON: {error}") from error
         return json.dumps(_redact_value(value, counts, keys), indent=2, ensure_ascii=False) + "\n"
     lines = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -110,19 +137,26 @@ def _redact_document(data: bytes, relative: str, counts: Counter[str], keys: Cou
             continue
         try:
             value = _load(line, keys)
-        except json.JSONDecodeError as error:
+        except ValueError as error:  # JSONDecodeError, or an integer over Python's limit
             raise RedactionError(f"{relative} line {number} is not valid JSON") from error
         lines.append(json.dumps(_redact_value(value, counts, keys), ensure_ascii=False) + "\n")
     return "".join(lines)
 
 
 def _source_files(source: Path) -> list[Path]:
-    """Every file under source in a stable order, skipping hidden names; links are refused."""
+    """Every file under source in a stable order, skipping hidden names; links are refused.
+
+    A name that itself holds a sensitive value is refused rather than copied, since the copy
+    keeps every name.
+    """
     files = []
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         if any(part.startswith(".") for part in relative.parts):
             continue
+        shown, kinds = redact_text(relative.as_posix())
+        if kinds:
+            raise RedactionError(f"{shown}: the name holds a sensitive value; rename it first")
         if path.is_symlink():
             raise RedactionError(f"{relative.as_posix()} is a symbolic link; copy its target")
         if path.is_file():
@@ -172,7 +206,8 @@ def write_redacted_copy(source: Path, output: Path) -> dict:
             )
         manifest = {
             "method": REDACTION_METHOD,
-            "source": source.name,
+            # The folder's name can hold a user or address; the copy's own name is the sharer's.
+            "source": redact_text(source.name)[0],
             "files": entries,
             "not_copied": not_copied,
             "totals": dict(sorted(totals.items())),
