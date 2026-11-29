@@ -363,7 +363,7 @@ Before sharing a folder or `.zip`, check it: `uv run --package agentwatch-agent 
 agentwatch_agent check-redaction <folder or zip> [--report <new file>]`
 (`evidence-redaction-check-v1`, `redaction_check.py`). It reads the bundle without changing it
 and checks every file, hidden files included, and every file and folder name, empty folders
-included, with the same rules as `redact`. `.json` and `.jsonl` files are parsed, so every
+and the bundle's own name included, with the same rules as `redact`. `.json` and `.jsonl` files are parsed, so every
 string value and object key is checked, including escaped paths, earlier values of a repeated
 key, and a string held under a secret name (`"api_key"`, `"db.password"`, an `Authorization` or
 `Cookie` header), alone or in a list; a `.json` or `.jsonl` file that does not parse is refused,
@@ -374,10 +374,12 @@ field by field, and a line with escaped backslashes (`C:\\Users`) is also checke
 In a `.zip`, every member is read, including members that repeat a name; the archive's and
 members' comments, Unicode name fields, and each stored name where it differs from the one
 Python shows are checked; and every other byte must belong to a known zip record: data before,
-between or after the records, in place of a data descriptor, in an unknown or oversized extra
-field, or in a member's data beyond what its stream decodes to (stored bytes past the declared
-size, bytes after the end of a deflate or bzip2 stream) is refused, since `unzip` and other
-tools may extract what Python's reader skips. Each finding names the file, the line or JSON
+between or after the records (zero padding after the end record is allowed), in place of a data
+descriptor, in an unknown or oversized extra field, or in a member's data beyond what its stream
+decodes to (stored bytes past the declared size, bytes after the end of a deflate or bzip2
+stream) is refused, since `unzip` and other tools may extract what Python's reader skips. Each
+local header must agree with its central record on the name, flags, compression method, CRC and
+sizes, since a streaming reader trusts the local header. Each finding names the file, the line or JSON
 location and the kinds found, never the value; file names and keys in the output are redacted,
 with control characters escaped.
 
@@ -394,7 +396,9 @@ rule matched, not that nothing sensitive is left, so review the bundle before sh
 
 On macOS, make the zip with `zip -r -X` or `ditto -c -k --norsrc`: Finder and plain `ditto` add
 `._` resource files that cannot be checked, and a folder shared as it is keeps extended
-attributes (`xattr`), which the check does not read. Checking takes about 0.5 s per MB of plain
+attributes (`xattr`), which the check does not read. A ZIP64 zip that Info-ZIP streams to a pipe
+(`zip -fz -`) cannot be read by Python's `zipfile`, so its members are refused as unreadable;
+write it to a file instead. Checking takes about 0.5 s per MB of plain
 logs and up to about 1.3 s per MB of recorded evidence or logs made of JSON lines, and matching
 stays linear on unusual lines (a secret word repeated thousands of times without separators). A string under a name ending in `token`, such
 as a tokenizer's `pad_token`, is a finding.

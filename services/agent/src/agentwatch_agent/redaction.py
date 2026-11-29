@@ -32,13 +32,23 @@ _HOST_ROOTS = (
 )
 # Fixed kernel interfaces, the same on every host, which the samplers name in their own reasons
 # (`/proc/pressure/cpu`, `/sys/fs/cgroup/cpu.max`), are kept. Only these exact forms count, and
-# only where the path ends (at whitespace, a quote or the end, after any closing punctuation):
-# a deeper path (`/proc/1/root/home/...`, `/sys/fs/cgroup/user.slice/...`) is still replaced.
+# only where the path ends; a deeper path (`/proc/1/root/home/...`,
+# `/sys/fs/cgroup/user.slice/...`) is still replaced. A kernel path is kept when whitespace, a
+# quote or the end of the text follows, after any `.`, `:` or `>`; or when one of
+# `_KERNEL_INTERFACE_END` follows (a backtick in Markdown, `&` in a query, `!`) and the rest of
+# that word holds no `/`, `\`, `@`, `:` or `=` (so no path, address or assignment can follow).
+# Otherwise the whole word is replaced, as before: the path rule
+# matches no path after `:`, `>` or a word character, so a host path glued to a kept kernel path
+# (`/proc/stat:/home/...`, `/sys/fs/cgroup`_/Users/...`) would otherwise stay.
+_KERNEL_INTERFACE_END = r"[`,;)\]}!?&=<|(*]"
 _KERNEL_INTERFACE = (
-    r"(?:proc/(?:pressure/(?:cpu|io|memory|irq)|self/[a-z_]+|stat|meminfo|loadavg|cpuinfo"
-    r"|uptime|version)"
-    r"|sys/fs/cgroup(?:/(?:cgroup|cpu|cpuset|io|memory|pids|hugetlb|misc|rdma)\.[a-z_.]+)?)"
-    r"(?=[.,;:)\]]*(?:[\s'\"]|$))"
+    r"(?:proc/(?:pressure/(?:cpu|io|memory|irq)|self/(?:cgroup|mountinfo|stat|status)"
+    r"|stat|meminfo|loadavg|cpuinfo|uptime|version)"
+    # Possessive: a file name never gives its dots back to the lookahead, so a long run of dots
+    # is matched in linear time.
+    r"|sys/fs/cgroup(?:/(?:cgroup|cpu|cpuset|io|memory|pids|hugetlb|misc|rdma)\.[a-z_.]++)?)"
+    r"(?=[.:>]*(?:[\s'\"]|$)"
+    rf"|[.:>]*{_KERNEL_INTERFACE_END}[^\s'\"/\\@:=]*(?:[\s'\"]|$))"
 )
 # Characters that end an unquoted value: whitespace, quotes, separators and call/index syntax.
 _VALUE_END = r"\s\"',;()\[\]{}"

@@ -1297,14 +1297,25 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   name hidden behind a Unicode path field or a NUL character; and JSON-only checks lost when
   JSON was read as text (a `.json` or `.jsonl` file that does not parse is now refused, as
   `redact` refuses it; JSON records in log files are parsed; escaped backslashes are also read
-  unescaped; and a quoted value runs to its own closing quote). A differential fuzz of the rules against
+  unescaped; and a quoted value runs to its own closing quote). Sixth round (2026-11-29): each
+  local header must agree with its central record (flags, method, CRC, sizes; with a data
+  descriptor each field may be zero, as Info-ZIP writing to a pipe leaves them), since a
+  streaming reader trusts it; zero padding after the end record (`bsdtar` to a pipe) is
+  allowed; the bundle's own name is checked; kernel interface files are kept in Markdown code
+  spans and before `!`, `?`, `&` and similar, but only when nothing in the rest of the word
+  could hold a path, address or assignment, and a run of dots after one is matched in linear
+  time; a secret across lines is no longer hidden by a JSON-line finding; and the
+  tests skip, rather than fail to collect, where Windows lacks `geteuid`, FIFOs or symbolic
+  links. A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
   holding escapes or the other quote, empty `.env` values, truncated keys, a second pass, and
   credential URLs glued to a word now found; outside kernel files and empty `.env` values it
   never redacts less. Two 20,000-archive mutation fuzzes (signatures and bytes overwritten,
-  inserted or deleted) raised no exception, and zips made by `zip -r -X`, `ditto` and Python
-  (stored, deflate, bzip2, streamed with data descriptors) of a `redact` copy are clean.
+  inserted or deleted) raised no exception, and 30 zips of a `redact` copy made by Info-ZIP
+  (to a file and to a pipe, `-0`, `-9`, `-fd`, `-fz`), `ditto`, `bsdtar` (to a file and a pipe),
+  `jar`, Go and Python (stored, deflate, bzip2, streamed, ZIP64) are clean, except a ZIP64 zip
+  streamed to a pipe (`zip -fz -`), which Python's `zipfile` cannot read and so refuses.
   Run on 11 local evidence folders (an overhead folder, 6 agent runs and the 4 A07 CPU
   attempt folders of 2026-11-29), raw and as `redact` copies: all clean. Not yet run on a
   GPU-host bundle.

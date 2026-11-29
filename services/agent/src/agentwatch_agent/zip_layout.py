@@ -8,13 +8,15 @@ compressed stream, are never read either, though other tools may extract them.
 
 `check_layout` walks the archive in order (local headers, member data, data descriptors, the
 central directory, the ZIP64 end records and the end record with its comment) and reports
-anything that is not one of them. Each member's data must decode to exactly its declared size
-and end exactly where its record does; stored, deflate and bzip2 members are decoded, and other
-compression methods are refused. Each local header must carry the same name as its central
-record, since readers open members by the central name. Extra fields must be of a known kind
-with a valid structure; the text in Unicode path and comment fields, and the bytes of every
-numeric field read as text, are returned so they can be checked like a name. Records are read
-with bounded seeks, and a member's data is read only up to a size limit.
+anything that is not one of them; zero bytes after the end record are padding and allowed.
+Each member's data must decode to exactly its declared size and end exactly where its record
+does; stored, deflate and bzip2 members are decoded, and other compression methods are refused.
+Each local header must agree with its central record on the name, flags, compression method,
+CRC and sizes, since `zipfile` reads the central record and a streaming reader the local
+header. Extra fields must be of a known kind with a valid structure; the text in Unicode path
+and comment fields, and the bytes of every numeric field read as text, are returned so they can
+be checked like a name. Records are read with bounded seeks, and a member's data is read only up
+to a size limit.
 """
 
 import bz2
@@ -33,6 +35,8 @@ _DESCRIPTOR_SIGNATURE = b"PK\x07\x08"
 _SIGNATURE_BYTES = 4
 # Record sizes and the offsets of the fields read from them (APPNOTE 4.3.7, 4.3.12, 4.3.14-16).
 _LOCAL_HEADER_BYTES = 30
+_LOCAL_FLAGS_AT = 6
+_LOCAL_CRC_AT = 14
 _LOCAL_NAME_LENGTH_AT = 26
 _CENTRAL_HEADER_BYTES = 46
 _CENTRAL_NAME_LENGTH_AT = 28
@@ -49,6 +53,9 @@ _ZIP64_END_RECORD_SIZE_FIELD = 44
 _ZIP64_END_RECORD_BYTES = _ZIP64_END_RECORD_HEADER_BYTES + _ZIP64_END_RECORD_SIZE_FIELD
 _ZIP64_DIRECTORY_SIZE_AT = 40
 _EXTRA_HEADER_BYTES = 4
+_ZIP64_EXTRA = 0x0001
+# A local ZIP64 field holds both sizes, 8 bytes each (APPNOTE 4.5.3).
+_ZIP64_LOCAL_SIZES_BYTES = 16
 _CRC_BYTES = 4
 _MAX_COMMENT_BYTES = 0xFFFF
 _ENCRYPTED_FLAG = 0x1
@@ -90,7 +97,7 @@ def _unix_ids_valid(body: bytes) -> bool:
 # Extra fields that hold only numbers (sizes, times, ids), by id, with a check of their
 # structure; their bytes are also checked as text, so nothing readable hides in them.
 _NUMERIC_EXTRAS = {
-    0x0001: _zip64_valid,
+    _ZIP64_EXTRA: _zip64_valid,
     0x000A: _ntfs_valid,
     0x5455: _timestamp_valid,
     0x5855: lambda body: len(body) in (8, 12),  # Info-ZIP Unix, old form (macOS `ditto`)
@@ -178,6 +185,54 @@ def _descriptor_end(raw: BinaryIO, info: zipfile.ZipInfo, start: int, boundary: 
     return None
 
 
+def _local_zip64_sizes(extra: bytes) -> tuple[int, int] | None:
+    """The uncompressed and compressed sizes a local ZIP64 extra field holds, if it has one."""
+    position = 0
+    while position + _EXTRA_HEADER_BYTES <= len(extra):
+        kind, size = struct.unpack_from("<HH", extra, position)
+        body_start = position + _EXTRA_HEADER_BYTES
+        fits = body_start + _ZIP64_LOCAL_SIZES_BYTES <= len(extra)
+        if kind == _ZIP64_EXTRA and size >= _ZIP64_LOCAL_SIZES_BYTES and fits:
+            usize, csize = struct.unpack_from("<QQ", extra, body_start)
+            return usize, csize
+        position = body_start + size
+    return None
+
+
+def _local_header_problem(header: bytes, extra: bytes, info: zipfile.ZipInfo) -> str | None:
+    """How a local header disagrees with its central record, or None when it agrees.
+
+    `zipfile` reads a member as its central record describes it, but a streaming reader (Java's
+    `ZipInputStream`, `bsdtar` reading a stream) trusts the local header. Different flags, a
+    different compression method, CRC or sizes would let such a reader decode content this
+    check never saw. With a data descriptor each of the local CRC and sizes may be zero, as the
+    descriptor follows the data; ZIP64 sizes are read from the local ZIP64 extra field.
+    """
+    flags, method = struct.unpack_from("<HH", header, _LOCAL_FLAGS_AT)
+    crc, csize, usize = struct.unpack_from("<III", header, _LOCAL_CRC_AT)
+    if method != info.compress_type:
+        return (
+            f"local header gives compression method {method}, central record {info.compress_type}"
+        )
+    if flags != info.flag_bits:
+        return f"local header flags 0x{flags:04x} differ from central 0x{info.flag_bits:04x}"
+    if _ZIP64_MARKER_32 in (csize, usize):
+        sizes = _local_zip64_sizes(extra)
+        if sizes is None:
+            return "local header gives ZIP64 sizes without a ZIP64 field"
+        usize, csize = sizes
+    actual = (info.CRC, info.compress_size, info.file_size)
+    if flags & _DATA_DESCRIPTOR_FLAG:
+        # Each field may be left zero for the descriptor: Info-ZIP writing to a pipe gives the
+        # real uncompressed size but a zero CRC and compressed size.
+        agrees = all(local in (0, value) for local, value in zip((crc, csize, usize), actual))
+    else:
+        agrees = (crc, csize, usize) == actual
+    if not agrees:
+        return "local header CRC or sizes differ from the central record"
+    return None
+
+
 def _stream_problem(
     raw: BinaryIO, info: zipfile.ZipInfo, data_start: int, max_member_bytes: int
 ) -> str | None:
@@ -252,8 +307,8 @@ def _end_record_in(tail: bytes) -> int | None:
 def _end_records(raw: BinaryIO, size: int, layout: ZipLayout) -> tuple[int, int] | None:
     """The central directory's recorded size and where it must end.
 
-    The end record must close the file exactly, and the directory must end where the ZIP64
-    end record, or else the end record, begins.
+    The end record must close the file, apart from zero padding, and the directory must end
+    where the ZIP64 end record, or else the end record, begins.
     """
     tail_start = max(0, size - _END_RECORD_BYTES - _MAX_COMMENT_BYTES)
     tail = _read_exact(raw, tail_start, size - tail_start)
@@ -271,8 +326,13 @@ def _end_records(raw: BinaryIO, size: int, layout: ZipLayout) -> tuple[int, int]
         "<HIIH", record, _END_RECORD_ENTRIES_AT
     )
     closes_at = end_offset + _END_RECORD_BYTES + comment_length
-    if closes_at != size:
-        layout.problems.append(f"{size - closes_at} bytes after the end record")
+    after = tail[closes_at - tail_start :]
+    if closes_at > size:
+        layout.problems.append("the end record's comment runs past the end of the file")
+    elif after.strip(b"\x00"):
+        # Zero bytes alone are padding (`bsdtar` writing to a pipe fills its last block with
+        # them) and carry nothing; anything else after the record is shared unread.
+        layout.problems.append(f"{len(after)} bytes after the end record")
     directory_end = end_offset
     zip64 = _ZIP64_MARKER_32 in (directory_size, directory_offset) or entries == _ZIP64_MARKER_16
     locator_offset = end_offset - _ZIP64_LOCATOR_BYTES
@@ -340,7 +400,10 @@ def check_layout(
                 raw, info.header_offset + _LOCAL_HEADER_BYTES, name_length
             )
             extra_start = info.header_offset + _LOCAL_HEADER_BYTES + name_length
-            _check_extras(f"{label} (local)", _read_exact(raw, extra_start, extra_length), layout)
+            local_extra = _read_exact(raw, extra_start, extra_length)
+            _check_extras(f"{label} (local)", local_extra, layout)
+            if problem := _local_header_problem(header, local_extra, info):
+                layout.problems.append(f"{label!r}: {problem}")
             data_start = extra_start + extra_length
             if problem := _stream_problem(raw, info, data_start, max_member_bytes):
                 layout.problems.append(f"{label!r}: {problem}")

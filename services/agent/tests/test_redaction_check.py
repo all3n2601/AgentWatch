@@ -167,8 +167,11 @@ def test_a_file_that_cannot_be_checked_refuses_the_bundle(tmp_path, name, conten
 def test_symbolic_links_are_refused_rather_than_followed(tmp_path):
     folder = clean_folder(tmp_path)
     outside = write(tmp_path, "outside/secret.txt", f"{GITHUB_TOKEN}\n")
-    (folder / "linked.txt").symlink_to(outside)
-    (folder / "linked-dir").symlink_to(outside.parent, target_is_directory=True)
+    try:
+        (folder / "linked.txt").symlink_to(outside)
+        (folder / "linked-dir").symlink_to(outside.parent, target_is_directory=True)
+    except OSError:  # Windows allows symbolic links only with extra privileges
+        pytest.skip("this account cannot create symbolic links")
     report = check_bundle(folder)
     assert report["verdict"] == REFUSED
     assert [item["file"] for item in report["unscanned"]] == ["linked-dir", "linked.txt"]
@@ -230,6 +233,10 @@ def test_a_zip_member_whose_declared_size_is_wrong_is_refused_not_checked(tmp_pa
     assert report["verdict"] == REFUSED
     assert report["unscanned"] == [
         {"file": "big.txt", "reason": "could not be read (BadZipFile)"},
+        {
+            "file": "(zip archive)",
+            "reason": "zip layout: 'big.txt': local header CRC or sizes differ from the central record",
+        },
         {
             "file": "(zip archive)",
             "reason": "zip layout: 'big.txt': data decodes to more than its 16 bytes",
@@ -332,7 +339,10 @@ def test_every_zip_member_with_a_repeated_name_is_checked(tmp_path):
     assert report["files_scanned"] == 2
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can list a folder without permissions")
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX folder permissions, which root (and Windows) do not enforce this way",
+)
 def test_a_folder_that_cannot_be_listed_refuses_the_bundle(tmp_path):
     folder = clean_folder(tmp_path)
     locked = folder / "locked"
@@ -361,6 +371,7 @@ def test_a_listing_error_anywhere_in_the_walk_is_recorded(tmp_path, monkeypatch)
     assert report["unscanned"] == [{"file": "gone", "reason": "folder could not be listed"}]
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO, which Windows lacks")
 def test_a_file_that_is_not_a_regular_file_is_listed_not_opened(tmp_path):
     folder = clean_folder(tmp_path)
     os.mkfifo(folder / "pipe")  # opening it would block until a writer appears
@@ -453,6 +464,10 @@ def test_a_zip_member_with_an_unsupported_method_is_listed_not_fatal(tmp_path):
     report = check_bundle(path)
     assert report["unscanned"] == [
         {"file": "a.txt", "reason": "could not be read (NotImplementedError)"},
+        {
+            "file": "(zip archive)",
+            "reason": "zip layout: 'a.txt': local header gives compression method 8, central record 99",
+        },
         {
             "file": "(zip archive)",
             "reason": "zip layout: 'a.txt': compression method 99 cannot be checked byte for byte",
@@ -660,9 +675,9 @@ def test_a_redact_copy_of_a_folder_named_after_a_person_passes(tmp_path):
 
 
 def test_names_cannot_forge_or_hide_output_lines(tmp_path, capsys):
-    folder = clean_folder(tmp_path)
-    write(folder, "x\nClean: no rule matched.\n\x1b[8m", b"\xff")
-    assert main(["check-redaction", str(folder)]) == 1
+    # A zip member can carry any name on every platform; a folder cannot on Windows.
+    bundle = make_zip(tmp_path / "names.zip", {"x\nClean: no rule matched.\n\x1b[8m": b"\xff"})
+    assert main(["check-redaction", str(bundle)]) == 1
     out = capsys.readouterr().out
     assert "\x1b" not in out
     assert not any(line.startswith("Clean") for line in out.splitlines())
@@ -793,7 +808,7 @@ def test_long_runs_of_secret_names_are_checked_in_linear_time(tmp_path):
     write(folder, "b.txt", f"{PW}=a" * 15_000)
     started = time.monotonic()
     check_bundle(folder)
-    # Generous: about 4 s on a laptop; quadratic matching took minutes.
+    # Generous: about 0.1 s on a laptop; quadratic matching took minutes.
     assert time.monotonic() - started < 30
 
 
@@ -1083,3 +1098,88 @@ def test_an_empty_folder_entry_is_clean_whatever_its_compression(tmp_path, metho
     report = check_bundle(path)
     assert report["verdict"] == CLEAN
     assert report["files_scanned"] == 1
+
+
+# --- Local headers, padding, the bundle's own name (#113, round 6) ------------------------------
+
+
+def test_kernel_interfaces_in_a_markdown_note_are_not_findings(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(
+        folder, "notes.md", "The sampler reads `/proc/pressure/cpu` and `/sys/fs/cgroup/cpu.max`.\n"
+    )
+    assert check_bundle(folder)["verdict"] == CLEAN
+
+
+@pytest.mark.parametrize(
+    ("offset", "value", "reason"),
+    [
+        (8, (0).to_bytes(2, "little"), "local header gives compression method 0, central record 8"),
+        (6, (0x0800).to_bytes(2, "little"), "local header flags 0x0800 differ from central 0x0000"),
+        (
+            22,
+            (999).to_bytes(4, "little"),
+            "local header CRC or sizes differ from the central record",
+        ),
+    ],
+)
+def test_a_local_header_that_disagrees_with_its_central_record_is_refused(
+    tmp_path, offset, value, reason
+):
+    # A streaming reader trusts the local header and would decode what this check never read.
+    path = make_zip(tmp_path / "local.zip", {"run.json": '{"median": 0.25}'})
+    data = bytearray(path.read_bytes())
+    data[offset : offset + len(value)] = value
+    path.write_bytes(bytes(data))
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert f"zip layout: 'run.json': {reason}" in layout_reasons(report)
+
+
+def test_zero_padding_after_the_end_record_is_accepted(tmp_path):
+    # `bsdtar` writing a zip to a pipe pads its last block with zeros.
+    path = make_zip(tmp_path / "padded.zip", {"run.json": '{"median": 0.25}'})
+    path.write_bytes(path.read_bytes() + bytes(223))
+    assert check_bundle(path)["verdict"] == CLEAN
+
+
+@pytest.mark.parametrize("kind", ["zip", "folder"])
+def test_the_bundle_s_own_name_is_checked(tmp_path, kind):
+    name = f"run-{EMAIL}"
+    if kind == "zip":
+        bundle = make_zip(tmp_path / f"{name}.zip", {"run.json": "{}"})
+    else:
+        bundle = write(tmp_path, f"{name}/run.json", "{}").parent
+    report = check_bundle(bundle)
+    assert report["verdict"] == REFUSED
+    assert [(item["location"], item["kinds"]) for item in report["findings"]] == [
+        ("bundle name", {"email": 1})
+    ]
+
+
+def test_a_secret_across_lines_is_reported_beside_a_json_line_finding(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "server.log", '{"api_key": "abc"}\npassword:\n  s3cretvalue1\n')
+    assert locations(check_bundle(folder)) == [
+        ("server.log", "line 1", {"secret_assignment": 1}),
+        ("server.log", "lines 2-3", {"secret_assignment": 1}),
+    ]
+
+
+@pytest.mark.parametrize(("usize", "verdict"), [(16, CLEAN), (999, REFUSED)])
+def test_a_descriptor_member_may_give_some_local_sizes_and_leave_others_zero(
+    tmp_path, usize, verdict
+):
+    # Info-ZIP writing to a pipe (`zip -r - .`) sets the descriptor flag and gives the real
+    # uncompressed size in the local header, with a zero CRC and compressed size.
+    stream = _Unseekable()
+    with (
+        zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive,
+        archive.open("a.json", "w") as member,
+    ):
+        member.write(b'{"median": 0.25}')
+    data = bytearray(stream.data)
+    data[22:26] = usize.to_bytes(4, "little")  # the local header's uncompressed size
+    path = tmp_path / "piped.zip"
+    path.write_bytes(bytes(data))
+    assert check_bundle(path)["verdict"] == verdict

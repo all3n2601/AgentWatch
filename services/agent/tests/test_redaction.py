@@ -398,3 +398,49 @@ def test_address_like_text_is_matched_in_linear_time(text):
 )
 def test_a_quoted_value_runs_to_its_own_closing_quote(text, expected):
     assert redact_text(text) == (expected, {"secret_assignment": 1})
+
+
+# --- Round 6 (#113): kernel interfaces in Markdown and before punctuation ----------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "read `/proc/pressure/cpu` failed",
+        "/proc/pressure/cpu! then /proc/stat? and {/sys/fs/cgroup/cpu.max}",
+        "path=/proc/pressure/cpu&x",
+        "x (/proc/stat), y /proc/stat: and /proc/meminfo).",
+    ],
+)
+def test_kernel_interfaces_in_markdown_and_before_punctuation_are_kept(text):
+    assert redact_text(text) == (text, {})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/proc/stat:/home/alice/x",
+        "/proc/stat>/home/alice/x",
+        "/proc/stat.:/home/alice",
+        "/proc/stat`/home/alice/x",
+        "/proc/stat&/home/alice/x",
+        "/proc/stat,C:\\Users\\alice",
+        # The path rule skips a path glued to a word, so the whole word must be replaced.
+        "/sys/fs/cgroup`_/Users/alice/x",
+        "/proc/stat,x/home/alice",
+        "/proc/stat,(//proc/1/root",
+        # Nor may an assignment or an address follow in the same word.
+        "/proc/stat|api_key:abc123",
+        "/proc/self/environghp_abcdefghijklmnopqrstuvwx",
+    ],
+)
+def test_a_word_holding_a_path_after_a_kernel_interface_is_replaced_whole(text):
+    # Kept only when nothing after the kernel path in the same word could hold a path.
+    assert redact_text(text) == ("<path>", {"path": 1})
+
+
+def test_a_run_of_dots_after_a_kernel_interface_is_matched_in_linear_time():
+    started = time.monotonic()
+    redact_text("limit /sys/fs/cgroup/cpu." + "." * 200_000 + "/")
+    # About 0.03 s on a laptop; it took minutes when the file name gave its dots back.
+    assert time.monotonic() - started < 10

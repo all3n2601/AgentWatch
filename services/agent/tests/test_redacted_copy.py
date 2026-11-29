@@ -131,7 +131,10 @@ def test_a_malformed_file_stops_the_copy_and_leaves_no_output(tmp_path):
 
 def test_symbolic_links_are_refused(tmp_path):
     source = evidence_folder(tmp_path)
-    os.symlink(tmp_path / "elsewhere.json", source / "linked.json")
+    try:
+        os.symlink(tmp_path / "elsewhere.json", source / "linked.json")
+    except OSError:  # Windows allows symbolic links only with extra privileges
+        pytest.skip("this account cannot create symbolic links")
     with pytest.raises(RedactionError, match="symbolic link"):
         write_redacted_copy(source, tmp_path / "shared")
 

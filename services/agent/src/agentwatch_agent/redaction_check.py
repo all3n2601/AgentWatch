@@ -1,9 +1,10 @@
 """Check an evidence bundle before sharing it, and refuse it if anything sensitive is left (A07).
 
 `check_bundle` reads a folder or a `.zip` file and never changes it. Every file is scanned,
-hidden files included, and every file and folder name is checked, empty folders included,
-because everything in a bundle is shared. Findings use the same rules as `redact`
-(`trace-redaction-v1`), so a copy written by `redact` passes unless it was edited afterwards.
+hidden files included, and every file and folder name is checked, empty folders and the
+bundle's own name included, because everything in a bundle is shared. Findings use the same
+rules as `redact` (`trace-redaction-v1`), so a copy written by `redact` passes unless it was
+edited afterwards.
 
 `.json` files are parsed and every string value and object key is checked, so an escaped Windows
 path (`C:\\\\Users`) is read as the path it is, and a repeated key, whose earlier value a normal
@@ -19,9 +20,11 @@ also checked unescaped.
 In a `.zip`, every member is read, including members that repeat a name; the archive's and each
 member's comments, the stored name where it differs from the one `zipfile` shows, and text in
 Unicode name and comment fields are checked as text; and every other byte must belong to a known
-record (`zip_layout.check_layout`): bytes before, between or after the records, in place of a
-data descriptor, in an unknown or oversized extra field, or in a member's data beyond what its
-stream decodes to are refused, since a copy carries them though `zipfile` never reads them.
+record (`zip_layout.check_layout`): bytes before, between or after the records (zero padding
+after the end record aside), in place of a data descriptor, in an unknown or oversized extra
+field, or in a member's data beyond what its stream decodes to are refused, since a copy carries
+them though `zipfile` never reads them. A local header that disagrees with its central record
+(name, flags, method, CRC or sizes) is refused, since a streaming reader trusts it instead.
 
 The bundle is refused when any file has a finding or cannot be checked: not UTF-8 text (such as
 images, nested archives or `.DS_Store`), larger than `MAX_FILE_BYTES`, JSON that does not parse
@@ -207,15 +210,15 @@ def _lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
-def _line_kinds(line: str) -> Kinds:
+def _line_kinds(line: str, plain: Kinds) -> Kinds:
     """A text line's findings by kind, also reading it the way a tool that unescapes it would.
 
     A line that is a JSON object or array (a JSON log record) is also checked field by field,
     so the JSON-only rules apply, and a line holding escaped backslashes (`C:\\\\Users`, as
-    JSON and Python `repr` write them) is also checked with them unescaped. The largest count
-    of each kind is kept.
+    JSON and Python `repr` write them) is also checked with them unescaped. `plain` is the
+    line's findings under the rules alone; the largest count of each kind is kept.
     """
-    found = Counter(sensitive_kinds(line))
+    found = Counter(plain)
     if _ESCAPED_BACKSLASH in line:
         found |= Counter(sensitive_kinds(line.replace(_ESCAPED_BACKSLASH, "\\")))
     if line.lstrip().startswith(("{", "[")):
@@ -233,11 +236,14 @@ def _line_kinds(line: str) -> Kinds:
 def _check_text(text: str) -> list[tuple[str, Kinds]]:
     """Line-by-line findings, plus any the rules only find across a line break."""
     lines = _lines(text)
-    per_line = [_line_kinds(line) for line in lines]
+    plain = [sensitive_kinds(line) for line in lines]
+    per_line = [_line_kinds(line, kinds) for line, kinds in zip(lines, plain, strict=True)]
     findings = [
         (f"line {number}", kinds) for number, kinds in enumerate(per_line, start=1) if kinds
     ]
-    return findings + _spanning_findings(lines, per_line)
+    # The whole text is read with the plain rules, so it is compared with plain per-line
+    # counts: a finding only JSON parsing or unescaping adds must not cancel one across lines.
+    return findings + _spanning_findings(lines, plain)
 
 
 def _spanning_findings(lines: list[str], per_line: list[Kinds]) -> list[tuple[str, Kinds]]:
@@ -490,6 +496,10 @@ def check_bundle(bundle: Path) -> CheckReport:
     totals: Counter[str] = Counter()
     if bundle.is_symlink():
         raise BundleError(f"{shown} is a symbolic link; check its target")
+    if kinds := sensitive_kinds(bundle.name):
+        # The bundle's own name travels with it, as `redact` redacts its source folder's name.
+        report["findings"].append({"file": shown, "location": "bundle name", "kinds": kinds})
+        totals.update(kinds)
     if bundle.is_dir():
         entries, folders = _folder_entries(bundle)
         for name in folders:
