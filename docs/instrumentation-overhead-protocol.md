@@ -176,7 +176,7 @@ that they did.
 
 ## Outputs and handoff
 
-The A07 report gives, per measurement and host: every attempt with its status, `r` and its
+The [A07 report](instrumentation-overhead-report.md) gives, per measurement and host: every attempt with its status, `r` and its
 interval, the attempt and combined verdicts, the coverage verdict with its measured values,
 the recorded settings, and the limitations. Data-quality notes (missing samples, unavailable
 metrics, short-step coverage) go to Akshay. The overhead report goes to Rohit for O01.

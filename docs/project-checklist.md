@@ -307,6 +307,15 @@ These can be completed before adding an agent.
   comes from 0.28–0.37 s requests. With `--gpm-file`, each sampler's first GPM window is a
   baseline, so GPM was measured in 27–28 of 60 samples; DCGM profiling fields were unavailable
   throughout (WSL2). Open: CPU container (Akshayaa) and full-run coverage on other hosts.
+  2026-11-29 (A07, Akshayaa, Apple M2 laptop, Docker Desktop, 1-CPU runner container;
+  [A07 report](instrumentation-overhead-report.md)): CPU Ollama `sampling-overhead` coverage
+  `met` on a quiet host (series 2, label `m2-docker-cpu1-series2`: mains power, other
+  applications closed): 1,060 and 1,061 gaps, interval median 0.250 s, largest gap 0.286 and
+  0.309 s, no missed or late rounds. Under memory pressure (series 1, `m2-docker-cpu1`: 3.6 to
+  6.4 GB of swap in use, other applications open, on battery) it was `not_met` in all three
+  attempts: no missed rounds, but single rounds stalled for 1.06 to 9.79 s, which only the
+  `interval_max` check flags. `agent-overhead-v1` coverage `not_evaluated` (0 gaps), as the
+  protocol expects. Open: full-run coverage on other hosts.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -356,6 +365,22 @@ These can be completed before adding an agent.
   laptop; the protocol requires nothing else on it during an attempt), so both GPU verdicts
   carry this limitation and are not clean-condition results. Open: CPU container attempts
   (Akshayaa), O01's budget decision, other hosts, and live delivery under sustained sampling.
+  2026-11-29 (A07, Akshayaa; [A07 report](instrumentation-overhead-report.md), which also
+  collects the GPU results above): CPU container on an Apple M2 laptop (Docker Desktop, runner
+  limited to 1 CPU, main `d84e0b6`), judged under the accepted contract (`0981612d`), in two
+  series with the same settings. Series 2 (quiet host: mains power, other applications closed,
+  label `m2-docker-cpu1-series2`): `agent-overhead-v1` `within_budget`, −0.02% [−0.85%, +0.55%]
+  and +0.31% [−0.09%, +2.62%], runner CPU +1.5 and +1.6 ms per repetition; CPU Ollama
+  `resource-sampling-overhead-v1` `inconclusive`, +2.38% [−4.64%, +12.24%] with CV 0.187 and
+  +5.35% [−0.01%, +9.18%]. Series 1 (the same host under memory pressure, `m2-docker-cpu1`):
+  both `inconclusive` (per-step −0.55% with CV 0.350 and +13.34% [−3.07%, +15.21%]; sampling
+  −5.27% with CV 0.934, a failed attempt kept as `not_evaluated`, and +6.02% with CV 0.476).
+  Identical replies throughout. No measurement is `over_budget`. Passing sampling verdicts:
+  GPU vLLM only; GPU Ollama and CPU Ollama have none. Evidence for both series prepared for
+  sharing as `a07-cpu-evidence-20261129.zip` (a `redact` copy, `check-redaction` clean,
+  reviewed by hand), with SHA-256 values in the report. Open: CPU sampling on a quieter or
+  native Linux host, GPU Ollama with nothing else on the GPU, other hosts, and live delivery
+  under sustained sampling.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
