@@ -1,5 +1,6 @@
 """Evidence bundle checks before sharing. Every credential below is a made-up fixture."""
 
+import bz2
 import io
 import json
 import lzma
@@ -10,7 +11,7 @@ import zipfile
 import zlib
 
 import pytest
-from agentwatch_agent import redaction_check
+from agentwatch_agent import redaction_check, zip_layout
 from agentwatch_agent.cli import main
 from agentwatch_agent.redacted_copy import write_redacted_copy
 from agentwatch_agent.redaction_check import (
@@ -65,7 +66,7 @@ def test_a_clean_folder_is_clean(tmp_path):
     assert report["verdict"] == CLEAN
     assert report["method"] == CHECK_METHOD
     assert report["files_scanned"] == 3
-    assert report["findings"] == report["unscanned"] == report["json_read_as_text"] == []
+    assert report["findings"] == report["unscanned"] == []
     assert report["totals"] == {}
 
 
@@ -128,13 +129,18 @@ def test_a_sensitive_file_name_is_a_finding_and_is_redacted_in_the_report(tmp_pa
     assert EMAIL not in json.dumps(report)
 
 
-def test_invalid_json_is_checked_as_text_and_listed(tmp_path):
+def test_json_that_does_not_parse_is_refused_unread(tmp_path):
+    # As text, a field whose value holds a quote or is short would pass; `redact` refuses these.
     folder = clean_folder(tmp_path)
     write(folder, "broken.json", f'{{"to": "{EMAIL}"')
     write(folder, "mixed.jsonl", '{"kind": "a"}\nnot json\n')
     report = check_bundle(folder)
-    assert locations(report) == [("broken.json", "line 1", {"email": 1})]
-    assert report["json_read_as_text"] == ["broken.json", "mixed.jsonl"]
+    assert report["verdict"] == REFUSED
+    assert locations(report) == []
+    assert report["unscanned"] == [
+        {"file": "broken.json", "reason": "not valid JSON, so its fields cannot be checked"},
+        {"file": "mixed.jsonl", "reason": "line 2 is not valid JSON, so it cannot be checked"},
+    ]
 
 
 @pytest.mark.parametrize(
@@ -214,14 +220,21 @@ def test_an_encrypted_zip_member_is_not_checked(tmp_path):
 def test_a_zip_member_whose_declared_size_is_wrong_is_refused_not_checked(tmp_path):
     path = make_zip(tmp_path / "crafted.zip", {"big.txt": f"{EMAIL}\n" + "y" * 4096})
     # Understate the member's size in the central directory, as a crafted archive could: the
-    # read stops at the declared size and fails its CRC, so the member is refused unread.
+    # read stops at the declared size and fails its CRC, so the member is refused unread, and
+    # its data decodes to more than the declared size.
     data = bytearray(path.read_bytes())
     start = data.index(b"PK\x01\x02")
     data[start + 24 : start + 28] = (16).to_bytes(4, "little")
     path.write_bytes(bytes(data))
     report = check_bundle(path)
     assert report["verdict"] == REFUSED
-    assert report["unscanned"] == [{"file": "big.txt", "reason": "could not be read (BadZipFile)"}]
+    assert report["unscanned"] == [
+        {"file": "big.txt", "reason": "could not be read (BadZipFile)"},
+        {
+            "file": "(zip archive)",
+            "reason": "zip layout: 'big.txt': data decodes to more than its 16 bytes",
+        },
+    ]
 
 
 def test_a_zip_member_over_the_size_limit_is_not_read(tmp_path, monkeypatch):
@@ -421,12 +434,13 @@ def test_deeply_nested_json_is_listed_rather_than_crashing(tmp_path, name, conte
     assert check_bundle(folder)["unscanned"] == [{"file": name, "reason": reason}]
 
 
-def test_an_integer_over_pythons_limit_is_read_as_text_rather_than_crashing(tmp_path):
+def test_an_integer_over_pythons_limit_is_refused_rather_than_crashing(tmp_path):
     folder = clean_folder(tmp_path)
     write(folder, "big.json", '{"n": ' + "9" * 5000 + f', "to": "{EMAIL}"}}')
     report = check_bundle(folder)
-    assert report["json_read_as_text"] == ["big.json"]
-    assert locations(report) == [("big.json", "line 1", {"email": 1})]
+    assert report["unscanned"] == [
+        {"file": "big.json", "reason": "not valid JSON, so its fields cannot be checked"}
+    ]
 
 
 def test_a_zip_member_with_an_unsupported_method_is_listed_not_fatal(tmp_path):
@@ -438,7 +452,11 @@ def test_a_zip_member_with_an_unsupported_method_is_listed_not_fatal(tmp_path):
     path.write_bytes(bytes(data))
     report = check_bundle(path)
     assert report["unscanned"] == [
-        {"file": "a.txt", "reason": "could not be read (NotImplementedError)"}
+        {"file": "a.txt", "reason": "could not be read (NotImplementedError)"},
+        {
+            "file": "(zip archive)",
+            "reason": "zip layout: 'a.txt': compression method 99 cannot be checked byte for byte",
+        },
     ]
     assert report["files_scanned"] == 1
 
@@ -546,9 +564,7 @@ def test_data_before_or_between_members_is_not_shared_unread(tmp_path):
     prefixed.write_bytes(f"POSTGRES_{PW}={PLAIN} ".encode() + plain.read_bytes())
     report = check_bundle(prefixed)
     assert report["verdict"] == REFUSED
-    assert [item["reason"].split(":")[0] for item in report["unscanned"]] == [
-        "not part of any member"
-    ]
+    assert [item["reason"].split(":")[0] for item in report["unscanned"]] == ["zip layout"]
 
 
 class _Unseekable(io.RawIOBase):
@@ -598,12 +614,12 @@ def test_a_zip_name_that_is_not_utf8_is_refused_without_a_traceback(tmp_path, ca
     assert "not a readable zip file" in capsys.readouterr().err
 
 
-def test_a_malformed_jsonl_file_still_finds_a_secret_split_across_lines(tmp_path):
+def test_a_secret_split_across_lines_of_a_text_file_is_found(tmp_path):
     folder = clean_folder(tmp_path)
-    write(folder, "log.jsonl", "password:\n  abc12345xyz\n")
+    write(folder, "server.log", "password:\n  abc12345xyz\n")
     report = check_bundle(folder)
     assert report["verdict"] == REFUSED
-    assert locations(report) == [("log.jsonl", "lines 1-2", {"secret_assignment": 1})]
+    assert locations(report) == [("server.log", "lines 1-2", {"secret_assignment": 1})]
 
 
 @pytest.mark.parametrize(
@@ -694,7 +710,7 @@ def test_data_after_the_end_record_is_refused(tmp_path):
     path.write_bytes(path.read_bytes() + f"\n{EMAIL}\n".encode())
     report = check_bundle(path)
     assert report["verdict"] == REFUSED
-    assert layout_reasons(report) == ["not part of any member: 20 bytes after the end record"]
+    assert layout_reasons(report) == ["zip layout: 20 bytes after the end record"]
 
 
 def test_an_unknown_extra_field_is_refused(tmp_path):
@@ -706,8 +722,8 @@ def test_an_unknown_extra_field_is_refused(tmp_path):
     report = check_bundle(zip_with(tmp_path / "extra.zip", unknown_extra))
     assert report["verdict"] == REFUSED
     assert layout_reasons(report) == [
-        f"not part of any member: m.txt (local): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
-        f"not part of any member: m.txt (central): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
+        f"zip layout: m.txt (local): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
+        f"zip layout: m.txt (central): unknown extra field 0xbeef ({len(EMAIL)} bytes)",
     ]
 
 
@@ -718,7 +734,7 @@ def test_a_known_extra_field_larger_than_its_kind_is_refused(tmp_path):
         archive.writestr(info, "fine\n")
 
     report = check_bundle(zip_with(tmp_path / "padded.zip", padded_timestamp))
-    assert "not part of any member: m.txt (local): extra field 0x5455 is malformed (40 bytes)" in (
+    assert "zip layout: m.txt (local): extra field 0x5455 is malformed (40 bytes)" in (
         layout_reasons(report)
     )
 
@@ -749,7 +765,7 @@ def test_bytes_in_place_of_a_data_descriptor_are_refused(tmp_path):
     path.write_bytes(bytes(data))
     report = check_bundle(path)
     assert report["verdict"] == REFUSED
-    assert layout_reasons(report) == ["not part of any member: 16 bytes before 'b.json'"]
+    assert layout_reasons(report) == ["zip layout: 16 bytes before 'b.json'"]
 
 
 def test_zip64_archives_are_accepted(tmp_path):
@@ -792,9 +808,7 @@ def test_a_local_name_that_differs_from_the_central_name_is_refused(tmp_path):
     path.write_bytes(bytes(data))
     report = check_bundle(path)
     assert report["verdict"] == REFUSED
-    assert layout_reasons(report) == [
-        f"not part of any member: '{'a' * 18}/': local header name differs"
-    ]
+    assert layout_reasons(report) == [f"zip layout: '{'a' * 18}/': local header name differs"]
 
 
 def ntfs_extra(times: bytes) -> bytes:
@@ -819,7 +833,7 @@ def test_a_malformed_numeric_extra_field_is_refused(tmp_path):
         archive.writestr(info, "fine\n")
 
     report = check_bundle(zip_with(tmp_path / "free.zip", free_text_ntfs))
-    assert "not part of any member: m.txt (local): extra field 0x000a is malformed (32 bytes)" in (
+    assert "zip layout: m.txt (local): extra field 0x000a is malformed (32 bytes)" in (
         layout_reasons(report)
     )
 
@@ -837,3 +851,235 @@ def test_well_formed_windows_and_unix_extra_fields_are_accepted(tmp_path):
 
     report = check_bundle(zip_with(tmp_path / "native.zip", native_extras))
     assert report["verdict"] == CLEAN, (report["unscanned"], report["findings"])
+
+
+# --- End record fields, folder names, folder-only zips (#113, round 5) ---------------------------
+
+
+def test_an_end_record_holding_its_own_signature_is_checked_not_a_crash(tmp_path):
+    path = make_zip(tmp_path / "signature.zip", {"run.json": json.dumps({"by": EMAIL})})
+    data = bytearray(path.read_bytes())
+    # The end record's entry counts (bytes 8-11) hold its signature; zipfile still opens it.
+    end = len(data) - 22
+    data[end + 8 : end + 12] = b"PK\x05\x06"
+    path.write_bytes(bytes(data))
+    assert zipfile.ZipFile(path).namelist() == ["run.json"]
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert locations(report) == [("run.json", "/by", {"email": 1})]
+    assert layout_reasons(report) == []
+
+
+def test_an_end_record_cut_short_is_a_layout_problem(tmp_path):
+    path = make_zip(tmp_path / "ok.zip", {"run.json": "{}"})
+    with zipfile.ZipFile(path) as archive:
+        # Bytes after the real record end with a lone signature that the search finds last.
+        raw = io.BytesIO(path.read_bytes() + b"PK\x05\x06\x00")
+        layout = zip_layout.check_layout(raw, len(raw.getvalue()), archive, 1024 * 1024)
+    assert layout.problems == ["end record cut short"]
+
+
+def test_a_zip64_marker_in_a_tiny_archive_is_refused_not_a_crash(tmp_path):
+    path = tmp_path / "tiny.zip"
+    # An end record alone, its entry count set to the ZIP64 marker: no room for a locator.
+    path.write_bytes(b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 0xFFFF, 0xFFFF, 0, 0, 0))
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == ["zip layout: a record would start before the file"]
+
+
+def test_folder_names_in_a_folder_bundle_are_checked(tmp_path):
+    folder = tmp_path / "bundle"
+    write(folder, "ok.json", '{"median": 0.25}')
+    (folder / EMAIL).mkdir()
+    write(folder, "alice@example.org/run.json", "{}")
+    report = check_bundle(folder)
+    assert report["verdict"] == REFUSED
+    assert sorted(locations(report)) == [
+        ("<email>", "file name", {"email": 1}),
+        ("<email>", "file name", {"email": 1}),
+        ("<email>/run.json", "file name", {"email": 1}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("members", "comment", "expected"),
+    [
+        ({f"{EMAIL}/": ""}, b"", [("<email>/", "file name", {"email": 1})]),
+        (
+            {"notes/": ""},
+            f"by {EMAIL}".encode(),
+            [("(zip archive)", "comment line 1", {"email": 1})],
+        ),
+    ],
+)
+def test_a_zip_of_folders_alone_is_refused_with_its_findings(tmp_path, members, comment, expected):
+    path = make_zip(tmp_path / "folders.zip", members)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.comment = comment
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert report["files_scanned"] == 0
+    assert locations(report) == expected
+
+
+def test_a_folder_bundle_holding_only_an_empty_sensitive_folder_is_refused(tmp_path):
+    folder = tmp_path / "bundle"
+    (folder / EMAIL).mkdir(parents=True)
+    assert locations(check_bundle(folder)) == [("<email>", "file name", {"email": 1})]
+
+
+# --- Member data, raw names and JSON in text (#113, independent review) -------------------------
+
+
+def raw_zip(path, members):
+    """A zip written field by field: (stored name, data as stored, method, CRC, size, extra)."""
+    out, central = bytearray(), bytearray()
+    for name, data, method, crc, size, extra in members:
+        sizes = (crc, len(data), size, len(name), len(extra))
+        central += struct.pack(
+            "<4sHHHHHHIIIHHHHHII",
+            b"PK\x01\x02",
+            20,
+            20,
+            0,
+            method,
+            0,
+            0,
+            *sizes,
+            0,
+            0,
+            0,
+            0,
+            len(out),
+        )
+        central += name + extra
+        out += struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, method, 0, 0, *sizes)
+        out += name + extra + data
+    directory_at = len(out)
+    out += central + struct.pack(
+        "<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(members), len(members), len(central), directory_at, 0
+    )
+    path.write_bytes(bytes(out))
+    return path
+
+
+BODY = b'{"a": 1}'
+HIDDEN = f" {EMAIL} {PW.lower()}=hunter22".encode()
+
+
+def deflated(data):
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    return compressor.compress(data) + compressor.flush()
+
+
+@pytest.mark.parametrize(
+    ("data", "method", "size", "reason"),
+    [
+        (
+            BODY + HIDDEN,
+            zipfile.ZIP_STORED,
+            len(BODY),
+            f"stored data is {len(BODY + HIDDEN)} bytes for a 8-byte file",
+        ),
+        (
+            deflated(BODY) + HIDDEN,
+            zipfile.ZIP_DEFLATED,
+            len(BODY),
+            f"{len(HIDDEN)} bytes after the end of its compressed data",
+        ),
+        (
+            deflated(BODY + HIDDEN),
+            zipfile.ZIP_DEFLATED,
+            len(BODY),
+            "data decodes to more than its 8 bytes",
+        ),
+        (
+            bz2.compress(BODY) + HIDDEN,
+            zipfile.ZIP_BZIP2,
+            len(BODY),
+            f"{len(HIDDEN)} bytes after the end of its compressed data",
+        ),
+    ],
+)
+def test_member_data_past_what_zipfile_reads_is_refused(tmp_path, data, method, size, reason):
+    # zipfile stops at the declared size, and the CRC covers only what it reads, so the member
+    # itself reads cleanly; other tools extract the rest.
+    path = raw_zip(
+        tmp_path / "hidden.zip", [(b"report.json", data, method, zlib.crc32(BODY), size, b"")]
+    )
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("report.json") == BODY
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert layout_reasons(report) == [f"zip layout: 'report.json': {reason}"]
+
+
+def test_a_stored_name_hidden_behind_a_unicode_path_field_is_checked(tmp_path):
+    stored_name = f"{EMAIL}.json".encode()
+    shown = b"\x01" + struct.pack("<I", zlib.crc32(stored_name)) + b"report.json"
+    extra = struct.pack("<HH", 0x7075, len(shown)) + shown
+    path = raw_zip(
+        tmp_path / "names.zip", [(stored_name, BODY, 0, zlib.crc32(BODY), len(BODY), extra)]
+    )
+    with zipfile.ZipFile(path) as archive:
+        assert archive.namelist() == ["report.json"]
+    report = check_bundle(path)
+    assert locations(report) == [("<email>", "file name", {"email": 1})]
+
+
+def test_a_name_holding_a_nul_character_is_refused(tmp_path):
+    stored_name = f"report.json\x00{EMAIL}".encode()
+    path = raw_zip(tmp_path / "nul.zip", [(stored_name, BODY, 0, zlib.crc32(BODY), len(BODY), b"")])
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert ("report.json\\u0000<email>", "file name", {"email": 1}) in locations(report)
+    assert {
+        "file": "report.json\\u0000<email>",
+        "reason": "name holds a NUL character, so tools show it differently",
+    } in report["unscanned"]
+
+
+@pytest.mark.parametrize(
+    ("line", "kinds"),
+    [
+        (json.dumps({PW.lower(): "O'Brien-2024!"}), {"secret_assignment": 1}),
+        (json.dumps({"db_" + PW.lower(): 'pa"ss-word-x'}), {"secret_assignment": 1}),
+        (json.dumps({"headers": {"Cookie": "session=f3a9c2"}}), {"secret_assignment": 1}),
+        (json.dumps({"api_key": "abc"}), {"secret_assignment": 1}),
+        (json.dumps({"opened": "\\\\corp-fs01\\home\\alice\\run.log"}), {"path": 1}),
+        ("opened C:\\\\Users\\\\alice\\\\run.log", {"path": 1}),
+    ],
+)
+def test_json_records_and_escaped_paths_in_a_text_file_are_found(tmp_path, line, kinds):
+    folder = clean_folder(tmp_path)
+    write(folder, "server.log", f"started\n{line}\n")
+    assert locations(check_bundle(folder)) == [("server.log", "line 2", kinds)]
+
+
+def test_deeply_nested_json_in_a_zip_comment_is_refused_not_a_crash(tmp_path):
+    nested = ("[" * 30_000 + "]" * 30_000).encode()
+
+    def comments(archive):
+        info = zipfile.ZipInfo("notes.txt")
+        info.comment = nested
+        archive.writestr(info, "fine\n")
+        archive.comment = nested
+
+    report = check_bundle(zip_with(tmp_path / "nested.zip", comments))
+    assert report["verdict"] == REFUSED
+    assert report["unscanned"] == [
+        {"file": "notes.txt (zip member)", "reason": "comment: JSON nested too deeply to check"},
+        {"file": "(zip archive)", "reason": "comment: JSON nested too deeply to check"},
+    ]
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2])
+def test_an_empty_folder_entry_is_clean_whatever_its_compression(tmp_path, method):
+    path = tmp_path / "folders.zip"
+    with zipfile.ZipFile(path, "w", method) as archive:
+        archive.writestr("run/", "")
+        archive.writestr("run/stats.json", '{"median": 0.25}')
+    report = check_bundle(path)
+    assert report["verdict"] == CLEAN
+    assert report["files_scanned"] == 1

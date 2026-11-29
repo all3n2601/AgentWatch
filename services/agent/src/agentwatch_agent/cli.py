@@ -1755,8 +1755,6 @@ def check_redaction_command(args: argparse.Namespace) -> int:
         print(f"FOUND  {finding['file']} ({finding['location']}): {kinds}")
     for unscanned in report["unscanned"]:
         print(f"NOT CHECKED  {unscanned['file']}: {unscanned['reason']}")
-    for name in report["json_read_as_text"]:
-        print(f"note: {name} is not valid JSON and was checked as text")
     print(
         f"{report['files_scanned']} files checked, {len(report['findings'])} findings, "
         f"{len(report['unscanned'])} not checked"

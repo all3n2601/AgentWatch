@@ -325,3 +325,76 @@ def test_repeated_secret_names_are_matched_in_linear_time(text):
     redact_text(text)
     # About 0.1 s each on a laptop; these took from seconds to minutes before.
     assert time.monotonic() - started < 10
+
+
+# --- Round 5 (#113): long addresses, /proc and /sys, empty .env values ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("x" * 70 + "@example.com", "<email>"),
+        ("to first." + "y" * 70 + "@example.com now", "to <email> now"),
+        ("a" * 200 + "@b.example", "<email>"),
+    ],
+)
+def test_an_address_with_a_long_local_part_is_replaced_whole(text, expected):
+    assert redact_text(text) == (expected, {"email": 1})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/proc/1/root/home/alice/notes.txt",
+        "/proc/self/root/home/alice/notes.txt",
+        "/sys/fs/cgroup/user.slice/user-1000.slice/cpu.stat",
+        "/proc/stat:/home/alice/x",
+        "/proc/selfish",
+    ],
+)
+def test_paths_reached_through_proc_or_sys_are_redacted(text):
+    assert redact_text(text) == ("<path>", {"path": 1})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No such file or directory: '/proc/pressure/cpu'",
+        "read /proc/pressure/cpu.",
+        "/sys/fs/cgroup",
+        "/sys/fs/cgroup/memory.events, then /proc/meminfo",
+    ],
+)
+def test_kernel_interfaces_followed_by_punctuation_are_kept(text):
+    assert redact_text(text) == (text, {})
+
+
+def test_an_empty_environment_value_does_not_take_the_next_line():
+    text = "API_KEY=\nOTHER=1\n"
+    assert redact_text(text) == (text, {})
+    assert redact_text("API_KEY =\t" + DUMMY_SHORT) == (
+        "API_KEY =\t<credential>",
+        {"secret_assignment": 1},
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["x" * 200_000 + "@", "a." * 100_000 + "@", ("a" * 60 + "@") * 3_000, "x@" + "a." * 100_000],
+)
+def test_address_like_text_is_matched_in_linear_time(text):
+    started = time.monotonic()
+    redact_text(text)
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"password": "O\'Brien-2024!"}', '{"password": "<credential>"}'),
+        ("{'password': \"O'Brien-2024!\"}", "{'password': \"<credential>\"}"),
+        ('{"db_password": "pa\\"ss-word-x"}', '{"db_password": "<credential>"}'),
+    ],
+)
+def test_a_quoted_value_runs_to_its_own_closing_quote(text, expected):
+    assert redact_text(text) == (expected, {"secret_assignment": 1})

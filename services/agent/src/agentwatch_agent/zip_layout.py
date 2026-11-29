@@ -1,19 +1,26 @@
 """Account for every byte of a zip archive, so nothing is shared that no reader shows (A07).
 
 `zipfile` reads members through the central directory and ignores everything else, so bytes
-before the first member, between members, after the end record, in a data descriptor's
-place, or in an unknown extra field travel with the archive unread. `check_layout` walks the
-archive in order (local headers, member data, data descriptors, the central directory, the
-ZIP64 end records and the end record with its comment) and reports anything that is not one
-of them. Each local header must carry the same name as its central record, since readers
-open members by the central name. Extra fields must be of a known kind with a valid
-structure; the text in Unicode path and comment fields, and the bytes of every numeric field
-read as text, are returned so they can be checked like a name. The layout is read with bounded seeks,
-never the whole archive.
+before the first member, between members, after the end record, in a data descriptor's place
+or in an unknown extra field travel with the archive unread. It also stops reading a member at
+its declared size, so stored bytes past that size, or bytes after the end of a member's
+compressed stream, are never read either, though other tools may extract them.
+
+`check_layout` walks the archive in order (local headers, member data, data descriptors, the
+central directory, the ZIP64 end records and the end record with its comment) and reports
+anything that is not one of them. Each member's data must decode to exactly its declared size
+and end exactly where its record does; stored, deflate and bzip2 members are decoded, and other
+compression methods are refused. Each local header must carry the same name as its central
+record, since readers open members by the central name. Extra fields must be of a known kind
+with a valid structure; the text in Unicode path and comment fields, and the bytes of every
+numeric field read as text, are returned so they can be checked like a name. Records are read
+with bounded seeks, and a member's data is read only up to a size limit.
 """
 
+import bz2
 import struct
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
@@ -23,13 +30,28 @@ _END_SIGNATURE = b"PK\x05\x06"
 _ZIP64_END_SIGNATURE = b"PK\x06\x06"
 _ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 _DESCRIPTOR_SIGNATURE = b"PK\x07\x08"
+_SIGNATURE_BYTES = 4
+# Record sizes and the offsets of the fields read from them (APPNOTE 4.3.7, 4.3.12, 4.3.14-16).
 _LOCAL_HEADER_BYTES = 30
+_LOCAL_NAME_LENGTH_AT = 26
 _CENTRAL_HEADER_BYTES = 46
+_CENTRAL_NAME_LENGTH_AT = 28
 _END_RECORD_BYTES = 22
+_END_RECORD_ENTRIES_AT = 10
+_NO_COMMENT = b"\x00\x00"
 _ZIP64_LOCATOR_BYTES = 20
-# A ZIP64 end record without an extensible data sector: its size field counts 44 bytes.
+_ZIP64_LOCATOR_RECORD_OFFSET_AT = 8
+# A ZIP64 end record is its signature and an 8-byte size field, then the size field's count of
+# bytes: 44 without an extensible data sector.
+_ZIP64_END_RECORD_HEADER_BYTES = _SIGNATURE_BYTES + 8
+_ZIP64_END_RECORD_SIZE_AT = _SIGNATURE_BYTES
 _ZIP64_END_RECORD_SIZE_FIELD = 44
+_ZIP64_END_RECORD_BYTES = _ZIP64_END_RECORD_HEADER_BYTES + _ZIP64_END_RECORD_SIZE_FIELD
+_ZIP64_DIRECTORY_SIZE_AT = 40
+_EXTRA_HEADER_BYTES = 4
+_CRC_BYTES = 4
 _MAX_COMMENT_BYTES = 0xFFFF
+_ENCRYPTED_FLAG = 0x1
 _DATA_DESCRIPTOR_FLAG = 0x8
 _ZIP64_MARKER_32 = 0xFFFFFFFF
 _ZIP64_MARKER_16 = 0xFFFF
@@ -90,6 +112,9 @@ class ZipLayout:
 
 
 def _read_exact(raw: BinaryIO, offset: int, size: int) -> bytes:
+    if offset < 0:
+        # A record that would start before the file, such as a ZIP64 locator in a tiny file.
+        raise _Truncated(offset)
     raw.seek(offset)
     data = raw.read(size)
     if len(data) != size:
@@ -104,11 +129,12 @@ class _Truncated(Exception):
 def _check_extras(label: str, extra: bytes, layout: ZipLayout) -> None:
     position = 0
     while position < len(extra):
-        if position + 4 > len(extra):
+        if position + _EXTRA_HEADER_BYTES > len(extra):
             layout.problems.append(f"{label}: extra field cut short")
             return
         kind, size = struct.unpack_from("<HH", extra, position)
-        body = extra[position + 4 : position + 4 + size]
+        body_start = position + _EXTRA_HEADER_BYTES
+        body = extra[body_start : body_start + size]
         if len(body) != size:
             layout.problems.append(f"{label}: extra field 0x{kind:04x} runs past its header")
             return
@@ -125,7 +151,7 @@ def _check_extras(label: str, extra: bytes, layout: ZipLayout) -> None:
         elif body:
             # Numbers read as text find nothing, but text placed in them would be found.
             layout.extra_texts.append((f"{label} (extra 0x{kind:04x})", body.decode("latin-1")))
-        position += 4 + size
+        position = body_start + size
 
 
 def _descriptor_end(raw: BinaryIO, info: zipfile.ZipInfo, start: int, boundary: int) -> int | None:
@@ -137,18 +163,90 @@ def _descriptor_end(raw: BinaryIO, info: zipfile.ZipInfo, start: int, boundary: 
     for signed in (True, False):
         for wide in (False, True):
             size_format = "<QQ" if wide else "<II"
-            length = (4 if signed else 0) + 4 + struct.calcsize(size_format)
+            signature_bytes = _SIGNATURE_BYTES if signed else 0
+            length = signature_bytes + _CRC_BYTES + struct.calcsize(size_format)
             if start + length != boundary:
                 continue
             data = _read_exact(raw, start, length)
             if signed and not data.startswith(_DESCRIPTOR_SIGNATURE):
                 continue
-            body = data[4:] if signed else data
+            body = data[signature_bytes:]
             (crc,) = struct.unpack_from("<I", body)
-            compressed, uncompressed = struct.unpack_from(size_format, body, 4)
+            compressed, uncompressed = struct.unpack_from(size_format, body, _CRC_BYTES)
             if (crc, compressed, uncompressed) == (info.CRC, info.compress_size, info.file_size):
                 return boundary
     return None
+
+
+def _stream_problem(
+    raw: BinaryIO, info: zipfile.ZipInfo, data_start: int, max_member_bytes: int
+) -> str | None:
+    """Why a member's data holds bytes its reader never returns, or None when it holds none.
+
+    `zipfile` stops reading at the declared size, so stored bytes past it, compressed data
+    that decodes to more, and bytes after the end of the compressed stream are never shown,
+    though other tools may extract them. A member's data must decode to exactly its declared
+    size and end exactly at its compressed size.
+    """
+    if info.flag_bits & _ENCRYPTED_FLAG:
+        return None  # Its content cannot be read at all, and the member is refused for that.
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            return f"stored data is {info.compress_size} bytes for a {info.file_size}-byte file"
+        return None
+    if info.file_size > max_member_bytes:
+        return None  # The member itself is refused as too large to check.
+    if info.compress_size > max_member_bytes:
+        # A small file in a large stream: not read into memory, and refused.
+        return f"compressed data is larger than the {max_member_bytes}-byte limit to check"
+    if info.compress_type == zipfile.ZIP_DEFLATED:
+        stream = _deflate_stream(_read_exact(raw, data_start, info.compress_size), info.file_size)
+    elif info.compress_type == zipfile.ZIP_BZIP2:
+        stream = _bzip2_stream(_read_exact(raw, data_start, info.compress_size), info.file_size)
+    else:
+        return f"compression method {info.compress_type} cannot be checked byte for byte"
+    decoded, ended, unused = stream
+    if decoded > info.file_size:
+        return f"data decodes to more than its {info.file_size} bytes"
+    if not ended or decoded != info.file_size:
+        return "compressed data ends before its declared size"
+    if unused:
+        return f"{unused} bytes after the end of its compressed data"
+    return None
+
+
+def _deflate_stream(data: bytes, file_size: int) -> tuple[int, bool, int]:
+    """Bytes decoded (at most one past `file_size`), whether the stream ended, bytes after it."""
+    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        decoded = len(decompressor.decompress(data, file_size + 1))
+    except zlib.error:
+        return 0, False, 0
+    return decoded, decompressor.eof, len(decompressor.unused_data)
+
+
+def _bzip2_stream(data: bytes, file_size: int) -> tuple[int, bool, int]:
+    """As `_deflate_stream`, for a bzip2 member."""
+    decompressor = bz2.BZ2Decompressor()
+    try:
+        decoded = len(decompressor.decompress(data, file_size + 1))
+    except (OSError, EOFError):
+        return 0, False, 0
+    return decoded, decompressor.eof, len(decompressor.unused_data)
+
+
+def _end_record_in(tail: bytes) -> int | None:
+    """Where in the archive's tail the end record starts, chosen as `zipfile` chooses it.
+
+    The record's own fields can hold its signature's bytes, so the last signature is not
+    necessarily the record: like `zipfile`, the last 22 bytes are taken first when they are an
+    end record without a comment, and only then the last signature in the tail.
+    """
+    last = len(tail) - _END_RECORD_BYTES
+    if last >= 0 and tail.startswith(_END_SIGNATURE, last) and tail.endswith(_NO_COMMENT):
+        return last
+    found = tail.rfind(_END_SIGNATURE)
+    return found if found >= 0 else None
 
 
 def _end_records(raw: BinaryIO, size: int, layout: ZipLayout) -> tuple[int, int] | None:
@@ -159,15 +257,18 @@ def _end_records(raw: BinaryIO, size: int, layout: ZipLayout) -> tuple[int, int]
     """
     tail_start = max(0, size - _END_RECORD_BYTES - _MAX_COMMENT_BYTES)
     tail = _read_exact(raw, tail_start, size - tail_start)
-    found = tail.rfind(_END_SIGNATURE)
-    if found < 0:
+    found = _end_record_in(tail)
+    if found is None:
         layout.problems.append("no end record")
         return None
     end_offset = tail_start + found
     record = tail[found : found + _END_RECORD_BYTES]
+    if len(record) != _END_RECORD_BYTES:
+        layout.problems.append("end record cut short")
+        return None
     # Total entries, directory size and offset, comment length (APPNOTE 4.3.16).
     entries, directory_size, directory_offset, comment_length = struct.unpack_from(
-        "<HIIH", record, 10
+        "<HIIH", record, _END_RECORD_ENTRIES_AT
     )
     closes_at = end_offset + _END_RECORD_BYTES + comment_length
     if closes_at != size:
@@ -182,24 +283,31 @@ def _end_records(raw: BinaryIO, size: int, layout: ZipLayout) -> tuple[int, int]
         if not locator.startswith(_ZIP64_LOCATOR_SIGNATURE):
             layout.problems.append("ZIP64 end locator missing")
             return None
-        (record_offset,) = struct.unpack_from("<Q", locator, 8)
-        header = _read_exact(raw, record_offset, 12)
-        (record_size,) = struct.unpack_from("<Q", header, 4)
+        (record_offset,) = struct.unpack_from("<Q", locator, _ZIP64_LOCATOR_RECORD_OFFSET_AT)
+        header = _read_exact(raw, record_offset, _ZIP64_END_RECORD_HEADER_BYTES)
+        (record_size,) = struct.unpack_from("<Q", header, _ZIP64_END_RECORD_SIZE_AT)
         if not header.startswith(_ZIP64_END_SIGNATURE):
             layout.problems.append("ZIP64 end record missing")
             return None
         if record_size != _ZIP64_END_RECORD_SIZE_FIELD:
-            layout.problems.append(f"ZIP64 end record holds {record_size - 44} extra bytes")
-        if record_offset + 12 + record_size != locator_offset:
+            extra_bytes = record_size - _ZIP64_END_RECORD_SIZE_FIELD
+            layout.problems.append(f"ZIP64 end record holds {extra_bytes} extra bytes")
+        if record_offset + _ZIP64_END_RECORD_HEADER_BYTES + record_size != locator_offset:
             layout.problems.append("bytes between the ZIP64 end records")
-        body = _read_exact(raw, record_offset, 56)
-        directory_size, _ = struct.unpack_from("<QQ", body, 40)
+        body = _read_exact(raw, record_offset, _ZIP64_END_RECORD_BYTES)
+        (directory_size,) = struct.unpack_from("<Q", body, _ZIP64_DIRECTORY_SIZE_AT)
         directory_end = record_offset
     return directory_size, directory_end
 
 
-def check_layout(raw: BinaryIO, size: int, archive: zipfile.ZipFile) -> ZipLayout:
-    """Walk the archive and report every byte that is not part of a known record."""
+def check_layout(
+    raw: BinaryIO, size: int, archive: zipfile.ZipFile, max_member_bytes: int
+) -> ZipLayout:
+    """Walk the archive and report every byte that is not part of a known record.
+
+    A member's data is decoded to check that its stream ends exactly where its record does;
+    one whose data is larger than `max_member_bytes` is not read.
+    """
     layout = ZipLayout()
     try:
         bounds = _end_records(raw, size, layout)
@@ -227,13 +335,16 @@ def check_layout(raw: BinaryIO, size: int, archive: zipfile.ZipFile) -> ZipLayou
             if not header.startswith(_LOCAL_SIGNATURE):
                 layout.problems.append(f"{label!r}: no local header")
                 return layout
-            name_length, extra_length = struct.unpack_from("<HH", header, 26)
+            name_length, extra_length = struct.unpack_from("<HH", header, _LOCAL_NAME_LENGTH_AT)
             local_names[id(info)] = _read_exact(
                 raw, info.header_offset + _LOCAL_HEADER_BYTES, name_length
             )
             extra_start = info.header_offset + _LOCAL_HEADER_BYTES + name_length
             _check_extras(f"{label} (local)", _read_exact(raw, extra_start, extra_length), layout)
-            data_end = extra_start + extra_length + info.compress_size
+            data_start = extra_start + extra_length
+            if problem := _stream_problem(raw, info, data_start, max_member_bytes):
+                layout.problems.append(f"{label!r}: {problem}")
+            data_end = data_start + info.compress_size
             boundary = (
                 members[index + 1].header_offset if index + 1 < len(members) else directory_offset
             )
@@ -254,7 +365,9 @@ def check_layout(raw: BinaryIO, size: int, archive: zipfile.ZipFile) -> ZipLayou
             if not header.startswith(_CENTRAL_SIGNATURE):
                 layout.problems.append("central directory record missing")
                 return layout
-            name_length, extra_length, comment_length = struct.unpack_from("<HHH", header, 28)
+            name_length, extra_length, comment_length = struct.unpack_from(
+                "<HHH", header, _CENTRAL_NAME_LENGTH_AT
+            )
             name = _read_exact(raw, position + _CENTRAL_HEADER_BYTES, name_length)
             if local_names.get(id(info)) != name:
                 # A reader opens members by the central name; a local name that differs is
@@ -267,5 +380,14 @@ def check_layout(raw: BinaryIO, size: int, archive: zipfile.ZipFile) -> ZipLayou
         if position != directory_end:
             layout.problems.append("central directory holds bytes outside its records")
     except _Truncated as truncated:
-        layout.problems.append(f"record at offset {truncated.args[0]} runs past the end")
+        offset = truncated.args[0]
+        layout.problems.append(
+            f"record at offset {offset} runs past the end"
+            if offset >= 0
+            else "a record would start before the file"
+        )
+    except struct.error:
+        # Every read above is sized to its record first; this keeps a malformed archive that
+        # still gets past those checks a layout problem rather than a crash.
+        layout.problems.append("a record is malformed")
     return layout

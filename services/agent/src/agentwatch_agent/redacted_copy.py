@@ -58,7 +58,7 @@ def _unique_key(key: str, taken: dict) -> str:
     return f"{key}#{suffix}"
 
 
-def _redact_value(value, counts: Counter[str], keys: Counter[str]):
+def _redact_value(value: object, counts: Counter[str], keys: Counter[str]) -> object:
     """Redact strings and object keys; `keys` counts the keys that changed."""
     if isinstance(value, str):
         return _redact_string(value, counts)
@@ -78,7 +78,7 @@ def _redact_value(value, counts: Counter[str], keys: Counter[str]):
     return value
 
 
-def _redact_secret_field(value, counts: Counter[str], keys: Counter[str]):
+def _redact_secret_field(value: object, counts: Counter[str], keys: Counter[str]) -> object:
     """A value under a secret name: a plain string, alone or in a list, is replaced whole.
 
     No text rule sees the name and the value together (`"api_key": "..."`).
@@ -132,7 +132,10 @@ def _redact_document(data: bytes, relative: str, counts: Counter[str], keys: Cou
             raise RedactionError(f"{relative} is not valid JSON: {error}") from error
         return json.dumps(_redact_value(value, counts, keys), indent=2, ensure_ascii=False) + "\n"
     lines = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Split on `\n` only, as `check-redaction` does: JSON text may hold a raw U+2028 or U+0085
+    # inside a string, which `splitlines` would treat as a line break.
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
         if not line.strip():
             continue
         try:

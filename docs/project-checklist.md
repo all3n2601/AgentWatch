@@ -1279,14 +1279,35 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   as text); a crash on zip names that are not UTF-8; JSON secret fields under dotted or spaced
   names, `Authorization`/`Cookie` headers or in lists; quadratic matching in the address, URL
   and secret-assignment rules (a 200 KB line took from a minute to over two; unquoted values are
-  now matched by a linear scan with no length limit, about 0.2 s per 200 KB at worst and up to
-  about 0.9 s per MB of evidence or logs); `redact` copies refused for a truncated private key
-  or a source folder named after a person; output lines forged by control characters in file
-  names; and the samplers' own `/proc/pressure/cpu` reasons being refused. A differential fuzz
-  of the rules against `main` (900,000 strings) differs only where intended: `/proc` paths kept,
-  truncated keys, a second pass, and credential URLs glued to a word now found. Run on the local
-  `.data` evidence (an overhead folder and 12 agent-run files, raw and as a zipped `redact`
-  copy): clean. Not yet run on a GPU-host bundle.
+  now matched by a linear scan with no length limit, about 0.2 s per 200 KB at worst; checking
+  takes about 0.5 s per MB of plain logs and up to about 1.3 s per MB of evidence or JSON-line
+  logs); `redact` copies refused for a truncated private key or a source folder named after a
+  person; output lines forged by control characters in file
+  names; and the samplers' own `/proc/pressure/cpu` reasons being refused. Fifth review round
+  (2026-11-29): a crash on an end record whose fields hold its own signature (the record is now
+  chosen as `zipfile` chooses it, and a malformed record is a layout problem); folder names in
+  a folder bundle, empty ones included, now checked; an address whose local part is longer
+  than 64 characters replaced whole again; `/proc` and `/sys` paths redacted again except a
+  fixed list of kernel interface files (`/proc/pressure/cpu`, `/sys/fs/cgroup/cpu.max`); an
+  empty `.env` value no longer taking the next line as its value; and a zip of folders alone
+  refused with its findings instead of exiting 2. A further independent review found, and the
+  same round fixes: member data that Python's reader skips but `unzip` extracts (stored bytes
+  past the declared size, bytes after the end of a deflate or bzip2 stream; each member's data
+  must now decode to exactly its size, and other compression methods are refused); a stored
+  name hidden behind a Unicode path field or a NUL character; and JSON-only checks lost when
+  JSON was read as text (a `.json` or `.jsonl` file that does not parse is now refused, as
+  `redact` refuses it; JSON records in log files are parsed; escaped backslashes are also read
+  unescaped; and a quoted value runs to its own closing quote). A differential fuzz of the rules against
+  `main` (900,000 strings) differs only where intended: kernel interface files kept, local
+  parts taken whole (including ones of symbols only, which `main` skipped), quoted values
+  holding escapes or the other quote, empty `.env` values, truncated keys, a second pass, and
+  credential URLs glued to a word now found; outside kernel files and empty `.env` values it
+  never redacts less. Two 20,000-archive mutation fuzzes (signatures and bytes overwritten,
+  inserted or deleted) raised no exception, and zips made by `zip -r -X`, `ditto` and Python
+  (stored, deflate, bzip2, streamed with data descriptors) of a `redact` copy are clean.
+  Run on 11 local evidence folders (an overhead folder, 6 agent runs and the 4 A07 CPU
+  attempt folders of 2026-11-29), raw and as `redact` copies: all clean. Not yet run on a
+  GPU-host bundle.
 - [ ] Document threat boundaries, backups, restoration, deployment, and incident procedures.
 - [ ] Set cloud budgets and measure workload, instrumentation, and serving costs.
 - [ ] Reconcile the unused Go control plane/CLI and placeholder SDK/Protobuf contracts with the

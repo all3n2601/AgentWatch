@@ -313,3 +313,18 @@ def test_a_list_of_secrets_under_a_secret_name_is_replaced_item_by_item(tmp_path
         "tokens": ["Hello", " world"],
         "headers": {"Authorization": "<credential>"},
     }
+
+
+def test_a_jsonl_string_holding_a_unicode_line_separator_is_copied(tmp_path):
+    # `json.dumps(..., ensure_ascii=False)` writes U+2028 and U+0085 raw inside a string; only
+    # `\n` ends a JSON line, as `check-redaction` reads it.
+    source = tmp_path / "run"
+    source.mkdir()
+    records = [{"text": "one two\u0085three"}, {"to": EMAIL}]
+    (source / "journal.jsonl").write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+        encoding="utf-8",
+    )
+    write_redacted_copy(source, tmp_path / "copy")
+    copied = (tmp_path / "copy" / "journal.jsonl").read_text(encoding="utf-8").split("\n")
+    assert [json.loads(line) for line in copied if line] == [records[0], {"to": "<email>"}]

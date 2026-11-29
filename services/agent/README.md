@@ -334,9 +334,11 @@ environment-style name such as `POSTGRES_PASSWORD=...` or `DB_PASSWORD: ...` and
 `password=...`; and other unquoted values that look like tokens. Null and boolean literals,
 `$VAR` references and code such as `token: expired`, `secret=None` or `API_KEY =
 os.environ[...]` are kept), email addresses, and host paths (POSIX paths under filesystem roots,
-`C:\` and `C:/` drive paths, `/c/Users`, `file://` URLs and UNC paths; `/proc` and `/sys` kernel
-interface paths, such as `/proc/pressure/cpu` in a sampler's reason, are kept, and a private key
-with no END line is replaced to the end of its text). A string held under a secret name
+`C:\` and `C:/` drive paths, `/c/Users`, `file://` URLs and UNC paths; fixed kernel interface
+files that the samplers name, such as `/proc/pressure/cpu` or `/sys/fs/cgroup/cpu.max`, are kept,
+while other `/proc` and `/sys` paths, such as one through `/proc/<pid>/root` or a user's cgroup,
+are replaced, and a private key with no END line is replaced to the end of its text). An
+address's whole local part is replaced, however long. A string held under a secret name
 (`"api_key"`, `"db.password"`, `"DB password"`, an `Authorization`, `Proxy-Authorization`,
 `Cookie` or `Set-Cookie` header), alone or in a list, is replaced whole unless it is empty, a
 null or boolean literal, an upper-case `$VAR` or `${VAR}` reference, or a placeholder in angle
@@ -360,35 +362,42 @@ longer resend the original requests.
 Before sharing a folder or `.zip`, check it: `uv run --package agentwatch-agent python -m
 agentwatch_agent check-redaction <folder or zip> [--report <new file>]`
 (`evidence-redaction-check-v1`, `redaction_check.py`). It reads the bundle without changing it
-and checks every file, hidden files included, with the same rules as `redact`, plus a private
-key's `BEGIN` line on its own. `.json` and `.jsonl` files are parsed, so every string value and
-object key is checked, including escaped paths, earlier values of a repeated key, and a string
-held under a secret name (`"api_key"`, `"db.password"`, an `Authorization` or `Cookie` header),
-alone or in a list; a JSON file that does not parse is checked as text and listed. Other files
-are checked as UTF-8 text, line by line (split on newlines only, so line numbers match an
-editor's) and then as a whole, so a secret split across lines is found too. In a `.zip`, every
-member is read, including members that repeat a name, the archive's and members' comments and
-Unicode name fields are checked, and every other byte must belong to a known zip record: data
-before, between or after the records, in place of a data descriptor, or in an unknown or
-oversized extra field is refused. Each finding names the file, the line or JSON location and the
-kinds found, never the value; file names and keys in the output are redacted, with control
-characters escaped.
+and checks every file, hidden files included, and every file and folder name, empty folders
+included, with the same rules as `redact`. `.json` and `.jsonl` files are parsed, so every
+string value and object key is checked, including escaped paths, earlier values of a repeated
+key, and a string held under a secret name (`"api_key"`, `"db.password"`, an `Authorization` or
+`Cookie` header), alone or in a list; a `.json` or `.jsonl` file that does not parse is refused,
+as `redact` refuses to copy it. Other files are checked as UTF-8 text, line by line (split on
+newlines only, so line numbers match an editor's) and then as a whole, so a secret split across
+lines is found too; a line that is a JSON object or array (a JSON log record) is also checked
+field by field, and a line with escaped backslashes (`C:\\Users`) is also checked unescaped.
+In a `.zip`, every member is read, including members that repeat a name; the archive's and
+members' comments, Unicode name fields, and each stored name where it differs from the one
+Python shows are checked; and every other byte must belong to a known zip record: data before,
+between or after the records, in place of a data descriptor, in an unknown or oversized extra
+field, or in a member's data beyond what its stream decodes to (stored bytes past the declared
+size, bytes after the end of a deflate or bzip2 stream) is refused, since `unzip` and other
+tools may extract what Python's reader skips. Each finding names the file, the line or JSON
+location and the kinds found, never the value; file names and keys in the output are redacted,
+with control characters escaped.
 
 It exits 0 when the bundle is `clean`; 1 when it is `refused`, on any finding or anything it
 could not check (not UTF-8 text, such as images, nested archives or `.DS_Store`; larger than 256
-MiB; JSON nested too deeply; an encrypted, damaged or unsupported zip member; a zip folder entry
-or comment holding data it cannot read; a symbolic link; a FIFO or other non-regular file; a
-folder that cannot be listed); and 2 when the bundle cannot be read at all or the report file
-already exists. A copy made by `redact` passes unless it was edited afterwards; a copy made
-before this check existed is refused for two lines of its `redaction.json` limitations, so make
-it again. Clean means no rule matched, not that nothing sensitive is left, so review the bundle
-before sharing it.
+MiB; JSON that does not parse or is nested too deeply; an encrypted, damaged or unsupported zip
+member, including LZMA and other methods besides stored, deflate and bzip2; a zip folder entry
+or comment holding data it cannot read; a zip name holding a NUL character; a symbolic link; a
+FIFO or other non-regular file; a folder that cannot be listed); and 2 when the bundle cannot be
+read at all, holds no files and nothing to refuse, or the report file already exists. A copy
+made by `redact` passes unless it was edited afterwards; a copy made before this check existed
+is refused for two lines of its `redaction.json` limitations, so make it again. Clean means no
+rule matched, not that nothing sensitive is left, so review the bundle before sharing it.
 
 On macOS, make the zip with `zip -r -X` or `ditto -c -k --norsrc`: Finder and plain `ditto` add
-`._` resource files that cannot be checked. Checking takes up to about 0.9 s per MB of recorded
-evidence or server logs, and matching stays linear on unusual lines (a secret word repeated
-thousands of times without separators). A string under a name ending in `token`, such as a
-tokenizer's `pad_token`, is a finding.
+`._` resource files that cannot be checked, and a folder shared as it is keeps extended
+attributes (`xattr`), which the check does not read. Checking takes about 0.5 s per MB of plain
+logs and up to about 1.3 s per MB of recorded evidence or logs made of JSON lines, and matching
+stays linear on unusual lines (a secret word repeated thousands of times without separators). A string under a name ending in `token`, such
+as a tokenizer's `pad_token`, is a finding.
 
 ## Sampling evidence
 

@@ -1,32 +1,38 @@
 """Check an evidence bundle before sharing it, and refuse it if anything sensitive is left (A07).
 
 `check_bundle` reads a folder or a `.zip` file and never changes it. Every file is scanned,
-hidden files included, because everything in a bundle is shared. Findings use the same rules
-as `redact` (`trace-redaction-v1`), so a copy written by `redact` passes unless it was edited
-afterwards. A private key's `BEGIN` line alone also counts.
+hidden files included, and every file and folder name is checked, empty folders included,
+because everything in a bundle is shared. Findings use the same rules as `redact`
+(`trace-redaction-v1`), so a copy written by `redact` passes unless it was edited afterwards.
 
 `.json` files are parsed and every string value and object key is checked, so an escaped Windows
 path (`C:\\\\Users`) is read as the path it is, and a repeated key, whose earlier value a normal
 parser drops, is still checked. A string held under a secret name (`"api_key": "..."`,
 `"db.password"`, an `Authorization` or `Cookie` header), alone or in a list, is a finding, as
-`redact` replaces it. `.jsonl` files are parsed line by line. A JSON file that does not parse is
-checked as text and listed. Other files are checked as UTF-8 text, line by line (lines split on
-`\\n` only, as an editor counts them) and then as a whole, so a secret split across lines
-(`password:` then the value on the next line) is found too.
+`redact` replaces it. `.jsonl` files are parsed line by line. A `.json` or `.jsonl` file that does
+not parse is refused, as `redact` refuses to copy it. Other files are checked as UTF-8 text, line
+by line (lines split on `\\n` only, as an editor counts them) and then as a whole, so a secret
+split across lines (`password:` then the value on the next line) is found too. A text line that
+is a JSON object or array is also checked field by field, and a line with escaped backslashes is
+also checked unescaped.
 
 In a `.zip`, every member is read, including members that repeat a name; the archive's and each
-member's comments, and text in Unicode name and comment fields, are checked as text; and every
-other byte must belong to a known record (`zip_layout.check_layout`): bytes before, between or
-after the records, in place of a data descriptor, or in an unknown or oversized extra field are
-refused, since a copy carries them though no reader shows them.
+member's comments, the stored name where it differs from the one `zipfile` shows, and text in
+Unicode name and comment fields are checked as text; and every other byte must belong to a known
+record (`zip_layout.check_layout`): bytes before, between or after the records, in place of a
+data descriptor, in an unknown or oversized extra field, or in a member's data beyond what its
+stream decodes to are refused, since a copy carries them though `zipfile` never reads them.
 
 The bundle is refused when any file has a finding or cannot be checked: not UTF-8 text (such as
-images, nested archives or `.DS_Store`), larger than `MAX_FILE_BYTES`, JSON nested too deeply,
-an encrypted, damaged or unsupported zip member, a zip folder entry that holds data, a symbolic
-link, a file that is not a regular file, or a folder that cannot be listed. Something that could
-not be read is never reported as clean. Findings give the file, the line or JSON location and
-the kinds found, never the value, and file names and JSON keys in the report are themselves
-redacted, with control characters escaped so a name cannot start or hide an output line.
+images, nested archives or `.DS_Store`), larger than `MAX_FILE_BYTES`, JSON that does not parse
+or is nested too deeply, an encrypted, damaged or unsupported zip member, a zip folder entry
+that holds data, a zip name holding a NUL character, a symbolic link, a file that is not a
+regular file, or a folder that cannot be listed. Something that could not be read is never
+reported as clean. Findings give the file, the line or JSON location and the kinds found, never
+the value, and file names and JSON keys in the report are themselves redacted, with control
+characters escaped so a name cannot start or hide an output line. A bundle with no files is an
+error (exit 2) unless a folder name, comment or record in it is already refused. Extended file
+attributes (macOS xattrs) are not part of the check; share a zip made without them.
 
 A `redact` copy made before this check existed is refused: two of the limitations its
 `redaction.json` records gave examples that the rules match. Make the copy again.
@@ -57,10 +63,10 @@ CHECK_METHOD = "evidence-redaction-check-v1"
 CLEAN, REFUSED = "clean", "refused"
 # Evidence files are at most tens of MB; a larger file is not read rather than read slowly.
 MAX_FILE_BYTES = 256 * 1024 * 1024
-_PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _ZIP_ENCRYPTED_FLAG = 0x1
-# An empty member compresses to at most 2 bytes (an empty deflate stream).
-_EMPTY_STREAM_BYTES = 2
+_NUL_IN_NAME = "name holds a NUL character, so tools show it differently"
+# A backslash as JSON and Python `repr` write it.
+_ESCAPED_BACKSLASH = "\\\\"
 # Shown escaped so a crafted name cannot start a new output line or send terminal codes.
 _UNPRINTABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 # What reading one file or zip member can raise when it is unreadable, damaged, encrypted or
@@ -77,7 +83,7 @@ _READ_ERRORS = (
 )
 
 
-class _PairList(list):
+class _PairList(list[tuple[str, "JsonValue"]]):
     """A JSON object as its key-value pairs, so a repeated key keeps every value."""
 
 
@@ -103,7 +109,6 @@ class CheckReport(TypedDict):
     files_scanned: int
     findings: list[Finding]
     unscanned: list[Unscanned]
-    json_read_as_text: list[str]
     totals: Kinds
     verdict: Literal["clean", "refused"]
     limitations: list[str]
@@ -129,8 +134,6 @@ class _Entry:
 def sensitive_kinds(text: str) -> Kinds:
     """Sensitive values in text, counted by kind; the values themselves are not returned."""
     _, counts = redact_text(text)
-    if "private_key" not in counts and _PRIVATE_KEY_HEADER.search(text):
-        counts["private_key"] = 1
     return counts
 
 
@@ -204,10 +207,33 @@ def _lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
+def _line_kinds(line: str) -> Kinds:
+    """A text line's findings by kind, also reading it the way a tool that unescapes it would.
+
+    A line that is a JSON object or array (a JSON log record) is also checked field by field,
+    so the JSON-only rules apply, and a line holding escaped backslashes (`C:\\\\Users`, as
+    JSON and Python `repr` write them) is also checked with them unescaped. The largest count
+    of each kind is kept.
+    """
+    found = Counter(sensitive_kinds(line))
+    if _ESCAPED_BACKSLASH in line:
+        found |= Counter(sensitive_kinds(line.replace(_ESCAPED_BACKSLASH, "\\")))
+    if line.lstrip().startswith(("{", "[")):
+        as_json: Counter[str] = Counter()
+        try:
+            parsed = _check_parsed(line, "")
+        except RecursionError as error:
+            raise _Unscannable("JSON nested too deeply to check") from error
+        for _, kinds in parsed or []:
+            as_json.update(kinds)
+        found |= as_json
+    return dict(found)
+
+
 def _check_text(text: str) -> list[tuple[str, Kinds]]:
     """Line-by-line findings, plus any the rules only find across a line break."""
     lines = _lines(text)
-    per_line = [sensitive_kinds(line) for line in lines]
+    per_line = [_line_kinds(line) for line in lines]
     findings = [
         (f"line {number}", kinds) for number, kinds in enumerate(per_line, start=1) if kinds
     ]
@@ -232,8 +258,13 @@ def _spanning_findings(lines: list[str], per_line: list[Kinds]) -> list[tuple[st
     return findings
 
 
-def _check_content(name: str, data: bytes) -> tuple[list[tuple[str, Kinds]], bool]:
-    """Findings as (location, kinds), and whether a JSON file had to be read as plain text."""
+def _check_content(name: str, data: bytes) -> list[tuple[str, Kinds]]:
+    """Findings in one file as (location, kinds).
+
+    A `.json` or `.jsonl` file that does not parse cannot be checked field by field, so it is
+    refused rather than read as text, as `redact` refuses to copy it: as text, a secret field
+    whose value holds a quote or is short would pass.
+    """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -242,34 +273,33 @@ def _check_content(name: str, data: bytes) -> tuple[list[tuple[str, Kinds]], boo
     try:
         if lowered.endswith(".json"):
             parsed = _check_parsed(text, "")
-            return (_check_text(text), True) if parsed is None else (parsed, False)
+            if parsed is None:
+                raise _Unscannable("not valid JSON, so its fields cannot be checked")
+            return parsed
         if lowered.endswith(".jsonl"):
             findings: list[tuple[str, Kinds]] = []
-            as_text = False
             for number, line in enumerate(text.split("\n"), start=1):
                 line = line.removesuffix("\r")
                 if not line.strip():
                     continue
                 parsed = _check_parsed(line, f"line {number} ")
-                if parsed is not None:
-                    findings.extend(parsed)
-                    continue
-                as_text = True
-                if kinds := sensitive_kinds(line):
-                    findings.append((f"line {number}", kinds))
-            if as_text:
-                # Lines that are not JSON may continue each other, like any text.
-                lines = _lines(text)
-                findings += _spanning_findings(lines, [sensitive_kinds(line) for line in lines])
-            return findings, as_text
+                if parsed is None:
+                    raise _Unscannable(f"line {number} is not valid JSON, so it cannot be checked")
+                findings.extend(parsed)
+            return findings
+        return _check_text(text)
     except RecursionError as error:
         raise _Unscannable("JSON nested too deeply to check") from error
-    return _check_text(text), False
 
 
-def _folder_entries(folder: Path) -> list[tuple[_Entry, Path]]:
-    """Every file under folder in a stable order; anything that cannot be read is listed."""
+def _folder_entries(folder: Path) -> tuple[list[tuple[_Entry, Path]], list[str]]:
+    """Every file and every folder under folder, in a stable order.
+
+    Files come with their paths; anything that cannot be read is listed as an entry. Folders
+    are returned by relative path, since a folder's name is shared even when it is empty.
+    """
     entries: list[tuple[_Entry, Path]] = []
+    folders: list[str] = []
 
     def unlistable(error: OSError) -> None:
         location = Path(error.filename or folder)
@@ -286,13 +316,13 @@ def _folder_entries(folder: Path) -> list[tuple[_Entry, Path]]:
                 reason = "symbolic link; include the file it points to instead"
                 entries.append((_Entry(relative, unreadable=reason), path))
             elif name in directories:
-                continue
+                folders.append(relative)
             elif path.is_file():
                 entries.append((_Entry(relative, path.stat().st_size), path))
             else:
                 # A FIFO or socket: opening it could block, and it is not evidence.
                 entries.append((_Entry(relative, unreadable="not a regular file"), path))
-    return entries
+    return entries, folders
 
 
 def _zip_entry(info: zipfile.ZipInfo) -> _Entry:
@@ -315,7 +345,12 @@ def _comment_findings(
     except UnicodeDecodeError:
         report["unscanned"].append({"file": label, "reason": "comment is not UTF-8 text"})
         return
-    for location, kinds in _check_text(text):
+    try:
+        findings = _check_text(text)
+    except _Unscannable as reason:
+        report["unscanned"].append({"file": label, "reason": f"comment: {reason}"})
+        return
+    for location, kinds in findings:
         report["findings"].append(
             {"file": label, "location": f"comment {location}", "kinds": kinds}
         )
@@ -356,41 +391,58 @@ def _scan(
             raise _Unscannable(f"could not be read ({type(error).__name__})") from error
         if len(data) > MAX_FILE_BYTES:
             raise _too_large()
-        findings, as_text = _check_content(entry.name, data)
+        findings = _check_content(entry.name, data)
     except _Unscannable as reason:
         report["unscanned"].append({"file": shown, "reason": str(reason)})
         return
     report["files_scanned"] += 1
-    if as_text:
-        report["json_read_as_text"].append(shown)
     for location, kinds in findings:
         report["findings"].append({"file": shown, "location": location, "kinds": kinds})
         totals.update(kinds)
 
 
 def _empty_folder_entry(info: zipfile.ZipInfo) -> bool:
-    return info.is_dir() and not info.file_size and info.compress_size <= _EMPTY_STREAM_BYTES
+    # Its stored bytes need no check here: `check_layout` requires every member's data to
+    # decode to exactly its declared size, here 0, whatever the compression method.
+    return info.is_dir() and not info.file_size
+
+
+def _check_name(name: str, report: CheckReport, totals: Counter[str]) -> None:
+    """A name is shared even where there is no content to scan: an empty folder, a raw name."""
+    if kinds := sensitive_kinds(name):
+        report["findings"].append({"file": _safe(name), "location": "file name", "kinds": kinds})
+        totals.update(kinds)
 
 
 def _record_text(label: str, text: str, report: CheckReport, totals: Counter[str]) -> None:
     """Text carried in a zip's records rather than its members: names, comments, extras."""
-    for location, kinds in _check_text(text):
+    try:
+        findings = _check_text(text)
+    except _Unscannable as reason:
+        report["unscanned"].append({"file": label, "reason": str(reason)})
+        return
+    for location, kinds in findings:
         report["findings"].append({"file": label, "location": location, "kinds": kinds})
         totals.update(kinds)
 
 
 def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str]) -> int:
+    """Check every member, name, comment and record of a zip; return its number of files."""
     try:
         with zipfile.ZipFile(bundle) as archive, bundle.open("rb") as raw:
             infos = archive.infolist()
             members = [info for info in infos if not _empty_folder_entry(info)]
             for info in infos:
-                if _empty_folder_entry(info) and (kinds := sensitive_kinds(info.filename)):
-                    # An empty folder entry has no content, but its name is still shared.
-                    report["findings"].append(
-                        {"file": _safe(info.filename), "location": "file name", "kinds": kinds}
+                if _empty_folder_entry(info):
+                    _check_name(info.filename, report, totals)
+                if info.orig_filename != info.filename:
+                    # `zipfile` shows a Unicode path field's name, or the name up to a NUL; other
+                    # tools show the stored name, so it is checked as well.
+                    _check_name(info.orig_filename, report, totals)
+                if "\x00" in info.orig_filename:
+                    report["unscanned"].append(
+                        {"file": _safe(info.orig_filename), "reason": _NUL_IN_NAME}
                     )
-                    totals.update(kinds)
             # Sorted by name, keeping archive order among repeated names.
             for info in sorted(members, key=lambda member: member.filename):
                 _scan(
@@ -404,12 +456,12 @@ def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str
                     f"{_safe(info.filename)} (zip member)", info.comment, report, totals
                 )
             _comment_findings("(zip archive)", archive.comment, report, totals)
-            layout = check_layout(raw, bundle.stat().st_size, archive)
+            layout = check_layout(raw, bundle.stat().st_size, archive, MAX_FILE_BYTES)
             for label, text in layout.extra_texts:
                 _record_text(_safe(label), text, report, totals)
             for problem in layout.problems:
                 report["unscanned"].append(
-                    {"file": "(zip archive)", "reason": f"not part of any member: {_safe(problem)}"}
+                    {"file": "(zip archive)", "reason": f"zip layout: {_safe(problem)}"}
                 )
     except (zipfile.BadZipFile, NotImplementedError, ValueError) as error:
         # ValueError includes UnicodeDecodeError, for a name that is not UTF-8.
@@ -427,19 +479,21 @@ def check_bundle(bundle: Path) -> CheckReport:
         "files_scanned": 0,
         "findings": [],
         "unscanned": [],
-        "json_read_as_text": [],
         "totals": {},
         "verdict": REFUSED,
         "limitations": [
             *LIMITATIONS,
             "A clean result means no rule matched, not that the bundle holds no secret",
+            "Extended file attributes are not checked; share a zip made without them",
         ],
     }
     totals: Counter[str] = Counter()
     if bundle.is_symlink():
         raise BundleError(f"{shown} is a symbolic link; check its target")
     if bundle.is_dir():
-        entries = _folder_entries(bundle)
+        entries, folders = _folder_entries(bundle)
+        for name in folders:
+            _check_name(name, report, totals)
         for entry, path in entries:
             _scan(entry, lambda path=path: _read_folder_file(path), report, totals)
         count = len(entries)
@@ -449,7 +503,9 @@ def check_bundle(bundle: Path) -> CheckReport:
         raise BundleError(f"{shown} is neither a folder nor a zip file")
     else:
         raise BundleError(f"{shown} does not exist")
-    if count == 0:
+    if count == 0 and not report["findings"] and not report["unscanned"]:
+        # Nothing to share, so probably the wrong bundle. Without files, a folder name or a
+        # zip's comment or layout can still be refused, and that report is kept.
         raise BundleError(f"{shown} contains no files")
     report["totals"] = dict(sorted(totals.items()))
     report["verdict"] = REFUSED if report["findings"] or report["unscanned"] else CLEAN
