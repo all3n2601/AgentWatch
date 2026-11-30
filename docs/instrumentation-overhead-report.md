@@ -21,16 +21,20 @@ The protocol notes that results judged before acceptance need no restatement.
 
 | Measurement | Host and conditions | Verdict | Coverage |
 | --- | --- | --- | --- |
-| Sustained sampling, GPU vLLM (`resource-sampling-overhead-v2`) | RTX 5070 Laptop, WSL2; 2026-11-24, browsers closed (display processes and VS Code on the GPU) | `within_budget` | not reported for these attempts; `met` in the 2026-11-20 attempts |
+| Sustained sampling, GPU vLLM (`resource-sampling-overhead-v2`) | RTX 5070 Laptop, WSL2; 2026-11-20, browsers open (within the attempt limit) | `within_budget` | `met` |
+| | same laptop; 2026-11-24 rerun, browsers closed (display processes and VS Code on the GPU; attempts 3 and 4, a deviation) | `within_budget` | not reported for these attempts |
 | Sustained sampling, GPU Ollama (`resource-sampling-overhead-v1`) | RTX 5070 Laptop, WSL2; 2026-11-20, browsers open | `inconclusive` | `met` |
 | Per-step instrumentation (`agent-overhead-v1`) | Apple M2, 1-CPU container; series 1 (battery, more applications open) | `inconclusive` | `not_evaluated`, as the protocol expects |
 | | same container; series 2 (mains, applications closed) | `within_budget` | `not_evaluated` |
 | Sustained sampling, CPU Ollama (`resource-sampling-overhead-v1`) | Apple M2, 1-CPU container; series 1 (battery, more applications open, high swap) | `inconclusive` | `not_met` |
 | | same container; series 2 (mains, applications closed) | `inconclusive` | `met` |
 
-- Two verdicts are `within_budget`, and both rest on attempts that deviate from the protocol
+- Three verdicts are `within_budget`, and each rests on attempts that deviate from the protocol
   (see [Protocol deviations](#protocol-deviations)):
-  - GPU vLLM sampling (2026-11-24): +1.13% and +0.80%, intervals up to +3.17%.
+  - GPU vLLM sampling, 2026-11-20 (within the attempt limit; browsers open on the GPU): +2.63%
+    and +0.68%, intervals up to +3.58%.
+  - GPU vLLM sampling, 2026-11-24 rerun (attempts 3 and 4; display processes and VS Code on the
+    GPU): +1.13% and +0.80%, intervals up to +3.17%.
   - Per-step instrumentation in the CPU container, series 2: −0.02% and +0.31%, intervals up
     to +2.62%.
 - No interval lies wholly above 5%, so nothing is `over_budget`. Point estimates above 5% did
@@ -231,12 +235,13 @@ reported under its own host label and is not combined with series 1.
 
 ## For O01 and O06 (for Rohit)
 
-- The instrumentation overhead gate (`max_median_instrumentation_overhead`, 5%) has one passing
-  verdict for sustained sampling: GPU vLLM on the RTX 5070 laptop, `within_budget` under the
-  accepted contract (`0981612d`), from the 2026-11-24 attempts. The O06 evaluation already used
-  it, under the contract's deviation rule, which admits display processes and the operator's
-  editor on the GPU. Against the protocol it carries two deviations: those processes on the GPU,
-  and attempts beyond the first two on that host.
+- Sustained sampling has `within_budget` verdicts only for GPU vLLM on the RTX 5070 laptop, in
+  two sets. The 2026-11-20 attempts are within the protocol's attempt limit, but browsers were
+  open on the GPU, which the contract's deviation rule (#109) excludes from promotion. The
+  2026-11-24 rerun (attempts 3 and 4) is the one that rule admits, since only display processes
+  and the operator's editor were on the GPU; it is `within_budget` under the accepted contract
+  (`0981612d`), and the O06 evaluation used it. Against the protocol it carries two deviations:
+  those processes on the GPU, and attempts beyond the first two on that host.
 - Per-step instrumentation is `within_budget` in the CPU container only in series 2, which also
   goes past the protocol's attempt limit; series 1 is `inconclusive`. Treat it as supporting
   evidence, not as a protocol result. It covers the sampler, live delivery and one step's
