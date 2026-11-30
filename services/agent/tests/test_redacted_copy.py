@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
+from agentwatch_agent import redacted_copy
 from agentwatch_agent.cli import main
 from agentwatch_agent.redacted_copy import (
     MANIFEST_FILE,
@@ -354,3 +355,40 @@ def test_the_first_refused_file_in_name_order_is_reported(tmp_path):
         pytest.skip("this account cannot create symbolic links")
     with pytest.raises(RedactionError, match="bb_link.json is a symbolic link"):
         write_redacted_copy(source, tmp_path / "shared")
+
+
+# --- Folders that cannot be listed (#118) ----------------------------------------------------------
+
+
+def test_a_folder_that_cannot_be_listed_refuses_the_copy(tmp_path, monkeypatch):
+    # Skipping it would leave its files out of a copy that looks complete.
+    source = evidence_folder(tmp_path)
+    real_walk = os.walk
+
+    def walk_with_error(top, onerror=None, followlinks=False):
+        onerror(PermissionError(13, "Permission denied", str(top / "locked")))
+        yield from real_walk(top, onerror=onerror, followlinks=followlinks)
+
+    monkeypatch.setattr(redacted_copy.os, "walk", walk_with_error)
+    with pytest.raises(RedactionError, match="locked: the folder could not be listed"):
+        write_redacted_copy(source, tmp_path / "shared")
+    assert not (tmp_path / "shared").exists()
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".shared")] == []
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX folder permissions, which root (and Windows) do not enforce this way",
+)
+def test_a_folder_without_read_permission_refuses_the_copy(tmp_path):
+    source = evidence_folder(tmp_path)
+    locked = source / "locked"
+    locked.mkdir()
+    (locked / "evidence.json").write_text("{}", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        with pytest.raises(RedactionError, match="locked: the folder could not be listed"):
+            write_redacted_copy(source, tmp_path / "shared")
+    finally:
+        locked.chmod(0o755)
+    assert not (tmp_path / "shared").exists()

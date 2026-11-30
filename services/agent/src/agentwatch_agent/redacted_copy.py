@@ -162,10 +162,25 @@ def _source_files(source: Path) -> list[Path]:
     """Every file under source in a stable order, skipping hidden names; links are refused.
 
     A name that itself holds a sensitive value is refused rather than copied, since the copy
-    keeps every name. Links are refused before the walk could enter them.
+    keeps every name. Links are refused before the walk could enter them. A folder that cannot
+    be listed is refused too: skipping it would leave its files out of a copy that looks
+    complete.
     """
+
+    def unlistable(error: OSError) -> None:
+        location = Path(error.filename) if error.filename else source
+        try:
+            relative = location.relative_to(source).as_posix()
+        except ValueError:
+            relative = location.name
+        shown = redact_name(relative if relative != "." else source.name)[0]
+        raise RedactionError(
+            f"{shown}: the folder could not be listed ({type(error).__name__}); "
+            "fix its permissions or move it out of the source"
+        ) from error
+
     files = []
-    for root, directories, names in os.walk(source, followlinks=False):
+    for root, directories, names in os.walk(source, onerror=unlistable, followlinks=False):
         here = Path(root)
         # Hidden folders are skipped whole; nothing below them is copied or entered.
         directories[:] = sorted(name for name in directories if not name.startswith("."))

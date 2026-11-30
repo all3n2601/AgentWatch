@@ -1379,6 +1379,11 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
   takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
   assignment (indented values and base32 or base64 with `=` padding are still found).
+  2026-11-30 (#118, branch `fix/redact-unlistable-folder`, stacked on #113): `redact` now refuses
+  a source folder it cannot list (exit 2, no partial output), as `check-redaction` already did,
+  instead of leaving its files out of a copy that looked complete. Tests: two in
+  `services/agent/tests/test_redacted_copy.py` (a simulated listing error, and a real folder
+  without read permission on POSIX).
   A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
