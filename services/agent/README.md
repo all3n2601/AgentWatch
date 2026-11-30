@@ -383,9 +383,10 @@ newlines only, so line numbers match an editor's) and then as a whole, so a secr
 lines is found too; a line that is a JSON object or array (a JSON log record) is also checked
 field by field, and a line with escaped backslashes (`C:\\Users`) is also checked unescaped.
 In a `.zip`, every member is read, including members that repeat a name; the archive's and
-members' comments, Unicode name fields, and each stored name where it differs from the one
-Python shows are checked; and every other byte must belong to a known zip record: data before,
-between or after the records (zero padding after the end record is allowed), in place of a data
+members' comments are checked as text, and Unicode path fields and each stored name where it
+differs from the one Python shows are checked as names; and every other byte must belong to a
+known zip record: data before, between or after the records (zero padding after the end record
+is allowed), in place of a data
 descriptor, in an unknown or oversized extra field, or in a member's data beyond what its stream
 decodes to (stored bytes past the declared size, bytes after the end of a deflate or bzip2
 stream) is refused, since `unzip` and other tools may extract what Python's reader skips. Each

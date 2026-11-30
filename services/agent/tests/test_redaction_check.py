@@ -236,7 +236,9 @@ def test_a_zip_member_whose_declared_size_is_wrong_is_refused_not_checked(tmp_pa
         {"file": "big.txt", "reason": "could not be read (BadZipFile)"},
         {
             "file": "(zip archive)",
-            "reason": "zip layout: 'big.txt': local header CRC or sizes differ from the central record",
+            "reason": (
+                "zip layout: 'big.txt': local header CRC or sizes differ from the central record"
+            ),
         },
         {
             "file": "(zip archive)",
@@ -467,7 +469,9 @@ def test_a_zip_member_with_an_unsupported_method_is_listed_not_fatal(tmp_path):
         {"file": "a.txt", "reason": "could not be read (NotImplementedError)"},
         {
             "file": "(zip archive)",
-            "reason": "zip layout: 'a.txt': local header gives compression method 8, central record 99",
+            "reason": (
+                "zip layout: 'a.txt': local header gives compression method 8, central record 99"
+            ),
         },
         {
             "file": "(zip archive)",
@@ -763,7 +767,7 @@ def test_text_in_a_unicode_path_extra_field_is_checked(tmp_path):
         archive.writestr(info, "fine\n")
 
     report = check_bundle(zip_with(tmp_path / "unicode.zip", unicode_path))
-    assert ("m.txt (local) (Unicode path)", "line 1", {"email": 1}) in locations(report)
+    assert ("m.txt (local) (Unicode path)", "file name", {"email": 1}) in locations(report)
 
 
 def test_bytes_in_place_of_a_data_descriptor_are_refused(tmp_path):
@@ -1284,7 +1288,46 @@ def test_a_user_file_named_like_the_manifest_gets_no_name_exemption(tmp_path):
 
 def test_a_drive_path_in_a_folder_name_is_found_by_both_commands(tmp_path):
     folder = tmp_path / "bundle"
-    write(folder, "run/C:/Users/alice/x.json", "{}")
+    try:
+        write(folder, "run/C:/Users/alice/x.json", "{}")
+    except OSError:  # Windows does not allow `:` in a name; the zip test covers it there
+        pytest.skip("this filesystem does not allow ':' in a folder name")
     assert check_bundle(folder)["verdict"] == REFUSED
     with pytest.raises(RedactionError, match="holds a sensitive value"):
         write_redacted_copy(folder, tmp_path / "copy")
+
+
+# --- Shell expansions and Unicode path names (#113, round 9) ------------------------------------
+
+
+def test_a_harmless_unicode_path_name_is_clean(tmp_path):
+    # The name in a Unicode path field is judged as a name, part by part, like any other.
+    def unicode_path(archive):
+        name = "résumé (copy)/data/trace.txt"
+        info = zipfile.ZipInfo(name)
+        stored = name.encode()
+        info.extra = struct.pack("<HHBI", 0x7075, 5 + len(stored), 1, zlib.crc32(stored)) + stored
+        archive.writestr(info, "fine\n")
+
+    assert check_bundle(zip_with(tmp_path / "unicode.zip", unicode_path))["verdict"] == CLEAN
+
+
+def test_a_compose_file_with_required_variables_is_clean(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(
+        folder,
+        "compose.yaml",
+        f"services:\n  db:\n    environment:\n      POSTGRES_{PW}: ${{POSTGRES_{PW}:?set it}}\n",
+    )
+    assert check_bundle(folder)["verdict"] == CLEAN
+
+
+def test_a_default_in_a_shell_expansion_is_refused_whole(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "compose.yaml", f"      POSTGRES_{PW}: ${{POSTGRES_{PW}:-{PLAIN}}}\n")
+    assert locations(check_bundle(folder)) == [("compose.yaml", "line 1", {"secret_assignment": 1})]
+
+
+def test_a_drive_path_in_a_zip_member_name_is_found(tmp_path):
+    path = make_zip(tmp_path / "names.zip", {"run/C:/Users/alice/x.json": "{}"})
+    assert locations(check_bundle(path)) == [("run/<path>", "file name", {"path": 1})]

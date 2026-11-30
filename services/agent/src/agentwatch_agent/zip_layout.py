@@ -13,10 +13,10 @@ Each member's data must decode to exactly its declared size and end exactly wher
 does; stored, deflate and bzip2 members are decoded, and other compression methods are refused.
 Each local header must agree with its central record on the name, flags, compression method,
 CRC and sizes, since `zipfile` reads the central record and a streaming reader the local
-header. Extra fields must be of a known kind with a valid structure; the text in Unicode path
-and comment fields, and the bytes of every numeric field read as text, are returned so they can
-be checked like a name. Records are read with bounded seeks, and a member's data is read only up
-to a size limit.
+header. Extra fields must be of a known kind with a valid structure; the name in a Unicode
+path field is returned to be checked as a name, and the text in a Unicode comment field and the
+bytes of every numeric field, read as text, to be checked as text. Records are read with
+bounded seeks, and a member's data is read only up to a size limit.
 """
 
 import bz2
@@ -106,15 +106,21 @@ _NUMERIC_EXTRAS = {
     0xCAFE: lambda body: not body,  # JAR marker
 }
 # Extra fields that hold text: version (1 byte) and CRC-32 (4 bytes), then UTF-8.
-_TEXT_EXTRAS = {0x7075: "Unicode path", 0x6375: "Unicode comment"}
+_UNICODE_PATH_EXTRA = 0x7075
+_TEXT_EXTRAS = {_UNICODE_PATH_EXTRA: "Unicode path", 0x6375: "Unicode comment"}
 _TEXT_EXTRA_HEADER_BYTES = 5
 
 
 @dataclass
 class ZipLayout:
-    """What the walk found: unaccounted bytes or unknown fields, and text held in extras."""
+    """What the walk found: unaccounted bytes or unknown fields, and text held in extras.
+
+    `extra_names` holds the names in Unicode path fields, to be judged as file names;
+    `extra_texts` holds comments and the bytes of numeric fields, to be judged as text.
+    """
 
     problems: list[str] = field(default_factory=list)
+    extra_names: list[tuple[str, str]] = field(default_factory=list)
     extra_texts: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -152,9 +158,13 @@ def _check_extras(label: str, extra: bytes, layout: ZipLayout) -> None:
         if kind in _TEXT_EXTRAS:
             text = body[_TEXT_EXTRA_HEADER_BYTES:]
             try:
-                layout.extra_texts.append((f"{label} ({_TEXT_EXTRAS[kind]})", text.decode("utf-8")))
+                decoded = text.decode("utf-8")
             except UnicodeDecodeError:
                 layout.problems.append(f"{label}: {_TEXT_EXTRAS[kind]} field is not UTF-8")
+            else:
+                # A Unicode path field holds the member's name, as readers show it.
+                texts = layout.extra_names if kind == _UNICODE_PATH_EXTRA else layout.extra_texts
+                texts.append((f"{label} ({_TEXT_EXTRAS[kind]})", decoded))
         elif kind not in _NUMERIC_EXTRAS:
             layout.problems.append(f"{label}: unknown extra field 0x{kind:04x} ({size} bytes)")
         elif not _NUMERIC_EXTRAS[kind](body):

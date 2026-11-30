@@ -18,13 +18,14 @@ is a JSON object or array is also checked field by field, and a line with escape
 also checked unescaped.
 
 In a `.zip`, every member is read, including members that repeat a name; the archive's and each
-member's comments, the stored name where it differs from the one `zipfile` shows, and text in
-Unicode name and comment fields are checked as text; and every other byte must belong to a known
-record (`zip_layout.check_layout`): bytes before, between or after the records (zero padding
-after the end record aside), in place of a data descriptor, in an unknown or oversized extra
-field, or in a member's data beyond what its stream decodes to are refused, since a copy carries
-them though `zipfile` never reads them. A local header that disagrees with its central record
-(name, flags, method, CRC or sizes) is refused, since a streaming reader trusts it instead.
+member's comments and the text in Unicode comment fields are checked as text, the stored name
+where it differs from the one `zipfile` shows and the name in a Unicode path field are checked
+as names; and every other byte must belong to a known record (`zip_layout.check_layout`): bytes
+before, between or after the records (zero padding after the end record aside), in place of a
+data descriptor, in an unknown or oversized extra field, or in a member's data beyond what its
+stream decodes to are refused, since a copy carries them though `zipfile` never reads them. A
+local header that disagrees with its central record (name, flags, method, CRC or sizes) is
+refused, since a streaming reader trusts it instead.
 
 The bundle is refused when any file has a finding or cannot be checked: not UTF-8 text (such as
 images, nested archives or `.DS_Store`), larger than `MAX_FILE_BYTES`, JSON that does not parse
@@ -529,8 +530,14 @@ def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str
             )
         _comment_findings("(zip archive)", archive.comment, report, totals)
         layout = check_layout(raw, bundle.stat().st_size, archive, MAX_FILE_BYTES)
+        for label, name in layout.extra_names:
+            if kinds := _name_kinds(name):
+                report["findings"].append(
+                    {"file": _safe_name(label), "location": "file name", "kinds": kinds}
+                )
+                totals.update(kinds)
         for label, text in layout.extra_texts:
-            _record_text(_safe(label), text, report, totals)
+            _record_text(_safe_name(label), text, report, totals)
         for problem in layout.problems:
             report["unscanned"].append(
                 {"file": "(zip archive)", "reason": f"zip layout: {_safe(problem)}"}

@@ -1378,7 +1378,12 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   drive path, UNC path or `file://` URL after any part, and a value spanning parts are still
   found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
   takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
-  assignment (indented values and base32 or base64 with `=` padding are still found).
+  assignment (indented values and base32 or base64 with `=` padding are still found). Ninth
+  round: a shell expansion in braces is part of one value, never a lone `$`, alone, in a row
+  (`${A}${B:-x}`), nested (`${A:-${B:-x}}`) or left unclosed (then to the end of its line): a
+  required-variable form (`${VAR:?message}`) is kept, and one with a default
+  (`${VAR:-changeme}`), which may carry a real value, is replaced whole; and the name in a zip's
+  Unicode path field is judged as a name.
   2026-11-30 (#118, branch `fix/redact-unlistable-folder`, stacked on #113): `redact` now refuses
   a source folder it cannot list (exit 2, no partial output), as `check-redaction` already did,
   instead of leaving its files out of a copy that looked complete. Tests: two in
