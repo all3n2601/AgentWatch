@@ -351,8 +351,9 @@ and plural names such as `tokens`, are kept. Object keys are redacted too, and k
 collide are kept apart with a suffix (`<path>`, `<path>#2`) and counted in `keys_redacted`. Numbers
 and identifiers are kept. Other files are not copied and are listed, hidden files are skipped, and
 symbolic links and Windows junctions, a file whose name holds a sensitive value, a folder that
-cannot be listed (its files would otherwise be left out silently), JSON Python cannot load and an
-existing output are refused (exit 2, no partial output). The source folder's name is
+cannot be listed or entered (its files would otherwise be left out silently), a FIFO or other
+non-regular file, JSON Python cannot load and an existing output are refused (exit 2, no partial
+output). The source folder's name is
 redacted in the manifest, and redacting a copy again changes nothing. `redaction.json` records each
 file's source SHA-256, replacements by kind, redacted keys and the limitations. Live reasons use the
 same rules. Redaction is pattern-based: an unlabeled secret is not found, a path containing spaces

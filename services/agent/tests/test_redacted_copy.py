@@ -391,4 +391,35 @@ def test_a_folder_without_read_permission_refuses_the_copy(tmp_path):
             write_redacted_copy(source, tmp_path / "shared")
     finally:
         locked.chmod(0o755)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX folder permissions, which root (and Windows) do not enforce this way",
+)
+def test_a_folder_that_can_be_listed_but_not_entered_refuses_the_copy(tmp_path):
+    # Read without search permission: listing works, but nothing inside can be inspected.
+    # Python 3.14's is_file reports such a file as False, which used to drop it silently, and
+    # 3.13's is_symlink raised a bare PermissionError.
+    source = evidence_folder(tmp_path)
+    locked = source / "locked"
+    locked.mkdir()
+    (locked / "evidence.json").write_text("{}", encoding="utf-8")
+    locked.chmod(0o644)
+    try:
+        with pytest.raises(RedactionError, match="locked/evidence.json: it could not be inspected"):
+            write_redacted_copy(source, tmp_path / "shared")
+    finally:
+        locked.chmod(0o755)
+    assert not (tmp_path / "shared").exists()
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".shared")] == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX named pipes")
+def test_a_fifo_refuses_the_copy_instead_of_being_left_out(tmp_path):
+    source = evidence_folder(tmp_path)
+    os.mkfifo(source / "pipe.json")
+    with pytest.raises(RedactionError, match="pipe.json is not a regular file"):
+        write_redacted_copy(source, tmp_path / "shared")
+    assert not (tmp_path / "shared").exists()
     assert not (tmp_path / "shared").exists()

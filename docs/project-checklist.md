@@ -1386,9 +1386,13 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   Unicode path field is judged as a name.
   2026-11-30 (#118, branch `fix/redact-unlistable-folder`, stacked on #113): `redact` now refuses
   a source folder it cannot list (exit 2, no partial output), as `check-redaction` already did,
-  instead of leaving its files out of a copy that looked complete. Tests: two in
-  `services/agent/tests/test_redacted_copy.py` (a simulated listing error, and a real folder
-  without read permission on POSIX).
+  instead of leaving its files out of a copy that looked complete. After review, it also refuses
+  a folder it can list but not enter (read without search permission: Python 3.14 dropped its
+  files silently and 3.13 raised a bare `PermissionError`) and a FIFO or other non-regular file,
+  which it used to leave out unrecorded. Tests: four in
+  `services/agent/tests/test_redacted_copy.py` (a simulated listing error; on POSIX, a real
+  folder without read permission and one with mode `0o644`; and a FIFO), passing on Python 3.13
+  and 3.14.
   A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
