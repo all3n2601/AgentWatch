@@ -3,9 +3,11 @@
 Status: plan, written 2026-11-29 on branch `fix/live-run-page-first-render` (draft PR #116).
 Updated the same day for Benoy's review. Follow-up from F04 phase 2 (PR #112, merged).
 Progress: the CI budget job (see "CI measurement") was written on 2026-11-29 in its own PR
-(branch `chore/large-run-budget-workflow`), because GitHub can trigger a manual workflow only
-from the default branch. It reaches this branch through `main`. Profiling (plan step 1) and the
-fix have not started.
+(see #117), because GitHub can trigger a manual workflow only from the default branch. It
+reaches this branch through `main`. On 2026-11-29, before any measurement, the measurement
+design changed for Benoy's review of #117: ABBA run order, the judge checked as an identical
+input and run from the merge base, at most 10 runs, and an A/A run for the noise floor.
+Profiling (plan step 1) and the fix have not started.
 
 ## Problem
 
@@ -80,18 +82,23 @@ acceptance.
 - **A new CI job runs `pnpm test:budgets` when triggered by hand.** It's a separate
   `workflow_dispatch` workflow under `.github/workflows/`, not part of the required checks.
   - It's a shared CI interface and needs the owner's review.
-  - Written on 2026-11-29 as `.github/workflows/budgets.yaml`, in its own PR (branch
-    `chore/large-run-budget-workflow`), so it is on `main`, and can be triggered for this
-    branch, before the "before" run. Its logic (the budget inputs, reading each run's report,
-    and the rule below) is in `apps/web/e2e/budget-report.ts`, tested by
-    `apps/web/tests/budget-report.test.ts`.
+  - Written on 2026-11-29 as `.github/workflows/budgets.yaml`, in its own PR (see #117), so
+    it is on `main`, and can be triggered for this branch, before the "before" run. Its logic
+    (the budget inputs, reading each run's report, the run order and the rule below) is in
+    `apps/web/e2e/budget-report.ts`, tested by `apps/web/tests/budget-report.test.ts`.
 - **Before and after are measured in the same workflow run, on the same runner** (declared
   2026-11-29):
   - The job builds two commits: the base commit and this branch's commit.
-  - It runs `pnpm test:budgets` alternating between them (base, branch, base, branch, …), at
-    least 3 runs each, with the same number of runs for both.
-  - The budget spec and fixtures are the same for both, since this branch doesn't change them.
-    The job checks that they're identical and fails if they aren't.
+  - It runs `pnpm test:budgets` in ABBA order (base, branch, branch, base, …), 3 to 10 runs
+    each, with the same number of runs for both. Changed on 2026-11-29, before any
+    measurement: the order was base, branch, base, branch, which always ran base first in a
+    pair, so a steady drift during the job would have favoured one side.
+  - The budget spec, the fixtures and the judge are the same for both. The judge is the
+    workflow, `e2e/budget-ci.ts` and `e2e/budget-report.ts`, which hold the rule, the run order
+    and the run limits. The job checks that all of them are identical and fails if they
+    aren't. It also runs the merge base's copy of the judge, so this branch can't change the
+    rule it is judged by. Changed on 2026-11-29, before any measurement: the judge was not
+    checked before.
 - **"Before" is the base commit** (declared 2026-11-29): this branch's merge base with `main`
   at the time of the final measurement, not just "`main` after #112 merges". That keeps other
   merges out of the difference.
@@ -103,6 +110,14 @@ acceptance.
   - the runner's CPU model and core count (declared 2026-11-29).
 - The 15,078 ms above came from the required check at `6b80a42` and stays as the original
   evidence. It isn't the "before".
+- **The noise floor: an A/A run** (added 2026-11-29, before any measurement).
+  - Once the job is on `main`, dispatch it on `main` itself, at least 3 runs each, before this
+    branch's before/after run. Base and branch are then the same commit, so every difference
+    is CI's run-to-run variation. On the development machine, the `/runs/{live}` first tab
+    varied by about 1 s between identical builds.
+  - Report all of its measurements with the before/after results, and link the run on #116.
+  - It informs how the before/after result is read. It doesn't change the acceptance
+    criterion, the allowance or the number of runs, which were declared before it.
 
 ## Plan
 
@@ -167,16 +182,17 @@ acceptance.
 
 ## Shared interfaces
 
-- **The new manually triggered CI workflow for `pnpm test:budgets`.** Non-required, added after
-  #112 merges. It builds the merge base and this branch, and runs the budgets alternating
-  between them on one runner (see "CI measurement").
+- **The new manually triggered CI workflow for `pnpm test:budgets`,** in its own PR (see #117).
+  Non-required. It builds the merge base and this branch, and runs the budgets in ABBA order
+  on one runner (see "CI measurement").
 - **`components/widgets/timeline-chart.tsx`,** only if plan step 5 is needed, agreed with Allen.
 
 ## Dependencies and verification
 
-- **`pnpm test:budgets`, `e2e/large-runs.budget.ts` and the large-run fixtures arrive with
-  PR #112, which is not on `main` yet.** Merge order: #112 first; this branch then merges
-  `main` and measures with those files unchanged.
+- **`pnpm test:budgets`, `e2e/large-runs.budget.ts` and the large-run fixtures came with
+  #112 (merged).** This branch measures with those files unchanged.
+- **The CI budget job comes with #117,** which merges before the A/A and "before" runs. This
+  branch then merges `main`.
 - **Every `test:budgets` measurement is reported before and after,** not only the
   `/runs/{live}` first tab:
   - `/runs`: first tab and the switch to Compare;
@@ -185,6 +201,7 @@ acceptance.
     Timeline shown and hidden;
   - `/runs/{saved}`: first tab and each tab switch.
 
-  On CI that's the new job: base and branch alternating on one runner, at least 3 runs each.
+  On CI that's the new job: base and branch in ABBA order on one runner, at least 3 runs each,
+  plus the A/A run on `main`.
   On the development machine it's at least 3 runs each. Every run is reported.
 - **Required checks:** lint, typecheck, unit, build, and the full required Playwright suite.
