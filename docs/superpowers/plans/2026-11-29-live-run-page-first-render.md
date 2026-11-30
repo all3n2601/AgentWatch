@@ -8,7 +8,9 @@ reaches this branch through `main`. On 2026-11-29, before any measurement, the m
 design changed for Benoy's review of #117: ABBA run order, the judge checked as an identical
 input and run from the merge base, at most 10 runs, and an A/A run for the noise floor.
 The development-machine "before" numbers and the profile (plan step 1) were taken on
-2026-11-29; see "Before numbers and profile". The fix has not started.
+2026-11-29; see "Before numbers and profile". The changes and their development-machine
+results, from 2026-11-29 to 2026-11-30, are in "Changes and results". #117 is merged. The
+CI A/A run and the CI before/after run have not been run yet.
 
 ## Problem
 
@@ -175,6 +177,139 @@ at 1,094 of 2,000 steps, and hit its 180 s timeout. The command took over 300 s,
 runner's own timers were late as well. That matches the intermittent host stalls recorded
 in #112, but it isn't proven. The rerun passed.
 
+## Changes and results (development machine)
+
+### The changes, in the order they were made
+
+1. **Skip `loadExperiments` on a live run's page** (`efd95c5`, plan step 2).
+   - `lib/run-load.ts` returns `data: null` for a live run, and `RunDetailPage` uses that data
+     only for a saved run's source and warnings.
+   - Test: `e2e/live-run-page.spec.ts`, "a live run's page doesn't load saved history; a saved
+     run's page does". It fails on the previous code.
+2. **Defer the Timeline's input** (`30ec578`, plan step 4).
+   - `LiveTimelineView` passes `useDeferredValue(run)` to a memoized chart.
+3. **Show the feed at most every 250 ms while the backlog drains** (`e30fd52`, plan step 4's
+   throttle).
+   - `shouldShowFeed` and `DRAIN_SHOW_INTERVAL_MS` are in `lib/live-poll.ts`, and the hook in
+     `components/use-live-feed.ts` calls them.
+   - The first feed, the last page of a drain, a failed or recovered read, and a late-evidence
+     check are shown at once.
+   - It only changes when the feed is shown, never when it is read.
+   - Tests in `tests/live-poll.test.ts` pass the time in, so none sleeps.
+4. **Parse each record's step event and sample once** (`e1b1615`, plan step 3).
+   - A `WeakMap` per schema in `lib/live-feed-data.ts`, keyed by the payload object.
+   - Only the parse is cached. The steps and series are still folded from every applied
+     record in sequence order, so a disposition that changes later can't leave them stale.
+   - Tests: `tests/live-feed-incremental.test.ts`, with the four cases under "Tests". Three of
+     the four fail when the cache is deliberately broken.
+
+The order differs from the plan's numbering (step 4 before step 3). That was the order asked
+for on 2026-11-29, and each change was measured on its own.
+
+**Why the throttle was needed on top of deferral:**
+- Unthrottled, deferral skipped no redraws: 41 renders and 41 commits for about 40 reads, in a
+  temporary counting build (2 runs).
+- At 4× it did skip some: 25–26 commits.
+- Each background render finished before the next read arrived, so there was nothing to
+  skip.
+
+**Not changed:** the 18 budget input files (budgets, budget spec, fixtures, the judge) and
+`components/widgets/timeline-chart.tsx`. There is no diff against the merge base `714bd7b`.
+
+### `/runs/{live}` first tab after each change (`pnpm test:budgets`, 3 runs each, ms)
+
+| After | Runs | Median |
+| --- | --- | --- |
+| nothing (before, `d4d3cb4`) | 4,464, 4,356, 4,417 | 4,417 |
+| skipping `loadExperiments` | 4,428, 4,227, 4,416 | 4,416 |
+| plus deferral | 5,310, 4,155, 4,130 | 4,155 |
+| plus the 250 ms throttle | 3,217, 3,302, 3,178 | 3,217 |
+| plus parsing once | 3,275, 3,265, 3,183 | 3,265 |
+
+- With deferral, run 1 missed the 5,000 ms budget. The other runs above were within it.
+- The other budgeted measurements were "not worse" by the declared rule after every change.
+- These step runs were taken on the branch before `main` was merged in on 2026-11-30.
+
+### After, on the merged branch (`1b463c5`), 3 runs, every run listed
+
+Taken on 2026-11-30 with `pnpm test:budgets`, on the same machine as "Before".
+
+| Page | Measurement | Budget (ms) | Before runs (ms) | Before median | After runs (ms) | After median | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/runs` | first tab visible | 5,000 | 329, 321, 344 | 329 | 439, 284, 279 | 284 | not worse |
+| `/runs` | switch to Compare selection tab | 1,000 | 46, 53, 55 | 53 | 53, 35, 39 | 39 | not worse |
+| `/live` | first tab visible (all records read) | 5,000 | 2,206, 2,817, 2,273 | 2,273 | 2,233, 1,675, 1,670 | 1,675 | not worse |
+| `/live` | switch to Timeline | 1,000 | 420, 487, 423 | 423 | 426, 413, 461 | 426 | not worse |
+| `/live` | switch to Resources | 1,000 | 580, 521, 507 | 521 | 518, 496, 498 | 498 | not worse |
+| `/live` | switch to Evidence | 1,000 | 285, 272, 280 | 280 | 253, 261, 247 | 253 | not worse |
+| `/live` | switch to Status | 1,000 | 260, 213, 202 | 213 | 253, 231, 221 | 231 | not worse |
+| `/live` | longest task over 3 polls (Status, Timeline) | 500 | 0 in every run | 0 | 0 in every run | 0 | not worse |
+| `/runs/{live}` | first tab visible (Timeline, all records read) | 5,000 | 4,464, 4,356, 4,417 | 4,417 | none, 3,219, 3,254 | — | incomplete |
+| `/runs/{live}` | switch to Resources | 1,000 | 702, 638, 655 | 655 | none, 606, 600 | — | incomplete |
+| `/runs/{live}` | switch to Live status | 1,000 | 336, 320, 324 | 324 | none, 295, 296 | — | incomplete |
+| `/runs/{live}` | switch to Timeline | 1,000 | 462, 391, 398 | 398 | none, 391, 397 | — | incomplete |
+| `/runs/{live}` | longest task over 3 polls (Timeline shown, hidden) | 500 | 0 in every run | 0 | none, 0, 0 | — | incomplete |
+| `/runs/{saved}` | first tab visible (Diagnosis) | 5,000 | 247, 250, 247 | 247 | 282, 240, 242 | 242 | not worse |
+| `/runs/{saved}` | switch to Timeline | 1,000 | 333, 342, 324 | 333 | 363, 319, 311 | 319 | not worse |
+| `/runs/{saved}` | switch to Agent | 1,000 | 286, 279, 269 | 279 | 301, 257, 269 | 269 | not worse |
+| `/runs/{saved}` | switch to Resources | 1,000 | 89, 83, 78 | 83 | 90, 93, 92 | 92 | not worse |
+| `/runs/{saved}` | switch to Evidence | 1,000 | 267, 247, 250 | 250 | 244, 249, 252 | 249 | not worse |
+
+Measurements without a budget, after (before values are under "Before"):
+- `/runs` next list page: 92, 62 and 69 ms;
+- `/runs` load older saved runs: 75, 77 and 71 ms;
+- `/live` longest task while loading: 206, 173 and 142 ms;
+- `/runs/{live}` longest task while loading: none, 199 and 204 ms.
+
+**Run 1 has no `/runs/{live}` measurements: a test failure on a timed-out wait.**
+- After the page had loaded, the step that measures polling with the Timeline hidden waits
+  for 3 more snapshot reads. It received 2 in 60 s, where about 30 were expected. The test
+  failed there, and because it records only at the end, it recorded nothing. It took 2.3 min.
+- Its trace was overwritten by runs 2 and 3, so it can't be examined.
+- **The same symptom has been seen before on unchanged code:**
+  - during the "before" profiling on 2026-11-29, a run stopped reading at 1,094 of 2,000 steps;
+  - in #112, `/live` polling stalled for over 60 s.
+- Nothing in these changes decides when the page reads: the throttle only decides when the
+  feed is shown.
+- **The cause is not proven,** and a regression is not ruled out.
+- The run is kept as it happened. Under the declared rule, the `/runs/{live}` "after" evidence
+  is therefore incomplete on this machine.
+- A comparison of repeated runs on this branch and the merge base was started to settle it,
+  then stopped after 4 runs at the owner's request, so it gives no conclusion. All 4 passed:
+  - branch: 3,439 and 3,364 ms;
+  - merge base: 4,549 and 4,387 ms.
+
+### Profile after the changes (`e1b1615` build, the same script as the "before" profile)
+
+Medians of 3 runs:
+
+| | 1× before | 1× after | 4× before | 4× after |
+| --- | --- | --- | --- | --- |
+| First tab visible (in this script) | 2,171 | 1,636 | 8,576 | 5,229 |
+| Main thread busy | 1,995 | 851 | 8,517 | 5,101 |
+| Main thread idle | 177 | 821 | 107 | 198 |
+| Style + layout + paint | 911 | 225 | 3,852 | 1,834 |
+
+The runs behind those medians:
+- first tab at 1×: 1,724, 1,615 and 1,636 ms;
+- first tab at 4×: 5,215, 5,229 and 5,868 ms.
+
+**What the after profile shows:**
+- At full speed the main thread now waits on the reads about half the time.
+- At 4× it is still busy almost throughout, and even this lighter script measured 5.2 s.
+- The 250 ms interval is in wall-clock time, so a slower CPU still draws about 20
+  intermediate states.
+- Whether CI now meets 5,000 ms is unknown until the CI job runs. That job is what decides
+  acceptance.
+
+### Verification (2026-11-30, on the merged branch `1b463c5`)
+
+- `pnpm lint`, `pnpm typecheck` and `pnpm build` (clean `.next`): pass.
+- `pnpm test`: 332 passed, 0 failed.
+- `pnpm test:e2e`: 133 passed, exit 0. That includes the declared `test.fail()` for the
+  shell's focus order, reported as an expected failure.
+- `pnpm test:budgets`: 3 runs. Run 1 failed as described above; runs 2 and 3 passed.
+
 ## Acceptance criterion
 
 Declared 2026-11-29, before any "after" measurement. It is not changed once measuring starts.
@@ -313,8 +448,8 @@ acceptance.
 
 - **`pnpm test:budgets`, `e2e/large-runs.budget.ts` and the large-run fixtures came with
   #112 (merged).** This branch measures with those files unchanged.
-- **The CI budget job comes with #117,** which merges before the A/A and "before" runs. This
-  branch then merges `main`.
+- **The CI budget job came with #117 (merged).** `main` was merged into this branch on
+  2026-11-30, before the dev "after" runs.
 - **Every `test:budgets` measurement is reported before and after,** not only the
   `/runs/{live}` first tab:
   - `/runs`: first tab and the switch to Compare;
