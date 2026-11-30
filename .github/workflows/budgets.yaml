@@ -1,0 +1,124 @@
+name: Large-run budgets
+
+# A manually triggered, non-required measurement of the large-run budgets (pnpm test:budgets),
+# as declared on 2026-11-29 in docs/superpowers/plans/2026-11-29-live-run-page-first-render.md.
+# The dispatched branch ("after") and its merge base with the default branch ("before") are
+# built and measured in the same run on the same runner, alternating base, branch, base,
+# branch, …, with the same number of runs each. The job refuses to compare them if the budget
+# spec or fixtures differ, records the runner's CPU model and core count and both commits, and
+# keeps every run's report. It fails when the evidence is incomplete or the declared acceptance
+# criteria are not met; the artifacts are kept either way.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs of pnpm test:budgets per commit (at least 3)
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+
+jobs:
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RUNS: ${{ inputs.runs }}
+      RESULTS: ${{ github.workspace }}/budget-results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: branch
+          # The merge base needs the default branch's history.
+          fetch-depth: 0
+
+      - name: Check out the merge base beside the branch
+        id: commits
+        working-directory: branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          branch_sha=$(git rev-parse HEAD)
+          base_sha=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
+          git worktree add --detach ../base "$base_sha"
+          echo "branch=$branch_sha" >> "$GITHUB_OUTPUT"
+          echo "base=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "Base (merge base with $DEFAULT_BRANCH): $base_sha"
+          echo "Branch: $branch_sha"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            branch/pnpm-lock.yaml
+            base/pnpm-lock.yaml
+
+      - name: Install the branch
+        working-directory: branch
+        run: pnpm install --frozen-lockfile
+
+      - name: Check the budget spec and fixtures are identical in both commits
+        working-directory: branch/apps/web
+        run: node --import tsx e2e/budget-ci.ts inputs-identical ../../../base/apps/web .
+
+      - name: Record the runner and commits
+        working-directory: branch/apps/web
+        run: |
+          mkdir -p "$RESULTS/runs"
+          node --import tsx e2e/budget-ci.ts runner-info "$RESULTS" \
+            "${{ steps.commits.outputs.base }}" "${{ steps.commits.outputs.branch }}" "$RUNS"
+          lscpu > "$RESULTS/lscpu.txt"
+
+      - name: Build the branch
+        working-directory: branch
+        run: pnpm build
+
+      - name: Install and build the merge base
+        working-directory: base
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Install Chromium for both commits
+        run: |
+          (cd branch && pnpm --filter @agentwatch/web exec playwright install --with-deps chromium)
+          (cd base && pnpm --filter @agentwatch/web exec playwright install --with-deps chromium)
+
+      # A missed budget fails pnpm test:budgets; every run is still kept and judged below.
+      - name: Measure, alternating base and branch
+        run: |
+          order=0
+          for run in $(seq 1 "$RUNS"); do
+            for side in base branch; do
+              order=$((order + 1))
+              dir="$RESULTS/runs/$(printf '%02d' "$order")-$side"
+              mkdir -p "$dir"
+              echo "Run $order: $side (pass $run of $RUNS)"
+              status=0
+              (
+                cd "$GITHUB_WORKSPACE/$side/apps/web" &&
+                PLAYWRIGHT_JSON_OUTPUT_FILE="$dir/report.json" \
+                PLAYWRIGHT_HTML_OUTPUT_DIR="$dir/html" \
+                pnpm test:budgets --reporter=list,json,html
+              ) > "$dir/output.txt" 2>&1 || status=$?
+              echo "$status" > "$dir/exit-code"
+              grep -E ' \| .* ms \| ' "$dir/output.txt" || true
+            done
+          done
+
+      - name: Judge the runs against the declared criteria
+        working-directory: branch/apps/web
+        run: node --import tsx e2e/budget-ci.ts report "$RESULTS"
+
+      - name: Keep every run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: large-run-budgets
+          path: budget-results/
+          if-no-files-found: error

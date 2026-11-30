@@ -1,7 +1,9 @@
 # Live run page first render: plan
 
 Status: plan, written 2026-11-29 on branch `fix/live-run-page-first-render` (draft PR #116).
-Updated the same day for Benoy's review. Not implemented. Follow-up from F04 phase 2 (PR #112).
+Updated the same day for Benoy's review. Follow-up from F04 phase 2 (PR #112, merged).
+Progress: the CI budget job (see "CI measurement") was added on 2026-11-29. Profiling (plan
+step 1) and the fix have not started.
 
 ## Problem
 
@@ -76,7 +78,9 @@ acceptance.
 - **A new CI job runs `pnpm test:budgets` when triggered by hand.** It's a separate
   `workflow_dispatch` workflow under `.github/workflows/`, not part of the required checks.
   - It's a shared CI interface and needs the owner's review.
-  - It's planned here and added after #112 merges, because #112 brings `test:budgets`.
+  - Added on 2026-11-29 as `.github/workflows/budgets.yaml`, after #112 merged. Its logic
+    (the budget inputs, reading each run's report, and the rule below) is in
+    `apps/web/e2e/budget-report.ts`, tested by `apps/web/tests/budget-report.test.ts`.
 - **Before and after are measured in the same workflow run, on the same runner** (declared
   2026-11-29):
   - The job builds two commits: the base commit and this branch's commit.
