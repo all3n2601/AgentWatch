@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from agentwatch_agent import redaction_check, zip_layout
 from agentwatch_agent.cli import main
-from agentwatch_agent.redacted_copy import write_redacted_copy
+from agentwatch_agent.redacted_copy import RedactionError, write_redacted_copy
 from agentwatch_agent.redaction_check import (
     CHECK_METHOD,
     CLEAN,
@@ -1241,3 +1241,50 @@ def test_a_reference_followed_by_a_value_is_found_in_text_and_json_alike(tmp_pat
         ("a.log", "line 1", {"secret_assignment": 1}),
         ("b.json", f"/{PW.lower()}", {"secret_assignment": 1}),
     ]
+
+
+def test_harmless_folder_layouts_are_clean_in_both_commands(tmp_path):
+    folder = tmp_path / "bundle"
+    write(folder, "baseline (clean)/data/trace.json", '{"median": 0.25}')
+    write(folder, "run [a]/tmp/x.json", "{}")
+    assert check_bundle(folder)["verdict"] == CLEAN
+    write_redacted_copy(folder, tmp_path / "copy")
+    assert check_bundle(tmp_path / "copy")["verdict"] == CLEAN
+
+
+def test_an_empty_token_in_an_environment_dump_is_not_a_finding(tmp_path):
+    folder = clean_folder(tmp_path)
+    write(folder, "env.log", "HF_TOKEN=\nVLLM_PORT=8000\nDB_PASSWORD=\nDB_HOST=db1.example\n")
+    assert check_bundle(folder)["verdict"] == CLEAN
+
+
+def test_names_in_a_redact_manifest_are_judged_as_names(tmp_path):
+    folder = clean_folder(tmp_path)
+    manifest = {
+        "method": "trace-redaction-v2",
+        "files": [{"path": "baseline (clean)/data/trace.json"}, {"path": HOME_PATH}],
+        "not_copied": [f"{EMAIL}/notes.txt"],
+    }
+    write(folder, "redaction.json", json.dumps(manifest))
+    assert locations(check_bundle(folder)) == [
+        ("redaction.json", "/files/1/path", {"path": 1}),
+        ("redaction.json", "/not_copied/0", {"email": 1}),
+    ]
+
+
+def test_a_user_file_named_like_the_manifest_gets_no_name_exemption(tmp_path):
+    folder = clean_folder(tmp_path)
+    document = {"files": [{"path": "x " + HOME_PATH}], "not_copied": [f"see {EMAIL}"]}
+    write(folder, "sub/redaction.json", json.dumps(document))
+    assert locations(check_bundle(folder)) == [
+        ("sub/redaction.json", "/files/0/path", {"path": 1}),
+        ("sub/redaction.json", "/not_copied/0", {"email": 1}),
+    ]
+
+
+def test_a_drive_path_in_a_folder_name_is_found_by_both_commands(tmp_path):
+    folder = tmp_path / "bundle"
+    write(folder, "run/C:/Users/alice/x.json", "{}")
+    assert check_bundle(folder)["verdict"] == REFUSED
+    with pytest.raises(RedactionError, match="holds a sensitive value"):
+        write_redacted_copy(folder, tmp_path / "copy")

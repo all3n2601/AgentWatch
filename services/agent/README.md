@@ -333,7 +333,10 @@ Hugging Face, Google), values assigned to a name ending in password, secret, tok
 values, including JSON such as `"password": "..."`; any value of an upper-case environment-style
 name such as `POSTGRES_PASSWORD=...` or `DB_PASSWORD: ...` and of a compact `password=...`; and
 other unquoted values that look like tokens. Null and boolean literals, `$VAR` references and code
-such as `token: expired`, `secret=None` or `API_KEY = os.environ[...]` are kept), email addresses,
+such as `token: expired`, `secret=None` or `API_KEY = os.environ[...]` are kept; a value after `=`
+is on the same line, so an empty `HF_TOKEN=` never takes the next line, while after `:` it may be
+on the next line unless that line is an unindented `NAME=value` or `NAME: value` assignment;
+a quoted value may follow either on the next line), email addresses,
 and host paths (POSIX paths under filesystem roots, `C:\` and `C:/` drive paths, `/c/Users`,
 `file://` URLs and UNC paths; fixed kernel interface files that the samplers name, such as
 `/proc/pressure/cpu` or `/sys/fs/cgroup/cpu.max`, are kept, while other `/proc` and `/sys` paths,
@@ -364,9 +367,15 @@ Before sharing a folder or `.zip`, check it: `uv run --package agentwatch-agent 
 agentwatch_agent check-redaction <folder or zip> [--report <new file>]`
 (`evidence-redaction-check-v1`, `redaction_check.py`). It reads the bundle without changing it
 and checks every file, hidden files included, and every file and folder name, empty folders
-and the bundle's own name included, with the same rules as `redact`. `.json` and `.jsonl` files are parsed, so every
-string value and object key is checked, including escaped paths, earlier values of a repeated
-key, and a string held under a secret name (`"api_key"`, `"db.password"`, an `Authorization` or
+and the bundle's own name included, with the same rules as `redact`. A name is judged one
+part at a time (so `baseline (clean)/data/trace.json` is not read as a `/data/...` host path),
+and as a whole for a value spanning parts and for any path except one starting at a `/` inside
+the name (an absolute name, or `run/C:/Users/...`, is still found); `redact` judges names, and
+the check the file names listed in a manifest `redact` wrote (`trace-redaction-v2`), the same
+way; that list is trusted as names, so do not edit a manifest by hand. `.json` and `.jsonl` files
+are parsed, so every string value and object key is checked, including escaped paths, earlier
+values of a repeated key, and a string held under a secret name (`"api_key"`, `"db.password"`, an
+`Authorization` or
 `Cookie` header), alone or in a list; a `.json` or `.jsonl` file that does not parse is refused,
 as `redact` refuses to copy it. Other files are checked as UTF-8 text, line by line (split on
 newlines only, so line numbers match an editor's) and then as a whole, so a secret split across

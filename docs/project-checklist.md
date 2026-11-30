@@ -1372,7 +1372,13 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `main` redacted) are now kept as they are in JSON; `=` no longer ends a kept kernel path; an
   offset too large to seek to is a layout problem with a report, not an unreadable bundle; a
   folder of many folders is walked in linear time; and `redact` names the first refused file
-  in name order.
+  in name order. Eighth round: names are judged one part at a time, in both commands and in the
+  file list of a manifest `redact` wrote, so a harmless layout such as
+  `baseline (clean)/data/trace.json` is no longer read as a host path, while an absolute name, a
+  drive path, UNC path or `file://` URL after any part, and a value spanning parts are still
+  found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
+  takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
+  assignment (indented values and base32 or base64 with `=` padding are still found).
   A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values

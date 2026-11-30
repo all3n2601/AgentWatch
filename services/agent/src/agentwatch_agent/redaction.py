@@ -73,6 +73,15 @@ _LONGEST_NOT_A_SECRET = max(map(len, _NOT_A_SECRET))
 # `<hunter2>` or `<sk_live_...>`, is a value.
 _NAMED_VALUE = r"\$(?:\{[A-Z_][A-Z0-9_]*\}|[A-Z_][A-Z0-9_]*)|</?[a-z][a-z-]*>|<\|[a-z0-9_]+\|>"
 _REFERENCE_OR_PLACEHOLDER = re.compile(_NAMED_VALUE)
+# The separator between a secret name and its value. After `=` the value is on the same line
+# (`KEY=` with nothing after it is empty, and the next line is not its value); after `:` it may
+# be on the next line, as in YAML (`password:` then the value). Space before either, newlines
+# included, is allowed as before.
+_SEPARATOR = r"(\s*(?:=[ \t]*|:\s*))"
+# A value taken from the next line is not one when that line is itself an unindented
+# environment-style assignment with a value (`HF_TOKEN:` then `VLLM_PORT=8000`). A URL
+# (`https://...`), an indented value, and base32 or base64 ending in `=` padding are values.
+_ASSIGNMENT = re.compile(r"[A-Z_][A-Z0-9_]*[ \t]*(?:=(?=[^\s=])|:(?:[ \t]|$))", re.MULTILINE)
 # Upper case only, as in `.env` files; like `_SECRET_NAME`, only the final word is matched.
 _ENV_SECRET_NAME = r"(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)"
 
@@ -189,8 +198,17 @@ def _apply_value_rule(rule: _ValueRule, text: str) -> tuple[str, int]:
     while (match := rule.prefix.search(text, search_from)) is not None:
         start = match.end()
         end = _value_end(text, start, runs)
-        if _whole_name_allowed(rule, text, match.start()) and _is_secret_value(
-            text, start, end, rule, digits, letters
+        # Only a value reached across a newline, at the start of an unindented line as in an
+        # environment dump, can be the next line's assignment.
+        next_line_assignment = (
+            "\n" in match.group(match.lastindex or 0)
+            and text[start - 1] == "\n"
+            and _ASSIGNMENT.match(text, start)
+        )
+        if (
+            not next_line_assignment
+            and _whole_name_allowed(rule, text, match.start())
+            and _is_secret_value(text, start, end, rule, digits, letters)
         ):
             pieces += [text[copied : match.start()], match.expand(rule.template)]
             copied = search_from = end
@@ -270,6 +288,8 @@ _RULES: tuple[_Rule, ...] = (
     (
         "secret_assignment",
         re.compile(
+            # A quoted value may also follow `=` on the next line: a line that starts with a quote
+            # is never an assignment.
             rf"(?i)({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"
             # Case-sensitive, though the rule is not: `$var` and `<HUNTER>` are values.
             rf"([\"'])(?!(?-i:{_NAMED_VALUE})\4)"
@@ -298,7 +318,7 @@ _RULES: tuple[_Rule, ...] = (
     # digit. Prose and code (`token: expired`, `next_token = self.advance()`) are kept.
     _ValueRule(
         "secret_assignment",
-        re.compile(rf"(?i)({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"),
+        re.compile(rf"(?i)({_SECRET_NAME})([\"']?){_SEPARATOR}"),
         r"\1\2\3<credential>",
         token_shaped=True,
     ),
@@ -329,6 +349,8 @@ _RULES: tuple[_Rule, ...] = (
         "<path>",
     ),
 )
+# The path rules, for `_name_path_count`.
+_PATH_PATTERNS = tuple(rule[1] for rule in _RULES if isinstance(rule, tuple) and rule[0] == "path")
 # Text a rule cannot match without. A rule whose trigger is absent is skipped, so a long
 # line holding no secret word, `@`, `://` or key header is scanned in a few passes.
 _TRIGGERS: dict[str, re.Pattern[str]] = {
@@ -408,6 +430,39 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
         if not replaced_this_pass:
             break
     return text, dict(counts)
+
+
+def _name_path_count(name: str) -> int:
+    """Host paths in a whole name, leaving out matches that start at a `/` inside it."""
+    return sum(
+        1
+        for pattern in _PATH_PATTERNS
+        for match in pattern.finditer(name)
+        if match.start() == 0 or name[match.start()] != "/"
+    )
+
+
+def redact_name(name: str) -> tuple[str, dict[str, int]]:
+    """Redact a relative file name (`folder/file.json`) one part at a time.
+
+    Joined with `/`, harmless parts can read as a host path that no part holds: in
+    `baseline (clean)/data/trace.json` the `/data/...` after `)` matches the path rule. So each
+    part is checked alone, and the whole name for what spans parts: credentials in a URL, and a
+    path, except one that starts at a `/` inside the name, which is that artifact. An absolute
+    name (`/Users/...`), and a drive path, UNC path or `file://` URL after any part
+    (`run/C:/Users/...`), are still found.
+    """
+    pieces = [redact_text(part) for part in name.split("/")]
+    counts: Counter[str] = Counter()
+    for _, kinds in pieces:
+        counts.update(kinds)
+    whole_text, whole = redact_text(name)
+    spanning = Counter({kind: n for kind, n in whole.items() if kind != "path"})
+    if paths := _name_path_count(name):
+        spanning["path"] = paths
+    if spanning - counts:
+        return whole_text, dict(counts | spanning)
+    return "/".join(text for text, _ in pieces), dict(counts)
 
 
 def redact_reason(text: str, limit: int = MAX_REASON_CHARS) -> str:

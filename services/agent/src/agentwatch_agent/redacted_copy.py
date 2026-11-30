@@ -33,6 +33,7 @@ from agentwatch_agent.redaction import (
     SECRET_PLACEHOLDER,
     is_secret_name,
     is_secret_value,
+    redact_name,
     redact_text,
 )
 
@@ -173,7 +174,7 @@ def _source_files(source: Path) -> list[Path]:
                 continue
             path = here / name
             relative = path.relative_to(source).as_posix()
-            shown, kinds = redact_text(relative)
+            shown, kinds = redact_name(relative)
             if kinds:
                 raise RedactionError(f"{shown}: the name holds a sensitive value; rename it first")
             if is_link(path):

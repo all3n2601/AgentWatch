@@ -51,15 +51,17 @@ import zlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 
+from agentwatch_agent.redacted_copy import MANIFEST_FILE as REDACTION_MANIFEST
 from agentwatch_agent.redacted_copy import is_link
 from agentwatch_agent.redaction import (
     LIMITATIONS,
     REDACTION_METHOD,
     is_secret_name,
     is_secret_value,
+    redact_name,
     redact_text,
 )
 from agentwatch_agent.zip_layout import check_layout
@@ -69,6 +71,9 @@ CLEAN, REFUSED = "clean", "refused"
 # Evidence files are at most tens of MB; a larger file is not read rather than read slowly.
 MAX_FILE_BYTES = 256 * 1024 * 1024
 _ZIP_ENCRYPTED_FLAG = 0x1
+# Where a `redact` manifest (`redaction.json`) holds file names: each copied file's `path` and
+# each file left out.
+_MANIFEST_NAMES = re.compile(r"/files/\d+/path|/not_copied/\d+")
 _NUL_IN_NAME = "name holds a NUL character, so tools show it differently"
 # A backslash as JSON and Python `repr` write it.
 _ESCAPED_BACKSLASH = "\\\\"
@@ -142,19 +147,40 @@ def sensitive_kinds(text: str) -> Kinds:
     return counts
 
 
+def _escape(text: str) -> str:
+    """Control codes shown escaped, so a crafted name cannot start a new output line."""
+    return _UNPRINTABLE.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
+
+
 def _safe(text: str) -> str:
-    """Text fit for the report: names and keys can hold a path or address, or control codes."""
-    redacted = redact_text(text)[0]
-    return _UNPRINTABLE.sub(lambda match: f"\\u{ord(match.group()):04x}", redacted)
+    """Text fit for the report: keys and comments can hold a path or address, or control codes."""
+    return _escape(redact_text(text)[0])
+
+
+def _safe_name(name: str) -> str:
+    """A file or folder name fit for the report, redacted part by part like `_name_kinds`."""
+    return _escape(redact_name(name)[0])
+
+
+def _name_kinds(name: str) -> Kinds:
+    """Sensitive values in a relative name, judged part by part (`redact_name`)."""
+    return redact_name(name)[1]
 
 
 def _pointer_segment(key: str) -> str:
     return _safe(key).replace("~", "~0").replace("/", "~1")
 
 
-def _check_json_value(value: JsonValue, pointer: str, findings: list[tuple[str, Kinds]]) -> None:
+def _check_json_value(
+    value: JsonValue,
+    pointer: str,
+    findings: list[tuple[str, Kinds]],
+    names: re.Pattern[str] | None = None,
+) -> None:
+    """Check a parsed value; strings at a pointer that `names` matches are file names."""
     if isinstance(value, str):
-        if kinds := sensitive_kinds(value):
+        is_name = names is not None and names.fullmatch(pointer) is not None
+        if kinds := (_name_kinds(value) if is_name else sensitive_kinds(value)):
             findings.append((pointer or "/", kinds))
     elif isinstance(value, _PairList):
         for key, item in value:
@@ -164,10 +190,10 @@ def _check_json_value(value: JsonValue, pointer: str, findings: list[tuple[str, 
             if is_secret_name(key):
                 _check_secret_field(item, child, findings)
             else:
-                _check_json_value(item, child, findings)
+                _check_json_value(item, child, findings, names)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            _check_json_value(item, f"{pointer}/{index}", findings)
+            _check_json_value(item, f"{pointer}/{index}", findings, names)
 
 
 def _check_secret_field(value: JsonValue, pointer: str, findings: list[tuple[str, Kinds]]) -> None:
@@ -189,14 +215,16 @@ def _parse_json(text: str) -> JsonValue:
     return json.loads(text, object_pairs_hook=_PairList)
 
 
-def _check_parsed(text: str, prefix: str) -> list[tuple[str, Kinds]] | None:
+def _check_parsed(
+    text: str, prefix: str, names: re.Pattern[str] | None = None
+) -> list[tuple[str, Kinds]] | None:
     """Findings in one JSON document, or None when it does not parse."""
     try:
         value = _parse_json(text)
     except ValueError:
         return None
     findings: list[tuple[str, Kinds]] = []
-    _check_json_value(value, "", findings)
+    _check_json_value(value, "", findings, names)
     return [(f"{prefix}{where}", kinds) for where, kinds in findings]
 
 
@@ -266,6 +294,21 @@ def _spanning_findings(lines: list[str], per_line: list[Kinds]) -> list[tuple[st
     return findings
 
 
+def _is_redact_manifest(name: str, text: str) -> bool:
+    """Whether a file is a manifest written by this version of `redact`.
+
+    Only `redaction.json` recording `REDACTION_METHOD` qualifies, wherever it sits (a zipped
+    copy often keeps its folder), so another file of that name gets no exemption.
+    """
+    if PurePosixPath(name).name != REDACTION_MANIFEST:
+        return False
+    try:
+        value = _parse_json(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(value, _PairList) and ("method", REDACTION_METHOD) in value
+
+
 def _check_content(name: str, data: bytes) -> list[tuple[str, Kinds]]:
     """Findings in one file as (location, kinds).
 
@@ -280,7 +323,10 @@ def _check_content(name: str, data: bytes) -> list[tuple[str, Kinds]]:
     lowered = name.lower()
     try:
         if lowered.endswith(".json"):
-            parsed = _check_parsed(text, "")
+            # A manifest `redact` wrote lists the copied and left-out files by relative name;
+            # those are judged as names, part by part, as the files' own names are.
+            names = _MANIFEST_NAMES if _is_redact_manifest(name, text) else None
+            parsed = _check_parsed(text, "", names)
             if parsed is None:
                 raise _Unscannable("not valid JSON, so its fields cannot be checked")
             return parsed
@@ -388,8 +434,8 @@ def _too_large() -> _Unscannable:
 def _scan(
     entry: _Entry, read: Callable[[], bytes], report: CheckReport, totals: Counter[str]
 ) -> None:
-    shown = _safe(entry.name)
-    if name_kinds := sensitive_kinds(entry.name):
+    shown = _safe_name(entry.name)
+    if name_kinds := _name_kinds(entry.name):
         report["findings"].append({"file": shown, "location": "file name", "kinds": name_kinds})
         totals.update(name_kinds)
     try:
@@ -421,8 +467,10 @@ def _empty_folder_entry(info: zipfile.ZipInfo) -> bool:
 
 def _check_name(name: str, report: CheckReport, totals: Counter[str]) -> None:
     """A name is shared even where there is no content to scan: an empty folder, a raw name."""
-    if kinds := sensitive_kinds(name):
-        report["findings"].append({"file": _safe(name), "location": "file name", "kinds": kinds})
+    if kinds := _name_kinds(name):
+        report["findings"].append(
+            {"file": _safe_name(name), "location": "file name", "kinds": kinds}
+        )
         totals.update(kinds)
 
 
@@ -465,7 +513,7 @@ def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str
                 _check_name(info.orig_filename, report, totals)
             if "\x00" in info.orig_filename:
                 report["unscanned"].append(
-                    {"file": _safe(info.orig_filename), "reason": _NUL_IN_NAME}
+                    {"file": _safe_name(info.orig_filename), "reason": _NUL_IN_NAME}
                 )
         # Sorted by name, keeping archive order among repeated names.
         for info in sorted(members, key=lambda member: member.filename):
@@ -476,7 +524,9 @@ def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str
                 totals,
             )
         for info in infos:
-            _comment_findings(f"{_safe(info.filename)} (zip member)", info.comment, report, totals)
+            _comment_findings(
+                f"{_safe_name(info.filename)} (zip member)", info.comment, report, totals
+            )
         _comment_findings("(zip archive)", archive.comment, report, totals)
         layout = check_layout(raw, bundle.stat().st_size, archive, MAX_FILE_BYTES)
         for label, text in layout.extra_texts:
@@ -490,7 +540,7 @@ def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str
 
 def check_bundle(bundle: Path) -> CheckReport:
     """Check a folder or `.zip` bundle; the report's verdict is `clean` or `refused`."""
-    shown = _safe(bundle.name)
+    shown = _safe_name(bundle.name)
     report: CheckReport = {
         "method": CHECK_METHOD,
         "redaction_method": REDACTION_METHOD,
@@ -504,12 +554,13 @@ def check_bundle(bundle: Path) -> CheckReport:
             *LIMITATIONS,
             "A clean result means no rule matched, not that the bundle holds no secret",
             "Extended file attributes are not checked; share a zip made without them",
+            "A manifest recording the redact method is trusted to list names; do not edit one",
         ],
     }
     totals: Counter[str] = Counter()
     if is_link(bundle):
         raise BundleError(f"{shown} is a symbolic link or junction; check its target")
-    if kinds := sensitive_kinds(bundle.name):
+    if kinds := _name_kinds(bundle.name):
         # The bundle's own name travels with it, as `redact` redacts its source folder's name.
         report["findings"].append({"file": shown, "location": "bundle name", "kinds": kinds})
         totals.update(kinds)

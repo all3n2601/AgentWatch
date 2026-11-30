@@ -7,6 +7,7 @@ from agentwatch_agent.redaction import (
     LIMITATIONS,
     is_secret_name,
     is_secret_value,
+    redact_name,
     redact_reason,
     redact_text,
 )
@@ -519,3 +520,77 @@ def test_a_quoted_reference_or_marker_is_kept_as_in_json(text):
 )
 def test_a_whole_reference_with_a_digit_is_kept_in_text_as_in_json(text):
     assert redact_text(text) == (text, {})
+
+
+# --- Round 8 (#113): names part by part, `=` values on their own line ---------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "DB_PASSWORD=\nDB_HOST=db1.example",
+        "NAME_TOKEN=\nOTHER_PORT=8000",
+        "HF_TOKEN:\nVLLM_PORT=8000",
+    ],
+)
+def test_an_empty_value_does_not_take_the_next_line_however_it_looks(text):
+    assert redact_text(text) == (text, {})
+
+
+def test_a_value_after_a_colon_may_still_be_on_the_next_line():
+    assert redact_text(f"{PW.lower()}:\n  abc12345xyz") == (
+        f"{PW.lower()}:\n  <credential>",
+        {"secret_assignment": 1},
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["baseline (clean)/data/trace.json", "run [a]/tmp/x.json", "a-/var/b.json", "x /run/y"]
+)
+def test_harmless_folder_names_do_not_join_into_a_host_path(name):
+    assert redact_name(name) == (name, {})
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "kinds"),
+    [
+        ("/Users/alice/x.json", "<path>", {"path": 1}),
+        ("alice@example.com/run.json", "<email>/run.json", {"email": 1}),
+        (
+            "notes/https://bob:pw1234@host/x",
+            "notes/https://<credentials>@host/x",
+            {"url_credentials": 1},
+        ),
+    ],
+)
+def test_a_name_still_finds_absolute_paths_and_values_across_parts(name, expected, kinds):
+    assert redact_name(name) == (expected, kinds)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("run/C:/Users/alice/x.json", "run/<path>"),
+        ("run/c:/Users/alice/x.json", "run/<path>"),
+        ("x/file:///Users/alice/s.json", "x/<path>"),
+    ],
+)
+def test_a_drive_path_or_file_url_after_a_part_of_a_name_is_found(name, expected):
+    assert redact_name(name) == (expected, {"path": 1})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "TOTP_SECRET:\n  JBSWY3DPEHPK3PXP3Q==",
+        "api_key:\n  ABCDEFGH12345678=",
+        f"{PW}:\nAB12CD34EF56=",
+        "api_key:\n  dGhpc2lzYXNlY3JldA==",
+        "token:\n  abc123def:ghi456",
+        f'{PW.lower()} =\n  "hunter22"',
+        f'{PW.lower()}\n= "hunter22"',
+        "api_key\n: a1b2c3d4e5",
+    ],
+)
+def test_a_value_on_the_next_line_that_is_not_an_assignment_is_redacted(text):
+    assert redact_text(text)[1] == {"secret_assignment": 1}
