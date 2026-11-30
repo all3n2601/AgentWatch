@@ -321,8 +321,9 @@ These can be completed before adding an agent.
   `large-runs.spec.ts` keeps the same flows as functional checks without timing. That run met
   all 20 budgeted measurements, including a new one: the longest task over three polls of a
   live run's page with the Timeline panel hidden, 0 ms.
-  Open: the `/runs/{live}` first render on CI (15 s, follow-up issue), and the budgets on CI
-  hardware generally.
+  Open: the `/runs/{live}` first render on CI (15 s; follow-up in draft
+  [PR #116](https://github.com/all3n2601/AgentWatch/pull/116)), and the budgets on CI hardware
+  generally.
 - [ ] Cross-browser checks beyond the in-app browser used so far.
 - [ ] Full repository checks, including Go and shared packages, on the final integrated branch.
 - [ ] Observe a successful remote CI run; configuration alone does not establish this.
