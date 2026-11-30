@@ -246,6 +246,38 @@ export const runClosed = (feed: RunFeed) =>
   feed.snapshot !== null && terminalStates.includes(feed.snapshot.state);
 
 /**
+ * While a run's record backlog is read page by page, the feed is shown at most this often.
+ * Each shown feed redraws the open tab; reading a 10,000-record run takes about 40 pages,
+ * and redrawing the Timeline for each one was the largest cost of a large live run's first
+ * render (docs/superpowers/plans/2026-11-29-live-run-page-first-render.md).
+ */
+export const DRAIN_SHOW_INTERVAL_MS = 250;
+
+/** The feed last shown to the page, and when (the browser's monotonic time). */
+export type ShownFeed = { feed: RunFeed; atMs: number };
+
+/**
+ * Whether to show `next` now. While record pages are still being drained over a working
+ * connection, a new page is shown only DRAIN_SHOW_INTERVAL_MS after the last shown feed, so
+ * pages that arrive close together are drawn once. Everything else is shown at once: the
+ * first feed, the last page of a drain, a failed or recovered read, and a late-evidence
+ * check. Records are never dropped: a page not shown now is part of the next feed shown.
+ * `nowMs` is the caller's clock (performance.now() in the browser), so tests need no sleeps.
+ */
+export function shouldShowFeed(
+  shown: ShownFeed | null,
+  next: RunFeed,
+  nowMs: number,
+): boolean {
+  if (shown === null) return true;
+  if (!next.draining) return true;
+  if (next.connection.status !== "connected") return true;
+  if (shown.feed.connection.status !== next.connection.status) return true;
+  if (shown.feed.lateCheck !== next.lateCheck) return true;
+  return nowMs - shown.atMs >= DRAIN_SHOW_INTERVAL_MS;
+}
+
+/**
  * Delay before the next read, or null to stop. A closed run stops once its records are
  * drained; late evidence can still arrive, so viewers can check again explicitly.
  */

@@ -17,7 +17,9 @@ import {
   nextPollDelayMs,
   runClosed,
   settleLateCheck,
+  shouldShowFeed,
   type RunFeed,
+  type ShownFeed,
   type RunListFeed,
 } from "@/lib/live-poll";
 
@@ -85,6 +87,12 @@ export function useRunFeed(runId: string | null) {
   useEffect(() => {
     if (!runId) return;
     let current = initialRunFeed(runId);
+    // What the page last showed; pages read close together while draining are shown once.
+    let shown: ShownFeed | null = null;
+    const show = (nowMs: number) => {
+      shown = { feed: current, atMs: nowMs };
+      setFeed(current);
+    };
     const polling = startPolling(async (signal) => {
       const result = await liveApi.runSnapshot(runId, current.cursor, {
         signal,
@@ -94,14 +102,15 @@ export function useRunFeed(runId: string | null) {
         ? applySnapshot(current, result.data, performance.now())
         : applyFailure(current, result, Math.random());
       current = settleLateCheck(current, result.ok ? null : result, Date.now());
-      setFeed(current);
+      const nowMs = performance.now();
+      if (shouldShowFeed(shown, current, nowMs)) show(nowMs);
       return nextPollDelayMs(current);
     });
     readNow.current = () => {
       // On a closed run, an explicit read is a late-evidence check the viewer sees settle.
       if (runClosed(current)) {
         current = beginLateCheck(current);
-        setFeed(current);
+        show(performance.now());
       }
       polling.now();
     };

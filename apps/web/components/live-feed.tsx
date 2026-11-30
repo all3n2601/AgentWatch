@@ -318,9 +318,10 @@ function stepRow(
  * While a large run's records are read page by page, each page used to redraw the whole chart,
  * about 40 times for 10,000 records, and that redrawing was the largest cost of a large live
  * run's first render (docs/superpowers/plans/2026-11-29-live-run-page-first-render.md). The
- * chart now takes a deferred copy of the run: a new page re-renders it in the background, and
- * a newer page arriving meanwhile replaces that render, so pages that arrive close together are
- * drawn once. The chart always catches up to the latest run.
+ * feed is shown at most every DRAIN_SHOW_INTERVAL_MS while draining (lib/live-poll.ts), and
+ * the chart takes a deferred copy of the run: it re-renders in the background, and a newer run
+ * arriving meanwhile replaces that render. On a busy CPU that skips further redraws; the
+ * chart always catches up to the latest run.
  */
 export function LiveTimelineView({ run }: { run: LiveFeedRun }) {
   return <LiveTimelineChart run={useDeferredValue(run)} />;
