@@ -594,3 +594,82 @@ def test_a_drive_path_or_file_url_after_a_part_of_a_name_is_found(name, expected
 )
 def test_a_value_on_the_next_line_that_is_not_an_assignment_is_redacted(text):
     assert redact_text(text)[1] == {"secret_assignment": 1}
+
+
+# --- Round 9 (#113): shell expansions ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"DB_{PW}=${{DB_{PW}:-changeme}}", f"DB_{PW}=<credential>"),
+        (f"POSTGRES_{PW}: ${{POSTGRES_{PW}:-agentwatch}}", f"POSTGRES_{PW}: <credential>"),
+        (f"DB_{PW}=$1", f"DB_{PW}=<credential>"),
+        (f"{PW.lower()}=$var", f"{PW.lower()}=<credential>"),
+        (f'{PW.lower()}: "${{DB_{PW}:-x}}"', f'{PW.lower()}: "<credential>"'),
+    ],
+)
+def test_a_shell_expansion_with_a_default_is_replaced_whole(text, expected):
+    # Never only the `$`: the whole expansion, which may carry a real default, is the value.
+    assert redact_text(text) == (expected, {"secret_assignment": 1})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"POSTGRES_{PW}: ${{POSTGRES_{PW}:?set it}}",
+        f"DB_{PW}=${{DB_{PW}?required}}",
+        f'{PW.lower()}: "${{DB_{PW}:?x}}"',
+        f"{PW.lower()}=$ x",
+    ],
+)
+def test_a_required_variable_or_a_lone_dollar_is_kept(text):
+    assert redact_text(text) == (text, {})
+
+
+def test_a_required_variable_is_kept_in_json_and_a_default_is_not():
+    assert is_secret_value(f"${{POSTGRES_{PW}:?set it}}") is False
+    assert is_secret_value(f"${{POSTGRES_{PW}:-x}}") is True
+
+
+def test_runs_of_unclosed_expansions_are_matched_in_linear_time():
+    started = time.monotonic()
+    redact_text(f"{PW.lower()}=${{" * 60_000)
+    redact_text(f"{PW.lower()}=${{A:-b c}}x " * 20_000)
+    # About 0.8 s on a laptop.
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"DB_{PW}=${{DB_HOST}}${{DB_{PW}:-hunter2}}", f"DB_{PW}=<credential>"),
+        (f"{PW.lower()}=${{PREFIX}}${{SUFFIX:-s3cret}}", f"{PW.lower()}=<credential>"),
+        (f"DB_{PW}=${{DB_{PW}:-${{FALLBACK:-hunter2}}}}", f"DB_{PW}=<credential>"),
+        (f"{PW.lower()}=${{X:? unclosed rest\nnext", f"{PW.lower()}=<credential>\nnext"),
+    ],
+)
+def test_adjacent_nested_and_unclosed_expansions_are_replaced_whole(text, expected):
+    assert redact_text(text) == (expected, {"secret_assignment": 1})
+
+
+def test_a_lone_dollar_is_not_a_secret_in_json_either():
+    assert is_secret_value("$") is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"x{PW}=${{A}}" * 20_000,
+        f"{PW.lower()}=${{A}}" * 20_000 + "(",
+        f"x{PW}=${{A}}yyyy" * 20_000,
+        "token: ${" * 200_000,
+        "api_key: ${A}${" * 200_000,
+    ],
+)
+def test_chains_of_expansions_are_matched_in_linear_time(text):
+    # A value runs through a chain of expansions; where it ends is found once, not again for
+    # every later prefix. About 0.2 s on a laptop; walking each chain again took minutes.
+    started = time.monotonic()
+    redact_text(text)
+    assert time.monotonic() - started < 10

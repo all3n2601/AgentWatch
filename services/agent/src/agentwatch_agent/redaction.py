@@ -58,6 +58,7 @@ _VALUE_END = r"\s\"',;()\[\]{}"
 # stops partway through a value (`abc123def()` is code, not `<credential>f()`).
 _CALL_OR_INDEX = "(["
 _DIGIT = re.compile(r"\d")
+_LINE_END = re.compile(r"\n")
 _LETTER = re.compile(r"[A-Za-z]")
 SECRET_PLACEHOLDER = "<credential>"
 # A JSON field name whose value is a secret: one ending in a secret word after any separator
@@ -67,11 +68,15 @@ _SECRET_FIELD_NAME = re.compile(
 )
 _NOT_A_SECRET = frozenset({"none", "null", "nil", "true", "false"})
 _LONGEST_NOT_A_SECRET = max(map(len, _NOT_A_SECRET))
-# Values that name a secret rather than hold one: a `$VAR` or `${VAR}` reference to an
-# environment-style (upper-case) name, a placeholder the rules write (`<credential>`), or a
-# tokenizer marker (`<pad>`, `</s>`, `<|eot_id|>`). Anything else in angle brackets, such as
-# `<hunter2>` or `<sk_live_...>`, is a value.
-_NAMED_VALUE = r"\$(?:\{[A-Z_][A-Z0-9_]*\}|[A-Z_][A-Z0-9_]*)|</?[a-z][a-z-]*>|<\|[a-z0-9_]+\|>"
+# Values that name a secret rather than hold one: a `$VAR`, `${VAR}` or `${VAR:?message}`
+# reference to an environment-style (upper-case) name (the message only says the variable is
+# required), a placeholder the rules write (`<credential>`), or a tokenizer marker (`<pad>`,
+# `</s>`, `<|eot_id|>`). An expansion with a default (`${VAR:-changeme}`) may carry a real
+# value, and anything else in angle brackets (`<hunter2>`, `<sk_live_...>`) is a value.
+_NAMED_VALUE = (
+    r"\$(?:\{[A-Z_][A-Z0-9_]*(?::?\?[^}\n${]*)?\}|[A-Z_][A-Z0-9_]*)"
+    r"|</?[a-z][a-z-]*>|<\|[a-z0-9_]+\|>"
+)
 _REFERENCE_OR_PLACEHOLDER = re.compile(_NAMED_VALUE)
 # The separator between a secret name and its value. After `=` the value is on the same line
 # (`KEY=` with nothing after it is empty, and the next line is not its value); after `:` it may
@@ -159,6 +164,10 @@ def _is_secret_value(
 ) -> bool:
     if end == start or (end < len(text) and text[end] in _CALL_OR_INDEX):
         return False
+    if end - start == 1 and text[start] == "$":  # no slice: a value can be a whole line
+        # A lone `$` (before a space or a bracket) holds nothing; an expansion starting with it
+        # is already one value (`_value_end`).
+        return False
     # A reference or placeholder names a secret, for every rule, when it is the whole value:
     # `$VARabc`, `${VAR}abc` and `<hunter2>` are values (`_value_end` extends a value past the
     # braces of `${VAR}`), and `${S3_KEY}` is a reference however token-like its name.
@@ -175,29 +184,73 @@ def _is_secret_value(
     return not (end - start <= _LONGEST_NOT_A_SECRET and text[start:end].lower() in _NOT_A_SECRET)
 
 
-def _value_end(text: str, start: int, runs: _Lookahead) -> int:
+def _brace_closes(text: str) -> dict[int, int]:
+    """For each `${` in text, where its matching `}` on the same line is, in one pass.
+
+    Braces nest (`${A:-${B:-x}}`); an expansion left unclosed when its line ends has no entry.
+    """
+    closes: dict[int, int] = {}
+    stack: list[int] = []  # opening positions; -1 for a `{` that does not start an expansion
+    for index, character in enumerate(text):
+        if character == "{":
+            stack.append(index - 1 if index and text[index - 1] == "$" else -1)
+        elif character == "}" and stack:
+            if (opening := stack.pop()) >= 0:
+                closes[opening] = index
+        elif character == "\n":
+            stack.clear()
+    return closes
+
+
+def _value_end(
+    text: str,
+    start: int,
+    runs: _Lookahead,
+    closes: dict[int, int],
+    lines: _Lookahead,
+    chain_ends: dict[int, int],
+) -> int:
     """Where an unquoted value starting at `start` ends.
 
-    A value ends at a value-ending character, except that one starting with a reference or
-    placeholder whose own characters include them (`${VAR}`) runs on past it, so text after
-    the braces (`${VAR}hunter2`) belongs to the value.
+    A value ends at a value-ending character, except that a shell expansion in braces is part of
+    it, spaces and all: one alone (`${VAR:-default}`), several in a row (`${A}${B:-x}`), nested
+    (`${A:-${B:-x}}`) or followed by text (`${VAR}hunter2`). An expansion left unclosed on its
+    line runs to the end of the line, so its default is never left behind. Where a chain of
+    expansions ends is remembered (`chain_ends`, by each `${` it passed), so a later value that
+    starts inside an already walked chain does not walk it again: the work stays linear.
     """
-    end = runs.at_or_after(start)
-    named = _REFERENCE_OR_PLACEHOLDER.match(text, start)
-    if named and named.end() > end:
-        end = runs.at_or_after(named.end())
+    position = start
+    walked: list[int] = []
+    while True:
+        end = runs.at_or_after(position)
+        opening = end - 1 if end < len(text) and text[end] == "{" else start - 1
+        if opening < start or not text.startswith("${", opening):
+            break
+        if opening in chain_ends:
+            end = chain_ends[opening]
+            break
+        walked.append(opening)
+        if opening not in closes:
+            end = lines.at_or_after(opening)
+            break
+        position = closes[opening] + 1
+    for passed in walked:
+        chain_ends[passed] = end
     return end
 
 
 def _apply_value_rule(rule: _ValueRule, text: str) -> tuple[str, int]:
     """Replace each secret value, scanning left to right like `re.subn`."""
     runs = _Lookahead(re.compile(rf"[{_VALUE_END}]"), text)
+    closes = _brace_closes(text) if "${" in text else {}
+    lines = _Lookahead(_LINE_END, text)
+    chain_ends: dict[int, int] = {}
     digits, letters = _Lookahead(_DIGIT, text), _Lookahead(_LETTER, text)
     pieces: list[str] = []
     copied = search_from = replaced = 0
     while (match := rule.prefix.search(text, search_from)) is not None:
         start = match.end()
-        end = _value_end(text, start, runs)
+        end = _value_end(text, start, runs, closes, lines, chain_ends)
         # Only a value reached across a newline, at the start of an unindented line as in an
         # environment dump, can be the next line's assignment.
         next_line_assignment = (
@@ -303,7 +356,8 @@ _RULES: tuple[_Rule, ...] = (
     # secret, however plain (`POSTGRES_PASSWORD=agentwatch`).
     _ValueRule(
         "secret_assignment",
-        re.compile(rf"({_ENV_SECRET_NAME})([ \t]*=[ \t]*|:[ \t]+)"),
+        # Space before `=` may hold a newline, as on `main`; after it the value stays on the line.
+        re.compile(rf"({_ENV_SECRET_NAME})(\s*=[ \t]*|:[ \t]+)"),
         r"\1\2<credential>",
         token_shaped=False,
         name_characters=re.compile(r"[A-Z0-9_]"),
@@ -396,6 +450,7 @@ def is_secret_value(value: object) -> bool:
     stripped = value.strip()
     return (
         bool(stripped)
+        and stripped != "$"
         and stripped.lower() not in _NOT_A_SECRET
         and _REFERENCE_OR_PLACEHOLDER.fullmatch(stripped) is None
     )

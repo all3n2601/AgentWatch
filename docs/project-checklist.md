@@ -1378,7 +1378,12 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   drive path, UNC path or `file://` URL after any part, and a value spanning parts are still
   found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
   takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
-  assignment (indented values and base32 or base64 with `=` padding are still found).
+  assignment (indented values and base32 or base64 with `=` padding are still found). Ninth
+  round: a shell expansion in braces is part of one value, never a lone `$`, alone, in a row
+  (`${A}${B:-x}`), nested (`${A:-${B:-x}}`) or left unclosed (then to the end of its line): a
+  required-variable form (`${VAR:?message}`) is kept, and one with a default
+  (`${VAR:-changeme}`), which may carry a real value, is replaced whole; and the name in a zip's
+  Unicode path field is judged as a name.
   A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
