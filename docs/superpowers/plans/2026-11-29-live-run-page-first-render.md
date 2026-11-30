@@ -7,7 +7,8 @@ Progress: the CI budget job (see "CI measurement") was written on 2026-11-29 in 
 reaches this branch through `main`. On 2026-11-29, before any measurement, the measurement
 design changed for Benoy's review of #117: ABBA run order, the judge checked as an identical
 input and run from the merge base, at most 10 runs, and an A/A run for the noise floor.
-Profiling (plan step 1) and the fix have not started.
+The development-machine "before" numbers and the profile (plan step 1) were taken on
+2026-11-29; see "Before numbers and profile". The fix has not started.
 
 ## Problem
 
@@ -52,6 +53,127 @@ including the Attribution tab next to the live tabs.
 How the 15 s splits between these costs hasn't been measured. Rebuilding everything on each
 read and redrawing the visible chart are the leading suspects, because the visible Timeline is
 the main difference between this page and `/live`.
+
+## Before numbers and profile (development machine, 2026-11-29)
+
+### Before
+
+These were taken with `pnpm test:budgets` before any code change, on branch commit `d4d3cb4`,
+whose app code is `main`'s (`f3a5d89`). The machine is an Apple M4 with 10 logical CPUs,
+running Node 25.8.0. There were 3 runs, one after another, and every run is listed.
+
+| Page | Measurement | Budget (ms) | Runs (ms) | Median (ms) |
+| --- | --- | --- | --- | --- |
+| `/runs` | first tab visible | 5,000 | 329, 321, 344 | 329 |
+| `/runs` | switch to Compare selection tab | 1,000 | 46, 53, 55 | 53 |
+| `/live` | first tab visible (all records read) | 5,000 | 2,206, 2,817, 2,273 | 2,273 |
+| `/live` | switch to Timeline | 1,000 | 420, 487, 423 | 423 |
+| `/live` | switch to Resources | 1,000 | 580, 521, 507 | 521 |
+| `/live` | switch to Evidence | 1,000 | 285, 272, 280 | 280 |
+| `/live` | switch to Status | 1,000 | 260, 213, 202 | 213 |
+| `/live` | longest task over 3 polls (Status, Timeline) | 500 | 0 in every run | 0 |
+| `/runs/{live}` | first tab visible (Timeline, all records read) | 5,000 | 4,464, 4,356, 4,417 | 4,417 |
+| `/runs/{live}` | switch to Resources | 1,000 | 702, 638, 655 | 655 |
+| `/runs/{live}` | switch to Live status | 1,000 | 336, 320, 324 | 324 |
+| `/runs/{live}` | switch to Timeline | 1,000 | 462, 391, 398 | 398 |
+| `/runs/{live}` | longest task over 3 polls (Timeline shown, hidden) | 500 | 0 in every run | 0 |
+| `/runs/{saved}` | first tab visible (Diagnosis) | 5,000 | 247, 250, 247 | 247 |
+| `/runs/{saved}` | switch to Timeline | 1,000 | 333, 342, 324 | 333 |
+| `/runs/{saved}` | switch to Agent | 1,000 | 286, 279, 269 | 279 |
+| `/runs/{saved}` | switch to Resources | 1,000 | 89, 83, 78 | 83 |
+| `/runs/{saved}` | switch to Evidence | 1,000 | 267, 247, 250 | 250 |
+
+The measurements without a budget were also recorded and are kept with the runs:
+- `/runs` next list page: 83, 95 and 105 ms;
+- `/runs` load older saved runs: 82, 84 and 85 ms;
+- `/live` longest task while loading: 170, 196 and 137 ms;
+- `/runs/{live}` longest task while loading: 239, 224 and 235 ms.
+
+### Profile of the `/runs/{live}` first tab
+
+**How it was taken:**
+- The budget fixture's run, opened on `/runs/{id}?tab=timeline`.
+- 3 runs each at 1× and 4× CPU throttling (Chrome DevTools Protocol throttling, which slows
+  the page only, not the server).
+- A Chromium trace split the main thread's time by kind of work.
+- A temporary build (not committed) added `performance.measure` around:
+  - reading and parsing each response body;
+  - the browser's schema validation;
+  - `applySnapshot` and `liveFeedRun`;
+  - `wallTimeline`;
+  - a count of Timeline renders.
+
+**Medians of 3 runs, in ms:**
+
+| | 1× | 4× |
+| --- | --- | --- |
+| First tab visible (in this script; see "Measurement finding") | 2,171 | 8,576 |
+| Server render of the document (request to first byte) | 91 | 93 |
+| Main thread busy | 1,995 | 8,517 |
+| Main thread idle (waiting for the network) | 177 | 107 |
+| Style + layout + paint | 911 (292 + 365 + 254) | 3,852 (1,264 + 1,461 + 1,127) |
+| Task time not attributed to a traced event | 292 | 1,725 |
+| Reading and parsing response bodies (`response.json()`) | 230 | 1,190 |
+| Other JavaScript: React render and commit, Next.js, hydration | ≈272 | ≈891 |
+| `liveFeedRun` (the rebuild from every record), 38–40 calls | 122 | 410 |
+| Browser-side schema validation, 37–39 reads | 70 | 251 |
+| Garbage collection | 72 | 160 |
+| `applySnapshot` and `wallTimeline` | ≤ 5 | ≤ 25 |
+| Timeline renders before the first tab was complete | 38–40 | 36–37 |
+
+**Notes on the figures:**
+- The main thread is busy for almost the whole time: at 4×, idle is about 1%. The page is
+  limited by work in the browser, not by the network or the server.
+- The Timeline renders once per read, about 40 times. Style, layout and paint of that growing
+  chart are the largest share, about 45% of the busy time at both rates. React's own render
+  and commit is part of "other JavaScript", which is a remainder: script time minus the
+  measured parts.
+- The rebuild from every record (`liveFeedRun`) is about 5–6% of the busy time. Validation is
+  3–4%.
+- "Reading and parsing response bodies" includes waiting for the body to arrive. It scales
+  with throttling, so it's mostly parsing.
+- The server render is under 0.1 s, so skipping `loadExperiments` can save at most part of
+  that on this fixture, which has no saved history.
+- The route costs about 300 ms per full read of the run on the server: 40 pages in 182–206 ms
+  directly from the fixture API, against 485–492 ms through `/api/live/runs/{id}`. Most of
+  that overlaps the browser's work.
+
+**What this means for the fix:** the main cost is redrawing the visible Timeline on each of
+about 40 reads. So deferring the Timeline (plan step 4) is the change most likely to matter.
+Incremental derivation (plan step 3) can save at most the ~5–6% `liveFeedRun` share, and
+skipping `loadExperiments` (plan step 2) at most part of the 0.1 s server render. All three
+are still done and measured, as planned.
+
+### Measurement finding: the budget test's waiting adds to what it measures
+
+The profiling script measured the first tab at about 2.2 s unthrottled, where
+`pnpm test:budgets` measured about 4.4 s for the same flow. The cause was checked on
+2026-11-29 with the same temporary instrumented build, 3 runs per variant (ms). Its timing
+marks cost far less than the differences shown.
+
+| How the script waits for the Timeline | First tab |
+| --- | --- |
+| `locator.waitFor()` | 2,366, 2,158, 2,175 |
+| plus the budget test's long-task observer | 2,153, 2,196, 2,183 |
+| plus Playwright's "Desktop Chrome" device settings | 2,204, 2,213, 2,188 |
+| `expect(locator).toBeVisible()`, as the budget flow does | 4,150, 3,056, 3,067 |
+| all three of the above | 2,990, 3,042, 3,132 |
+| the budget test itself, with Playwright's trace off (2 runs) | 4,292, 4,235 |
+| the budget test itself, as configured (trace kept on failure; 1 run) | 4,386 |
+
+- `expect(...).toBeVisible()` re-queries the page's text while the 2,000-row page loads, on
+  the same main thread. That adds roughly 0.9–2 s.
+- The Playwright test runner adds about another second that hasn't been isolated.
+- Playwright's trace doesn't change the first tab much, but it adds about 300 ms to the
+  `/runs/{live}` switch to Resources (680 ms with the trace, about 360 ms without).
+- The budget spec and its flows are declared inputs and aren't changed here, so before and
+  after are measured the same way. Reported as a finding: the absolute numbers include this
+  overhead on every machine, including CI.
+
+During one of these checks, a single run of the budget test stopped reading records partway,
+at 1,094 of 2,000 steps, and hit its 180 s timeout. The command took over 300 s, so the
+runner's own timers were late as well. That matches the intermittent host stalls recorded
+in #112, but it isn't proven. The rerun passed.
 
 ## Acceptance criterion
 
