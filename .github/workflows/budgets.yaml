@@ -4,16 +4,21 @@ name: Large-run budgets
 # as declared on 2026-11-29 for the live run page work (see #116; its plan,
 # docs/superpowers/plans/2026-11-29-live-run-page-first-render.md, arrives with that PR).
 # The dispatched branch ("after") and its merge base with the default branch ("before") are
-# built and measured in the same run on the same runner, alternating base, branch, base,
-# branch, …, with the same number of runs each. The job refuses to compare them if the budget
-# spec or fixtures differ, records the runner's CPU model and core count and both commits, and
-# keeps every run's report. It fails when the evidence is incomplete or the declared acceptance
-# criteria are not met; the artifacts are kept either way.
+# built and measured in the same run on the same runner, in ABBA order (base, branch, branch,
+# base, …), with the same number of runs each. The judge (this workflow, e2e/budget-ci.ts and
+# e2e/budget-report.ts) runs from the merge base's checkout, and the job refuses to compare
+# the two commits if the judge, the budget spec or the fixtures differ. It records the
+# runner's CPU model and core count and both commits, and keeps every run's report. It fails
+# when the evidence is incomplete or the declared acceptance criteria are not met; the
+# artifacts are kept either way.
+#
+# Dispatched on the default branch itself, it measures that branch against itself (an A/A
+# run), which shows the runner's noise floor.
 on:
   workflow_dispatch:
     inputs:
       runs:
-        description: Runs of pnpm test:budgets per commit (at least 3)
+        description: Runs of pnpm test:budgets per commit (3 to 10)
         type: number
         default: 3
 
@@ -47,6 +52,10 @@ jobs:
           echo "base=$base_sha" >> "$GITHUB_OUTPUT"
           echo "Base (merge base with $DEFAULT_BRANCH): $base_sha"
           echo "Branch: $branch_sha"
+          if [ ! -f ../base/apps/web/e2e/budget-ci.ts ]; then
+            echo "The merge base has no budget judge (apps/web/e2e/budget-ci.ts); merge $DEFAULT_BRANCH into this branch first."
+            exit 1
+          fi
 
       - uses: pnpm/action-setup@v4
         with:
@@ -59,47 +68,48 @@ jobs:
             branch/pnpm-lock.yaml
             base/pnpm-lock.yaml
 
-      - name: Install the branch
-        working-directory: branch
-        run: pnpm install --frozen-lockfile
+      - name: Install both commits
+        run: |
+          (cd base && pnpm install --frozen-lockfile)
+          (cd branch && pnpm install --frozen-lockfile)
 
-      - name: Check the budget spec and fixtures are identical in both commits
-        working-directory: branch/apps/web
-        run: node --import tsx e2e/budget-ci.ts inputs-identical ../../../base/apps/web .
-
+      # The judge steps run the merge base's copy, never the branch's. This one comes before any
+      # build, so a runs input outside 3 to 10 fails in seconds.
       - name: Record the runner and commits
-        working-directory: branch/apps/web
+        working-directory: base/apps/web
         run: |
           mkdir -p "$RESULTS/runs"
           node --import tsx e2e/budget-ci.ts runner-info "$RESULTS" \
             "${{ steps.commits.outputs.base }}" "${{ steps.commits.outputs.branch }}" "$RUNS"
           lscpu > "$RESULTS/lscpu.txt"
 
-      - name: Build the branch
-        working-directory: branch
-        run: pnpm build
+      - name: Check the judge, budget spec and fixtures are identical in both commits
+        working-directory: base/apps/web
+        run: node --import tsx e2e/budget-ci.ts inputs-identical . ../../../branch/apps/web
 
-      - name: Install and build the merge base
-        working-directory: base
+      - name: Build both commits
         run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+          (cd base && pnpm build)
+          (cd branch && pnpm build)
 
       - name: Install Chromium for both commits
         run: |
-          (cd branch && pnpm --filter @agentwatch/web exec playwright install --with-deps chromium)
           (cd base && pnpm --filter @agentwatch/web exec playwright install --with-deps chromium)
+          (cd branch && pnpm --filter @agentwatch/web exec playwright install --with-deps chromium)
 
-      # A missed budget fails pnpm test:budgets; every run is still kept and judged below.
-      - name: Measure, alternating base and branch
+      # ABBA order cancels a steady drift during the job (caches, CPU boost or throttling, other
+      # tenants), which would favour whichever side always ran first. A missed budget fails
+      # pnpm test:budgets; every run is still kept and judged below.
+      - name: Measure in ABBA order (base, branch, branch, base, …)
         run: |
           order=0
-          for run in $(seq 1 "$RUNS"); do
-            for side in base branch; do
+          for pair in $(seq 1 "$RUNS"); do
+            if [ $((pair % 2)) -eq 1 ]; then sides="base branch"; else sides="branch base"; fi
+            for side in $sides; do
               order=$((order + 1))
               dir="$RESULTS/runs/$(printf '%02d' "$order")-$side"
               mkdir -p "$dir"
-              echo "Run $order: $side (pass $run of $RUNS)"
+              echo "Run $order: $side (pair $pair of $RUNS)"
               status=0
               (
                 cd "$GITHUB_WORKSPACE/$side/apps/web" &&
@@ -113,7 +123,7 @@ jobs:
           done
 
       - name: Judge the runs against the declared criteria
-        working-directory: branch/apps/web
+        working-directory: base/apps/web
         run: node --import tsx e2e/budget-ci.ts report "$RESULTS"
 
       - name: Keep every run

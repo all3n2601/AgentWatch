@@ -11,15 +11,19 @@ import {
   compareRuns,
   differingBudgetInputs,
   measurementsFromReport,
+  MAX_RUNS_PER_SIDE,
   MIN_RUNS_PER_SIDE,
   renderSummary,
   runnerInfoSchema,
+  validRunsPerSide,
   type BudgetRun,
   type Side,
 } from "./budget-report";
 
 // Command-line steps of the CI budget job (.github/workflows/budgets.yaml); the logic is in
-// budget-report.ts. Run from apps/web with `node --import tsx e2e/budget-ci.ts <command>`:
+// budget-report.ts. The job runs the merge base's copy, from the base checkout's apps/web, so
+// the branch under test never runs its own judge; inputs-identical also refuses a branch whose
+// copy differs. Run with `node --import tsx e2e/budget-ci.ts <command>`:
 //   inputs-identical <base apps/web> <branch apps/web>
 //   runner-info <results dir> <base sha> <branch sha> <runs per commit>
 //   report <results dir>
@@ -56,9 +60,9 @@ function runnerInfo(
   runs: string,
 ) {
   const runsPerCommit = Number(runs);
-  if (!Number.isInteger(runsPerCommit) || runsPerCommit < MIN_RUNS_PER_SIDE) {
+  if (!validRunsPerSide(runsPerCommit)) {
     console.error(
-      `runs must be a whole number of at least ${MIN_RUNS_PER_SIDE}; got ${runs}`,
+      `runs must be a whole number from ${MIN_RUNS_PER_SIDE} to ${MAX_RUNS_PER_SIDE}; got ${runs}`,
     );
     process.exit(1);
   }

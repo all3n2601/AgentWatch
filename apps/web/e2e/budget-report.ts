@@ -14,13 +14,26 @@ import { z } from "zod";
 // Budget inputs
 
 /**
- * Where the budget measurement starts, relative to apps/web: the budget config (which imports
- * the shared config), the budget spec, and the fixture API the config starts as a web server.
+ * The judge: the workflow, its command-line steps, and this module (the acceptance rule, the
+ * run order, the run limits), relative to apps/web. They must be identical in base and branch,
+ * so a branch can't change the rule it is judged by.
+ */
+export const JUDGE_FILES = [
+  "../../.github/workflows/budgets.yaml",
+  "e2e/budget-ci.ts",
+  "e2e/budget-report.ts",
+] as const;
+
+/**
+ * Where the budget inputs start, relative to apps/web: the budget config (which imports the
+ * shared config), the budget spec, the fixture API the config starts as a web server, and the
+ * judge.
  */
 export const BUDGET_ENTRY_POINTS = [
   "playwright.budgets.config.ts",
   "e2e/large-runs.budget.ts",
   "e2e/fixture-api.ts",
+  ...JUDGE_FILES,
 ] as const;
 
 /** Relative module specifiers in import, export-from and dynamic import statements. */
@@ -166,12 +179,31 @@ export type Side = "base" | "branch";
 
 export type BudgetRun = {
   side: Side;
-  /** 1-based position in the alternating sequence (base, branch, base, branch, …). */
+  /** 1-based position in the ABBA sequence (base, branch, branch, base, …). */
   order: number;
   measurements: Measurement[];
 };
 
 export const MIN_RUNS_PER_SIDE = 3;
+/** A cap, so a mistyped input can't use the job's whole time limit and end unjudged. */
+export const MAX_RUNS_PER_SIDE = 10;
+
+/** Whether `runs` per commit is allowed: a whole number from 3 to 10. */
+export const validRunsPerSide = (runs: number) =>
+  Number.isInteger(runs) &&
+  runs >= MIN_RUNS_PER_SIDE &&
+  runs <= MAX_RUNS_PER_SIDE;
+
+/**
+ * The side that runs at `order` (1-based) in ABBA order: base, branch, branch, base,
+ * base, branch, … Each pair swaps which side goes first, so a steady drift during the job
+ * (caches, CPU boost or throttling, other tenants) affects both sides alike.
+ */
+export function abbaSide(order: number): Side {
+  const pair = Math.ceil(order / 2);
+  const firstInPair = order % 2 === 1;
+  return (pair % 2 === 1) === firstInPair ? "base" : "branch";
+}
 
 /** Criterion 1: this measurement's branch median on CI within 5,000 ms. */
 export const CRITERION_1 = {
@@ -242,6 +274,16 @@ export function compareRuns(runs: readonly BudgetRun[]): Comparison {
     );
   if (Math.min(base.length, branch.length) < MIN_RUNS_PER_SIDE)
     problems.push(`fewer than ${MIN_RUNS_PER_SIDE} runs per commit`);
+  if (Math.max(base.length, branch.length) > MAX_RUNS_PER_SIDE)
+    problems.push(`more than ${MAX_RUNS_PER_SIDE} runs per commit`);
+  const orders = runs.map((run) => run.order).sort((a, b) => a - b);
+  if (orders.some((order, i) => order !== i + 1))
+    problems.push(`run orders are not 1 to ${runs.length} without gaps`);
+  for (const run of runs)
+    if (run.side !== abbaSide(run.order))
+      problems.push(
+        `run ${run.order} is ${run.side}, but ABBA order runs ${abbaSide(run.order)} there`,
+      );
 
   const keys = new Map<string, { page: string; what: string }>();
   const budgets = new Map<string, Set<number | null>>();
@@ -380,7 +422,7 @@ export function renderSummary(
     `- Runner: ${runner.cpuModel}, ${runner.logicalCpus} logical CPUs, ${runner.os}, Node ${runner.node}`,
     `- Base (merge base): \`${runner.baseSha}\``,
     `- Branch: \`${runner.branchSha}\``,
-    `- ${runner.runsPerCommit} runs per commit, alternating base, branch, base, branch, …`,
+    `- ${runner.runsPerCommit} runs per commit, in ABBA order: base, branch, branch, base, …`,
     "",
     `**Criterion 1** (\`${CRITERION_1.page}\` ${CRITERION_1.what}, branch median ≤ ${CRITERION_1.limitMs.toLocaleString("en-US")} ms): ${comparison.criterion1}`,
     "",

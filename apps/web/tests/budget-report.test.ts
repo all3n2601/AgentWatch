@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  abbaSide,
   budgetInputs,
   compareRuns,
   CRITERION_1,
   differingBudgetInputs,
+  JUDGE_FILES,
   measurementsFromReport,
   median,
   relativeImports,
+  validRunsPerSide,
   worseThresholdMs,
   type BudgetRun,
   type Measurement,
-  type Side,
 } from "../e2e/budget-report";
 
 // The CI budget job's rule, declared on 2026-11-29 for the live run page work (see #116).
@@ -31,7 +36,7 @@ const LOADING = {
 
 type Shape = Omit<Measurement, "ms">;
 
-/** Alternating runs (base, branch, …) with the given values per measurement and side. */
+/** Runs in ABBA order (base, branch, branch, base, …), pair i holding each side's value i. */
 function runs(
   values: {
     shape: Shape;
@@ -44,16 +49,18 @@ function runs(
   );
   const result: BudgetRun[] = [];
   for (let i = 0; i < count; i++)
-    for (const side of ["base", "branch"] as Side[])
+    for (const order of [2 * i + 1, 2 * i + 2]) {
+      const side = abbaSide(order);
       result.push({
         side,
-        order: result.length + 1,
+        order,
         measurements: values.flatMap(({ shape, ...bySide }) =>
           bySide[side][i] === undefined
             ? []
             : [{ ...shape, ms: bySide[side][i] }],
         ),
       });
+    }
   return result;
 }
 
@@ -164,7 +171,7 @@ test("missing or inconsistent evidence is incomplete, never a pass", () => {
         branch: [4_000, 4_000, 4_000],
       },
       // Without its fourth branch run (the helper would add an empty one).
-    ]).filter((run) => !(run.side === "branch" && run.order === 8)),
+    ]).filter((run) => !(run.side === "branch" && run.order === 7)),
   );
   assert.match(unequal.problems.join("\n"), /4 base runs and 3 branch runs/);
   assert.equal(unequal.accepted, false);
@@ -327,6 +334,10 @@ const BUDGET_FILES = {
   "tests/live-fixtures.ts": "export const TASK = 1;",
   "e2e/fixture-api.ts": 'import { x } from "./fixture-control";',
   "e2e/fixture-control.ts": "export const PORT = 1;",
+  // The judge.
+  "../../.github/workflows/budgets.yaml": "on: workflow_dispatch",
+  "e2e/budget-ci.ts": 'import { compareRuns } from "./budget-report";',
+  "e2e/budget-report.ts": "export const limitMs = 5_000;",
   // Not loaded by the budget measurement.
   "e2e/keyboard.spec.ts": 'import { x } from "./audit";',
   "lib/live-feed-data.ts": "export const app = 1;",
@@ -335,6 +346,9 @@ const BUDGET_FILES = {
 test("the budget inputs are every file reachable from the budget entry points", () => {
   assert.deepEqual(budgetInputs(checkout(BUDGET_FILES)), {
     files: [
+      "../../.github/workflows/budgets.yaml",
+      "e2e/budget-ci.ts",
+      "e2e/budget-report.ts",
       "e2e/fixture-api.ts",
       "e2e/fixture-control.ts",
       "e2e/large-run-flows.ts",
@@ -394,4 +408,111 @@ test("base and branch are comparable only when every budget input is identical",
       "differs: tests/live-fixtures.ts",
     ],
   );
+});
+
+test("runs follow ABBA order: base, branch, branch, base, repeating", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(abbaSide), [
+    "base",
+    "branch",
+    "branch",
+    "base",
+    "base",
+    "branch",
+    "branch",
+    "base",
+  ]);
+  // Runs in the old ABAB order are inconsistent evidence.
+  const abab = runs([
+    {
+      shape: FIRST_TAB,
+      base: [4_000, 4_000, 4_000],
+      branch: [4_000, 4_000, 4_000],
+    },
+  ]).map((run) => ({
+    ...run,
+    side: run.order % 2 === 1 ? ("base" as const) : ("branch" as const),
+  }));
+  const comparison = compareRuns(abab);
+  assert.match(
+    comparison.problems.join("\n"),
+    /run 3 is base, but ABBA order runs branch there/,
+  );
+  assert.equal(comparison.accepted, false);
+});
+
+test("from 3 to 10 runs per commit are allowed", () => {
+  assert.deepEqual([2, 3, 10, 11, 3.5, Number.NaN].map(validRunsPerSide), [
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+  ]);
+  const eleven = compareRuns(
+    runs([
+      {
+        shape: FIRST_TAB,
+        base: Array(11).fill(4_000),
+        branch: Array(11).fill(4_000),
+      },
+    ]),
+  );
+  assert.match(eleven.problems.join("\n"), /more than 10 runs per commit/);
+  assert.equal(eleven.accepted, false);
+});
+
+/** This checkout's apps/web, read as the job reads a checkout. */
+const WEB_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const real = (file: string) => {
+  try {
+    return readFileSync(path.join(WEB_ROOT, file), "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** This checkout with one file's text replaced, as a branch that edited it would be. */
+function edited(file: string, from: string, to: string) {
+  const original = real(file);
+  if (original === null || !original.includes(from))
+    throw new Error(`${file} does not contain ${from}`);
+  return (read: string) =>
+    read === file ? original.replace(from, to) : real(read);
+}
+
+test("the real budget inputs include the judge: the workflow, its steps and the rule", () => {
+  const { files, unresolved } = budgetInputs(real);
+  assert.deepEqual(unresolved, []);
+  for (const judge of JUDGE_FILES) assert.ok(files.includes(judge), judge);
+  assert.ok(files.includes("e2e/large-runs.budget.ts"));
+  assert.deepEqual(differingBudgetInputs(real, real), []);
+});
+
+test("a branch that edits its own judge is refused", () => {
+  for (const [file, from, to] of [
+    // Criterion 1's limit.
+    ["e2e/budget-report.ts", "limitMs: 5_000", "limitMs: 6_000"],
+    // Criterion 2's allowance.
+    [
+      "e2e/budget-report.ts",
+      "beforeMedianMs * 0.1, 100",
+      "beforeMedianMs * 0.2, 100",
+    ],
+    // The minimum number of runs.
+    ["e2e/budget-report.ts", "MIN_RUNS_PER_SIDE = 3", "MIN_RUNS_PER_SIDE = 1"],
+    // The run order, in the workflow.
+    [
+      "../../.github/workflows/budgets.yaml",
+      'sides="branch base"',
+      'sides="base branch"',
+    ],
+    // The step that judges.
+    ["e2e/budget-ci.ts", "if (comparison.problems.length > 0", "if (false"],
+  ] as const)
+    assert.deepEqual(
+      differingBudgetInputs(real, edited(file, from, to)),
+      [`differs: ${file}`],
+      `${file}: ${from}`,
+    );
 });
