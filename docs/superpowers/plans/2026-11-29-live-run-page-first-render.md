@@ -75,16 +75,26 @@ acceptance.
 
 - **A new CI job runs `pnpm test:budgets` when triggered by hand.** It's a separate
   `workflow_dispatch` workflow under `.github/workflows/`, not part of the required checks.
-  - It builds the web app, runs the budget suite, and keeps the HTML report and each
-    measurement as artifacts.
   - It's a shared CI interface and needs the owner's review.
   - It's planned here and added after #112 merges, because #112 brings `test:budgets`.
-- **"Before" on CI:** run the job on `main` after #112 merges, before this branch changes any
-  code, so before and after come from the same job.
-  - The 15,078 ms above came from the required check at `6b80a42` and stays as the original
-    evidence.
-- **"After" on CI:** run the job on this branch's final commit, with the same number of runs as
-  "before".
+- **Before and after are measured in the same workflow run, on the same runner** (declared
+  2026-11-29):
+  - The job builds two commits: the base commit and this branch's commit.
+  - It runs `pnpm test:budgets` alternating between them (base, branch, base, branch, …), at
+    least 3 runs each, with the same number of runs for both.
+  - The budget spec and fixtures are the same for both, since this branch doesn't change them.
+    The job checks that they're identical and fails if they aren't.
+- **"Before" is the base commit** (declared 2026-11-29): this branch's merge base with `main`
+  at the time of the final measurement, not just "`main` after #112 merges". That keeps other
+  merges out of the difference.
+- **"After" is this branch's final commit.**
+- **Artifacts:**
+  - the HTML report and every measurement of every run, labelled base or branch and by run
+    order;
+  - the two commit SHAs;
+  - the runner's CPU model and core count (declared 2026-11-29).
+- The 15,078 ms above came from the required check at `6b80a42` and stays as the original
+  evidence. It isn't the "before".
 
 ## Plan
 
@@ -150,7 +160,8 @@ acceptance.
 ## Shared interfaces
 
 - **The new manually triggered CI workflow for `pnpm test:budgets`.** Non-required, added after
-  #112 merges.
+  #112 merges. It builds the merge base and this branch, and runs the budgets alternating
+  between them on one runner (see "CI measurement").
 - **`components/widgets/timeline-chart.tsx`,** only if plan step 5 is needed, agreed with Allen.
 
 ## Dependencies and verification
@@ -166,6 +177,6 @@ acceptance.
     Timeline shown and hidden;
   - `/runs/{saved}`: first tab and each tab switch.
 
-  That's on CI (the new job) and on the development machine, at least 3 runs each, every run
-  reported.
+  On CI that's the new job: base and branch alternating on one runner, at least 3 runs each.
+  On the development machine it's at least 3 runs each. Every run is reported.
 - **Required checks:** lint, typecheck, unit, build, and the full required Playwright suite.
