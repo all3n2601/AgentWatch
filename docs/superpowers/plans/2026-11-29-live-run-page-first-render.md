@@ -1,7 +1,7 @@
 # Live run page first render: plan
 
-Status: plan, written 2026-11-29 on branch `fix/live-run-page-first-render`. Not implemented.
-Follow-up from F04 phase 2 (PR #112).
+Status: plan, written 2026-11-29 on branch `fix/live-run-page-first-render` (draft PR #116).
+Updated the same day for Benoy's review. Not implemented. Follow-up from F04 phase 2 (PR #112).
 
 ## Problem
 
@@ -12,7 +12,7 @@ Timeline shows all 2,000 steps, so every record has been read.
 
 | Where | First tab visible | Budget |
 | --- | --- | --- |
-| CI (`javascript` check at `6b80a42`) | 15,078 ms | 5,000 ms |
+| CI (required `javascript` check at `6b80a42`) | 15,078 ms | 5,000 ms |
 | Development machine (`pnpm test:budgets`, 2026-11-26) | 4,414 ms (3.4–4.5 s across runs) | 5,000 ms |
 
 `/live` reads the same run and was 5,329 ms on CI and 2,291 ms on the development machine.
@@ -20,50 +20,123 @@ On a live run's page the Timeline tab is open while the records arrive; on `/liv
 
 ## What the code does now (read on `main` at `5680817`)
 
+Benoy checked this section against `main` in his review of #116.
+
 - **About 40 reads, one after another.** The live API returns at most 256 records per read
   (`LIVE_RECORD_PAGE_LIMIT` in `lib/live-api.ts`, from the live contract). While more pages
   remain, `nextPollDelayMs` returns 0, so `useRunFeed` reads again at once.
 - **Each read is validated twice.** The browser asks `/api/live/runs/{id}`, which validates the
   live API's response; the browser then validates the route's response with the same schema.
 - **Each read rebuilds everything from all records so far.** `applySnapshot` appends the page,
-  and `reconcileDispositions` maps every record. `useLiveRun` then runs `liveFeedRun` over every
-  record: `wallSteps` parses every step event again with zod, and `liveSampleSeries` rebuilds
-  every series. Across 40 reads that is about 200,000 record visits and 100,000 step-event
-  parses, against 10,000 if each record were handled once.
+  and `reconcileDispositions` maps every record and can change records that arrived earlier.
+  `useLiveRun` then runs `liveFeedRun` over every record: `wallSteps` parses every step event
+  again with zod, and `liveSampleSeries` rebuilds every series. Across 40 reads that is about
+  200,000 record visits and 100,000 step-event parses, against 10,000 if each record were
+  handled once.
 - **The open Timeline redraws each time.** `wallTimeline` and the shared `TimelineChart` build
   and lay out a chart that grows to 2,000 visible rows, about 40 times.
-- **Before any of this,** the server render (`lib/run-load.ts`) reads one record to confirm the
-  run, then loads saved history (`loadExperiments`), which a live run's page doesn't show.
+- **Before any of this, the server render loads saved history the page doesn't use.**
+  `lib/run-load.ts` reads one record to confirm the run, then loads up to 100 saved runs
+  (`loadExperiments`). On a live run's page `RunDetailPage` uses that data only for saved
+  runs: the source label and the warnings.
 
-The split of the 15 s between these costs hasn't been measured. Rebuilding everything on each
+`useRunFeed` and `useLiveRun` also feed `/live`, so a change here affects that page too,
+including the Attribution tab next to the live tabs.
+
+How the 15 s splits between these costs hasn't been measured. Rebuilding everything on each
 read and redrawing the visible chart are the leading suspects, because the visible Timeline is
 the main difference between this page and `/live`.
+
+## Acceptance criterion
+
+Declared 2026-11-29, before any "after" measurement. It is not changed once measuring starts.
+
+1. **On CI,** the `/runs/{live}` first tab is visible within 5,000 ms, measured by the
+   manually triggered budget job (see "CI measurement"). This is decided by the median of at
+   least 3 runs of that job, and every run is reported (declared 2026-11-29).
+2. **No other `pnpm test:budgets` measurement is worse than before.** That covers `/runs`,
+   `/live`, `/runs/{live}` and `/runs/{saved}`: first tabs, tab switches, and the longest task
+   while polling.
+
+**How "worse" is judged** (declared 2026-11-29):
+- Before and after are measured on the same machine, with the same number of runs each (at
+  least 3), and every run is reported.
+- For each measurement, the after-median is compared with the before-median.
+- A measurement counts as worse only if its after-median is more than 10% or 100 ms above its
+  before-median, whichever is larger. For example, the threshold is 100 ms for a 0 ms
+  longest task or a 300 ms tab switch, and 441 ms for a 4,414 ms first tab.
+- The tolerance applies only to this comparison (criterion 2). It doesn't loosen any budget,
+  including the 5,000 ms in criterion 1.
+
+The development machine and 4× CPU throttling are reported as well, but they don't decide
+acceptance.
+
+## CI measurement
+
+- **A new CI job runs `pnpm test:budgets` when triggered by hand.** It's a separate
+  `workflow_dispatch` workflow under `.github/workflows/`, not part of the required checks.
+  - It builds the web app, runs the budget suite, and keeps the HTML report and each
+    measurement as artifacts.
+  - It's a shared CI interface and needs the owner's review.
+  - It's planned here and added after #112 merges, because #112 brings `test:budgets`.
+- **"Before" on CI:** run the job on `main` after #112 merges, before this branch changes any
+  code, so before and after come from the same job.
+  - The 15,078 ms above came from the required check at `6b80a42` and stays as the original
+    evidence.
+- **"After" on CI:** run the job on this branch's final commit, with the same number of runs as
+  "before".
 
 ## Plan
 
 1. **Profile first, on the PR #112 fixtures.**
    - Record a Chromium performance trace of the budget flow, with and without 4× CPU
-     throttling as a stand-in for CI.
-   - Split the time into: network and route, validation, `liveFeedRun` and the records'
-     upkeep, React render, and layout.
+     throttling.
+   - Split the time into: server render, network and route, validation, `liveFeedRun` and
+     the records' upkeep, React render, and layout.
    - Write the split down in the PR before choosing a fix.
-2. **Likely fix, in `components/use-live-feed.ts` and `lib/`:** stop rebuilding and redrawing
-   on every page while records are still being read.
-   - While the feed is draining, keep reading pages without publishing each one to React.
-     Publish at most every ~250 ms, and once draining ends. Show the count of records received
-     so far, so the page isn't blank while it reads.
-   - Make the derived data incremental: parse each new page's step events and samples once,
-     and fold them into the existing steps and series instead of rebuilding from every record.
-   - Both are testable in `lib/` without the browser.
-3. **Only if the profile shows the chart itself dominates:** render fewer timeline rows at
+2. **Early quick check: skip `loadExperiments` on a live run's page.**
+   - Measure it on its own, before the other changes. The page doesn't use the data, so it
+     may be a free win.
+   - The budget fixture has no saved history, so it may show little gain there. Note that
+     alongside the result.
+3. **Make the derived data incremental, in `lib/`.** Parse each new page's step events and
+   samples once, and fold them into the existing steps and series instead of rebuilding from
+   every record.
+   - A record whose disposition changes after it arrived (`reconcileDispositions`) must update
+     the derived data too.
+   - The tests listed below prove the incremental result equals a full rebuild.
+4. **Defer the Timeline while records are read.** First try React's own scheduling:
+   `useDeferredValue`, or `startTransition`, on the Timeline's input.
+   - That keeps rendering interruptible without a custom timer.
+   - It defers rendering only, not the data rebuild, so step 3 still matters.
+   - Only if a time-based throttle is still needed (publishing at most every ~250 ms while
+     draining, and once draining ends): it takes an injected clock, so its unit tests don't
+     sleep.
+   - Either way, show the count of records received so far, so the page isn't blank while it
+     reads.
+5. **Only if the profile shows the chart itself dominates:** render fewer timeline rows at
    first, for example the first rows with a control to show the rest.
    - This changes the shared `components/widgets/timeline-chart.tsx` (Allen's), so it would be
      agreed with Allen first, or done through a prop he accepts.
-4. **Smaller, if measurable:**
-   - Skip `loadExperiments` on a live run's page if nothing there uses it. Check the header,
-     the assistant rail and the Summary tab first.
-   - Avoid the second validation only if the profile shows it matters. The browser-side check
-     guards the route's output, so removing it needs a reason.
+6. **Avoid the second validation** only if the profile shows it matters. The browser-side check
+   guards the route's output, so removing it needs a reason.
+
+## Tests
+
+- **Incremental equals full rebuild** (unit tests in `apps/web/tests/`, no browser, no
+  sleeps). Feeding records page by page must give the same steps, series and dispositions as
+  `liveFeedRun` over all records at once, including:
+  - a disposition that changes after the first page;
+  - a duplicate record across a page boundary: counted once;
+  - a step whose `queued` and `running` events land on different pages. Queue time stays
+    separate from work, as in `live-feed-data.ts`, where a step's window starts at its first
+    event and resets at `running`;
+  - unavailable samples staying unavailable, never zero.
+- **Publishing while draining:** if a throttle is used, its unit tests drive the injected
+  clock. No record is dropped, and the last page is always published.
+- **E2E:** after draining, the records count and the Timeline are complete. Existing tests for
+  `/live` and the live run page keep passing, including the shared poll, the hidden-tab pause
+  and offline-stale.
 
 ## Not changing
 
@@ -74,17 +147,25 @@ the main difference between this page and `/live`.
 - **What is shown.** Every record is still read and shown, unavailable samples stay labelled as
   unavailable rather than zero, and queue time stays distinct from work.
 
+## Shared interfaces
+
+- **The new manually triggered CI workflow for `pnpm test:budgets`.** Non-required, added after
+  #112 merges.
+- **`components/widgets/timeline-chart.tsx`,** only if plan step 5 is needed, agreed with Allen.
+
 ## Dependencies and verification
 
 - **`pnpm test:budgets`, `e2e/large-runs.budget.ts` and the large-run fixtures arrive with
   PR #112, which is not on `main` yet.** Merge order: #112 first; this branch then merges
   `main` and measures with those files unchanged.
-- **Timings, with the same declared budgets:**
-  - before and after the fix, at least 3 runs each on the development machine, every run
-    reported;
-  - the CI result for this branch.
+- **Every `test:budgets` measurement is reported before and after,** not only the
+  `/runs/{live}` first tab:
+  - `/runs`: first tab and the switch to Compare;
+  - `/live`: first tab, each tab switch, and the longest task while polling;
+  - `/runs/{live}`: first tab, each tab switch, and the longest task while polling, with the
+    Timeline shown and hidden;
+  - `/runs/{saved}`: first tab and each tab switch.
+
+  That's on CI (the new job) and on the development machine, at least 3 runs each, every run
+  reported.
 - **Required checks:** lint, typecheck, unit, build, and the full required Playwright suite.
-- **New tests:**
-  - unit tests for incremental steps and series matching a full rebuild on the same records,
-    for no record dropped or duplicated across pages, and for publishing during draining;
-  - an e2e check that the records count and the Timeline are complete after draining.
