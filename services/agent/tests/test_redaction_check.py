@@ -9,6 +9,7 @@ import struct
 import time
 import zipfile
 import zlib
+from pathlib import Path
 
 import pytest
 from agentwatch_agent import redaction_check, zip_layout
@@ -1183,3 +1184,60 @@ def test_a_descriptor_member_may_give_some_local_sizes_and_leave_others_zero(
     path = tmp_path / "piped.zip"
     path.write_bytes(bytes(data))
     assert check_bundle(path)["verdict"] == verdict
+
+
+# --- Junctions and offsets past any file (#113, round 7) ------------------------------------------
+
+
+def test_a_junction_is_refused_and_never_entered(tmp_path, monkeypatch):
+    # Windows junctions are not symbolic links to `is_symlink`; one is simulated here.
+    folder = clean_folder(tmp_path)
+    write(folder, "linked/secret.txt", f"{EMAIL}\n")
+    real = Path.is_junction
+    monkeypatch.setattr(Path, "is_junction", lambda self: self.name == "linked" or real(self))
+    report = check_bundle(folder)
+    assert report["verdict"] == REFUSED
+    assert report["findings"] == []
+    assert report["unscanned"] == [
+        {
+            "file": "linked",
+            "reason": "symbolic link or junction; include the files it points to instead",
+        }
+    ]
+
+
+def test_a_bundle_that_is_a_junction_is_an_error(tmp_path, monkeypatch):
+    folder = clean_folder(tmp_path)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == folder)
+    with pytest.raises(BundleError, match="symbolic link or junction"):
+        check_bundle(folder)
+
+
+def test_an_offset_too_large_to_seek_is_refused_with_its_report(tmp_path):
+    # A ZIP64 field can give an offset of 2**63 or more, which `seek` cannot take.
+    path = make_zip(tmp_path / "huge.zip", {"run.json": '{"median": 0.25}'})
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    data[central + 42 : central + 46] = b"\xff\xff\xff\xff"  # the local header offset
+    extra = struct.pack("<HHQ", 0x0001, 8, 2**63 + 5)
+    name_end = central + 46 + len("run.json")
+    data[central + 30 : central + 32] = len(extra).to_bytes(2, "little")
+    data[name_end:name_end] = extra
+    end = data.rindex(b"PK\x05\x06")
+    size = int.from_bytes(data[end + 12 : end + 16], "little") + len(extra)
+    data[end + 12 : end + 16] = size.to_bytes(4, "little")
+    path.write_bytes(bytes(data))
+    report = check_bundle(path)
+    assert report["verdict"] == REFUSED
+    assert any("runs past the end" in reason for reason in layout_reasons(report))
+
+
+def test_a_reference_followed_by_a_value_is_found_in_text_and_json_alike(tmp_path):
+    folder = clean_folder(tmp_path)
+    value = "${DB_" + PW + "}hunter2"
+    write(folder, "a.log", f"{PW.lower()}={value}\n")
+    write(folder, "b.json", json.dumps({PW.lower(): value}))
+    assert locations(check_bundle(folder)) == [
+        ("a.log", "line 1", {"secret_assignment": 1}),
+        ("b.json", f"/{PW.lower()}", {"secret_assignment": 1}),
+    ]

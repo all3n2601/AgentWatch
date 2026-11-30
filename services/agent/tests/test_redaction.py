@@ -3,7 +3,13 @@
 import time
 
 import pytest
-from agentwatch_agent.redaction import LIMITATIONS, is_secret_field, redact_reason, redact_text
+from agentwatch_agent.redaction import (
+    LIMITATIONS,
+    is_secret_name,
+    is_secret_value,
+    redact_reason,
+    redact_text,
+)
 
 # Built from parts so no complete credential-shaped literal sits in the source.
 GITHUB_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -218,11 +224,17 @@ def test_a_quoted_placeholder_is_not_redacted_again(placeholder):
         ("api_key", "$API_KEY", False),
         ("api_key", "<credential>", False),
         ("eos_token", "<|eot_id|>", False),
+        ("pad_token", "<pad>", False),
+        ("eos_token", "</s>", False),
         ("api_key", {"value": PLAIN}, False),
+        # Angle brackets alone do not make a value a placeholder.
+        ("api_key", "<sk_live_" + "51Habc123>", True),
+        (PW.lower(), "<hunter" + "2>", True),
+        ("api_key", "<a b>", True),
     ],
 )
 def test_a_secret_field_is_a_secret_name_holding_a_plain_string(name, value, secret):
-    assert is_secret_field(name, value) is secret
+    assert (is_secret_name(name) and is_secret_value(value)) is secret
 
 
 @pytest.mark.parametrize(
@@ -262,12 +274,16 @@ def test_an_address_still_matches_with_bounded_parts():
         ("Set-Cookie", "a=b", True),
         ("password", "$" + "up3rS3cret", True),
         ("password", "${DB_" + PW + "}", False),
+        # A reference must be whole and balanced.
+        ("password", "${DB_" + PW, True),
+        ("password", "$DB_" + PW + "}", True),
+        ("password", "$DB_" + PW + "x", True),
         ("authorization_mode", "strict", False),
         ("passwords_seen", PLAIN, False),
     ],
 )
 def test_secret_field_names_and_references(name, value, secret):
-    assert is_secret_field(name, value) is secret
+    assert (is_secret_name(name) and is_secret_value(value)) is secret
 
 
 # --- Round 4 (#113): long values, glued names -----------------------------------------------------
@@ -444,3 +460,62 @@ def test_a_run_of_dots_after_a_kernel_interface_is_matched_in_linear_time():
     redact_text("limit /sys/fs/cgroup/cpu." + "." * 200_000 + "/")
     # About 0.03 s on a laptop; it took minutes when the file name gave its dots back.
     assert time.monotonic() - started < 10
+
+
+# --- Round 7 (#113): placeholders in text, `=` after a kernel path --------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"{PW}=<hunter2>", f"{PW}=<credential>"),
+        (f"{PW}=$up3rS3cret", f"{PW}=<credential>"),
+        (f"{PW}=$DB_{PW}x", f"{PW}=<credential>"),
+    ],
+)
+def test_a_text_value_that_only_looks_like_a_placeholder_is_redacted(text, expected):
+    assert redact_text(text) == (expected, {"secret_assignment": 1})
+
+
+@pytest.mark.parametrize("text", [f"{PW}=<credential>", f"{PW}=${{DB_{PW}}}", f"{PW}=$DB_{PW}"])
+def test_a_text_value_that_names_a_secret_is_kept(text):
+    assert redact_text(text) == (text, {})
+
+
+@pytest.mark.parametrize("text", ["/proc/stat=hunter2", "/proc/pressure/cpu=value"])
+def test_an_assignment_after_a_kernel_interface_is_replaced_whole(text):
+    assert redact_text(text) == ("<path>", {"path": 1})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"{PW.lower()}=${{DB_{PW}}}hunter2", f"{PW.lower()}=<credential>"),
+        (f"DB_{PW}=${{PREFIX}}s3cr3tvalue", f"DB_{PW}=<credential>"),
+        (f'{PW.lower()}="$db_{PW.lower()}"', f'{PW.lower()}="<credential>"'),
+        (f'{PW.lower()}="<HUNTER>"', f'{PW.lower()}="<credential>"'),
+    ],
+)
+def test_text_after_or_around_a_reference_is_a_value(text, expected):
+    assert redact_text(text) == (expected, {"secret_assignment": 1})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'{PW.lower()}="$DB_{PW}"',
+        f'{PW.lower()}="${{DB_{PW}}}"',
+        f'{PW.lower()}="</s>"',
+        f"{PW.lower()}='<|eot_id|>'",
+    ],
+)
+def test_a_quoted_reference_or_marker_is_kept_as_in_json(text):
+    assert redact_text(text) == (text, {})
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["api_key: ${S3_KEY}", "api_key=${S3_KEY}", "API_KEY=${OPENAI_KEY_2}", "api_key=$OPENAI_KEY_2"],
+)
+def test_a_whole_reference_with_a_digit_is_kept_in_text_as_in_json(text):
+    assert redact_text(text) == (text, {})

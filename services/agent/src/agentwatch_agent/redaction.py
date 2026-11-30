@@ -1,6 +1,6 @@
 """Make text safe to share: no credentials, email addresses, host paths or control characters.
 
-`redact_text` (method `trace-redaction-v1`) replaces each sensitive value with a placeholder
+`redact_text` (method `trace-redaction-v2`) replaces each sensitive value with a placeholder
 and counts replacements by kind. `redact_reason` applies it to live reasons, which every
 viewer of a run sees, and also removes control characters and bounds the length.
 
@@ -14,7 +14,9 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-REDACTION_METHOD = "trace-redaction-v1"
+# v2 (#113) changed the output of v1 (#95): see the agent README's "Sharing evidence". A copy
+# made under v1 records `trace-redaction-v1` and should be made again.
+REDACTION_METHOD = "trace-redaction-v2"
 _MAX_PASSES = 4
 MAX_REASON_CHARS = 512
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -40,7 +42,7 @@ _HOST_ROOTS = (
 # Otherwise the whole word is replaced, as before: the path rule
 # matches no path after `:`, `>` or a word character, so a host path glued to a kept kernel path
 # (`/proc/stat:/home/...`, `/sys/fs/cgroup`_/Users/...`) would otherwise stay.
-_KERNEL_INTERFACE_END = r"[`,;)\]}!?&=<|(*]"
+_KERNEL_INTERFACE_END = r"[`,;)\]}!?&<|(*]"
 _KERNEL_INTERFACE = (
     r"(?:proc/(?:pressure/(?:cpu|io|memory|irq)|self/(?:cgroup|mountinfo|stat|status)"
     r"|stat|meminfo|loadavg|cpuinfo|uptime|version)"
@@ -57,8 +59,6 @@ _VALUE_END = r"\s\"',;()\[\]{}"
 _CALL_OR_INDEX = "(["
 _DIGIT = re.compile(r"\d")
 _LETTER = re.compile(r"[A-Za-z]")
-# The placeholders the rules write, such as `<credential>` and `<private-key>`.
-_PLACEHOLDER = r"<[a-z-]+>"
 SECRET_PLACEHOLDER = "<credential>"
 # A JSON field name whose value is a secret: one ending in a secret word after any separator
 # (`api_key`, `db.password`, `DB password`), or an HTTP credential header.
@@ -67,9 +67,12 @@ _SECRET_FIELD_NAME = re.compile(
 )
 _NOT_A_SECRET = frozenset({"none", "null", "nil", "true", "false"})
 _LONGEST_NOT_A_SECRET = max(map(len, _NOT_A_SECRET))
-# Field values that name a secret rather than hold one: `$VAR` or `${VAR}`, and placeholders
-# such as `<credential>` or tokenizer markers such as `<|eot_id|>`.
-_REFERENCE_OR_PLACEHOLDER = re.compile(r"\$\{?[A-Z_][A-Z0-9_]*\}?|<[^<>]*>")
+# Values that name a secret rather than hold one: a `$VAR` or `${VAR}` reference to an
+# environment-style (upper-case) name, a placeholder the rules write (`<credential>`), or a
+# tokenizer marker (`<pad>`, `</s>`, `<|eot_id|>`). Anything else in angle brackets, such as
+# `<hunter2>` or `<sk_live_...>`, is a value.
+_NAMED_VALUE = r"\$(?:\{[A-Z_][A-Z0-9_]*\}|[A-Z_][A-Z0-9_]*)|</?[a-z][a-z-]*>|<\|[a-z0-9_]+\|>"
+_REFERENCE_OR_PLACEHOLDER = re.compile(_NAMED_VALUE)
 # Upper case only, as in `.env` files; like `_SECRET_NAME`, only the final word is matched.
 _ENV_SECRET_NAME = r"(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)"
 
@@ -80,11 +83,12 @@ class _ValueRule:
 
     `prefix` matches the name and separator; the value is everything after it up to whitespace,
     a quote or a separator, and must not be followed by a call or index (`abc123def()` is
-    code). For a plain rule any value is a secret except a null or boolean literal or one that
-    starts with `$` or `<`; for a token-shaped rule the value needs 8+ characters with a digit
-    and a letter, whatever it starts with. Matching the
-    value in Python rather than in the pattern keeps it linear: the end of a run is found once
-    and reused by every name inside it, so values need no length limit.
+    code). For a plain rule any value is a secret except a null or boolean literal, a `$VAR` or
+    `${VAR}` reference, or a placeholder or tokenizer marker, which must be the whole value;
+    for a token-shaped rule the value needs 8+ characters with a digit and a letter, whatever it
+    starts with. Matching the value in Python rather than in the pattern keeps it linear: the
+    end of a run is found once and reused by every name inside it, so values need no length
+    limit.
     """
 
     kind: str
@@ -144,18 +148,36 @@ class _Lookahead:
 def _is_secret_value(
     text: str, start: int, end: int, rule: _ValueRule, digits: _Lookahead, letters: _Lookahead
 ) -> bool:
-    if end < len(text) and text[end] in _CALL_OR_INDEX:
+    if end == start or (end < len(text) and text[end] in _CALL_OR_INDEX):
+        return False
+    # A reference or placeholder names a secret, for every rule, when it is the whole value:
+    # `$VARabc`, `${VAR}abc` and `<hunter2>` are values (`_value_end` extends a value past the
+    # braces of `${VAR}`), and `${S3_KEY}` is a reference however token-like its name.
+    named = _REFERENCE_OR_PLACEHOLDER.match(text, start)
+    if named and named.end() == end:
         return False
     if rule.token_shaped:
-        # The shape alone decides: `$` or `<` may start a token, and literals have no digit.
+        # Otherwise the shape alone decides: `$` or `<` may start a token.
         return (
             end - start >= 8
             and digits.at_or_after(start) < end
             and letters.at_or_after(start) < end
         )
-    if end == start or text[start] in "$<":
-        return False
     return not (end - start <= _LONGEST_NOT_A_SECRET and text[start:end].lower() in _NOT_A_SECRET)
+
+
+def _value_end(text: str, start: int, runs: _Lookahead) -> int:
+    """Where an unquoted value starting at `start` ends.
+
+    A value ends at a value-ending character, except that one starting with a reference or
+    placeholder whose own characters include them (`${VAR}`) runs on past it, so text after
+    the braces (`${VAR}hunter2`) belongs to the value.
+    """
+    end = runs.at_or_after(start)
+    named = _REFERENCE_OR_PLACEHOLDER.match(text, start)
+    if named and named.end() > end:
+        end = runs.at_or_after(named.end())
+    return end
 
 
 def _apply_value_rule(rule: _ValueRule, text: str) -> tuple[str, int]:
@@ -166,7 +188,7 @@ def _apply_value_rule(rule: _ValueRule, text: str) -> tuple[str, int]:
     copied = search_from = replaced = 0
     while (match := rule.prefix.search(text, search_from)) is not None:
         start = match.end()
-        end = runs.at_or_after(start)
+        end = _value_end(text, start, runs)
         if _whole_name_allowed(rule, text, match.start()) and _is_secret_value(
             text, start, end, rule, digits, letters
         ):
@@ -240,7 +262,8 @@ _RULES: tuple[_Rule, ...] = (
     ),
     # `name = value` where the name ends in a secret word (so `max_tokens: 512` is not one),
     # including a quoted JSON name (`"password": "..."`). A quoted value is always redacted,
-    # unless it is already a placeholder, so redacting twice changes nothing. The value runs to
+    # unless it is a whole reference, placeholder or tokenizer marker (`_NAMED_VALUE`), so
+    # redacting twice changes nothing and quoted and unquoted values agree. The value runs to
     # its closing quote: it may hold the other quote character (`"O'Brien"`, as in a Python
     # `repr`) and backslash escapes (`"a\"b"`, as in JSON). With no closing quote after an
     # escape, it ends at the first quote, so nothing is redacted less than before.
@@ -248,7 +271,8 @@ _RULES: tuple[_Rule, ...] = (
         "secret_assignment",
         re.compile(
             rf"(?i)({_SECRET_NAME})([\"']?)(\s*[=:]\s*)"
-            rf"([\"'])(?!{_PLACEHOLDER}\4)"
+            # Case-sensitive, though the rule is not: `$var` and `<HUNTER>` are values.
+            rf"([\"'])(?!(?-i:{_NAMED_VALUE})\4)"
             # Escape-aware first; else, as before, up to the first quote of either kind.
             rf"(?:(?:\\.|(?!\4)[^\\\n]){{4,}}|[^\"'\n]{{4,}})\4"
         ),
@@ -341,8 +365,8 @@ def is_secret_value(value: object) -> bool:
     """Whether a value under a secret name is itself a secret.
 
     Only a string counts, and not one that is blank, a null or boolean literal, a `$VAR` or
-    `${VAR}` reference to an environment-style (upper-case) name, or a placeholder in angle
-    brackets (`<credential>`, `<|eot_id|>`).
+    `${VAR}` reference to an environment-style (upper-case) name, a placeholder the rules write
+    (`<credential>`) or a tokenizer marker (`<pad>`, `</s>`, `<|eot_id|>`).
     Numbers are kept, since counts share these names (`eval_token`).
     """
     if not isinstance(value, str):
@@ -353,11 +377,6 @@ def is_secret_value(value: object) -> bool:
         and stripped.lower() not in _NOT_A_SECRET
         and _REFERENCE_OR_PLACEHOLDER.fullmatch(stripped) is None
     )
-
-
-def is_secret_field(name: str, value: object) -> bool:
-    """Whether a parsed JSON field holds a secret as its whole value."""
-    return is_secret_name(name) and is_secret_value(value)
 
 
 def redact_text(text: str) -> tuple[str, dict[str, int]]:

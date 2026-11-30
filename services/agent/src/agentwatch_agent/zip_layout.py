@@ -122,7 +122,11 @@ def _read_exact(raw: BinaryIO, offset: int, size: int) -> bytes:
     if offset < 0:
         # A record that would start before the file, such as a ZIP64 locator in a tiny file.
         raise _Truncated(offset)
-    raw.seek(offset)
+    try:
+        raw.seek(offset)
+    except (ValueError, OverflowError):
+        # An offset too large to seek to (a ZIP64 field of 2**63 or more): past any file.
+        raise _Truncated(offset) from None
     data = raw.read(size)
     if len(data) != size:
         raise _Truncated(offset)

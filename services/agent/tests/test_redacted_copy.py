@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import pytest
 from agentwatch_agent.cli import main
@@ -101,7 +102,7 @@ def test_the_manifest_names_no_host_path(tmp_path):
     manifest = write_redacted_copy(source, tmp_path / "shared")
     assert manifest["source"] == "run"
     assert str(tmp_path) not in json.dumps(manifest)
-    assert manifest["method"] == "trace-redaction-v1"
+    assert manifest["method"] == "trace-redaction-v2"
 
 
 def test_an_existing_output_is_never_overwritten(tmp_path):
@@ -331,3 +332,25 @@ def test_a_jsonl_string_holding_a_unicode_line_separator_is_copied(tmp_path):
     write_redacted_copy(source, tmp_path / "copy")
     copied = (tmp_path / "copy" / "journal.jsonl").read_text(encoding="utf-8").split("\n")
     assert [json.loads(line) for line in copied if line] == [records[0], {"to": "<email>"}]
+
+
+def test_a_junction_is_refused_before_it_is_entered(tmp_path, monkeypatch):
+    # Windows junctions are not symbolic links to `is_symlink`; one is simulated here.
+    source = evidence_folder(tmp_path)
+    (source / "linked").mkdir()
+    (source / "linked" / "inner.json").write_text("{}", encoding="utf-8")
+    real = Path.is_junction
+    monkeypatch.setattr(Path, "is_junction", lambda self: self.name == "linked" or real(self))
+    with pytest.raises(RedactionError, match="linked is a symbolic link or junction"):
+        write_redacted_copy(source, tmp_path / "shared")
+
+
+def test_the_first_refused_file_in_name_order_is_reported(tmp_path):
+    source = evidence_folder(tmp_path)
+    try:
+        for name in ("zz_link.json", "mm_link.json", "bb_link.json"):
+            os.symlink(tmp_path / "elsewhere.json", source / name)
+    except OSError:  # Windows allows symbolic links only with extra privileges
+        pytest.skip("this account cannot create symbolic links")
+    with pytest.raises(RedactionError, match="bb_link.json is a symbolic link"):
+        write_redacted_copy(source, tmp_path / "shared")

@@ -11,7 +11,8 @@ value together. A file with no replacements, no changed keys and no duplicate ke
 byte for byte, so its hash is unchanged; any other file is re-serialized. A duplicate key
 matters because the parser keeps only the last value, so an earlier one is never scanned and
 must not be copied through. Files that cannot be scanned are not copied and are listed, and
-hidden files (tool state such as `.DS_Store`) are skipped. `redaction.json` in the copy records
+hidden files (tool state such as `.DS_Store`) are skipped. Symbolic links and Windows junctions
+are refused, never followed. `redaction.json` in the copy records
 the method, each file's source SHA-256 and replacements by kind, without host paths.
 
 The copy is built in a hidden staging folder beside the output and renamed into place, so a
@@ -20,6 +21,7 @@ failure leaves no partial output. An existing output is never overwritten.
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 from collections import Counter
@@ -146,25 +148,39 @@ def _redact_document(data: bytes, relative: str, counts: Counter[str], keys: Cou
     return "".join(lines)
 
 
+def is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows a junction, which `is_symlink` does not report.
+
+    Either points outside the folder, and a copy or archive may keep the link (and its host
+    target) instead of the files, so neither is followed.
+    """
+    return path.is_symlink() or path.is_junction()
+
+
 def _source_files(source: Path) -> list[Path]:
     """Every file under source in a stable order, skipping hidden names; links are refused.
 
     A name that itself holds a sensitive value is refused rather than copied, since the copy
-    keeps every name.
+    keeps every name. Links are refused before the walk could enter them.
     """
     files = []
-    for path in sorted(source.rglob("*")):
-        relative = path.relative_to(source)
-        if any(part.startswith(".") for part in relative.parts):
-            continue
-        shown, kinds = redact_text(relative.as_posix())
-        if kinds:
-            raise RedactionError(f"{shown}: the name holds a sensitive value; rename it first")
-        if path.is_symlink():
-            raise RedactionError(f"{relative.as_posix()} is a symbolic link; copy its target")
-        if path.is_file():
-            files.append(path)
-    return files
+    for root, directories, names in os.walk(source, followlinks=False):
+        here = Path(root)
+        # Hidden folders are skipped whole; nothing below them is copied or entered.
+        directories[:] = sorted(name for name in directories if not name.startswith("."))
+        for name in [*directories, *sorted(names)]:
+            if name.startswith("."):
+                continue
+            path = here / name
+            relative = path.relative_to(source).as_posix()
+            shown, kinds = redact_text(relative)
+            if kinds:
+                raise RedactionError(f"{shown}: the name holds a sensitive value; rename it first")
+            if is_link(path):
+                raise RedactionError(f"{relative} is a symbolic link or junction; copy its target")
+            if path.is_file():
+                files.append(path)
+    return sorted(files)
 
 
 def _check_locations(source: Path, output: Path) -> None:

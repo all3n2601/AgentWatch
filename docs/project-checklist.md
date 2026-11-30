@@ -1306,7 +1306,17 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   could hold a path, address or assignment, and a run of dots after one is matched in linear
   time; a secret across lines is no longer hidden by a JSON-line finding; and the
   tests skip, rather than fail to collect, where Windows lacks `geteuid`, FIFOs or symbolic
-  links. A differential fuzz of the rules against
+  links. Seventh round: the method is now `trace-redaction-v2`, since its output differs from
+  v1 (#95), and a copy recording v1 should be made again; Windows junctions are refused and
+  never entered, like symbolic links, by both commands; only whole `$VAR`/`${VAR}`
+  references, the rules' own placeholders and tokenizer markers are exempt under a secret name
+  (`<hunter2>` and `${VAR}hunter2` are values), in JSON and in quoted and unquoted text alike, so
+  a quoted `"$VAR"` and an unquoted whole reference with a digit (`api_key=$OPENAI_KEY_2`, which
+  `main` redacted) are now kept as they are in JSON; `=` no longer ends a kept kernel path; an
+  offset too large to seek to is a layout problem with a report, not an unreadable bundle; a
+  folder of many folders is walked in linear time; and `redact` names the first refused file
+  in name order.
+  A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
   holding escapes or the other quote, empty `.env` values, truncated keys, a second pass, and

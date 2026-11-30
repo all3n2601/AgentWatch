@@ -3,7 +3,7 @@
 `check_bundle` reads a folder or a `.zip` file and never changes it. Every file is scanned,
 hidden files included, and every file and folder name is checked, empty folders and the
 bundle's own name included, because everything in a bundle is shared. Findings use the same
-rules as `redact` (`trace-redaction-v1`), so a copy written by `redact` passes unless it was
+rules as `redact` (`trace-redaction-v2`), so a copy written by `redact` passes unless it was
 edited afterwards.
 
 `.json` files are parsed and every string value and object key is checked, so an escaped Windows
@@ -29,13 +29,14 @@ them though `zipfile` never reads them. A local header that disagrees with its c
 The bundle is refused when any file has a finding or cannot be checked: not UTF-8 text (such as
 images, nested archives or `.DS_Store`), larger than `MAX_FILE_BYTES`, JSON that does not parse
 or is nested too deeply, an encrypted, damaged or unsupported zip member, a zip folder entry
-that holds data, a zip name holding a NUL character, a symbolic link, a file that is not a
-regular file, or a folder that cannot be listed. Something that could not be read is never
-reported as clean. Findings give the file, the line or JSON location and the kinds found, never
-the value, and file names and JSON keys in the report are themselves redacted, with control
-characters escaped so a name cannot start or hide an output line. A bundle with no files is an
-error (exit 2) unless a folder name, comment or record in it is already refused. Extended file
-attributes (macOS xattrs) are not part of the check; share a zip made without them.
+that holds data, a zip name holding a NUL character, a symbolic link or junction (never
+entered), a file that is not a regular file, or a folder that cannot be listed. Something that
+could not be read is never reported as clean. Findings give the file, the line or JSON location
+and the kinds found, never the value, and file names and JSON keys in the report are themselves
+redacted, with control characters escaped so a name cannot start or hide an output line. A
+bundle with no files is an error (exit 2) unless a folder name, comment or record in it is
+already refused. Extended file attributes (macOS xattrs) are not part of the check; share a zip
+made without them.
 
 A `redact` copy made before this check existed is refused: two of the limitations its
 `redaction.json` records gave examples that the rules match. Make the copy again.
@@ -53,6 +54,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
 
+from agentwatch_agent.redacted_copy import is_link
 from agentwatch_agent.redaction import (
     LIMITATIONS,
     REDACTION_METHOD,
@@ -313,15 +315,19 @@ def _folder_entries(folder: Path) -> tuple[list[tuple[_Entry, Path]], list[str]]
         entries.append((_Entry(relative, unreadable="folder could not be listed"), location))
 
     for root, directories, files in os.walk(folder, onerror=unlistable, followlinks=False):
-        directories.sort()
         here = Path(root)
-        for name in sorted([*directories, *files]):
+        names = sorted([*directories, *files])
+        # A linked folder (a symbolic link or a Windows junction) is refused, not entered.
+        directories[:] = sorted(name for name in directories if not is_link(here / name))
+        # A set: membership is tested once per entry, so a folder of many folders stays linear.
+        subfolders = set(directories)
+        for name in names:
             path = here / name
             relative = path.relative_to(folder).as_posix()
-            if path.is_symlink():
-                reason = "symbolic link; include the file it points to instead"
+            if is_link(path):
+                reason = "symbolic link or junction; include the files it points to instead"
                 entries.append((_Entry(relative, unreadable=reason), path))
-            elif name in directories:
+            elif name in subfolders:
                 folders.append(relative)
             elif path.is_file():
                 entries.append((_Entry(relative, path.stat().st_size), path))
@@ -432,46 +438,53 @@ def _record_text(label: str, text: str, report: CheckReport, totals: Counter[str
         totals.update(kinds)
 
 
-def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str]) -> int:
-    """Check every member, name, comment and record of a zip; return its number of files."""
+def _open_zip(bundle: Path, shown: str) -> zipfile.ZipFile:
+    """Open a zip's directory; one `zipfile` cannot open is not a readable bundle (exit 2)."""
     try:
-        with zipfile.ZipFile(bundle) as archive, bundle.open("rb") as raw:
-            infos = archive.infolist()
-            members = [info for info in infos if not _empty_folder_entry(info)]
-            for info in infos:
-                if _empty_folder_entry(info):
-                    _check_name(info.filename, report, totals)
-                if info.orig_filename != info.filename:
-                    # `zipfile` shows a Unicode path field's name, or the name up to a NUL; other
-                    # tools show the stored name, so it is checked as well.
-                    _check_name(info.orig_filename, report, totals)
-                if "\x00" in info.orig_filename:
-                    report["unscanned"].append(
-                        {"file": _safe(info.orig_filename), "reason": _NUL_IN_NAME}
-                    )
-            # Sorted by name, keeping archive order among repeated names.
-            for info in sorted(members, key=lambda member: member.filename):
-                _scan(
-                    _zip_entry(info),
-                    lambda info=info: _read_zip_member(archive, info),
-                    report,
-                    totals,
-                )
-            for info in infos:
-                _comment_findings(
-                    f"{_safe(info.filename)} (zip member)", info.comment, report, totals
-                )
-            _comment_findings("(zip archive)", archive.comment, report, totals)
-            layout = check_layout(raw, bundle.stat().st_size, archive, MAX_FILE_BYTES)
-            for label, text in layout.extra_texts:
-                _record_text(_safe(label), text, report, totals)
-            for problem in layout.problems:
-                report["unscanned"].append(
-                    {"file": "(zip archive)", "reason": f"zip layout: {_safe(problem)}"}
-                )
+        return zipfile.ZipFile(bundle)
     except (zipfile.BadZipFile, NotImplementedError, ValueError) as error:
         # ValueError includes UnicodeDecodeError, for a name that is not UTF-8.
         raise BundleError(f"{shown} is not a readable zip file: {error}") from error
+
+
+def _scan_zip(bundle: Path, shown: str, report: CheckReport, totals: Counter[str]) -> int:
+    """Check every member, name, comment and record of a zip; return its number of files.
+
+    Once the directory is open, every problem is a finding or an unchecked part of the report,
+    so the bundle is refused with the report rather than dropped as unreadable.
+    """
+    with _open_zip(bundle, shown) as archive, bundle.open("rb") as raw:
+        infos = archive.infolist()
+        members = [info for info in infos if not _empty_folder_entry(info)]
+        for info in infos:
+            if _empty_folder_entry(info):
+                _check_name(info.filename, report, totals)
+            if info.orig_filename != info.filename:
+                # `zipfile` shows a Unicode path field's name, or the name up to a NUL; other
+                # tools show the stored name, so it is checked as well.
+                _check_name(info.orig_filename, report, totals)
+            if "\x00" in info.orig_filename:
+                report["unscanned"].append(
+                    {"file": _safe(info.orig_filename), "reason": _NUL_IN_NAME}
+                )
+        # Sorted by name, keeping archive order among repeated names.
+        for info in sorted(members, key=lambda member: member.filename):
+            _scan(
+                _zip_entry(info),
+                lambda info=info: _read_zip_member(archive, info),
+                report,
+                totals,
+            )
+        for info in infos:
+            _comment_findings(f"{_safe(info.filename)} (zip member)", info.comment, report, totals)
+        _comment_findings("(zip archive)", archive.comment, report, totals)
+        layout = check_layout(raw, bundle.stat().st_size, archive, MAX_FILE_BYTES)
+        for label, text in layout.extra_texts:
+            _record_text(_safe(label), text, report, totals)
+        for problem in layout.problems:
+            report["unscanned"].append(
+                {"file": "(zip archive)", "reason": f"zip layout: {_safe(problem)}"}
+            )
     return len(members)
 
 
@@ -494,8 +507,8 @@ def check_bundle(bundle: Path) -> CheckReport:
         ],
     }
     totals: Counter[str] = Counter()
-    if bundle.is_symlink():
-        raise BundleError(f"{shown} is a symbolic link; check its target")
+    if is_link(bundle):
+        raise BundleError(f"{shown} is a symbolic link or junction; check its target")
     if kinds := sensitive_kinds(bundle.name):
         # The bundle's own name travels with it, as `redact` redacts its source folder's name.
         report["findings"].append({"file": shown, "location": "bundle name", "kinds": kinds})
