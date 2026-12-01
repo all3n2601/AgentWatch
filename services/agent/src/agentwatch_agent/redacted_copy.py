@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -169,13 +170,31 @@ def _source_files(source: Path) -> list[Path]:
     """Every file under source in a stable order, skipping hidden names; links are refused.
 
     A name that itself holds a sensitive value is refused rather than copied, since the copy
-    keeps every name. Links are refused before the walk could enter them.
+    keeps every name. Links are refused before the walk could enter them. A folder that cannot
+    be listed is refused too: skipping it would leave its files out of a copy that looks
+    complete. So is an entry that cannot be inspected (a folder that can be listed but not
+    entered), and one that is neither a regular file nor a folder the walk enters, such as a
+    FIFO or socket, which `check-redaction` refuses as well.
     """
+
+    def unlistable(error: OSError) -> None:
+        location = Path(error.filename) if error.filename else source
+        try:
+            relative = location.relative_to(source).as_posix()
+        except ValueError:
+            relative = location.name
+        shown = redact_name(relative if relative != "." else source.name)[0]
+        raise RedactionError(
+            f"{shown}: the folder could not be listed ({type(error).__name__}); "
+            "fix its permissions or move it out of the source"
+        ) from error
+
     files = []
-    for root, directories, names in os.walk(source, followlinks=False):
+    for root, directories, names in os.walk(source, onerror=unlistable, followlinks=False):
         here = Path(root)
         # Hidden folders are skipped whole; nothing below them is copied or entered.
         directories[:] = sorted(name for name in directories if not name.startswith("."))
+        entered = set(directories)
         for name in [*directories, *sorted(names)]:
             if name.startswith("."):
                 continue
@@ -184,10 +203,24 @@ def _source_files(source: Path) -> list[Path]:
             shown, kinds = redact_name(relative)
             if kinds:
                 raise RedactionError(f"{shown}: the name holds a sensitive value; rename it first")
+            # Inspected before any other check: pathlib's is_file and is_symlink hide a stat
+            # error as False on some Python versions, which would drop the entry silently.
+            try:
+                mode = path.lstat().st_mode
+            except OSError as error:
+                raise RedactionError(
+                    f"{shown}: it could not be inspected ({type(error).__name__}); "
+                    "fix the permissions of its folder or move it out of the source"
+                ) from error
             if is_link(path):
                 raise RedactionError(f"{relative} is a symbolic link or junction; copy its target")
-            if path.is_file():
+            if stat.S_ISREG(mode):
                 files.append(path)
+            elif not (stat.S_ISDIR(mode) and name in entered):
+                raise RedactionError(
+                    f"{shown} is not a regular file (such as a FIFO or socket); "
+                    "move it out of the source"
+                )
     return sorted(files)
 
 
