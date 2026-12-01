@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import pytest
 from agentwatch_agent.cli import main
@@ -101,7 +102,7 @@ def test_the_manifest_names_no_host_path(tmp_path):
     manifest = write_redacted_copy(source, tmp_path / "shared")
     assert manifest["source"] == "run"
     assert str(tmp_path) not in json.dumps(manifest)
-    assert manifest["method"] == "trace-redaction-v1"
+    assert manifest["method"] == "trace-redaction-v2"
 
 
 def test_an_existing_output_is_never_overwritten(tmp_path):
@@ -131,7 +132,10 @@ def test_a_malformed_file_stops_the_copy_and_leaves_no_output(tmp_path):
 
 def test_symbolic_links_are_refused(tmp_path):
     source = evidence_folder(tmp_path)
-    os.symlink(tmp_path / "elsewhere.json", source / "linked.json")
+    try:
+        os.symlink(tmp_path / "elsewhere.json", source / "linked.json")
+    except OSError:  # Windows allows symbolic links only with extra privileges
+        pytest.skip("this account cannot create symbolic links")
     with pytest.raises(RedactionError, match="symbolic link"):
         write_redacted_copy(source, tmp_path / "shared")
 
@@ -222,3 +226,142 @@ def test_a_file_with_a_replacement_is_reserialized(tmp_path):
 def test_the_manifest_states_the_redaction_limitations(tmp_path):
     manifest = write_redacted_copy(evidence_folder(tmp_path), tmp_path / "shared")
     assert any("spaces" in limitation for limitation in manifest["limitations"])
+
+
+# --- Review regressions (#113) -----------------------------------------------------------------
+PW = "PASS" + "WORD"
+PLAIN = "agent" + "watch"
+
+
+def test_a_secret_held_as_a_json_field_value_is_replaced_whole(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    document = {
+        "config": {f"POSTGRES_{PW}": PLAIN, "api_key": "$API_KEY", "max_tokens": 512},
+        "args": json.dumps({"password": PLAIN}),
+    }
+    (source / "evidence.json").write_text(json.dumps(document), encoding="utf-8")
+    manifest = write_redacted_copy(source, tmp_path / "shared")
+    copied = json.loads((tmp_path / "shared/evidence.json").read_text(encoding="utf-8"))
+    assert copied["config"] == {
+        f"POSTGRES_{PW}": "<credential>",
+        "api_key": "$API_KEY",
+        "max_tokens": 512,
+    }
+    assert json.loads(copied["args"]) == {"password": "<credential>"}
+    assert manifest["totals"] == {"secret_assignment": 2}
+    assert PLAIN not in (tmp_path / "shared/evidence.json").read_text(encoding="utf-8")
+
+
+def test_redacting_a_copy_again_changes_nothing(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    arguments = json.dumps({"password": PLAIN, "note": "password='" + PLAIN + "'"})
+    (source / "evidence.json").write_text(json.dumps({"args": arguments}), encoding="utf-8")
+    write_redacted_copy(source, tmp_path / "once")
+    (tmp_path / "once" / MANIFEST_FILE).unlink()
+    manifest = write_redacted_copy(tmp_path / "once", tmp_path / "twice")
+    assert manifest["totals"] == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("deep.json", "[" * 100_000 + "]" * 100_000, "nested too deeply"),
+        ("big.json", '{"n": ' + "9" * 5000 + "}", "not valid JSON"),
+        ("big.jsonl", '{"n": ' + "9" * 5000 + "}\n", "line 1 is not valid JSON"),
+    ],
+)
+def test_json_python_cannot_load_is_refused_rather_than_crashing(tmp_path, name, content, message):
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / name).write_text(content, encoding="utf-8")
+    with pytest.raises(RedactionError, match=message):
+        write_redacted_copy(source, tmp_path / "shared")
+    assert not (tmp_path / "shared").exists()
+
+
+def test_a_file_name_holding_a_sensitive_value_is_refused(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / "from-alice@example.test.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RedactionError, match="the name holds a sensitive value") as refused:
+        write_redacted_copy(source, tmp_path / "shared")
+    assert "alice" not in str(refused.value)
+    assert not (tmp_path / "shared").exists()
+
+
+def test_the_manifest_redacts_the_source_folder_name(tmp_path):
+    source = tmp_path / "run-alice@example.test"
+    source.mkdir()
+    (source / "evidence.json").write_text("{}", encoding="utf-8")
+    manifest = write_redacted_copy(source, tmp_path / "shared")
+    # The address rule reads `run-alice@...` as one address.
+    assert manifest["source"] == "<email>"
+
+
+def test_a_list_of_secrets_under_a_secret_name_is_replaced_item_by_item(tmp_path):
+    source = tmp_path / "run"
+    source.mkdir()
+    # A plural name is not a secret name: `"tokens": ["Hello", ...]` is tokenizer output.
+    document = {
+        "api_key": [PLAIN, "$API_KEY", 3],
+        "tokens": ["Hello", " world"],
+        "headers": {"Authorization": "Bearer x"},
+    }
+    (source / "evidence.json").write_text(json.dumps(document), encoding="utf-8")
+    write_redacted_copy(source, tmp_path / "shared")
+    copied = json.loads((tmp_path / "shared/evidence.json").read_text(encoding="utf-8"))
+    assert copied == {
+        "api_key": ["<credential>", "$API_KEY", 3],
+        "tokens": ["Hello", " world"],
+        "headers": {"Authorization": "<credential>"},
+    }
+
+
+def test_a_jsonl_string_holding_a_unicode_line_separator_is_copied(tmp_path):
+    # `json.dumps(..., ensure_ascii=False)` writes U+2028 and U+0085 raw inside a string; only
+    # `\n` ends a JSON line, as `check-redaction` reads it.
+    source = tmp_path / "run"
+    source.mkdir()
+    records = [{"text": "one two\u0085three"}, {"to": EMAIL}]
+    (source / "journal.jsonl").write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+        encoding="utf-8",
+    )
+    write_redacted_copy(source, tmp_path / "copy")
+    copied = (tmp_path / "copy" / "journal.jsonl").read_text(encoding="utf-8").split("\n")
+    assert [json.loads(line) for line in copied if line] == [records[0], {"to": "<email>"}]
+
+
+def test_a_lone_surrogate_escape_refuses_the_copy_not_a_crash(tmp_path, capsys):
+    # `\ud800` decodes to a lone surrogate, which a UTF-8 copy cannot hold.
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / "a.json").write_text('{"\\ud800": "/Users/a/x"}', encoding="utf-8")
+    assert main(["redact", str(source), "--output", str(tmp_path / "copy")]) == 2
+    assert "a.json holds a lone UTF-16 surrogate escape" in capsys.readouterr().err
+    assert not (tmp_path / "copy").exists()
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".copy")] == []
+
+
+def test_a_junction_is_refused_before_it_is_entered(tmp_path, monkeypatch):
+    # Windows junctions are not symbolic links to `is_symlink`; one is simulated here.
+    source = evidence_folder(tmp_path)
+    (source / "linked").mkdir()
+    (source / "linked" / "inner.json").write_text("{}", encoding="utf-8")
+    real = Path.is_junction
+    monkeypatch.setattr(Path, "is_junction", lambda self: self.name == "linked" or real(self))
+    with pytest.raises(RedactionError, match="linked is a symbolic link or junction"):
+        write_redacted_copy(source, tmp_path / "shared")
+
+
+def test_the_first_refused_file_in_name_order_is_reported(tmp_path):
+    source = evidence_folder(tmp_path)
+    try:
+        for name in ("zz_link.json", "mm_link.json", "bb_link.json"):
+            os.symlink(tmp_path / "elsewhere.json", source / name)
+    except OSError:  # Windows allows symbolic links only with extra privileges
+        pytest.skip("this account cannot create symbolic links")
+    with pytest.raises(RedactionError, match="bb_link.json is a symbolic link"):
+        write_redacted_copy(source, tmp_path / "shared")

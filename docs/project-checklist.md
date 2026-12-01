@@ -1314,6 +1314,96 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   replacements were vLLM in-container library paths. Host paths remain in those folders'
   scripts and logs, which `redact` does not copy. The four A07 attempt folders: 0
   replacements; all copies reviewed by hand. Open: handle paths containing spaces.
+  2026-11-26 (A07, branch `feature/evidence-redaction-check`, PR #113): `check-redaction`
+  (`evidence-redaction-check-v1`) scans a folder or `.zip` before sharing and refuses it (exit 1)
+  on any finding or any file it cannot check, including scripts, logs and hidden files that
+  `redact` does not copy. Findings give the location and kind, never the value. The redaction
+  limitations written into `redaction.json` were reworded: two of their examples matched the
+  rules, so every redacted copy would have been refused.
+  2026-11-28 (Benoy's review of #113): the check now reads every zip member with a repeated
+  name, refuses folders it cannot list and non-regular files, finds secrets held as JSON field
+  values and secrets split across lines, and lists deeply nested JSON and damaged or unsupported
+  zip members instead of crashing. `redact` now replaces a string held under a secret name
+  (`"api_key": "..."`), leaves quoted placeholders alone so a copy redacts to itself, and
+  refuses JSON Python cannot load instead of crashing. Tests:
+  `services/agent/tests/test_redaction_check.py`, `test_redacted_copy.py` and
+  `test_redaction.py` (review regressions). An independent review then found, and the same
+  change fixes: zip data no member shows (folder entries holding data, archive and member
+  comments, bytes before or between members) passing as clean, and on a second pass the rest:
+  comments on empty folder entries, bytes after the end record, in place of a data descriptor or
+  in unknown extra fields (now every byte must belong to a known record, local and central names
+  must match, and extra fields must be of a known kind and structure, their bytes also checked
+  as text); a crash on zip names that are not UTF-8; JSON secret fields under dotted or spaced
+  names, `Authorization`/`Cookie` headers or in lists; quadratic matching in the address, URL
+  and secret-assignment rules (a 200 KB line took from a minute to over two; unquoted values are
+  now matched by a linear scan with no length limit, about 0.2 s per 200 KB at worst; checking
+  takes about 0.5 s per MB of plain logs and up to about 1.3 s per MB of evidence or JSON-line
+  logs); `redact` copies refused for a truncated private key or a source folder named after a
+  person; output lines forged by control characters in file
+  names; and the samplers' own `/proc/pressure/cpu` reasons being refused. Fifth review round
+  (2026-11-29): a crash on an end record whose fields hold its own signature (the record is now
+  chosen as `zipfile` chooses it, and a malformed record is a layout problem); folder names in
+  a folder bundle, empty ones included, now checked; an address whose local part is longer
+  than 64 characters replaced whole again; `/proc` and `/sys` paths redacted again except a
+  fixed list of kernel interface files (`/proc/pressure/cpu`, `/sys/fs/cgroup/cpu.max`); an
+  empty `.env` value no longer taking the next line as its value; and a zip of folders alone
+  refused with its findings instead of exiting 2. A further independent review found, and the
+  same round fixes: member data that Python's reader skips but `unzip` extracts (stored bytes
+  past the declared size, bytes after the end of a deflate or bzip2 stream; each member's data
+  must now decode to exactly its size, and other compression methods are refused); a stored
+  name hidden behind a Unicode path field or a NUL character; and JSON-only checks lost when
+  JSON was read as text (a `.json` or `.jsonl` file that does not parse is now refused, as
+  `redact` refuses it; JSON records in log files are parsed; escaped backslashes are also read
+  unescaped; and a quoted value runs to its own closing quote). Sixth round (2026-11-29): each
+  local header must agree with its central record (flags, method, CRC, sizes; with a data
+  descriptor each field may be zero, as Info-ZIP writing to a pipe leaves them), since a
+  streaming reader trusts it; zero padding after the end record (`bsdtar` to a pipe) is
+  allowed; the bundle's own name is checked; kernel interface files are kept in Markdown code
+  spans and before `!`, `?`, `&` and similar, but only when nothing in the rest of the word
+  could hold a path, address or assignment, and a run of dots after one is matched in linear
+  time; a secret across lines is no longer hidden by a JSON-line finding; and the
+  tests skip, rather than fail to collect, where Windows lacks `geteuid`, FIFOs or symbolic
+  links. Seventh round: the method is now `trace-redaction-v2`, since its output differs from
+  v1 (#95), and a copy recording v1 should be made again; Windows junctions are refused and
+  never entered, like symbolic links, by both commands; only whole `$VAR`/`${VAR}`
+  references, the rules' own placeholders and tokenizer markers are exempt under a secret name
+  (`<hunter2>` and `${VAR}hunter2` are values), in JSON and in quoted and unquoted text alike, so
+  a quoted `"$VAR"` and an unquoted whole reference with a digit (`api_key=$OPENAI_KEY_2`, which
+  `main` redacted) are now kept as they are in JSON; `=` no longer ends a kept kernel path; an
+  offset too large to seek to is a layout problem with a report, not an unreadable bundle; a
+  folder of many folders is walked in linear time; and `redact` names the first refused file
+  in name order. Eighth round: names are judged one part at a time, in both commands and in the
+  file list of a manifest `redact` wrote, so a harmless layout such as
+  `baseline (clean)/data/trace.json` is no longer read as a host path, while an absolute name, a
+  drive path, UNC path or `file://` URL after any part, and a value spanning parts are still
+  found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
+  takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
+  assignment (indented values and base32 or base64 with `=` padding are still found). Ninth
+  round: a shell expansion in braces is part of one value, never a lone `$`, alone, in a row
+  (`${A}${B:-x}`), nested (`${A:-${B:-x}}`) or left unclosed (then to the end of its line): a
+  required-variable form (`${VAR:?message}`) is kept, and one with a default
+  (`${VAR:-changeme}`), which may carry a real value, is replaced whole; and the name in a zip's
+  Unicode path field is judged as a name.
+  Tenth round (owner review): a lone surrogate from a `\ud800` escape in JSON is shown escaped in
+  the report instead of ending `check-redaction` with a traceback, and `redact` refuses that file
+  (exit 2); blank lines are skipped without building per-line objects (a 2 MB file of newlines
+  took 13.8 s and 396 MB, now 0.7 s and 54 MB; the remaining whole-text pass is linear, 5.6 s for
+  8 million lines around one secret); the README names the words the secret-name rules actually
+  match; and the ZIP64 tiny-archive test accepts Python 3.14's earlier refusal. A differential
+  fuzz of the old and new line pass (200,000 texts) found no difference.
+  A differential fuzz of the rules against
+  `main` (900,000 strings) differs only where intended: kernel interface files kept, local
+  parts taken whole (including ones of symbols only, which `main` skipped), quoted values
+  holding escapes or the other quote, empty `.env` values, truncated keys, a second pass, and
+  credential URLs glued to a word now found; outside kernel files and empty `.env` values it
+  never redacts less. Two 20,000-archive mutation fuzzes (signatures and bytes overwritten,
+  inserted or deleted) raised no exception, and 30 zips of a `redact` copy made by Info-ZIP
+  (to a file and to a pipe, `-0`, `-9`, `-fd`, `-fz`), `ditto`, `bsdtar` (to a file and a pipe),
+  `jar`, Go and Python (stored, deflate, bzip2, streamed, ZIP64) are clean, except a ZIP64 zip
+  streamed to a pipe (`zip -fz -`), which Python's `zipfile` cannot read and so refuses.
+  Run on 11 local evidence folders (an overhead folder, 6 agent runs and the 4 A07 CPU
+  attempt folders of 2026-11-29), raw and as `redact` copies: all clean. Not yet run on a
+  GPU-host bundle.
 - [ ] Document threat boundaries, backups, restoration, deployment, and incident procedures.
 - [ ] Set cloud budgets and measure workload, instrumentation, and serving costs.
 - [ ] Reconcile the unused Go control plane/CLI and placeholder SDK/Protobuf contracts with the
