@@ -12,7 +12,8 @@ The development-machine "before" numbers and the profile (plan step 1) were take
 results, from 2026-11-29 to 2026-11-30, are in "Changes and results". #117 is merged. The
 CI A/A run and the CI before/after run were run on 2026-12-01: criterion 1 was missed and
 criterion 2 was not worse (see "CI results"). Decisions from Benoy's review of #116 at
-`c0945a7` are in "Decisions".
+`c0945a7` are in "Decisions". On 2026-12-01, before any further CI run, the next
+before/after run was set to 7 runs per side (decision 4).
 
 ## Problem
 
@@ -302,8 +303,8 @@ The runs behind those medians:
 - At 4× it is still busy almost throughout, and even this lighter script measured 5.2 s.
 - The 250 ms interval is in wall-clock time, so a slower CPU still draws about 20
   intermediate states.
-- Whether CI now meets 5,000 ms is unknown until the CI job runs. That job is what decides
-  acceptance.
+- The CI job, which decides acceptance, ran on 2026-12-01 and missed criterion 1 (see "CI
+  results").
 
 ### Verification (2026-11-30, on the merged branch `1b463c5`)
 
@@ -324,6 +325,15 @@ The runs behind those medians:
    - A run that completes isn't rerun, whatever its verdict.
 3. **The same-machine dev comparison was stopped at 4 of 16 runs,** because dev-machine numbers
    don't decide acceptance. Only the CI job decides it.
+4. **The next CI before/after run uses 7 runs per side instead of 5.** Declared 2026-12-01,
+   before any further CI run, on Benoy's follow-up to #116.
+   - Why: the A/A run (https://github.com/all3n2601/AgentWatch/actions/runs/46721907044)
+     showed a 119 ms difference between identical code, against a 100 ms allowance.
+   - The 10% or 100 ms allowance is unchanged.
+   - A "worse" verdict counts as worse. It isn't discounted when the results are read, for the
+     noise floor or any other reason.
+   - This deliberately changes the number of runs that "CI measurement" said the A/A run
+     wouldn't change. It only adds runs and loosens nothing.
 
 ## CI results (2026-12-01, `.github/workflows/budgets.yaml`, see #117)
 
@@ -346,8 +356,8 @@ reported no problems. Under decision 2, neither may be rerun.
   That's a median of 959 against 1,078: +119 ms, over the 100 ms allowance.
   - Run-to-run variation on CI alone can exceed the declared allowance for that measurement.
   - Every other budgeted measurement was "not worse".
-  - The rule is unchanged. This is recorded so that a "worse" on this measurement is read
-    against the noise floor.
+  - The rule is unchanged, and a "worse" verdict still counts as worse (decision 4). The A/A
+    result is why the next before/after run uses 7 runs per side instead of 5.
 - The A/A runner's CPU model differs from the before/after runner's, so this noise floor comes
   from different hardware.
 
@@ -443,14 +453,17 @@ acceptance.
   - the runner's CPU model and core count (declared 2026-11-29).
 - The 15,078 ms above came from the required check at `6b80a42` and stays as the original
   evidence. It isn't the "before".
-- **The noise floor: an A/A run** (added 2026-11-29, before any measurement).
+- **The noise floor: an A/A run** (added 2026-11-29, before any measurement; run on
+  2026-12-01, see "CI results").
   - Once the job is on `main`, dispatch it on `main` itself, at least 3 runs each, before this
     branch's before/after run. Base and branch are then the same commit, so every difference
     is CI's run-to-run variation. On the development machine, the `/runs/{live}` first tab
     varied by about 1 s between identical builds.
   - Report all of its measurements with the before/after results, and link the run on #116.
   - It informs how the before/after result is read. It doesn't change the acceptance
-    criterion, the allowance or the number of runs, which were declared before it.
+    criterion or the allowance, which were declared before it.
+  - On 2026-12-01 it did change the number of runs: the next before/after run uses 7 runs per
+    side (decision 4). A "worse" verdict is never discounted against it.
 
 ## Plan
 
@@ -534,7 +547,9 @@ acceptance.
     Timeline shown and hidden;
   - `/runs/{saved}`: first tab and each tab switch.
 
-  On CI that's the new job: base and branch in ABBA order on one runner, at least 3 runs each,
-  plus the A/A run on `main`.
+  On CI that's the new job: base and branch in ABBA order on one runner, plus the A/A run on
+  `main`.
+  - The A/A run and the first before/after run (2026-12-01) used 5 runs per side.
+  - The next before/after run uses 7 (decision 4).
   On the development machine it's at least 3 runs each. Every run is reported.
 - **Required checks:** lint, typecheck, unit, build, and the full required Playwright suite.

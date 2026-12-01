@@ -324,6 +324,22 @@ These can be completed before adding an agent.
   Open: the `/runs/{live}` first render on CI (15 s; follow-up in draft
   [PR #116](https://github.com/all3n2601/AgentWatch/pull/116)), and the budgets on CI hardware
   generally.
+  F04 follow-up, December 1, 2026 (draft PR #116, branch `fix/live-run-page-first-render`,
+  not merged): the manual budget job (`.github/workflows/budgets.yaml`, see #117) measured it
+  with 5 runs per side, in ABBA order on one runner. Both runs failed the job; both are kept
+  as evidence.
+  - A/A run, `main` against itself:
+    [46721907044](https://github.com/all3n2601/AgentWatch/actions/runs/46721907044).
+    Criterion 1 was missed (first tab medians 16,727 and 17,050 ms). Criterion 2 came out
+    "worse" with identical code: the `/runs/{live}` switch to Live status differed by 119 ms
+    against a 100 ms allowance.
+  - Before/after run, merge base `8267eb8` against `c0945a7`:
+    [46722756130](https://github.com/all3n2601/AgentWatch/actions/runs/46722756130).
+    Criterion 1 was missed: the `/runs/{live}` first tab median went from 18,848 to 16,507 ms,
+    against a 5,000 ms budget. Criterion 2 was not worse.
+  - The next before/after run uses 7 runs per side (declared 2026-12-01). The allowance is
+    unchanged, and a "worse" verdict counts as worse.
+  - Still open: the `/runs/{live}` first render on CI.
 - [ ] Cross-browser checks beyond the in-app browser used so far.
 - [ ] Full repository checks, including Go and shared packages, on the final integrated branch.
 - [ ] Observe a successful remote CI run; configuration alone does not establish this.
