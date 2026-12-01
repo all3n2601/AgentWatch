@@ -322,32 +322,103 @@ until model-written code gets its own review, do not add free-form edits or comm
 
 ## Sharing evidence
 
-Local evidence keeps the full conversation, tool results and test output, because replays
-resend the recorded conversation exactly. Share a redacted copy instead:
-`uv run --package agentwatch-agent python -m agentwatch_agent redact <folder> --output <new
-folder>`. It copies every `.json` and `.jsonl` file with each string value passed through
-`trace-redaction-v1` (`redaction.py`): private keys, credentials in URLs, `Authorization`
-header values and token-shaped bearer values, known token formats (GitHub,
-Anthropic/OpenAI-style `sk-`, AWS, Slack, Hugging Face, Google), values assigned to a name
-ending in password, secret, token or key (quoted values, including JSON such as
-`"password": "..."`; any value of an upper-case environment-style name such as
-`POSTGRES_PASSWORD=...` or `DB_PASSWORD: ...` and of a compact `password=...`; and other
-unquoted values that look like tokens. Null and boolean literals, `$VAR` references and code
-such as `token: expired`, `secret=None` or `API_KEY = os.environ[...]` are kept), email addresses, and host paths (POSIX paths
-under filesystem roots, `C:\` and `C:/` drive paths, `/c/Users`, `file://` URLs and UNC
-paths). Object keys are redacted too, and keys that would collide are kept apart with a
-suffix (`<path>`, `<path>#2`) and counted in `keys_redacted`. Numbers and
-identifiers are kept. Other files are not copied and are listed, hidden files are skipped,
-symbolic links and an existing output are refused (exit 2, no partial output), and
-`redaction.json` records each file's source SHA-256, replacements by kind, redacted keys and
-the limitations. Live reasons use the same rules. Redaction is pattern-based: an unlabeled
-secret is not found, a path containing spaces is replaced only up to the first space, and
-hostnames in URLs are kept, an upper-case name such as `TOKEN: expired` is redacted as in `.env`
-output, and a route such as `/a/home/page` is read as an MSYS drive path, so review the copy
-before sharing. A file with no replacements and no changed keys is copied byte for byte; any
-other file is re-serialized as indented JSON (or one-line JSONL), so its hash differs from
-the source's, which `redaction.json` records. `experiment --source` refuses a redacted copy whose evidence was changed, because it
-could no longer resend the original requests.
+Local evidence keeps the full conversation, tool results and test output, because replays resend the
+recorded conversation exactly. Share a redacted copy instead: `uv run --package agentwatch-agent
+python -m agentwatch_agent redact <folder> --output <new folder>`. It copies every `.json` and
+`.jsonl` file with each string value passed through `trace-redaction-v2` (`redaction.py`; `v1`,
+before #113, gave different output, so remake a copy whose `redaction.json` records
+`trace-redaction-v1`): private keys, credentials in URLs, `Authorization` header values and
+token-shaped bearer values, known token formats (GitHub, Anthropic/OpenAI-style `sk-`, AWS, Slack,
+Hugging Face, Google), values assigned to a name whose last word is password, passwd, secret,
+token, api key, access key or private key, with `_`, `-` or nothing between the two words (quoted
+values, including JSON such as `"password": "..."`; any value of an upper-case environment-style
+name such as `POSTGRES_PASSWORD=...` or `DB_PASSWORD: ...` and of a compact `password=...`; and
+other unquoted values that look like tokens. Null and boolean literals, `$VAR` references and code
+such as `token: expired`, `secret=None` or `API_KEY = os.environ[...]` are kept; a value after `=`
+is on the same line, so an empty `HF_TOKEN=` never takes the next line, while after `:` it may be
+on the next line unless that line is an unindented `NAME=value` or `NAME: value` assignment;
+a quoted value may follow either on the next line), email addresses,
+and host paths (POSIX paths under filesystem roots, `C:\` and `C:/` drive paths, `/c/Users`,
+`file://` URLs and UNC paths; fixed kernel interface files that the samplers name, such as
+`/proc/pressure/cpu` or `/sys/fs/cgroup/cpu.max`, are kept, while other `/proc` and `/sys` paths,
+such as one through `/proc/<pid>/root` or a user's cgroup, are replaced, and a private key with no
+END line is replaced to the end of its text). An address's whole local part is replaced, however
+long. A string held under a secret name (`"api_key"`, `"db.password"`, `"DB password"`, an
+`Authorization`, `Proxy-Authorization`, `Cookie` or `Set-Cookie` header), alone or in a list, is
+replaced whole unless it is empty, a null or boolean literal, a whole upper-case `$VAR` or `${VAR}`
+reference, one of the rules' own placeholders (`<credential>`) or a tokenizer marker (`<pad>`,
+`</s>`, `<|eot_id|>`), in JSON and in text alike (`<hunter2>` is a value); numbers under such names,
+and plural names such as `tokens`, are kept. Object keys are redacted too, and keys that would
+collide are kept apart with a suffix (`<path>`, `<path>#2`) and counted in `keys_redacted`. Numbers
+and identifiers are kept. Other files are not copied and are listed, hidden files are skipped, and
+symbolic links and Windows junctions, a file whose name holds a sensitive value, a folder that
+cannot be listed or entered (its files would otherwise be left out silently), a FIFO or other
+non-regular file, JSON Python cannot load and an existing output are refused (exit 2, no partial
+output). The source folder's name is
+redacted in the manifest, and redacting a copy again changes nothing. `redaction.json` records each
+file's source SHA-256, replacements by kind, redacted keys and the limitations. Live reasons use the
+same rules. Redaction is pattern-based: an unlabeled secret is not found, nor one under another
+name (`SECRET_KEY`, `ENCRYPTION_KEY`, `signing_key`, `passphrase`, `credentials`) or held in a
+separate `value` field beside its name (`{"name": "DB_PASSWORD", "value": "..."}`), a path containing spaces
+is replaced only up to the first space, and hostnames in URLs are kept, an upper-case name such as
+`TOKEN: expired` is redacted as in `.env` output, and a route whose first folder is one letter, then
+`home` or `Users`, is read as an MSYS drive path, so review the copy before sharing. A file with no
+replacements and no changed keys is copied byte for byte; any other file is re-serialized as
+indented JSON (or one-line JSONL), so its hash differs from the source's, which `redaction.json`
+records. `experiment --source` refuses a redacted copy whose evidence was changed, because it could
+no longer resend the original requests.
+
+Before sharing a folder or `.zip`, check it: `uv run --package agentwatch-agent python -m
+agentwatch_agent check-redaction <folder or zip> [--report <new file>]`
+(`evidence-redaction-check-v1`, `redaction_check.py`). It reads the bundle without changing it
+and checks every file, hidden files included, and every file and folder name, empty folders
+and the bundle's own name included, with the same rules as `redact`. A name is judged one
+part at a time (so `baseline (clean)/data/trace.json` is not read as a `/data/...` host path),
+and as a whole for a value spanning parts and for any path except one starting at a `/` inside
+the name (an absolute name, or `run/C:/Users/...`, is still found); `redact` judges names, and
+the check the file names listed in a manifest `redact` wrote (`trace-redaction-v2`), the same
+way; that list is trusted as names, so do not edit a manifest by hand. `.json` and `.jsonl` files
+are parsed, so every string value and object key is checked, including escaped paths, earlier
+values of a repeated key, and a string held under a secret name (`"api_key"`, `"db.password"`, an
+`Authorization` or
+`Cookie` header), alone or in a list; a `.json` or `.jsonl` file that does not parse is refused,
+as `redact` refuses to copy it. Other files are checked as UTF-8 text, line by line (split on
+newlines only, so line numbers match an editor's) and then as a whole, so a secret split across
+lines is found too; a line that is a JSON object or array (a JSON log record) is also checked
+field by field, and a line with escaped backslashes (`C:\\Users`) is also checked unescaped.
+In a `.zip`, every member is read, including members that repeat a name; the archive's and
+members' comments are checked as text, and Unicode path fields and each stored name where it
+differs from the one Python shows are checked as names; and every other byte must belong to a
+known zip record: data before, between or after the records (zero padding after the end record
+is allowed), in place of a data
+descriptor, in an unknown or oversized extra field, or in a member's data beyond what its stream
+decodes to (stored bytes past the declared size, bytes after the end of a deflate or bzip2
+stream) is refused, since `unzip` and other tools may extract what Python's reader skips. Each
+local header must agree with its central record on the name, flags, compression method, CRC and
+sizes, since a streaming reader trusts the local header. Each finding names the file, the line or JSON
+location and the kinds found, never the value; file names and keys in the output are redacted,
+with control characters escaped.
+
+It exits 0 when the bundle is `clean`; 1 when it is `refused`, on any finding or anything it could
+not check (not UTF-8 text, such as images, nested archives or `.DS_Store`; larger than 256 MiB; JSON
+that does not parse or is nested too deeply; an encrypted, damaged or unsupported zip member,
+including LZMA and other methods besides stored, deflate and bzip2; a zip folder entry or comment
+holding data it cannot read; a zip name holding a NUL character; a symbolic link or Windows
+junction, never entered; a FIFO or other non-regular file; a folder that cannot be listed); and 2
+when the bundle cannot be read at all, holds no files and nothing to refuse, or the report file
+already exists. A copy made by `redact` passes unless it was edited afterwards; a copy made before
+this check existed is refused for two lines of its `redaction.json` limitations, so make it again.
+Clean means no rule matched, not that nothing sensitive is left, so review the bundle before sharing
+it.
+
+On macOS, make the zip with `zip -r -X` or `ditto -c -k --norsrc`: Finder and plain `ditto` add
+`._` resource files that cannot be checked, and a folder shared as it is keeps extended
+attributes (`xattr`), which the check does not read. A ZIP64 zip that Info-ZIP streams to a pipe
+(`zip -fz -`) cannot be read by Python's `zipfile`, so its members are refused as unreadable;
+write it to a file instead. Checking takes about 0.5 s per MB of plain
+logs and up to about 1.3 s per MB of recorded evidence or logs made of JSON lines, and matching
+stays linear on unusual lines (a secret word repeated thousands of times without separators). A string under a name ending in `token`, such
+as a tokenizer's `pad_token`, is a finding.
 
 ## Sampling evidence
 
