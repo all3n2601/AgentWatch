@@ -10,7 +10,9 @@ input and run from the merge base, at most 10 runs, and an A/A run for the noise
 The development-machine "before" numbers and the profile (plan step 1) were taken on
 2026-11-29; see "Before numbers and profile". The changes and their development-machine
 results, from 2026-11-29 to 2026-11-30, are in "Changes and results". #117 is merged. The
-CI A/A run and the CI before/after run have not been run yet.
+CI A/A run and the CI before/after run were run on 2026-12-01: criterion 1 was missed and
+criterion 2 was not worse (see "CI results"). Decisions from Benoy's review of #116 at
+`c0945a7` are in "Decisions".
 
 ## Problem
 
@@ -275,7 +277,8 @@ Measurements without a budget, after (before values are under "Before"):
 - The run is kept as it happened. Under the declared rule, the `/runs/{live}` "after" evidence
   is therefore incomplete on this machine.
 - A comparison of repeated runs on this branch and the merge base was started to settle it,
-  then stopped after 4 runs at the owner's request, so it gives no conclusion. All 4 passed:
+  then stopped after 4 of 16 runs, because dev-machine numbers don't decide acceptance (see
+  "Decisions", 2026-12-01). It gives no conclusion. All 4 passed:
   - branch: 3,439 and 3,364 ms;
   - merge base: 4,549 and 4,387 ms.
 
@@ -309,6 +312,79 @@ The runs behind those medians:
 - `pnpm test:e2e`: 133 passed, exit 0. That includes the declared `test.fail()` for the
   shell's focus order, reported as an expected failure.
 - `pnpm test:budgets`: 3 runs. Run 1 failed as described above; runs 2 and 3 passed.
+
+## Decisions (2026-12-01, Benoy's review of #116 at `c0945a7`)
+
+1. **`e1b1615` (parsing each record once) stays,** whatever the results show. It made no
+   measurable difference on the development machine.
+2. **A CI budget job may be rerun only if a run is incomplete,** that is, if the judge reports
+   its evidence as incomplete.
+   - There are at most 2 reruns.
+   - Every run, incomplete ones included, is reported with its link.
+   - A run that completes isn't rerun, whatever its verdict.
+3. **The same-machine dev comparison was stopped at 4 of 16 runs,** because dev-machine numbers
+   don't decide acceptance. Only the CI job decides it.
+
+## CI results (2026-12-01, `.github/workflows/budgets.yaml`, see #117)
+
+Both runs completed with complete evidence: 5 runs per commit in ABBA order, and the judge
+reported no problems. Under decision 2, neither may be rerun.
+- In every run, at least one large-run budget was missed. A missed budget fails that run of
+  `pnpm test:budgets`, so the job's own status is "failure", but every measurement was
+  recorded.
+- No run lost its measurements, unlike after run 1 on the development machine.
+
+### A/A run: the noise floor
+
+- Run: https://github.com/all3n2601/AgentWatch/actions/runs/46721907044
+- It compared `main` at `8267eb8` with itself, on an AMD EPYC 7763 runner with 4 logical CPUs.
+- **Criterion 1: missed.** The `/runs/{live}` first tab took 16,797, 16,070, 16,601, 16,943 and
+  16,727 ms on one side (median 16,727) and 16,662, 17,050, 17,795, 16,515 and 18,110 ms on the
+  other (median 17,050). `main` misses the budget, as expected.
+- **Criterion 2: "worse", with identical code on both sides.** The `/runs/{live}` switch to Live
+  status took 950, 904, 987, 1,159 and 959 ms against 1,015, 973, 1,078, 1,288 and 1,374 ms.
+  That's a median of 959 against 1,078: +119 ms, over the 100 ms allowance.
+  - Run-to-run variation on CI alone can exceed the declared allowance for that measurement.
+  - Every other budgeted measurement was "not worse".
+  - The rule is unchanged. This is recorded so that a "worse" on this measurement is read
+    against the noise floor.
+- The A/A runner's CPU model differs from the before/after runner's, so this noise floor comes
+  from different hardware.
+
+### Before/after run
+
+- Run: https://github.com/all3n2601/AgentWatch/actions/runs/46722756130
+- It compared the merge base `8267eb8` with this branch at `c0945a7`, on an AMD EPYC 9V74
+  runner with 4 logical CPUs.
+- **Criterion 1: missed.** The `/runs/{live}` first tab took 18,848, 18,136, 18,999, 17,336
+  and 20,699 ms before (median 18,848) and 16,605, 17,436, 16,507, 14,878 and 16,088 ms after
+  (median 16,507). That's 2,341 ms (12%) faster, but still 11.5 s over the 5,000 ms budget.
+- **Criterion 2: not worse.** No other budgeted measurement's median rose by more than
+  max(10%, 100 ms).
+
+Selected medians (before → after, ms); the job summary lists every run:
+
+| Page | Measurement | Budget | Before | After |
+| --- | --- | --- | --- | --- |
+| `/live` | first tab visible (all records read) | 5,000 | 6,956 | 5,477 |
+| `/live` | longest task over 3 polls (Status tab) | 500 | 112 | 0 |
+| `/live` | longest task over 3 polls (Timeline tab) | 500 | 103 | 0 |
+| `/runs/{live}` | switch to Resources | 1,000 | 2,665 | 2,084 |
+| `/runs/{live}` | switch to Live status | 1,000 | 1,330 | 1,375 |
+| `/runs/{live}` | switch to Timeline | 1,000 | 1,350 | 1,308 |
+| `/runs/{live}` | longest task over 3 polls (Timeline shown) | 500 | 90 | 0 |
+| `/runs/{live}` | longest task over 3 polls (Timeline hidden) | 500 | 92 | 0 |
+| `/runs/{live}` | longest task while loading (no budget) | — | 690 | 608 |
+
+**What this means for the PR:**
+- The changes help on CI, but nowhere near enough: the page is still more than three times its
+  budget there.
+- The development machine (about 3.2 s after) doesn't predict CI (about 16.5 s after). The
+  4× CPU stand-in (5.2 s) underestimated CI too.
+- Several other CI budgets miss before and after this branch. For example, `/live` switch to
+  Resources was 1,931 ms before and 1,988 ms after. Those misses are not this PR's acceptance
+  criterion.
+- What to do next is not decided here.
 
 ## Acceptance criterion
 
