@@ -418,7 +418,8 @@ These can be completed before adding an agent.
   - `ollama-gpu/overhead-verdict.json`: `d694049117c88ef5b997a461c6d024d9c71e4907855b27a9ded211e34d7e60d7`
   - `vllm-gpu/overhead-verdict.json`: `8d1b8a93d44abd049287590436329871d8a73f9c2d3bc40dda08fc9317b937be`
   These browser-open verdicts cannot support an O06 promotion under the contract's deviation
-  rule; GPU vLLM was re-measured clean on 2026-11-24 (see O06 below).
+  rule. GPU vLLM was re-measured with browsers closed on 2026-11-24, but those attempts go past
+  the protocol's attempt limit, so they cannot support a promotion either (see the A07 report).
   **Protocol deviation:** display apps shared the measured GPU in all four attempts (WSL2
   laptop; the protocol requires nothing else on it during an attempt), so both GPU verdicts
   carry this limitation and are not clean-condition results. Open: CPU container attempts
@@ -1718,7 +1719,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
     on these tasks; a later evaluation should freeze tasks the model passes reliably.
 
   Overhead verdicts admitted under the contract's deviation rule (OS display processes and
-  the operator's VS Code only): the A07 GPU vLLM verdict and admission v2 run 2. The
+  the operator's VS Code only): admission v2 run 2. Corrected 2026-12-01 (#115): this entry
+  first also listed the A07 GPU vLLM verdict, but its 2026-11-24 attempts also go past the
+  protocol's attempt limit, a second deviation, so the rule does not admit it; the O06 result
+  (no promotion) does not change. The
   evaluation itself had the same processes on the NVIDIA adapter (Windows per-process GPU
   Engine counters; before the run `dwm` 2.52%, VS Code 1.94%, System 0.15%, Explorer 0.02%;
   after it `dwm` 0.50%, VS Code 0.32%), with one deviation: Phone Link restarted itself 4 times

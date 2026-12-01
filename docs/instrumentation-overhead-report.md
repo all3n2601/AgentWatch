@@ -59,8 +59,9 @@ measured container during an attempt. Every measurement here deviates in at leas
 - **GPU vLLM, 2026-11-24:** two more attempts on the same host and label
   (`rtx5070-laptop-wsl2`), after the 2026-11-20 attempts, measured with browsers closed. They
   did not follow infrastructure failures, so GPU vLLM has four attempts on this host. Windows
-  display processes and the operator's VS Code still held GPU contexts; the contract's
-  deviation rule (#109) admits those for promotion, but the protocol does not.
+  display processes and the operator's VS Code still held GPU contexts. The contract's
+  deviation rule (#109) admits a verdict whose only deviation is those processes, but these
+  attempts also go past the attempt limit, a second deviation, so the rule does not admit them.
 - **CPU container, series 2:** two more attempts of each measurement on the same laptop and
   container, under a new host label (`m2-docker-cpu1-series2`), after series 1 was
   `inconclusive`. CPU sampling therefore has five attempts on this host (series 1: three, one of
@@ -113,8 +114,8 @@ the attempts. Same settings as before.
 
 | Attempt | Status | `r` [95% interval] | Baseline CV | Attempt verdict |
 | --- | --- | --- | --- | --- |
-| 1 | completed | +1.13% [−0.50%, +3.17%] | 0.026 | `within_budget` |
-| 2 | completed | +0.80% [+0.63%, +1.15%] | 0.016 | `within_budget` |
+| 3 | completed | +1.13% [−0.50%, +3.17%] | 0.026 | `within_budget` |
+| 4 | completed | +0.80% [+0.63%, +1.15%] | 0.016 | `within_budget` |
 
 Combined: `within_budget`, re-judged on 2026-11-25 under the accepted contract (`0981612d`)
 with every figure unchanged. The checklist records the SHA-256 of every attempt and verdict
@@ -236,12 +237,12 @@ reported under its own host label and is not combined with series 1.
 ## For O01 and O06 (for Rohit)
 
 - Sustained sampling has `within_budget` verdicts only for GPU vLLM on the RTX 5070 laptop, in
-  two sets. The 2026-11-20 attempts are within the protocol's attempt limit, but browsers were
-  open on the GPU, which the contract's deviation rule (#109) excludes from promotion. The
-  2026-11-24 rerun (attempts 3 and 4) is the one that rule admits, since only display processes
-  and the operator's editor were on the GPU; it is `within_budget` under the accepted contract
-  (`0981612d`), and the O06 evaluation used it. Against the protocol it carries two deviations:
-  those processes on the GPU, and attempts beyond the first two on that host.
+  two sets, and neither can support a promotion under the contract's deviation rule (#109). The
+  2026-11-20 attempts are within the protocol's attempt limit, but browsers were open on the
+  GPU. The 2026-11-24 rerun (attempts 3 and 4, `within_budget` under the accepted contract
+  `0981612d`) has, besides the display processes and the operator's editor on the GPU, a second
+  deviation: attempts beyond the first two on that host. The rule admits only a verdict whose
+  sole deviation is those processes.
 - Per-step instrumentation is `within_budget` in the CPU container only in series 2, which also
   goes past the protocol's attempt limit; series 1 is `inconclusive`. Treat it as supporting
   evidence, not as a protocol result. It covers the sampler, live delivery and one step's
