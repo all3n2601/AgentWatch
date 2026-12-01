@@ -9,9 +9,9 @@ import { RunHeader } from "./run-header";
 import { RunTabs } from "./run-tabs";
 
 /** Which store answered, stated plainly; the local-file fallback is never called history. */
-function sourceLabel(view: RunView, data: DashboardData): string {
+function sourceLabel(view: RunView, data: DashboardData | null): string {
   if (view.source === "live") return "Live API";
-  return data.source === "local" ? "Local file fallback" : "Saved history";
+  return data?.source === "local" ? "Local file fallback" : "Saved history";
 }
 
 /** One run's page in the glass workspace, whichever store holds it. */
@@ -21,14 +21,15 @@ export function RunDetailPage({
   insightsEnabled,
 }: {
   view: RunView;
-  data: DashboardData;
+  /** Saved history, for a saved run's source and warnings; null for a live run. */
+  data: DashboardData | null;
   /** Whether the server has an AI endpoint configured (summary and assistant). */
   insightsEnabled: boolean;
 }) {
   const model = buildRunDetail(view);
   const shortId = model.runId.slice(0, 8);
-  // A live run's page also loads saved history, whose warnings say nothing about this run.
-  const warnings = view.source === "saved" ? data.warnings : [];
+  // Saved history's warnings say nothing about a live run, whose page doesn't load it.
+  const warnings = view.source === "saved" ? (data?.warnings ?? []) : [];
   return (
     <WorkspacePage
       rail={

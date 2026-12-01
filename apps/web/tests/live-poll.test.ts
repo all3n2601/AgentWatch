@@ -14,7 +14,10 @@ import {
   retryDelayMs,
   RETRY_MAX_DELAY_MS,
   settleLateCheck,
+  shouldShowFeed,
+  DRAIN_SHOW_INTERVAL_MS,
   type RunFeed,
+  type ShownFeed,
 } from "../lib/live-poll";
 import { feedDisplay, LIVE_FEED_STALE_AFTER_MS } from "../lib/live-status";
 import {
@@ -351,4 +354,84 @@ test("records beyond the snapshot's applied step state stay pending", () => {
     1_000,
   );
   assert.equal(feed.records[1].disposition, "pending");
+});
+
+// Showing the feed while a backlog drains. The clock is passed in: no test sleeps.
+
+test("while draining, pages read close together are shown once; the first and last at once", () => {
+  const first = applySnapshot(
+    initialRunFeed(RUN_ID),
+    page([1], { next_cursor: 1 }),
+    0,
+  );
+  assert.equal(shouldShowFeed(null, first, 0), true);
+  const shown: ShownFeed = { feed: first, atMs: 0 };
+
+  const second = applySnapshot(first, page([2], { next_cursor: 2 }), 50);
+  assert.equal(shouldShowFeed(shown, second, 50), false);
+  assert.equal(
+    shouldShowFeed(shown, second, DRAIN_SHOW_INTERVAL_MS - 1),
+    false,
+  );
+  assert.equal(shouldShowFeed(shown, second, DRAIN_SHOW_INTERVAL_MS), true);
+
+  // The last page of the drain is shown at once, however soon it arrives.
+  const last = applySnapshot(second, page([3]), 60);
+  assert.equal(last.draining, false);
+  assert.equal(shouldShowFeed(shown, last, 60), true);
+});
+
+test("a failed or recovered read, and a late-evidence check, are shown at once", () => {
+  const draining = applySnapshot(
+    initialRunFeed(RUN_ID),
+    page([1], { next_cursor: 1 }),
+    0,
+  );
+  const shown: ShownFeed = { feed: draining, atMs: 0 };
+  const failed = applyFailure(draining, unavailable, 0.5);
+  assert.equal(shouldShowFeed(shown, failed, 10), true);
+
+  const recovered = applySnapshot(failed, page([2], { next_cursor: 2 }), 20);
+  assert.equal(shouldShowFeed({ feed: failed, atMs: 10 }, recovered, 20), true);
+
+  const checking = beginLateCheck(draining);
+  assert.equal(shouldShowFeed(shown, checking, 10), true);
+});
+
+test("a 40-page drain shows every record once it ends, and far fewer feeds than pages", () => {
+  let feed = initialRunFeed(RUN_ID);
+  let shown: ShownFeed | null = null;
+  const shownFeeds: RunFeed[] = [];
+  const PAGES = 40;
+  const PAGE_EVERY_MS = 50;
+  for (let n = 1; n <= PAGES; n++) {
+    const nowMs = n * PAGE_EVERY_MS;
+    feed = applySnapshot(
+      feed,
+      page([n], n < PAGES ? { next_cursor: n } : {}),
+      nowMs,
+    );
+    if (shouldShowFeed(shown, feed, nowMs)) {
+      shown = { feed, atMs: nowMs };
+      shownFeeds.push(feed);
+    }
+  }
+  // The last shown feed is the drained one, with every record in order.
+  assert.deepEqual(
+    sequencesOf(shownFeeds.at(-1)!),
+    Array.from({ length: PAGES }, (_, i) => i + 1),
+  );
+  assert.equal(shownFeeds.at(-1)!.draining, false);
+  // 2 s of pages at one every 50 ms: the first, one per 250 ms, and the last.
+  assert.ok(
+    shownFeeds.length <= 2 + (PAGES * PAGE_EVERY_MS) / DRAIN_SHOW_INTERVAL_MS,
+    `${shownFeeds.length} feeds shown`,
+  );
+  assert.ok(shownFeeds.length >= 2);
+});
+
+test("outside a drain, every poll's feed is shown", () => {
+  const steady = applySnapshot(initialRunFeed(RUN_ID), page([1]), 0);
+  const next = applySnapshot(steady, page([2]), 10);
+  assert.equal(shouldShowFeed({ feed: steady, atMs: 0 }, next, 10), true);
 });

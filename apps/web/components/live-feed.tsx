@@ -1,6 +1,6 @@
 "use client";
 import { routes } from "@/lib/routes";
-import { useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -312,8 +312,27 @@ function stepRow(
   };
 }
 
-/** Steps on the producer's wall clock beside the selected step's applied state. */
+/**
+ * Steps on the producer's wall clock beside the selected step's applied state.
+ *
+ * While a large run's records are read page by page, each page used to redraw the whole chart,
+ * about 40 times for 10,000 records, and that redrawing was the largest cost of a large live
+ * run's first render (docs/superpowers/plans/2026-11-29-live-run-page-first-render.md). The
+ * feed is shown at most every DRAIN_SHOW_INTERVAL_MS while draining (lib/live-poll.ts), and
+ * the chart takes a deferred copy of the run: it re-renders in the background, and a newer run
+ * arriving meanwhile replaces that render. On a busy CPU that skips further redraws; the
+ * chart always catches up to the latest run.
+ */
 export function LiveTimelineView({ run }: { run: LiveFeedRun }) {
+  return <LiveTimelineChart run={useDeferredValue(run)} />;
+}
+
+/** Memoized, so an urgent render that still holds the previous deferred run skips the chart. */
+const LiveTimelineChart = memo(function LiveTimelineChart({
+  run,
+}: {
+  run: LiveFeedRun;
+}) {
   const timeline = useMemo(() => wallTimeline(run.wallSteps), [run.wallSteps]);
   const steps = run.view.steps;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -430,7 +449,7 @@ export function LiveTimelineView({ run }: { run: LiveFeedRun }) {
       </GlassPanel>
     </div>
   );
-}
+});
 
 /** "Range 35.1%–42.0% · mean 40.6%": the chart's values as text. */
 function rangeText(series: MetricSeries) {

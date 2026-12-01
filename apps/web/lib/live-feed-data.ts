@@ -153,10 +153,43 @@ export function liveFeedRun(
 
 const terminal = new Set(["completed", "failed", "cancelled"]);
 
+type StepWall = z.infer<typeof stepWallSchema>;
+type Sample = z.infer<typeof sampleSchema>;
+const parsedStepWalls = new WeakMap<object, StepWall | null>();
+const parsedSamples = new WeakMap<object, Sample | null>();
+
+/**
+ * `raw` parsed with `schema`, or null when it doesn't match; each payload object is parsed
+ * once. A live run's view is rebuilt from every record on each page read, and validating
+ * every record again each time was part of a large run's first-render cost
+ * (docs/superpowers/plans/2026-11-29-live-run-page-first-render.md). Received records are
+ * immutable, and a later disposition change keeps the same payload object, so the cached
+ * result is always the one a fresh parse would give. Only the parse is cached: the views are
+ * still folded from every applied record, in sequence order, exactly as a full rebuild.
+ */
+function parsedOnce<T>(
+  cache: WeakMap<object, T | null>,
+  schema: z.ZodType<T>,
+  raw: unknown,
+): T | null {
+  const parse = () => {
+    const parsed = schema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  };
+  // Only objects can be cache keys; anything else fails these object schemas anyway.
+  if (typeof raw !== "object" || raw === null) return parse();
+  if (cache.has(raw)) return cache.get(raw) ?? null;
+  const parsed = parse();
+  cache.set(raw, parsed);
+  return parsed;
+}
+
 export function wallSteps(payloads: readonly unknown[]): WallStep[] {
   const events = payloads
-    .map((raw) => stepWallSchema.safeParse(raw))
-    .flatMap((parsed) => (parsed.success ? [parsed.data] : []))
+    .flatMap((raw) => {
+      const event = parsedOnce(parsedStepWalls, stepWallSchema, raw);
+      return event ? [event] : [];
+    })
     .sort((a, b) => a.sequence - b.sequence);
   const byStep = new Map<string, WallStep>();
   for (const { step_id, step_type, state, observed_at } of events) {
@@ -218,8 +251,8 @@ const GPU_METRIC_DISPLAY: Record<
 export function liveSampleSeries(payloads: readonly unknown[]): MetricSeries[] {
   const series = new Map<string, MetricSeries>();
   for (const raw of payloads) {
-    const sample = sampleSchema.safeParse(raw);
-    if (!sample.success) continue;
+    const sample = parsedOnce(parsedSamples, sampleSchema, raw);
+    if (!sample) continue;
     const {
       metric,
       unit,
@@ -230,7 +263,7 @@ export function liveSampleSeries(payloads: readonly unknown[]): MetricSeries[] {
       service_id,
       resource_class,
       observed_at,
-    } = sample.data;
+    } = sample;
     const key = JSON.stringify([resource_id, service_id, metric]);
     const entry: MetricSeries = series.get(key) ?? {
       key,

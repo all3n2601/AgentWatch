@@ -3,7 +3,9 @@ import { servePolicy } from "./audit";
 import {
   advanceRun,
   attributionReads,
+  fixtureRequests,
   registerRun,
+  registerSavedRun,
   resetFixtureApi,
   snapshotRequests,
 } from "./fixture-control";
@@ -14,6 +16,7 @@ import {
   attributionState,
 } from "./fixtures/attributions";
 import { fixtureRun, newRunId, snapshot, stepEvent } from "./live-runs";
+import { newSavedRunId, savedRun } from "./saved-runs";
 
 // F04 phase 2: a live run's own page (/runs/{id}) while it is polled. The browser's clock is
 // controlled (page.clock), so poll timing is deterministic and no test sleeps. Every run is
@@ -188,6 +191,40 @@ test("polling pauses while the page is hidden and reads at once when it is shown
   await expect
     .poll(async () => (await snapshotRequests(request, runId)).length)
     .toBe(hiddenFrom + 1);
+});
+
+/** The fixture API's saved-history reads (B02 /v1/runs), not the live API's (/v1/live/runs). */
+const savedHistoryReads = async (
+  request: Parameters<typeof fixtureRequests>[0],
+) =>
+  (await fixtureRequests(request)).filter(
+    (entry) => entry.path === "/v1/runs" || entry.path.startsWith("/v1/runs/"),
+  );
+
+test("a live run's page doesn't load saved history; a saved run's page does", async ({
+  page,
+  request,
+}) => {
+  const runId = newRunId();
+  const { queued, running } = toolSteps(runId);
+  await registerRun(
+    request,
+    fixtureRun(runId, [
+      snapshot(runId, { steps: [running], records: [queued, running] }),
+    ]),
+  );
+  await page.goto(`/runs/${runId}?tab=status`);
+  await expect(connection(page)).toContainText("Connected");
+  expect(await savedHistoryReads(request)).toEqual([]);
+
+  // The same log records history reads, so the empty result above is not a blind spot.
+  const savedId = newSavedRunId();
+  await registerSavedRun(request, savedRun(savedId, { sequence: 1 }));
+  await page.goto(`/runs/${savedId}`);
+  await expect(
+    page.getByRole("tab", { name: "Diagnosis", selected: true }),
+  ).toBeVisible();
+  expect((await savedHistoryReads(request)).length).toBeGreaterThan(0);
 });
 
 test("a reload keeps the live run and the tab in the address", async ({
