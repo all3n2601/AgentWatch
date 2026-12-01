@@ -364,6 +364,16 @@ These can be completed before adding an agent.
   comes from 0.28–0.37 s requests. With `--gpm-file`, each sampler's first GPM window is a
   baseline, so GPM was measured in 27–28 of 60 samples; DCGM profiling fields were unavailable
   throughout (WSL2). Open: CPU container (Akshayaa) and full-run coverage on other hosts.
+  2026-11-29 (A07, Akshayaa, Apple M2 laptop, Docker Desktop, 1-CPU runner container; [A07
+  report](instrumentation-overhead-report.md)): CPU Ollama `sampling-overhead` coverage `met` in
+  series 2 (label `m2-docker-cpu1-series2`: mains power, other applications closed, 1.9 to 2.1 GiB
+  of swap; a protocol deviation, see the next item): 1,060 and 1,061 gaps, interval median 0.250
+  s, largest gap 0.286 and 0.309 s, no missed or late rounds. In series 1 (`m2-docker-cpu1`:
+  battery, more applications open, 3.6 to 6.3 GiB of swap where recorded) it was `not_met` in all
+  three attempts: no missed rounds, but largest gaps of 1.06 to 9.79 s (single rounds took up to
+  1.05 to 9.79 s), which only the `interval_max` check flags. The series differ in several host
+  conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
+  as the protocol expects. Open: full-run coverage on other hosts.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -408,11 +418,36 @@ These can be completed before adding an agent.
   - `ollama-gpu/overhead-verdict.json`: `d694049117c88ef5b997a461c6d024d9c71e4907855b27a9ded211e34d7e60d7`
   - `vllm-gpu/overhead-verdict.json`: `8d1b8a93d44abd049287590436329871d8a73f9c2d3bc40dda08fc9317b937be`
   These browser-open verdicts cannot support an O06 promotion under the contract's deviation
-  rule; GPU vLLM was re-measured clean on 2026-11-24 (see O06 below).
+  rule. GPU vLLM was re-measured with browsers closed on 2026-11-24, but those attempts go past
+  the protocol's attempt limit, so they cannot support a promotion either (see the A07 report).
   **Protocol deviation:** display apps shared the measured GPU in all four attempts (WSL2
   laptop; the protocol requires nothing else on it during an attempt), so both GPU verdicts
   carry this limitation and are not clean-condition results. Open: CPU container attempts
   (Akshayaa), O01's budget decision, other hosts, and live delivery under sustained sampling.
+  2026-11-29 (A07, Akshayaa; [A07 report](instrumentation-overhead-report.md), which also collects
+  the GPU results above): CPU container on an Apple M2 laptop (Docker Desktop, runner limited to 1
+  CPU, main `d84e0b6`), judged under the accepted contract (`0981612d`), in two series with the
+  same settings. **Protocol deviations:** series 2 was measured on the same host after series 1
+  was `inconclusive`, under a new host label, and goes past the protocol's four attempts per
+  measurement and host (CPU sampling five, per-step four; series 2's attempts did not follow
+  infrastructure failures). The report also names the GPU deviations: other processes on the
+  measured GPU in every GPU attempt, and the 2026-11-24 vLLM attempts beyond the first two on that
+  host. The attempts within the limit (series 1) are reported beside the later ones, not replaced
+  by them. Series 2 (mains power, other applications closed, label `m2-docker-cpu1-series2`):
+  `agent-overhead-v1` `within_budget`, −0.02% [−0.85%, +0.55%] and +0.31% [−0.09%, +2.62%], runner
+  CPU about +1.5 ms per repetition in both attempts; CPU Ollama `resource-sampling-overhead-v1`
+  `inconclusive`, +2.38% [−4.64%, +12.24%] with CV 0.187 and +5.35% [−0.01%, +9.18%]. Series 1
+  (battery, more applications open, `m2-docker-cpu1`): both `inconclusive` (per-step −0.55% with
+  CV 0.350 and +13.34% [−3.07%, +15.21%]; sampling −5.27% with CV 0.934, a failed attempt kept as
+  `not_evaluated`, and +6.02% with CV 0.476). Identical replies throughout. No interval lies
+  wholly above 5%, so nothing is `over_budget`, but point estimates above 5% (+13.34%, +6.02%,
+  +5.35%) were not resolved. Passing sampling verdicts: GPU vLLM only; GPU Ollama and CPU Ollama
+  have none. Evidence for both series prepared for sharing as `a07-cpu-evidence-20261129.zip` (a
+  `redact` copy, `check-redaction` from #113 clean, reviewed by hand), with SHA-256 values in the
+  report. Open: CPU sampling on a quieter or native Linux host, GPU Ollama with nothing else on
+  the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
+  sustained sampling, and a protocol rule for when a change in host conditions allows a new
+  series.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
@@ -1782,7 +1817,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
     on these tasks; a later evaluation should freeze tasks the model passes reliably.
 
   Overhead verdicts admitted under the contract's deviation rule (OS display processes and
-  the operator's VS Code only): the A07 GPU vLLM verdict and admission v2 run 2. The
+  the operator's VS Code only): admission v2 run 2. Corrected 2026-12-01 (#115): this entry
+  first also listed the A07 GPU vLLM verdict, but its 2026-11-24 attempts also go past the
+  protocol's attempt limit, a second deviation, so the rule does not admit it; the O06 result
+  (no promotion) does not change. The
   evaluation itself had the same processes on the NVIDIA adapter (Windows per-process GPU
   Engine counters; before the run `dwm` 2.52%, VS Code 1.94%, System 0.15%, Explorer 0.02%;
   after it `dwm` 0.50%, VS Code 0.32%), with one deviation: Phone Link restarted itself 4 times
