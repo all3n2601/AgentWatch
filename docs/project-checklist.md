@@ -364,6 +364,16 @@ These can be completed before adding an agent.
   comes from 0.28–0.37 s requests. With `--gpm-file`, each sampler's first GPM window is a
   baseline, so GPM was measured in 27–28 of 60 samples; DCGM profiling fields were unavailable
   throughout (WSL2). Open: CPU container (Akshayaa) and full-run coverage on other hosts.
+  2026-11-29 (A07, Akshayaa, Apple M2 laptop, Docker Desktop, 1-CPU runner container; [A07
+  report](instrumentation-overhead-report.md)): CPU Ollama `sampling-overhead` coverage `met` in
+  series 2 (label `m2-docker-cpu1-series2`: mains power, other applications closed, 1.9 to 2.1 GiB
+  of swap; a protocol deviation, see the next item): 1,060 and 1,061 gaps, interval median 0.250
+  s, largest gap 0.286 and 0.309 s, no missed or late rounds. In series 1 (`m2-docker-cpu1`:
+  battery, more applications open, 3.6 to 6.3 GiB of swap where recorded) it was `not_met` in all
+  three attempts: no missed rounds, but largest gaps of 1.06 to 9.79 s (single rounds took up to
+  1.05 to 9.79 s), which only the `interval_max` check flags. The series differ in several host
+  conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
+  as the protocol expects. Open: full-run coverage on other hosts.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -408,11 +418,36 @@ These can be completed before adding an agent.
   - `ollama-gpu/overhead-verdict.json`: `d694049117c88ef5b997a461c6d024d9c71e4907855b27a9ded211e34d7e60d7`
   - `vllm-gpu/overhead-verdict.json`: `8d1b8a93d44abd049287590436329871d8a73f9c2d3bc40dda08fc9317b937be`
   These browser-open verdicts cannot support an O06 promotion under the contract's deviation
-  rule; GPU vLLM was re-measured clean on 2026-11-24 (see O06 below).
+  rule. GPU vLLM was re-measured with browsers closed on 2026-11-24, but those attempts go past
+  the protocol's attempt limit, so they cannot support a promotion either (see the A07 report).
   **Protocol deviation:** display apps shared the measured GPU in all four attempts (WSL2
   laptop; the protocol requires nothing else on it during an attempt), so both GPU verdicts
   carry this limitation and are not clean-condition results. Open: CPU container attempts
   (Akshayaa), O01's budget decision, other hosts, and live delivery under sustained sampling.
+  2026-11-29 (A07, Akshayaa; [A07 report](instrumentation-overhead-report.md), which also collects
+  the GPU results above): CPU container on an Apple M2 laptop (Docker Desktop, runner limited to 1
+  CPU, main `d84e0b6`), judged under the accepted contract (`0981612d`), in two series with the
+  same settings. **Protocol deviations:** series 2 was measured on the same host after series 1
+  was `inconclusive`, under a new host label, and goes past the protocol's four attempts per
+  measurement and host (CPU sampling five, per-step four; series 2's attempts did not follow
+  infrastructure failures). The report also names the GPU deviations: other processes on the
+  measured GPU in every GPU attempt, and the 2026-11-24 vLLM attempts beyond the first two on that
+  host. The attempts within the limit (series 1) are reported beside the later ones, not replaced
+  by them. Series 2 (mains power, other applications closed, label `m2-docker-cpu1-series2`):
+  `agent-overhead-v1` `within_budget`, −0.02% [−0.85%, +0.55%] and +0.31% [−0.09%, +2.62%], runner
+  CPU about +1.5 ms per repetition in both attempts; CPU Ollama `resource-sampling-overhead-v1`
+  `inconclusive`, +2.38% [−4.64%, +12.24%] with CV 0.187 and +5.35% [−0.01%, +9.18%]. Series 1
+  (battery, more applications open, `m2-docker-cpu1`): both `inconclusive` (per-step −0.55% with
+  CV 0.350 and +13.34% [−3.07%, +15.21%]; sampling −5.27% with CV 0.934, a failed attempt kept as
+  `not_evaluated`, and +6.02% with CV 0.476). Identical replies throughout. No interval lies
+  wholly above 5%, so nothing is `over_budget`, but point estimates above 5% (+13.34%, +6.02%,
+  +5.35%) were not resolved. Passing sampling verdicts: GPU vLLM only; GPU Ollama and CPU Ollama
+  have none. Evidence for both series prepared for sharing as `a07-cpu-evidence-20261129.zip` (a
+  `redact` copy, `check-redaction` from #113 clean, reviewed by hand), with SHA-256 values in the
+  report. Open: CPU sampling on a quieter or native Linux host, GPU Ollama with nothing else on
+  the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
+  sustained sampling, and a protocol rule for when a change in host conditions allows a new
+  series.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
@@ -1314,6 +1349,104 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   replacements were vLLM in-container library paths. Host paths remain in those folders'
   scripts and logs, which `redact` does not copy. The four A07 attempt folders: 0
   replacements; all copies reviewed by hand. Open: handle paths containing spaces.
+  2026-11-26 (A07, branch `feature/evidence-redaction-check`, PR #113): `check-redaction`
+  (`evidence-redaction-check-v1`) scans a folder or `.zip` before sharing and refuses it (exit 1)
+  on any finding or any file it cannot check, including scripts, logs and hidden files that
+  `redact` does not copy. Findings give the location and kind, never the value. The redaction
+  limitations written into `redaction.json` were reworded: two of their examples matched the
+  rules, so every redacted copy would have been refused.
+  2026-11-28 (Benoy's review of #113): the check now reads every zip member with a repeated
+  name, refuses folders it cannot list and non-regular files, finds secrets held as JSON field
+  values and secrets split across lines, and lists deeply nested JSON and damaged or unsupported
+  zip members instead of crashing. `redact` now replaces a string held under a secret name
+  (`"api_key": "..."`), leaves quoted placeholders alone so a copy redacts to itself, and
+  refuses JSON Python cannot load instead of crashing. Tests:
+  `services/agent/tests/test_redaction_check.py`, `test_redacted_copy.py` and
+  `test_redaction.py` (review regressions). An independent review then found, and the same
+  change fixes: zip data no member shows (folder entries holding data, archive and member
+  comments, bytes before or between members) passing as clean, and on a second pass the rest:
+  comments on empty folder entries, bytes after the end record, in place of a data descriptor or
+  in unknown extra fields (now every byte must belong to a known record, local and central names
+  must match, and extra fields must be of a known kind and structure, their bytes also checked
+  as text); a crash on zip names that are not UTF-8; JSON secret fields under dotted or spaced
+  names, `Authorization`/`Cookie` headers or in lists; quadratic matching in the address, URL
+  and secret-assignment rules (a 200 KB line took from a minute to over two; unquoted values are
+  now matched by a linear scan with no length limit, about 0.2 s per 200 KB at worst; checking
+  takes about 0.5 s per MB of plain logs and up to about 1.3 s per MB of evidence or JSON-line
+  logs); `redact` copies refused for a truncated private key or a source folder named after a
+  person; output lines forged by control characters in file
+  names; and the samplers' own `/proc/pressure/cpu` reasons being refused. Fifth review round
+  (2026-11-29): a crash on an end record whose fields hold its own signature (the record is now
+  chosen as `zipfile` chooses it, and a malformed record is a layout problem); folder names in
+  a folder bundle, empty ones included, now checked; an address whose local part is longer
+  than 64 characters replaced whole again; `/proc` and `/sys` paths redacted again except a
+  fixed list of kernel interface files (`/proc/pressure/cpu`, `/sys/fs/cgroup/cpu.max`); an
+  empty `.env` value no longer taking the next line as its value; and a zip of folders alone
+  refused with its findings instead of exiting 2. A further independent review found, and the
+  same round fixes: member data that Python's reader skips but `unzip` extracts (stored bytes
+  past the declared size, bytes after the end of a deflate or bzip2 stream; each member's data
+  must now decode to exactly its size, and other compression methods are refused); a stored
+  name hidden behind a Unicode path field or a NUL character; and JSON-only checks lost when
+  JSON was read as text (a `.json` or `.jsonl` file that does not parse is now refused, as
+  `redact` refuses it; JSON records in log files are parsed; escaped backslashes are also read
+  unescaped; and a quoted value runs to its own closing quote). Sixth round (2026-11-29): each
+  local header must agree with its central record (flags, method, CRC, sizes; with a data
+  descriptor each field may be zero, as Info-ZIP writing to a pipe leaves them), since a
+  streaming reader trusts it; zero padding after the end record (`bsdtar` to a pipe) is
+  allowed; the bundle's own name is checked; kernel interface files are kept in Markdown code
+  spans and before `!`, `?`, `&` and similar, but only when nothing in the rest of the word
+  could hold a path, address or assignment, and a run of dots after one is matched in linear
+  time; a secret across lines is no longer hidden by a JSON-line finding; and the
+  tests skip, rather than fail to collect, where Windows lacks `geteuid`, FIFOs or symbolic
+  links. Seventh round: the method is now `trace-redaction-v2`, since its output differs from
+  v1 (#95), and a copy recording v1 should be made again; Windows junctions are refused and
+  never entered, like symbolic links, by both commands; only whole `$VAR`/`${VAR}`
+  references, the rules' own placeholders and tokenizer markers are exempt under a secret name
+  (`<hunter2>` and `${VAR}hunter2` are values), in JSON and in quoted and unquoted text alike, so
+  a quoted `"$VAR"` and an unquoted whole reference with a digit (`api_key=$OPENAI_KEY_2`, which
+  `main` redacted) are now kept as they are in JSON; `=` no longer ends a kept kernel path; an
+  offset too large to seek to is a layout problem with a report, not an unreadable bundle; a
+  folder of many folders is walked in linear time; and `redact` names the first refused file
+  in name order. Eighth round: names are judged one part at a time, in both commands and in the
+  file list of a manifest `redact` wrote, so a harmless layout such as
+  `baseline (clean)/data/trace.json` is no longer read as a host path, while an absolute name, a
+  drive path, UNC path or `file://` URL after any part, and a value spanning parts are still
+  found; and an unquoted value after `=` must be on the same line, so an empty `HF_TOKEN=` never
+  takes the next line, while after `:` it may unless that line is an unindented `NAME=value`
+  assignment (indented values and base32 or base64 with `=` padding are still found). Ninth
+  round: a shell expansion in braces is part of one value, never a lone `$`, alone, in a row
+  (`${A}${B:-x}`), nested (`${A:-${B:-x}}`) or left unclosed (then to the end of its line): a
+  required-variable form (`${VAR:?message}`) is kept, and one with a default
+  (`${VAR:-changeme}`), which may carry a real value, is replaced whole; and the name in a zip's
+  Unicode path field is judged as a name.
+  Tenth round (owner review): a lone surrogate from a `\ud800` escape in JSON is shown escaped in
+  the report instead of ending `check-redaction` with a traceback, and `redact` refuses that file
+  (exit 2); blank lines are skipped without building per-line objects (a 2 MB file of newlines
+  took 13.8 s and 396 MB, now 0.7 s and 54 MB; the remaining whole-text pass is linear, 5.6 s for
+  8 million lines around one secret); the README names the words the secret-name rules actually
+  match; and the ZIP64 tiny-archive test accepts Python 3.14's earlier refusal. A differential
+  fuzz of the old and new line pass (200,000 texts) found no difference.
+  A differential fuzz of the rules against
+  `main` (900,000 strings) differs only where intended: kernel interface files kept, local
+  parts taken whole (including ones of symbols only, which `main` skipped), quoted values
+  holding escapes or the other quote, empty `.env` values, truncated keys, a second pass, and
+  credential URLs glued to a word now found; outside kernel files and empty `.env` values it
+  never redacts less. Two 20,000-archive mutation fuzzes (signatures and bytes overwritten,
+  inserted or deleted) raised no exception, and 30 zips of a `redact` copy made by Info-ZIP
+  (to a file and to a pipe, `-0`, `-9`, `-fd`, `-fz`), `ditto`, `bsdtar` (to a file and a pipe),
+  `jar`, Go and Python (stored, deflate, bzip2, streamed, ZIP64) are clean, except a ZIP64 zip
+  streamed to a pipe (`zip -fz -`), which Python's `zipfile` cannot read and so refuses.
+  Run on 11 local evidence folders (an overhead folder, 6 agent runs and the 4 A07 CPU
+  attempt folders of 2026-11-29), raw and as `redact` copies: all clean. Not yet run on a
+  GPU-host bundle.
+  2026-11-29 (#118, branch `fix/redact-unlistable-folder`, stacked on #113): `redact` now refuses
+  a source folder it cannot list (exit 2, no partial output), as `check-redaction` already did,
+  instead of leaving its files out of a copy that looked complete. 2026-11-30, after review: it
+  also refuses a folder it can list but not enter (read without search permission: Python 3.14
+  dropped its files silently and 3.13 raised a bare `PermissionError`) and a FIFO or other
+  non-regular file, which it used to leave out unrecorded. Tests: four in
+  `services/agent/tests/test_redacted_copy.py` (a simulated listing error; on POSIX, a real folder
+  without read permission and one with mode `0o644`; and a FIFO), passing on Python 3.13 and 3.14.
 - [ ] Document threat boundaries, backups, restoration, deployment, and incident procedures.
 - [ ] Set cloud budgets and measure workload, instrumentation, and serving costs.
 - [ ] Reconcile the unused Go control plane/CLI and placeholder SDK/Protobuf contracts with the
@@ -1684,7 +1817,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
     on these tasks; a later evaluation should freeze tasks the model passes reliably.
 
   Overhead verdicts admitted under the contract's deviation rule (OS display processes and
-  the operator's VS Code only): the A07 GPU vLLM verdict and admission v2 run 2. The
+  the operator's VS Code only): admission v2 run 2. Corrected 2026-12-01 (#115): this entry
+  first also listed the A07 GPU vLLM verdict, but its 2026-11-24 attempts also go past the
+  protocol's attempt limit, a second deviation, so the rule does not admit it; the O06 result
+  (no promotion) does not change. The
   evaluation itself had the same processes on the NVIDIA adapter (Windows per-process GPU
   Engine counters; before the run `dwm` 2.52%, VS Code 1.94%, System 0.15%, Explorer 0.02%;
   after it `dwm` 0.50%, VS Code 0.32%), with one deviation: Phone Link restarted itself 4 times
