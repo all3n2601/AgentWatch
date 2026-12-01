@@ -1732,6 +1732,16 @@ def redact_command(args: argparse.Namespace) -> int:
     return EXIT_PASSED
 
 
+def _print_report_line(line: str) -> None:
+    """Print a report line; a character the output cannot encode is shown as an escape.
+
+    Report text is already escaped, so this is a safeguard: an encoding error here would end
+    the command with a traceback and exit 1 instead of its documented exit code.
+    """
+    encoding = sys.stdout.encoding or "utf-8"
+    print(line.encode(encoding, "backslashreplace").decode(encoding))
+
+
 def check_redaction_command(args: argparse.Namespace) -> int:
     if args.report is not None and (args.report.exists() or args.report.is_symlink()):
         print(
@@ -1752,9 +1762,9 @@ def check_redaction_command(args: argparse.Namespace) -> int:
             return EXIT_USAGE
     for finding in report["findings"]:
         kinds = ", ".join(f"{kind} {count}" for kind, count in finding["kinds"].items())
-        print(f"FOUND  {finding['file']} ({finding['location']}): {kinds}")
+        _print_report_line(f"FOUND  {finding['file']} ({finding['location']}): {kinds}")
     for unscanned in report["unscanned"]:
-        print(f"NOT CHECKED  {unscanned['file']}: {unscanned['reason']}")
+        _print_report_line(f"NOT CHECKED  {unscanned['file']}: {unscanned['reason']}")
     print(
         f"{report['files_scanned']} files checked, {len(report['findings'])} findings, "
         f"{len(report['unscanned'])} not checked"
