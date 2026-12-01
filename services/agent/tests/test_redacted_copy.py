@@ -422,4 +422,4 @@ def test_a_fifo_refuses_the_copy_instead_of_being_left_out(tmp_path):
     with pytest.raises(RedactionError, match="pipe.json is not a regular file"):
         write_redacted_copy(source, tmp_path / "shared")
     assert not (tmp_path / "shared").exists()
-    assert not (tmp_path / "shared").exists()
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".shared")] == []
