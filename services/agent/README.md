@@ -329,7 +329,8 @@ python -m agentwatch_agent redact <folder> --output <new folder>`. It copies eve
 before #113, gave different output, so remake a copy whose `redaction.json` records
 `trace-redaction-v1`): private keys, credentials in URLs, `Authorization` header values and
 token-shaped bearer values, known token formats (GitHub, Anthropic/OpenAI-style `sk-`, AWS, Slack,
-Hugging Face, Google), values assigned to a name ending in password, secret, token or key (quoted
+Hugging Face, Google), values assigned to a name whose last word is password, passwd, secret,
+token, api key, access key or private key, with `_`, `-` or nothing between the two words (quoted
 values, including JSON such as `"password": "..."`; any value of an upper-case environment-style
 name such as `POSTGRES_PASSWORD=...` or `DB_PASSWORD: ...` and of a compact `password=...`; and
 other unquoted values that look like tokens. Null and boolean literals, `$VAR` references and code
@@ -354,7 +355,9 @@ symbolic links and Windows junctions, a file whose name holds a sensitive value,
 load and an existing output are refused (exit 2, no partial output). The source folder's name is
 redacted in the manifest, and redacting a copy again changes nothing. `redaction.json` records each
 file's source SHA-256, replacements by kind, redacted keys and the limitations. Live reasons use the
-same rules. Redaction is pattern-based: an unlabeled secret is not found, a path containing spaces
+same rules. Redaction is pattern-based: an unlabeled secret is not found, nor one under another
+name (`SECRET_KEY`, `ENCRYPTION_KEY`, `signing_key`, `passphrase`, `credentials`) or held in a
+separate `value` field beside its name (`{"name": "DB_PASSWORD", "value": "..."}`), a path containing spaces
 is replaced only up to the first space, and hostnames in URLs are kept, an upper-case name such as
 `TOKEN: expired` is redacted as in `.env` output, and a route whose first folder is one letter, then
 `home` or `Users`, is read as an MSYS drive path, so review the copy before sharing. A file with no

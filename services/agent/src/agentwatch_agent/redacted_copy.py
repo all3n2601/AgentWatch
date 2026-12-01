@@ -118,7 +118,14 @@ def _redact_file(data: bytes, relative: str, counts: Counter[str], keys: Counter
         raise RedactionError(f"{relative}: {error}") from error
     if not counts and not keys["redacted"] and not keys["duplicate"]:
         return data
-    return redacted.encode("utf-8")
+    try:
+        return redacted.encode("utf-8")
+    except UnicodeEncodeError as error:
+        # A `\ud800`-style escape in the JSON decodes to a lone surrogate, which UTF-8 cannot
+        # store, so no faithful copy can be written.
+        raise RedactionError(
+            f"{relative} holds a lone UTF-16 surrogate escape, which cannot be written as UTF-8"
+        ) from error
 
 
 def _redact_document(data: bytes, relative: str, counts: Counter[str], keys: Counter[str]) -> str:

@@ -899,10 +899,52 @@ def test_an_end_record_cut_short_is_a_layout_problem(tmp_path):
     assert layout.problems == ["end record cut short"]
 
 
+def test_line_numbers_count_blank_and_crlf_lines(tmp_path):
+    folder = clean_folder(tmp_path)
+    # Lines 1-3 are blank (an empty CRLF line, an empty line, spaces and a tab).
+    write(folder, "notes.txt", f"\r\n\n  \t\nfine\r\n\nmail {EMAIL}\r\n")
+    assert locations(check_bundle(folder)) == [("notes.txt", "line 6", {"email": 1})]
+
+
+def test_blank_lines_are_skipped_rather_than_checked_one_by_one(tmp_path, monkeypatch):
+    # A file of blank lines once cost a rules pass and two objects per line, so a zip of a
+    # large one could exhaust memory. Count rule passes instead of timing the check.
+    folder = clean_folder(tmp_path)
+    write(folder, "blank.log", "\n" * 50_000 + f"mail {EMAIL}\n" + " \t\n" * 50_000)
+    passes = []
+    real = redaction_check.sensitive_kinds
+
+    def counted(text):
+        passes.append(len(text))
+        return real(text)
+
+    monkeypatch.setattr(redaction_check, "sensitive_kinds", counted)
+    report = check_bundle(folder)
+    assert ("blank.log", "line 50001", {"email": 1}) in locations(report)
+    assert len(passes) < 50
+
+
+def test_a_lone_surrogate_key_is_reported_not_a_crash(tmp_path, capsys):
+    # `\ud800` decodes to a lone surrogate, which UTF-8 output cannot encode.
+    folder = clean_folder(tmp_path)
+    write(folder, "a.json", '{"\\ud800": "/Users/a/x"}')
+    report_path = tmp_path / "check.json"
+    assert main(["check-redaction", str(folder), "--report", str(report_path)]) == 1
+    output = capsys.readouterr().out
+    assert "FOUND  a.json (/\\ud800): path 1" in output
+    assert json.loads(report_path.read_text(encoding="utf-8"))["verdict"] == REFUSED
+
+
 def test_a_zip64_marker_in_a_tiny_archive_is_refused_not_a_crash(tmp_path):
     path = tmp_path / "tiny.zip"
     # An end record alone, its entry count set to the ZIP64 marker: no room for a locator.
     path.write_bytes(b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 0xFFFF, 0xFFFF, 0, 0, 0))
+    if not zipfile.is_zipfile(path):
+        # Python 3.14's `is_zipfile` rejects this archive before the layout check reads it.
+        # Either way it is refused (here exit 2), never a crash.
+        with pytest.raises(BundleError, match="tiny.zip is neither a folder nor a zip file"):
+            check_bundle(path)
+        return
     report = check_bundle(path)
     assert report["verdict"] == REFUSED
     assert layout_reasons(report) == ["zip layout: a record would start before the file"]

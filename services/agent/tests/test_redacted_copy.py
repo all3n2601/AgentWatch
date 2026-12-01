@@ -334,6 +334,17 @@ def test_a_jsonl_string_holding_a_unicode_line_separator_is_copied(tmp_path):
     assert [json.loads(line) for line in copied if line] == [records[0], {"to": "<email>"}]
 
 
+def test_a_lone_surrogate_escape_refuses_the_copy_not_a_crash(tmp_path, capsys):
+    # `\ud800` decodes to a lone surrogate, which a UTF-8 copy cannot hold.
+    source = tmp_path / "run"
+    source.mkdir()
+    (source / "a.json").write_text('{"\\ud800": "/Users/a/x"}', encoding="utf-8")
+    assert main(["redact", str(source), "--output", str(tmp_path / "copy")]) == 2
+    assert "a.json holds a lone UTF-16 surrogate escape" in capsys.readouterr().err
+    assert not (tmp_path / "copy").exists()
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".copy")] == []
+
+
 def test_a_junction_is_refused_before_it_is_entered(tmp_path, monkeypatch):
     # Windows junctions are not symbolic links to `is_symlink`; one is simulated here.
     source = evidence_folder(tmp_path)

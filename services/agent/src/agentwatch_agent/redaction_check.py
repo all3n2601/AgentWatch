@@ -50,7 +50,7 @@ import re
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
@@ -79,7 +79,12 @@ _NUL_IN_NAME = "name holds a NUL character, so tools show it differently"
 # A backslash as JSON and Python `repr` write it.
 _ESCAPED_BACKSLASH = "\\\\"
 # Shown escaped so a crafted name cannot start a new output line or send terminal codes.
-_UNPRINTABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+# Lone surrogates (from a `\ud800` escape in JSON) are escaped too: UTF-8 cannot print them.
+_UNPRINTABLE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
+)
+# A character that makes a line more than blank (`\r` ends a line split on `\n` only).
+_NOT_BLANK = re.compile(r"[^\n \t\f\v\r]")
 # What reading one file or zip member can raise when it is unreadable, damaged, encrypted or
 # compressed with an unsupported method (RuntimeError covers a password-protected member).
 _READ_ERRORS = (
@@ -236,9 +241,24 @@ def _positive_difference(found: Kinds, *already: Kinds) -> Kinds:
     return {kind: count for kind, count in remaining.items() if count > 0}
 
 
-def _lines(text: str) -> list[str]:
-    """Lines split on `\\n` only, as an editor numbers them."""
-    return [line.removesuffix("\r") for line in text.split("\n")]
+def _content_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Each line holding more than blanks, with its number; lines split on `\\n` only.
+
+    Lines are numbered as an editor numbers them. Blank lines hold nothing to find, so they are
+    skipped without being built: a regular-expression search passes over a run of them and
+    `str.count` keeps the numbering, which keeps a file of blank lines cheap in time and memory.
+    """
+    position = 0
+    counted_to = 0
+    number = 1
+    while (content := _NOT_BLANK.search(text, position)) is not None:
+        start = text.rfind("\n", 0, content.start()) + 1
+        end = text.find("\n", content.start())
+        end = len(text) if end < 0 else end
+        number += text.count("\n", counted_to, start)
+        counted_to = start
+        yield number, text[start:end].removesuffix("\r")
+        position = end + 1
 
 
 def _line_kinds(line: str, plain: Kinds) -> Kinds:
@@ -266,31 +286,42 @@ def _line_kinds(line: str, plain: Kinds) -> Kinds:
 
 def _check_text(text: str) -> list[tuple[str, Kinds]]:
     """Line-by-line findings, plus any the rules only find across a line break."""
-    lines = _lines(text)
-    plain = [sensitive_kinds(line) for line in lines]
-    per_line = [_line_kinds(line, kinds) for line, kinds in zip(lines, plain, strict=True)]
-    findings = [
-        (f"line {number}", kinds) for number, kinds in enumerate(per_line, start=1) if kinds
-    ]
+    findings: list[tuple[str, Kinds]] = []
+    # Plain findings by line number, kept only for lines that have any.
+    plain: dict[int, Kinds] = {}
+    for number, line in _content_lines(text):
+        if kinds := sensitive_kinds(line):
+            plain[number] = kinds
+        if line_kinds := _line_kinds(line, kinds):
+            findings.append((f"line {number}", line_kinds))
     # The whole text is read with the plain rules, so it is compared with plain per-line
     # counts: a finding only JSON parsing or unescaping adds must not cancel one across lines.
-    return findings + _spanning_findings(lines, plain)
+    return findings + _spanning_findings(text, plain)
 
 
-def _spanning_findings(lines: list[str], per_line: list[Kinds]) -> list[tuple[str, Kinds]]:
-    """Findings that only appear when lines are read together."""
+def _spanning_findings(text: str, plain: dict[int, Kinds]) -> list[tuple[str, Kinds]]:
+    """Findings that only appear when lines are read together.
+
+    `plain` holds each line's findings under the rules alone, by line number.
+    """
     findings: list[tuple[str, Kinds]] = []
-    whole = sensitive_kinds("\n".join(lines))
-    if not _positive_difference(whole, *per_line):
+    # As the lines join: each line's one trailing `\r` removed.
+    whole = sensitive_kinds(text.replace("\r\n", "\n").removesuffix("\r"))
+    if not _positive_difference(whole, *plain.values()):
         return findings
-    # Rare, so only then locate the matches that span two lines.
+    # Rare, so only then locate the matches that span two adjacent lines. Pairs with a blank
+    # line are not tried; whatever the pairs do not account for is still reported below.
     spanning: list[Kinds] = []
-    for index in range(len(lines) - 1):
-        joined = sensitive_kinds(f"{lines[index]}\n{lines[index + 1]}")
-        if extra := _positive_difference(joined, per_line[index], per_line[index + 1]):
-            findings.append((f"lines {index + 1}-{index + 2}", extra))
-            spanning.append(extra)
-    if rest := _positive_difference(whole, *per_line, *spanning):
+    previous: tuple[int, str] | None = None
+    for number, line in _content_lines(text):
+        if previous is not None and previous[0] == number - 1:
+            joined = sensitive_kinds(f"{previous[1]}\n{line}")
+            already = (plain.get(number - 1, {}), plain.get(number, {}))
+            if extra := _positive_difference(joined, *already):
+                findings.append((f"lines {number - 1}-{number}", extra))
+                spanning.append(extra)
+        previous = (number, line)
+    if rest := _positive_difference(whole, *plain.values(), *spanning):
         findings.append(("across several lines", rest))
     return findings
 

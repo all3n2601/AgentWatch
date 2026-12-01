@@ -1384,6 +1384,13 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   required-variable form (`${VAR:?message}`) is kept, and one with a default
   (`${VAR:-changeme}`), which may carry a real value, is replaced whole; and the name in a zip's
   Unicode path field is judged as a name.
+  Tenth round (owner review): a lone surrogate from a `\ud800` escape in JSON is shown escaped in
+  the report instead of ending `check-redaction` with a traceback, and `redact` refuses that file
+  (exit 2); blank lines are skipped without building per-line objects (a 2 MB file of newlines
+  took 13.8 s and 396 MB, now 0.7 s and 54 MB; the remaining whole-text pass is linear, 5.6 s for
+  8 million lines around one secret); the README names the words the secret-name rules actually
+  match; and the ZIP64 tiny-archive test accepts Python 3.14's earlier refusal. A differential
+  fuzz of the old and new line pass (200,000 texts) found no difference.
   A differential fuzz of the rules against
   `main` (900,000 strings) differs only where intended: kernel interface files kept, local
   parts taken whole (including ones of symbols only, which `main` skipped), quoted values
