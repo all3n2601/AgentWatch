@@ -39,8 +39,11 @@ PUBLIC_ROUTES = {
     ("GET", "/docs/oauth2-redirect"),
 }
 # Routes that must be reachable without credentials because they establish them (login,
-# accepting an invite). Empty until the identity routes land.
-OPEN_IDENTITY_ROUTES: set[tuple[str, str]] = set()
+# accepting an invite). Everything else under /v1/auth, /v1/admin and /v1/enterprise is guarded.
+OPEN_IDENTITY_ROUTES: set[tuple[str, str]] = {
+    ("POST", "/v1/auth/login"),
+    ("POST", "/v1/auth/accept-invite"),
+}
 # A credential with a valid shape that no principal owns.
 UNKNOWN_KEY = "aw_live_" + "0" * 40
 
@@ -338,9 +341,9 @@ def test_every_route_requires_authentication_in_required_mode(auth_client):
                 f"{method} {route.path} answered {response.status_code} without valid credentials"
             )
         checked += 1
-    # 6 live run + 3 policy + 2 attribution + 5 legacy routes at the time of writing; a
-    # silently empty inventory must not pass.
-    assert checked >= 16
+    # 6 live run + 3 policy + 2 attribution + 5 legacy + 13 identity routes at the time of
+    # writing; a silently empty inventory must not pass.
+    assert checked >= 29
 
 
 def test_malformed_json_is_never_accepted_without_credentials(auth_client):

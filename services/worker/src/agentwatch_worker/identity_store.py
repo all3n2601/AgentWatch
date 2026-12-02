@@ -388,6 +388,17 @@ class IdentityStore:
                 (enterprise_id, enterprise_id),
             ).fetchall()
 
+    def describe_user(self, user_id: UUID) -> dict[str, Any] | None:
+        """The user with their enterprise's name and status, or None if the user is gone."""
+        with self.store.connect() as conn:
+            return conn.execute(
+                "SELECT u.user_id, u.email, u.role, u.status, u.enterprise_id, "
+                "e.name AS enterprise_name, e.status AS enterprise_status FROM users u "
+                "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id "
+                "WHERE u.user_id=%s",
+                (user_id,),
+            ).fetchone()
+
     def audit(self, before: int | None, limit: int) -> dict[str, Any]:
         """Newest-first audit events; pass `next_cursor` back as `before` for the next page."""
         if limit < 1:

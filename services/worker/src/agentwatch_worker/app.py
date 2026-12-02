@@ -10,13 +10,22 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg.errors import LockNotAvailable
 
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
 from agentwatch_worker.auth import AuthConfig, require_platform
 from agentwatch_worker.contracts import RunIngest, TelemetryBatch
-from agentwatch_worker.identity_store import IdentityStore
+from agentwatch_worker.identity_api import (
+    admin_router,
+    auth_router,
+    enterprise_router,
+    identity_error_response,
+    rate_limited,
+)
+from agentwatch_worker.identity_limits import IDENTITY_API_PREFIXES
+from agentwatch_worker.identity_store import IdentityError, IdentityStore
 from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
@@ -42,13 +51,18 @@ async def lifespan(app):
     yield
 
 
-# Live and policy bodies can carry operator text or producer evidence that must not be echoed.
-LIVE_API_PREFIXES = ("/v1/live/", "/v1/policies/")
+# Live and policy bodies can carry operator text or producer evidence that must not be echoed;
+# identity bodies carry passwords and tokens.
+LIVE_API_PREFIXES = ("/v1/live/", "/v1/policies/", *IDENTITY_API_PREFIXES)
 
 app = FastAPI(title="AgentWatch Ingestion API", version="0.3.0", lifespan=lifespan)
 app.include_router(live_router)
 app.include_router(policy_router)
 app.include_router(attribution_router)
+app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(enterprise_router)
+app.add_exception_handler(IdentityError, identity_error_response)
 app.add_middleware(LiveBodyLimit)
 
 
@@ -71,6 +85,9 @@ async def invalid_request(request: Request, error: RequestValidationError):
 
 @app.exception_handler(psycopg.Error)
 async def unavailable_storage(request, error):
+    if isinstance(error, LockNotAvailable) and request.url.path.startswith(IDENTITY_API_PREFIXES):
+        # A sign-in lock wait that timed out is contention on one email, like a rate limit.
+        return rate_limited()
     if request.url.path.startswith(LIVE_API_PREFIXES):
         if isinstance(error, psycopg.DataError) and request.method == "POST":
             return JSONResponse(status_code=422, content={"detail": "Invalid live database value"})

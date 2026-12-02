@@ -195,6 +195,13 @@ def require_session(p: Annotated[Principal, Depends(principal)]) -> Principal:
     return p
 
 
+def require_member(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    """An enterprise member only: SDK keys, platform admins and the service are refused."""
+    if p.kind != "member" or p.enterprise_id is None:
+        raise forbidden()
+    return p
+
+
 Caller = Annotated[Principal, Depends(principal)]
 # Platform principals may narrow reads to one enterprise or to unassigned runs; members and
 # keys are pinned to their own enterprise and the value is ignored for them.

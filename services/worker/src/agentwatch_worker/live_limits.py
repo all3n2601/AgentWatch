@@ -5,6 +5,8 @@ import asyncio
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agentwatch_worker.identity_limits import IDENTITY_API_PREFIXES
+
 MAX_BODY_BYTES = 1_048_576
 BODY_TIMEOUT_SECONDS = 10
 
@@ -14,6 +16,9 @@ BODY_TIMEOUT_SECONDS = 10
 # the largest run the repo records is about 11 KB. The cap is a bit over twice the ceiling, so
 # it stops unbounded unauthenticated buffering without refusing a contract-valid run.
 LEGACY_MAX_BODY_BYTES = 16 * 1_048_576
+# Identity bodies are a few short strings (an email, a password, a name); the largest valid one
+# is well under 1 KiB, so 16 KiB leaves room without letting unauthenticated callers buffer more.
+IDENTITY_MAX_BODY_BYTES = 16 * 1_024
 LIVE_BODY_PREFIXES = ("/v1/live/", "/v1/policies/")
 LEGACY_RUNS_PATH = "/v1/runs"
 WRITE_METHODS = {"POST", "PUT", "PATCH"}
@@ -23,6 +28,8 @@ def body_cap(path: str) -> tuple[int, str] | None:
     """The byte cap and the noun its 413 names for a path, or None when it is not bounded here."""
     if path.startswith(LIVE_BODY_PREFIXES):
         return MAX_BODY_BYTES, "Live request"
+    if path.startswith(IDENTITY_API_PREFIXES):
+        return IDENTITY_MAX_BODY_BYTES, "Request"
     if path == LEGACY_RUNS_PATH or path.startswith(LEGACY_RUNS_PATH + "/"):
         return LEGACY_MAX_BODY_BYTES, "Request"
     return None

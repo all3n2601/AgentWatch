@@ -1,0 +1,436 @@
+"""Sign-in, invites, the platform-admin API and enterprise SDK-key management.
+
+Handlers are thin: they authorize through the dependencies in `auth`, validate the request
+shape and delegate to IdentityStore. Secrets (session, invite and key tokens) appear only in
+the response of the call that mints them, and those responses are `Cache-Control: no-store`.
+Response models list their fields explicitly so a hash column can never reach a client.
+"""
+
+from __future__ import annotations
+
+import threading
+import unicodedata
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from agentwatch_worker.auth import (
+    Principal,
+    bearer_token,
+    forbidden,
+    require_admin,
+    require_member,
+    require_session,
+    unauthenticated,
+)
+from agentwatch_worker.identity_limits import (
+    AUTH_HASH_CONCURRENCY,
+    AUTH_HASH_WAIT_SECONDS,
+    LOGIN_FAILURE_WINDOW_SECONDS,
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+)
+from agentwatch_worker.identity_store import (
+    SLUG_PATTERN,
+    AuthFailedError,
+    ConflictIdentityError,
+    IdentityStore,
+    InviteInvalidError,
+    NotFoundError,
+    RateLimitedError,
+)
+
+NO_STORE = {"Cache-Control": "no-store"}
+MAX_NAME_LENGTH = 80
+MIN_EMAIL_LENGTH = 3
+MAX_EMAIL_LENGTH = 254
+MAX_INVITE_TOKEN_LENGTH = 128
+MAX_AUDIT_PAGE = 100
+DEFAULT_AUDIT_PAGE = 50
+# Audit event ids are PostgreSQL bigints; a larger cursor would be a database error.
+MAX_AUDIT_CURSOR = 2**63 - 1
+RATE_LIMIT_DETAIL = "Too many attempts; try again later"
+
+# Per-process bound on concurrent argon2 work for the two unauthenticated routes.
+HASH_SLOTS = threading.BoundedSemaphore(AUTH_HASH_CONCURRENCY)
+
+
+class AuthBusyError(RateLimitedError):
+    """Every hashing slot stayed busy for the whole wait."""
+
+
+def identity_store(request: Request) -> IdentityStore:
+    store: IdentityStore = request.app.state.identity
+    return store
+
+
+Identity = Annotated[IdentityStore, Depends(identity_store)]
+
+
+def rate_limited(retry_after_seconds: int = LOGIN_FAILURE_WINDOW_SECONDS) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={"detail": RATE_LIMIT_DETAIL},
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+
+async def identity_error_response(request: Request, error: Exception) -> JSONResponse:
+    """The one mapping from store errors to HTTP responses.
+
+    Store messages never carry the offending input; not-found and failed-sign-in answers are
+    deliberately generic so they reveal nothing about which records exist.
+    """
+    del request
+    if isinstance(error, AuthBusyError):
+        return rate_limited(AUTH_HASH_WAIT_SECONDS)
+    if isinstance(error, RateLimitedError):
+        return rate_limited()
+    if isinstance(error, NotFoundError):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    if isinstance(error, ConflictIdentityError):
+        return JSONResponse(status_code=409, content={"detail": str(error)})
+    if isinstance(error, InviteInvalidError):
+        return JSONResponse(status_code=400, content={"detail": "Invite is invalid or expired"})
+    if isinstance(error, AuthFailedError):
+        return JSONResponse(status_code=401, content={"detail": "Invalid email or password"})
+    raise error
+
+
+@contextmanager
+def hash_slot() -> Iterator[None]:
+    if not HASH_SLOTS.acquire(timeout=AUTH_HASH_WAIT_SECONDS):
+        raise AuthBusyError("Authentication is busy")
+    try:
+        yield
+    finally:
+        HASH_SLOTS.release()
+
+
+def stored[Result](call: Callable[..., Result], *args: Any) -> Result:
+    """Run a store call, turning its input-validation ValueError into a 422.
+
+    Store validation messages describe the rule, never the rejected value. An encoding
+    error is the one ValueError whose text does quote the input, so it gets a fixed message.
+    """
+    try:
+        return call(*args)
+    except UnicodeError:
+        raise HTTPException(422, "Text contains characters that cannot be stored") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+def acting_user(caller: Principal) -> UUID:
+    if caller.user_id is None:
+        raise forbidden()
+    return caller.user_id
+
+
+def clean_text(value: str) -> str:
+    """Refuse unencodable text and control characters (PostgreSQL text rejects NUL)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("must contain only encodable characters") from None
+    if any(unicodedata.category(char) == "Cc" for char in value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+class RequestBody(BaseModel):
+    """Base for request bodies: unknown fields are refused, never ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+Name = Annotated[
+    str, StringConstraints(min_length=1, max_length=MAX_NAME_LENGTH), AfterValidator(clean_text)
+]
+Email = Annotated[
+    str,
+    StringConstraints(min_length=MIN_EMAIL_LENGTH, max_length=MAX_EMAIL_LENGTH),
+    AfterValidator(clean_text),
+]
+Slug = Annotated[str, Field(pattern=SLUG_PATTERN.pattern)]
+Role = Literal["platform_admin", "enterprise_member"]
+
+
+class LoginRequest(RequestBody):
+    # Not clean_text: the store treats hostile login text as an ordinary failed attempt.
+    email: Annotated[
+        str, StringConstraints(min_length=MIN_EMAIL_LENGTH, max_length=MAX_EMAIL_LENGTH)
+    ]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=MAX_PASSWORD_LENGTH)]
+
+
+class AcceptInviteRequest(RequestBody):
+    token: Annotated[str, StringConstraints(min_length=1, max_length=MAX_INVITE_TOKEN_LENGTH)]
+    password: Annotated[
+        str, StringConstraints(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    ]
+
+
+class EnterpriseCreate(RequestBody):
+    name: Name
+    slug: Slug
+
+
+class EnterpriseStatusChange(RequestBody):
+    status: Literal["active", "suspended"]
+
+
+class UserStatusChange(RequestBody):
+    status: Literal["active", "deactivated"]
+
+
+class InviteCreate(RequestBody):
+    email: Email
+    role: Role
+    enterprise_id: UUID | None = None
+
+
+class KeyCreate(RequestBody):
+    name: Name
+
+
+class UserOut(BaseModel):
+    user_id: UUID
+    email: str
+    role: Role
+    status: Literal["active", "deactivated"]
+
+
+class SessionOut(BaseModel):
+    session_token: str
+    expires_at: datetime
+    user: UserOut
+
+
+class EnterpriseRef(BaseModel):
+    enterprise_id: UUID
+    name: str
+    status: Literal["active", "suspended"]
+
+
+class MeOut(BaseModel):
+    user: UserOut
+    enterprise: EnterpriseRef | None
+
+
+class EnterpriseOut(BaseModel):
+    enterprise_id: UUID
+    name: str
+    slug: str
+    status: Literal["active", "suspended"]
+    created_at: datetime
+
+
+class EnterpriseSummaryOut(EnterpriseOut):
+    run_count: int
+    last_run_at: datetime | None
+    user_count: int
+    active_key_count: int
+
+
+class EnterpriseListOut(BaseModel):
+    enterprises: list[EnterpriseSummaryOut]
+
+
+class AdminUserOut(UserOut):
+    enterprise_id: UUID | None
+    created_at: datetime
+
+
+class UserListOut(BaseModel):
+    users: list[AdminUserOut]
+
+
+class InviteOut(BaseModel):
+    token: str
+    email: str
+    expires_at: datetime
+
+
+class KeyOut(BaseModel):
+    key_id: UUID
+    enterprise_id: UUID
+    name: str
+    visible_prefix: str
+    created_by: UUID | None
+    created_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+
+
+class KeyListOut(BaseModel):
+    keys: list[KeyOut]
+
+
+class KeyCreatedOut(BaseModel):
+    key_id: UUID
+    name: str
+    visible_prefix: str
+    token: str
+
+
+class AuditEventOut(BaseModel):
+    event_id: int
+    at: datetime
+    actor_user_id: UUID | None
+    enterprise_id: UUID | None
+    action: str
+    target: str | None
+    detail: dict[str, Any]
+
+
+class AuditPageOut(BaseModel):
+    events: list[AuditEventOut]
+    next_cursor: int | None
+
+
+auth_router = APIRouter(prefix="/v1/auth")
+admin_router = APIRouter(prefix="/v1/admin", dependencies=[Depends(require_admin)])
+enterprise_router = APIRouter(prefix="/v1/enterprise", dependencies=[Depends(require_member)])
+
+Admin = Annotated[Principal, Depends(require_admin)]
+Member = Annotated[Principal, Depends(require_member)]
+Session = Annotated[Principal, Depends(require_session)]
+
+
+# Sign-in. login and accept-invite are the only routes reachable without credentials.
+
+
+@auth_router.post("/login", response_model=SessionOut)
+def login(body: LoginRequest, identity: Identity, response: Response):
+    with hash_slot():
+        session = stored(identity.login, body.email, body.password)
+    response.headers.update(NO_STORE)
+    return session
+
+
+@auth_router.post("/accept-invite", response_model=SessionOut, status_code=201)
+def accept_invite(body: AcceptInviteRequest, identity: Identity, response: Response):
+    with hash_slot():
+        user = stored(identity.accept_invite, body.token, body.password)
+        # The new account signs in with the password just chosen: one more hash, same slot.
+        session = identity.login(user["email"], body.password)
+    response.headers.update(NO_STORE)
+    return session
+
+
+@auth_router.post("/logout", status_code=204, dependencies=[Depends(require_session)])
+def logout(request: Request, identity: Identity) -> Response:
+    token = bearer_token(request)
+    if token is None:
+        raise unauthenticated()
+    identity.logout(token)
+    return Response(status_code=204)
+
+
+@auth_router.get("/me", response_model=MeOut)
+def me(identity: Identity, caller: Session):
+    if caller.user_id is None:
+        raise unauthenticated()
+    profile = identity.describe_user(caller.user_id)
+    if profile is None:
+        raise unauthenticated()
+    enterprise = (
+        None
+        if profile["enterprise_id"] is None
+        else {
+            "enterprise_id": profile["enterprise_id"],
+            "name": profile["enterprise_name"],
+            "status": profile["enterprise_status"],
+        }
+    )
+    return {"user": profile, "enterprise": enterprise}
+
+
+# Platform admin.
+
+
+@admin_router.get("/enterprises", response_model=EnterpriseListOut)
+def list_enterprises(identity: Identity):
+    return {"enterprises": identity.list_enterprises()}
+
+
+@admin_router.post("/enterprises", response_model=EnterpriseOut, status_code=201)
+def create_enterprise(body: EnterpriseCreate, identity: Identity, caller: Admin):
+    return stored(identity.create_enterprise, acting_user(caller), body.name, body.slug)
+
+
+@admin_router.patch("/enterprises/{enterprise_id}", response_model=EnterpriseOut)
+def set_enterprise_status(
+    enterprise_id: UUID, body: EnterpriseStatusChange, identity: Identity, caller: Admin
+):
+    return stored(identity.set_enterprise_status, acting_user(caller), enterprise_id, body.status)
+
+
+@admin_router.get("/users", response_model=UserListOut)
+def list_users(identity: Identity, enterprise: UUID | None = None):
+    return {"users": identity.list_users(enterprise)}
+
+
+@admin_router.patch("/users/{user_id}", response_model=AdminUserOut)
+def set_user_status(user_id: UUID, body: UserStatusChange, identity: Identity, caller: Admin):
+    actor = acting_user(caller)
+    if body.status == "deactivated" and user_id == actor:
+        raise HTTPException(409, "You cannot deactivate your own account")
+    return stored(identity.set_user_status, actor, user_id, body.status)
+
+
+@admin_router.post("/invites", response_model=InviteOut, status_code=201)
+def create_invite(body: InviteCreate, identity: Identity, caller: Admin, response: Response):
+    invite = stored(
+        identity.create_invite, acting_user(caller), body.email, body.role, body.enterprise_id
+    )
+    response.headers.update(NO_STORE)
+    return invite
+
+
+@admin_router.post("/keys/{key_id}/revoke", response_model=KeyOut)
+def revoke_any_key(key_id: UUID, identity: Identity, caller: Admin):
+    return identity.revoke_key(acting_user(caller), key_id, None)
+
+
+@admin_router.get("/audit", response_model=AuditPageOut)
+def audit(
+    identity: Identity,
+    before: Annotated[int | None, Query(gt=0, le=MAX_AUDIT_CURSOR)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_AUDIT_PAGE)] = DEFAULT_AUDIT_PAGE,
+):
+    return identity.audit(before, limit)
+
+
+# Enterprise members manage their own enterprise's SDK keys.
+
+
+def own_enterprise(caller: Principal) -> UUID:
+    if caller.enterprise_id is None:
+        raise forbidden()
+    return caller.enterprise_id
+
+
+@enterprise_router.get("/keys", response_model=KeyListOut)
+def list_own_keys(identity: Identity, caller: Member):
+    return {"keys": identity.list_keys(own_enterprise(caller))}
+
+
+@enterprise_router.post("/keys", response_model=KeyCreatedOut, status_code=201)
+def create_own_key(body: KeyCreate, identity: Identity, caller: Member, response: Response):
+    key = stored(identity.create_key, acting_user(caller), own_enterprise(caller), body.name)
+    response.headers.update(NO_STORE)
+    return key | {"name": body.name}
+
+
+@enterprise_router.post("/keys/{key_id}/revoke", response_model=KeyOut)
+def revoke_own_key(key_id: UUID, identity: Identity, caller: Member):
+    # A key of another enterprise is a NotFoundError, indistinguishable from a missing key.
+    return identity.revoke_key(acting_user(caller), key_id, own_enterprise(caller))
