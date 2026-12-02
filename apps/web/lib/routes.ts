@@ -71,6 +71,25 @@ const withQuery = (path: string, query: Record<string, string | undefined>) => {
 export const routes = {
   section: (section: Section): Route => SECTION_PATHS[section],
   overview: (model?: string) => withQuery("/", { model }),
+  /**
+   * Home for an enterprise's live runs. The unlabelled group has its own flag, so no label
+   * value is reserved ("none" is an ordinary label); `unlabelled` wins over `model`.
+   * `enterprise` is a platform admin's scope (lib/enterprise-scope.ts).
+   */
+  liveOverview: ({
+    model,
+    unlabelled,
+    enterprise,
+  }: {
+    model?: string;
+    unlabelled?: boolean;
+    enterprise?: string;
+  } = {}) =>
+    withQuery("/", {
+      model: unlabelled ? undefined : model,
+      unlabelled: unlabelled ? "1" : undefined,
+      enterprise,
+    }),
   /** The Runs page: its selection parameters (lib/runs-page.ts) and live-run cursor. */
   runs: (query: RunsQueryParams = {}) => withQuery("/runs", query),
   run: (runId: string, tab?: RunTab) =>

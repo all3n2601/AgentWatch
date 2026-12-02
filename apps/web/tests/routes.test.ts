@@ -19,6 +19,38 @@ test("route builders omit empty query values and encode path segments", () => {
   assert.equal(routes.liveExport(RUN), `/api/live/runs/${RUN}/export`);
 });
 
+test("liveOverview links never reserve a label value and round-trip any label", () => {
+  assert.equal(routes.liveOverview(), "/");
+  assert.equal(routes.liveOverview({ unlabelled: true }), "/?unlabelled=1");
+  // "unlabelled" and "none" are ordinary labels, distinct from the unlabelled flag.
+  assert.equal(
+    routes.liveOverview({ model: "unlabelled" }),
+    "/?model=unlabelled",
+  );
+  assert.equal(routes.liveOverview({ model: "none" }), "/?model=none");
+  assert.equal(
+    routes.liveOverview({ unlabelled: true, model: "alpha" }),
+    "/?unlabelled=1",
+  );
+  assert.equal(
+    routes.liveOverview({ model: "a", enterprise: "unassigned" }),
+    "/?model=a&enterprise=unassigned",
+  );
+  for (const label of [
+    "my model  v2",
+    "a&b=c#d",
+    "100%+ \u00e9\u65e5\u672c\ud83e\uddea",
+    "../x?y",
+    " padded ",
+  ]) {
+    const href = routes.liveOverview({ model: label, enterprise: "e 1" });
+    const params = new URL(href, "http://localhost").searchParams;
+    assert.equal(params.get("model"), label);
+    assert.equal(params.get("enterprise"), "e 1");
+    assert.equal(params.get("unlabelled"), null);
+  }
+});
+
 test("every section path is a distinct top-level route", () => {
   const paths = Object.values(SECTION_PATHS);
   assert.equal(new Set(paths).size, paths.length);

@@ -110,6 +110,10 @@ const stepViewSchema = z.looseObject({
   }),
 }) satisfies z.ZodType<StepView>;
 
+/**
+ * The registered run configuration. `model` is the optional label the SDK sends (1-128
+ * characters, free text); null or absent means the run was recorded without one.
+ */
 const registrationSchema = z.looseObject({
   contract_version: z.literal("live-contracts-v1"),
   request_id: z.string(),
@@ -123,6 +127,7 @@ const registrationSchema = z.looseObject({
       resource_class: resourceClass,
     }),
   ),
+  model: z.string().nullable().optional(),
 });
 
 const runSummaryFields = {
