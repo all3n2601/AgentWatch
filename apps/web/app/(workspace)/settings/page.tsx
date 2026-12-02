@@ -23,6 +23,7 @@ import {
   displayServiceUrl,
   insightsStatus,
 } from "@/lib/settings-page";
+import { webAuthMode } from "@/lib/web-auth";
 import { workerFetch } from "@/lib/worker-fetch";
 export const dynamic = "force-dynamic";
 
@@ -80,6 +81,7 @@ export default async function Page({
       <SettingsPage
         connection={await loadConnection()}
         initialTab={initialTab}
+        adminAreaAvailable={webAuthMode() === "required"}
       />
     );
   // A member sees no API URL, readiness or model: those describe platform infrastructure.

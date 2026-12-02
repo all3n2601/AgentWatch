@@ -31,6 +31,7 @@ import {
 } from "@/components/widgets/evidence-lists";
 import { startPolling } from "@/components/use-live-feed";
 import { duration } from "@/lib/dashboard-data";
+import { useCanReadCurrentPolicy } from "@/components/policy-access";
 import { createPolicyBrowserApi, type PolicyResult } from "@/lib/policy-api";
 import type { PolicyControls, RunPolicyView } from "@/lib/policy-api-schema";
 import {
@@ -63,6 +64,10 @@ import type {
   StepState,
 } from "@/lib/live-view";
 import type { Tone } from "@/lib/tone";
+import {
+  MEMBER_CURRENT_POLICY_TEXT,
+  readRunPolicy,
+} from "@/lib/run-policy-read";
 import { cn } from "@/lib/utils";
 
 const FRESHNESS_CHECK_INTERVAL_MS = 5_000;
@@ -509,7 +514,8 @@ function useBrowserClock(ticking: boolean) {
 type RunPolicyRead = {
   key: string;
   run: PolicyResult<RunPolicyView>;
-  current: PolicyResult<PolicyControls>;
+  /** Null when the account may not read the current policy and it was not requested. */
+  current: PolicyResult<PolicyControls> | null;
   /** Browser wall time of the latest read whose current policy was consistent. */
   currentReadAt: string | null;
   retrying: boolean;
@@ -521,20 +527,23 @@ type RunPolicyRead = {
  * links a new version and replaces the current one, and once more when it closes.
  */
 function RunPolicy({ runId, closed }: { runId: string; closed: boolean }) {
-  const key = `${runId}:${closed}`;
+  const canReadCurrent = useCanReadCurrentPolicy();
+  const key = `${runId}:${closed}:${canReadCurrent}`;
   const [policy, setPolicy] = useState<RunPolicyRead | null>(null);
   useEffect(() => {
     let inconsistentReads = 0;
     let currentReadAt: string | null = null;
     const polling = startPolling(async (signal) => {
-      const [run, current] = await Promise.all([
-        policyApi.runPolicy(runId, signal),
-        policyApi.current(signal),
-      ]);
+      const { run, current } = await readRunPolicy(policyApi, runId, {
+        canReadCurrent,
+        signal,
+      });
       if (signal.aborted) return null;
-      const inconsistent = current.ok && !controlsConsistent(current.data);
+      const inconsistent =
+        current?.ok === true && !controlsConsistent(current.data);
       inconsistentReads = inconsistent ? inconsistentReads + 1 : 0;
-      if (current.ok && !inconsistent) currentReadAt = new Date().toISOString();
+      if (current?.ok && !inconsistent)
+        currentReadAt = new Date().toISOString();
       const next = nextRunPolicyReadMs({ closed, inconsistentReads });
       setPolicy({
         key,
@@ -546,7 +555,7 @@ function RunPolicy({ runId, closed }: { runId: string; closed: boolean }) {
       return next;
     });
     return () => polling.stop();
-  }, [key, runId, closed]);
+  }, [key, runId, closed, canReadCurrent]);
   // Results for a previously selected run are never shown for this one.
   const shown = policy?.key === key ? policy : null;
   const run = shown?.run ?? null;
@@ -571,24 +580,30 @@ function RunPolicy({ runId, closed }: { runId: string; closed: boolean }) {
     {
       id: "current",
       label: "Current policy",
-      value: currentPolicyText(current, { retrying: shown?.retrying ?? false }),
+      value: canReadCurrent
+        ? currentPolicyText(current, { retrying: shown?.retrying ?? false })
+        : MEMBER_CURRENT_POLICY_TEXT,
       ...(current?.ok &&
         !currentConsistent && {
           status: { label: "Not confirmed", tone: "warning" as const },
         }),
     },
-    {
-      id: "current-read-at",
-      // A dated snapshot: the policy can change between reads.
-      label: currentConsistent
-        ? "Current policy read at"
-        : "Last confirmed read",
-      value: shown?.currentReadAt ? (
-        <Timestamp iso={shown.currentReadAt} />
-      ) : (
-        "Not read yet"
-      ),
-    },
+    // A dated snapshot: the policy can change between reads. Members never read it.
+    ...(canReadCurrent
+      ? [
+          {
+            id: "current-read-at",
+            label: currentConsistent
+              ? "Current policy read at"
+              : "Last confirmed read",
+            value: shown?.currentReadAt ? (
+              <Timestamp iso={shown.currentReadAt} />
+            ) : (
+              "Not read yet"
+            ),
+          },
+        ]
+      : []),
   ];
   return (
     <InsetCard role="region" aria-labelledby={`run-policy-${runId}`}>

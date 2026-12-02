@@ -10,7 +10,7 @@ import { EnterpriseListSection } from "@/components/pages/admin/enterprise-list-
 import { UnassignedNote } from "@/components/pages/admin/unassigned-note";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
-import { requirePageAdmin } from "@/lib/page-guards";
+import { requirePageIdentityAdmin } from "@/lib/page-guards";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminPage() {
-  await requirePageAdmin();
+  await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
       <div className="space-y-6">

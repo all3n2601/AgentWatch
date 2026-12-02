@@ -144,8 +144,12 @@ test("an unavailable or malformed worker answer throws instead of signing the us
     );
 });
 
-function guards(session: Session | null | Error) {
+function guards(
+  session: Session | null | Error,
+  authMode: "required" | "off" = "required",
+) {
   const api = createGuards({
+    authMode: () => authMode,
     getSession: async () => {
       if (session instanceof Error) throw session;
       return session;
@@ -190,6 +194,32 @@ test("requireAdmin hides admin pages from members with notFound and sends anonym
   await assert.rejects(guards(null).api.requireAdmin("/admin"), {
     message: "redirect:/login?next=%2Fadmin",
   });
+});
+
+test("requireIdentityAdmin needs a real platform-admin session and answers 404 with web auth off", async () => {
+  assert.equal(
+    (await guards(sessionOf(ADMIN_ME)).api.requireIdentityAdmin()).user.role,
+    "platform_admin",
+  );
+  await assert.rejects(
+    guards(sessionOf(MEMBER_ME)).api.requireIdentityAdmin(),
+    {
+      message: "notFound",
+    },
+  );
+  await assert.rejects(guards(null).api.requireIdentityAdmin("/admin"), {
+    message: "redirect:/login?next=%2Fadmin",
+  });
+  // The synthetic local-development admin is not a worker user, so the admin area is hidden.
+  await assert.rejects(
+    guards(LOCAL_DEV_SESSION, "off").api.requireIdentityAdmin("/admin"),
+    { message: "notFound" },
+  );
+  // Admin-only pages that read local files still accept it.
+  assert.equal(
+    (await guards(LOCAL_DEV_SESSION, "off").api.requireAdmin()).user.role,
+    "platform_admin",
+  );
 });
 
 test("requireMember sends an admin to /admin and anonymous users to login", async () => {

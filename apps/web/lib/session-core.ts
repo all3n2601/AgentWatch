@@ -79,10 +79,13 @@ export function createGuards({
   getSession,
   redirect,
   notFound,
+  authMode = () => "required",
 }: {
   getSession: () => Promise<Session | null>;
   redirect: (url: string) => never;
   notFound: () => never;
+  /** The web auth mode; `requireIdentityAdmin` refuses when it is `off`. */
+  authMode?: () => WebAuthMode;
 }) {
   /** The signed-in session, or a redirect to sign in that returns to `nextPath` afterwards. */
   async function requireSession(nextPath?: string): Promise<Session> {
@@ -106,11 +109,20 @@ export function createGuards({
     if (session.user.role !== "platform_admin") return notFound();
     return session;
   }
+  /**
+   * A signed-in platform admin, for pages that call the worker's identity routes (the admin
+   * area). With web auth `off` there is no account: the synthetic session is not a worker
+   * user and the worker refuses it, so these pages answer 404 instead of failing on every call.
+   */
+  async function requireIdentityAdmin(nextPath?: string): Promise<Session> {
+    if (authMode() === "off") return notFound();
+    return requireAdmin(nextPath);
+  }
   /** Enterprise members only; an admin is sent to the admin area instead. */
   async function requireMember(nextPath?: string): Promise<Session> {
     const session = await requireSession(nextPath);
     if (session.user.role === "platform_admin") return redirect("/admin");
     return session;
   }
-  return { requireSession, requireAdmin, requireMember };
+  return { requireSession, requireAdmin, requireIdentityAdmin, requireMember };
 }

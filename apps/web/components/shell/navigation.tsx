@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { NavRailItem } from "@/components/shell/nav-rail";
 import type { Role } from "@/lib/identity-api";
+import type { WebAuthMode } from "@/lib/web-auth";
 import { ADMIN_PATHS, SECTION_PATHS } from "@/lib/routes";
 
 const ADMIN_ONLY = ["platform_admin"] as const satisfies readonly Role[];
@@ -19,7 +20,11 @@ const EVERYONE = [
   "enterprise_member",
 ] as const satisfies readonly Role[];
 
-type RoleNavItem = NavRailItem & { roles: readonly Role[] };
+type RoleNavItem = NavRailItem & {
+  roles: readonly Role[];
+  /** The page reads the worker's identity routes, which need a real sign-in. */
+  needsSignIn?: true;
+};
 
 /**
  * Every page of the workspace, in the order of the diagnosis workflow
@@ -69,6 +74,7 @@ const WORKSPACE_ITEMS: RoleNavItem[] = [
     label: "Admin",
     icon: <UserCog />,
     roles: ADMIN_ONLY,
+    needsSignIn: true,
   },
   {
     href: SECTION_PATHS.settings,
@@ -79,14 +85,21 @@ const WORKSPACE_ITEMS: RoleNavItem[] = [
   },
 ];
 
-/** The sidebar items a signed-in user of `role` may open. */
-export function navigationFor(role: Role): NavRailItem[] {
-  return WORKSPACE_ITEMS.filter((item) => item.roles.includes(role)).map(
-    (item) => ({
-      href: item.href,
-      label: item.label,
-      icon: item.icon,
-      ...(item.placement && { placement: item.placement }),
-    }),
-  );
+/**
+ * The sidebar items a user of `role` may open. With web auth `off` there is no account, so the
+ * Admin area (which needs a real platform-admin sign-in) is left out.
+ */
+export function navigationFor(
+  role: Role,
+  webAuth: WebAuthMode = "required",
+): NavRailItem[] {
+  return WORKSPACE_ITEMS.filter(
+    (item) =>
+      item.roles.includes(role) && !(item.needsSignIn && webAuth === "off"),
+  ).map((item) => ({
+    href: item.href,
+    label: item.label,
+    icon: item.icon,
+    ...(item.placement && { placement: item.placement }),
+  }));
 }

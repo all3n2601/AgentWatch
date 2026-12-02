@@ -19,7 +19,7 @@ import { UnavailableState } from "@/components/widgets/state-views";
 import { isEnterpriseId } from "@/lib/admin-data";
 import { loadEnterprise } from "@/lib/admin-data-server";
 import { formatKeyTime } from "@/lib/own-keys";
-import { requirePageAdmin } from "@/lib/page-guards";
+import { requirePageIdentityAdmin } from "@/lib/page-guards";
 import { ADMIN_PATHS } from "@/lib/routes";
 
 export const dynamic = "force-dynamic";
@@ -45,7 +45,7 @@ export default async function EnterprisePage({
 }: {
   params: Promise<{ enterpriseId: string }>;
 }) {
-  await requirePageAdmin();
+  await requirePageIdentityAdmin();
   const { enterpriseId } = await params;
   // The id is a UUID in the worker's contract; anything else cannot be an enterprise.
   if (!isEnterpriseId(enterpriseId)) notFound();

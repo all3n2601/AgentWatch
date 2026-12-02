@@ -29,13 +29,17 @@ export default async function WorkspaceLayout({
     if (error instanceof WorkerUnavailableError) return <SessionUnavailable />;
     throw error;
   }
-  const isAdmin = session.user.role === "platform_admin";
+  const webAuth = webAuthMode();
+  // The enterprise list is a worker admin route; the off-mode service principal cannot read it.
+  const listsEnterprises =
+    session.user.role === "platform_admin" && webAuth === "required";
   return (
     <WorkspaceFrame
       role={session.user.role}
-      enterprises={isAdmin ? await loadEnterpriseChoices() : null}
+      webAuth={webAuth}
+      enterprises={listsEnterprises ? await loadEnterpriseChoices() : null}
       account={summarizeAccount(session, {
-        canSignOut: webAuthMode() === "required",
+        canSignOut: webAuth === "required",
       })}
     >
       {children}

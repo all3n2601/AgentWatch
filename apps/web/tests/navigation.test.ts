@@ -59,3 +59,19 @@ test("Settings stays at the foot of the rail for both roles", () => {
       "footer",
     );
 });
+
+test("with web auth off the Admin item is left out but every other page stays", () => {
+  const off = navigationFor("platform_admin", "off").map((item) => item.label);
+  assert.ok(!off.includes("Admin"));
+  assert.deepEqual(
+    off.sort(),
+    labels("platform_admin")
+      .filter((label) => label !== "Admin")
+      .sort(),
+  );
+  // A member's list is the same in both modes.
+  assert.deepEqual(
+    navigationFor("enterprise_member", "off").map((item) => item.label),
+    labels("enterprise_member"),
+  );
+});

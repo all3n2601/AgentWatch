@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PolicyAccessProvider } from "@/components/policy-access";
 import { EnterpriseSelector } from "@/components/shell/enterprise-selector";
 import { NavRail } from "@/components/shell/nav-rail";
 import { navigationFor } from "@/components/shell/navigation";
@@ -7,6 +8,7 @@ import { WorkspacePreferences } from "@/components/shell/workspace-preferences";
 import type { AccountSummary } from "@/lib/account-summary";
 import type { EnterpriseChoice } from "@/lib/enterprise-scope";
 import type { Role } from "@/lib/identity-api";
+import type { WebAuthMode } from "@/lib/web-auth";
 import { cn } from "@/lib/utils";
 
 /**
@@ -21,6 +23,7 @@ export function WorkspaceFrame({
   account,
   role,
   enterprises,
+  webAuth,
 }: {
   children: React.ReactNode;
   account?: AccountSummary;
@@ -28,6 +31,8 @@ export function WorkspaceFrame({
   role: Role;
   /** A platform admin's enterprise filter choices; null when unreadable, unused for members. */
   enterprises: readonly EnterpriseChoice[] | null;
+  /** With web auth `off` there is no account: no Admin item and no enterprise selector. */
+  webAuth: WebAuthMode;
 }) {
   return (
     <div className="aw-canvas min-h-dvh fit:flex fit:h-dvh fit:flex-col fit:overflow-hidden">
@@ -42,7 +47,7 @@ export function WorkspaceFrame({
         workspace="Agent Flow Studio"
         account={account}
         actions={
-          role === "platform_admin" ? (
+          role === "platform_admin" && webAuth === "required" ? (
             // useSearchParams needs a boundary; the control renders nothing off Runs and Live.
             <React.Suspense fallback={null}>
               <EnterpriseSelector enterprises={enterprises} />
@@ -52,10 +57,16 @@ export function WorkspaceFrame({
       />
       <div className="flex flex-col gap-4 px-4 pt-4 pb-6 sm:px-6 md:flex-row md:items-start md:gap-6 fit:min-h-0 fit:flex-1 fit:items-stretch fit:pb-3">
         <NavRail
-          items={navigationFor(role)}
+          items={navigationFor(role, webAuth)}
           className="md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:shrink-0 fit:static fit:h-full fit:max-h-none"
         />
-        <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">{children}</div>
+        <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">
+          <PolicyAccessProvider
+            canReadCurrentPolicy={role === "platform_admin"}
+          >
+            {children}
+          </PolicyAccessProvider>
+        </div>
       </div>
     </div>
   );

@@ -210,6 +210,58 @@ test.describe("member access", () => {
   });
 });
 
+test.describe("member run policy", () => {
+  test("a member's run page reads the run's own policy and never the admin-only current policy", async ({
+    page,
+    request,
+  }) => {
+    const runId = await registerEnterpriseRun(
+      request,
+      SEEDED_ENTERPRISE.enterpriseId,
+    );
+    await signUpMember(page, request, MEMBER_EMAIL);
+    const currentReads: string[] = [];
+    page.on("request", (seen) => {
+      if (new URL(seen.url()).pathname.startsWith("/api/policies/"))
+        currentReads.push(seen.url());
+    });
+    // The scripted worker has no per-run policy route; the web route's own answer is stubbed.
+    await page.route("**/api/live/runs/*/policy", (route) =>
+      route.fulfill({
+        json: {
+          run_id: runId,
+          target: "coding-agent",
+          applicable: false,
+          versions: [],
+        },
+      }),
+    );
+    await page.goto(`/runs/${runId}?tab=status`);
+    const policy = page.getByRole("region", { name: "Concurrency policy" });
+    await expect(policy).toContainText("Not an agent run");
+    await expect(policy).toContainText("Not shown to enterprise accounts");
+    await expect(policy).not.toContainText("Policy service unavailable");
+    // A poll requests both routes together, so by the time the run's own policy is shown the
+    // current-policy request would already have been made.
+    expect(currentReads).toEqual([]);
+  });
+});
+
+test.describe("member runs list", () => {
+  test("a member is not told to tick saved runs to compare", async ({
+    page,
+    request,
+  }) => {
+    await registerEnterpriseRun(request, SEEDED_ENTERPRISE.enterpriseId);
+    await signUpMember(page, request, MEMBER_EMAIL);
+    await page.goto("/runs");
+    await expect(
+      page.getByText("Select a run to preview it", { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByText("tick two saved runs")).toHaveCount(0);
+  });
+});
+
 test.describe("signing out and sessions", () => {
   test("signing out clears access", async ({ page, request, context }) => {
     await signUpMember(page, request, MEMBER_EMAIL);

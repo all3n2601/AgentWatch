@@ -9,7 +9,7 @@ import test from "node:test";
 // route handler is added without its own check.
 
 const APP = fileURLToPath(new URL("../app", import.meta.url));
-const PAGE_GUARD = /\brequire(Page)?(Session|Admin|Member)\(/;
+const PAGE_GUARD = /\brequire(Page)?(Session|Admin|IdentityAdmin|Member)\(/;
 const ADMIN_PAGE_GUARD = /\brequirePageAdmin\(|\brequireAdmin\(/;
 
 function files(directory: string, name: RegExp): string[] {
@@ -46,11 +46,14 @@ test("every admin page requires a platform admin first", () => {
   assert.equal(pages.length, 3, "admin, enterprise detail and audit pages");
   for (const page of pages) {
     const source = read(page);
-    assert.match(source, /\brequirePageAdmin\(/, relative(page));
+    // The page component itself; a Suspense body above it may load data after the guard ran.
+    const component = source.slice(source.indexOf("export default"));
+    // The identity variant also answers 404 with web auth off, where no account exists.
+    assert.match(source, /\brequirePageIdentityAdmin\(/, relative(page));
     // The guard runs before the page reads anything from the worker.
     assert.ok(
-      source.indexOf("requirePageAdmin(") < source.indexOf("await load") ||
-        !source.includes("await load"),
+      component.indexOf("requirePageIdentityAdmin(") <
+        component.indexOf("await load") || !component.includes("await load"),
       `${relative(page)} loads data before its guard`,
     );
   }

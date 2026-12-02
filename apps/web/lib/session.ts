@@ -30,8 +30,14 @@ export const getSession = cache(() =>
 );
 
 /** The only guards pages and server actions call to gate access. */
-export const { requireSession, requireAdmin, requireMember } = createGuards({
+export const {
+  requireSession,
+  requireAdmin,
+  requireIdentityAdmin,
+  requireMember,
+} = createGuards({
   getSession,
+  authMode: webAuthMode,
   // Guards redirect to computed paths (`/login?next=...`); `Route` is the documented cast
   // for those (see lib/routes.ts).
   redirect: (url) => redirect(url as Route),

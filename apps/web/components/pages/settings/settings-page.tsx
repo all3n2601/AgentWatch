@@ -20,10 +20,13 @@ export function SettingsPage({
   connection,
   accountTabs,
   initialTab,
+  adminAreaAvailable = true,
 }: {
   connection: SettingsConnection | null;
   accountTabs?: readonly AccountTab[];
   initialTab?: string;
+  /** False with web auth `off`: the admin pages need a real platform-admin sign-in. */
+  adminAreaAvailable?: boolean;
 }) {
   const isMember = connection === null;
   return (
@@ -46,13 +49,18 @@ export function SettingsPage({
                 : "Display preferences are saved in this browser · connection checked when the page loads"
             }
             actions={
-              isMember ? undefined : (
+              isMember ? undefined : adminAreaAvailable ? (
                 <Button asChild variant="glass" size="pill">
                   <Link href={ADMIN_PATHS.admin}>
                     <ShieldCheck aria-hidden />
                     Open Admin
                   </Link>
                 </Button>
+              ) : (
+                <p className="max-w-xs text-xs text-ink-muted">
+                  Admin pages need a platform-admin sign-in. Web sign-in is off
+                  in this local mode, so there is no account to sign in with.
+                </p>
               )
             }
           />

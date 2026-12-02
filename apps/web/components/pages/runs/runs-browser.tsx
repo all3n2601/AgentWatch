@@ -469,6 +469,10 @@ export function RunsBrowser({
     </div>
   );
 
+  // Members and enterprise-filtered admins read no saved history, so there is nothing to tick.
+  const savedHistoryRead =
+    data.saved.source !== "restricted" && data.saved.source !== "filtered_out";
+
   const allRuns = (
     // On fit screens the one grid row takes the panel height; the list and
     // the preview each scroll inside their own panel.
@@ -486,8 +490,8 @@ export function RunsBrowser({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <CompareControls selected={compareRows} onClear={clearCompare} />
           <p className="min-w-[min(100%,14rem)] flex-1 text-xs text-ink-muted">
-            Newest first. Select a run to preview it; tick two saved runs to
-            compare.
+            Newest first. Select a run to preview it
+            {savedHistoryRead && "; tick two saved runs to compare"}.
           </p>
         </div>
         <CompareNote selected={compareRows} hideHint />
@@ -511,14 +515,23 @@ export function RunsBrowser({
       badge: count(filtered.length),
       content: allRuns,
     },
-    {
-      id: "compare",
-      label: "Compare selection",
-      badge: `${count(compareRows.length)} of 2`,
-      content: (
-        <CompareSelectionView selected={compareRows} onClear={clearCompare} />
-      ),
-    },
+    // Only saved runs can be ticked, so without saved history the tab would only tell the user
+    // to tick runs that are not there.
+    ...(savedHistoryRead
+      ? [
+          {
+            id: "compare" as const,
+            label: "Compare selection",
+            badge: `${count(compareRows.length)} of 2`,
+            content: (
+              <CompareSelectionView
+                selected={compareRows}
+                onClear={clearCompare}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (

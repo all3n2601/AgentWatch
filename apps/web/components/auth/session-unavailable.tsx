@@ -5,8 +5,9 @@ import { AuthCard } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 
 /**
- * Shown when the worker cannot say who is signed in. The user is not signed out: reloading
- * once the service answers returns them to the page they were on.
+ * Shown when the worker cannot say who is signed in. The session is left as it is: it is not
+ * known to be valid or expired, so the text makes no claim either way, and reloading once the
+ * service answers returns the user to the page they were on.
  */
 export function SessionUnavailable() {
   return (
@@ -16,7 +17,7 @@ export function SessionUnavailable() {
     >
       <AuthCard
         title="Sign-in is unavailable"
-        description="AgentWatch could not check your session. You are still signed in. Try again in a moment."
+        description="We could not check your session just now. Try again in a moment."
       >
         <div role="status" className="flex flex-col gap-4">
           <ServerCrash className="size-8 text-danger" aria-hidden />
