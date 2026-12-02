@@ -77,3 +77,10 @@ CREATE INDEX sessions_user ON sessions (user_id);
 CREATE INDEX users_enterprise ON users (enterprise_id);
 CREATE INDEX api_keys_enterprise ON api_keys (enterprise_id);
 CREATE INDEX runs_enterprise ON runs (enterprise_id);
+
+-- Client-supplied record and change UUIDs are unique per run, not globally: two enterprises
+-- may replay the same journal, and a global key would reveal that an id exists elsewhere.
+-- No foreign key references either column, and no row is rewritten.
+ALTER TABLE live_records DROP CONSTRAINT live_records_pkey, ADD PRIMARY KEY (run_id, record_id);
+ALTER TABLE live_run_changes
+    DROP CONSTRAINT live_run_changes_pkey, ADD PRIMARY KEY (run_id, change_id);

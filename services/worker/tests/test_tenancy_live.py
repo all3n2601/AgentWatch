@@ -1,8 +1,16 @@
 """Live runs are isolated per enterprise: a run outside the caller's scope looks nonexistent."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_store import (
+    NIL_ENTERPRISE_ID,
+    REGISTRATION_LOOKUP_SQL,
+    LiveStore,
+    MissingRunError,
+)
+from psycopg.types.json import Jsonb
 from test_live_api import event, sample
 
 RUNS = "/v1/live/runs"
@@ -79,22 +87,39 @@ def test_unassigned_and_enterprise_requests_with_one_request_id_stay_separate(
 
 def test_other_enterprise_run_looks_missing_everywhere(auth_client, tenants, registration):
     run_id = new_run(auth_client, tenants.first.member_token, registration)
-    outsider = tenants.second.member_token
     state = {"change_id": str(uuid4()), "state": "running", "expected_revision": 0, "reason": None}
+    wrong_filter = {"enterprise": str(tenants.second.enterprise_id)}
 
-    def responses(target):
+    def reads(target, token, params):
         return [
-            get_run(auth_client, outsider, target),
-            ingest(auth_client, outsider, target, event(target)),
-            auth_client.post(f"{RUNS}/{target}/state", json=state, headers=bearer(outsider)),
+            auth_client.get(f"{RUNS}/{target}", params=params, headers=bearer(token)),
+            auth_client.get(
+                f"{RUNS}/{target}", params=params | {"after": 0, "limit": 5}, headers=bearer(token)
+            ),
         ]
 
-    foreign = responses(run_id)
-    absent = responses(str(uuid4()))
-    for seen, expected in zip(foreign, absent, strict=True):
-        assert expected.status_code == 404
-        assert seen.status_code == expected.status_code
-        assert seen.content == expected.content
+    def writes(target, token):
+        return [
+            ingest(auth_client, token, target, event(target)),
+            auth_client.post(f"{RUNS}/{target}/state", json=state, headers=bearer(token)),
+        ]
+
+    cases = [
+        (tenants.second.member_token, {}, True),
+        (tenants.second.key_token, {}, True),
+        # A platform admin narrowed to the wrong enterprise sees the run as missing too.
+        (tenants.admin_token, wrong_filter, False),
+    ]
+    for token, params, can_write in cases:
+        foreign = reads(run_id, token, params)
+        absent = reads(str(uuid4()), token, params)
+        if can_write:
+            foreign += writes(run_id, token)
+            absent += writes(str(uuid4()), token)
+        for seen, expected in zip(foreign, absent, strict=True):
+            assert expected.status_code == 404
+            assert seen.status_code == expected.status_code
+            assert seen.content == expected.content
     # Nothing was written through the foreign calls.
     own = get_run(auth_client, tenants.first.member_token, run_id).json()
     assert own["records"] == []
@@ -333,3 +358,108 @@ def test_samples_ingest_through_a_scoped_key(auth_client, tenants, registration)
     response = ingest(auth_client, tenants.second.key_token, run_id, sample(run_id))
     assert response.status_code == 200
     assert response.json()["added"] == 1
+
+
+def test_require_in_scope_treats_foreign_and_absent_runs_alike(auth_client, tenants, registration):
+    run_id = new_run(auth_client, tenants.first.member_token, registration)
+    live = LiveStore(auth_client.app.state.store)
+    own = Scope("enterprise", tenants.first.enterprise_id)
+    foreign = Scope("enterprise", tenants.second.enterprise_id)
+
+    live.require_in_scope(UUID(run_id), own)
+    live.require_in_scope(UUID(run_id), Scope("all"))
+    with pytest.raises(MissingRunError) as absent:
+        live.require_in_scope(uuid4(), own)
+    with pytest.raises(MissingRunError) as outside:
+        live.require_in_scope(UUID(run_id), foreign)
+    with pytest.raises(MissingRunError):
+        live.require_in_scope(UUID(run_id), Scope("unassigned"))
+    assert str(outside.value) == str(absent.value) == "Live run not found"
+
+
+def test_two_enterprises_can_replay_the_same_record_and_change_ids(
+    auth_client, tenants, registration
+):
+    shared_event = str(uuid4())
+    shared_sample = str(uuid4())
+    shared_change = str(uuid4())
+    runs = {}
+    for tenant in (tenants.first, tenants.second):
+        run_id = new_run(auth_client, tenant.member_token, registration)
+        runs[run_id] = tenant
+        response = ingest(
+            auth_client,
+            tenant.member_token,
+            run_id,
+            event(run_id, event_id=shared_event),
+            sample(run_id, sample_id=shared_sample),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["added"] == 2
+        changed = auth_client.post(
+            f"{RUNS}/{run_id}/state",
+            json={
+                "change_id": shared_change,
+                "state": "running",
+                "expected_revision": 0,
+                "reason": None,
+            },
+            headers=bearer(tenant.member_token),
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["changed"] is True
+
+    for run_id, tenant in runs.items():
+        snapshot = get_run(auth_client, tenant.member_token, run_id).json()
+        assert {r["record_id"] for r in snapshot["records"]} == {shared_event, shared_sample}
+        assert all(r["payload"]["run_id"] == run_id for r in snapshot["records"])
+        assert [c["revision"] for c in snapshot["changes"]] == [1]
+
+
+def test_record_and_change_ids_stay_strict_inside_one_run(auth_client, tenants, registration):
+    token = tenants.first.member_token
+    run_id = new_run(auth_client, token, registration)
+    original = event(run_id)
+    assert ingest(auth_client, token, run_id, original).status_code == 200
+
+    resend = ingest(auth_client, token, run_id, original)
+    assert resend.status_code == 200
+    assert resend.json()["added"] == 0
+    reused = ingest(auth_client, token, run_id, original | {"observed_at": "2026-10-14T00:00:01Z"})
+    assert reused.status_code == 409
+    assert reused.json() == {"detail": "Record UUID reused with different evidence"}
+
+    change = {"change_id": str(uuid4()), "state": "running", "expected_revision": 0, "reason": None}
+    path = f"{RUNS}/{run_id}/state"
+    assert auth_client.post(path, json=change, headers=bearer(token)).status_code == 200
+    again = auth_client.post(path, json=change, headers=bearer(token))
+    assert again.status_code == 200
+    assert again.json()["changed"] is False
+    other = change | {"state": "failed", "reason": "different content"}
+    conflict = auth_client.post(path, json=other, headers=bearer(token))
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "Run change UUID reused with different content"}
+
+
+def test_registration_lookup_can_use_the_per_enterprise_index(auth_client, tenants, registration):
+    for _ in range(5):
+        new_run(auth_client, tenants.first.member_token, registration)
+        new_run(auth_client, tenants.service_token, registration)
+    params = (
+        Jsonb({}),
+        NIL_ENTERPRISE_ID,
+        tenants.first.enterprise_id,
+        NIL_ENTERPRISE_ID,
+        str(uuid4()),
+    )
+
+    with auth_client.app.state.store.connect() as conn:
+        # Forbidding sequential scans proves the planner has an index it can use; the
+        # expression must therefore match live_runs_request_per_enterprise.
+        conn.execute("SET LOCAL enable_seqscan = off")
+        plan = "\n".join(
+            row["QUERY PLAN"]
+            for row in conn.execute("EXPLAIN " + REGISTRATION_LOOKUP_SQL, params).fetchall()
+        )
+
+    assert "live_runs_request_per_enterprise" in plan

@@ -181,8 +181,11 @@ def test_identity_scope_and_metric_conflicts(client, live, registration):
         "run_id"
     ]
     assert post(client, other, first).status_code == 409
-    assert post(client, other, first | {"run_id": other}).status_code == 409
     assert snapshot(client, other)["records"] == []
+    # Record identities are per run: the same sample UUID is a separate record in another run.
+    assert post(client, other, first | {"run_id": other}).status_code == 200
+    assert len(snapshot(client, other)["records"]) == 1
+    assert len(snapshot(client, live)["records"]) == 1
 
 
 @pytest.mark.parametrize("availability", ["missing", "unsupported", "malformed", "unavailable"])

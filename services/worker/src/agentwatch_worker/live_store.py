@@ -28,6 +28,16 @@ MAX_PENDING = 256
 GAP_EXPIRY_SECONDS = 300
 # Default for `LiveStore.lock` only, so internal callers stay unscoped; public methods take no default.
 UNSCOPED = Scope("all")
+# Stands in for a NULL enterprise_id in live_runs_request_per_enterprise (migration 0007);
+# it must equal the sentinel there, and no real enterprise may use it.
+NIL_ENTERPRISE_ID = UUID(int=0)
+# The COALESCE expression must match the live_runs_request_per_enterprise index so the lookup
+# does not scan the table while `create` holds the global creation lock.
+REGISTRATION_LOOKUP_SQL = (
+    "SELECT run_id,registration=%s AS identical FROM live_runs "
+    "WHERE COALESCE(enterprise_id, %s::uuid) = COALESCE(%s::uuid, %s::uuid) "
+    "AND request_id=%s"
+)
 
 
 class MissingRunError(Exception):
@@ -95,9 +105,14 @@ class LiveStore:
             # Serialize creation retries before assigning the server-owned run UUID.
             conn.execute("SELECT pg_advisory_xact_lock(730502)")
             row = conn.execute(
-                "SELECT run_id,registration=%s AS identical FROM live_runs "
-                "WHERE request_id=%s AND enterprise_id IS NOT DISTINCT FROM %s",
-                (Jsonb(payload), registration.request_id, enterprise_id),
+                REGISTRATION_LOOKUP_SQL,
+                (
+                    Jsonb(payload),
+                    NIL_ENTERPRISE_ID,
+                    enterprise_id,
+                    NIL_ENTERPRISE_ID,
+                    registration.request_id,
+                ),
             ).fetchone()
             if row:
                 if not row["identical"]:
@@ -201,8 +216,8 @@ class LiveStore:
                 break
             validate_transition(previous, event)
             conn.execute(
-                "UPDATE live_records SET disposition='applied' WHERE record_id=%s",
-                (row["record_id"],),
+                "UPDATE live_records SET disposition='applied' WHERE run_id=%s AND record_id=%s",
+                (run_id, row["record_id"]),
             )
             previous = event
 
@@ -231,8 +246,8 @@ class LiveStore:
                 is_step = isinstance(record, StepEvent)
                 record_id = record.event_id if is_step else record.sample_id
                 existing = conn.execute(
-                    "SELECT payload=%s AS identical FROM live_records WHERE record_id=%s",
-                    (Jsonb(payload), record_id),
+                    "SELECT payload=%s AS identical FROM live_records WHERE run_id=%s AND record_id=%s",
+                    (Jsonb(payload), run_id, record_id),
                 ).fetchone()
                 if existing:
                     if not existing["identical"]:
@@ -298,7 +313,8 @@ class LiveStore:
             if added:
                 conn.execute("UPDATE live_runs SET updated_at=now() WHERE run_id=%s", (run_id,))
             acknowledgements = conn.execute(
-                "SELECT record_id,disposition FROM live_records WHERE record_id=ANY(%s)", (ids,)
+                "SELECT record_id,disposition FROM live_records WHERE run_id=%s AND record_id=ANY(%s)",
+                (run_id, ids),
             ).fetchall()
             gaps = self.gaps(conn, run_id)
         return {
@@ -336,11 +352,12 @@ class LiveStore:
             row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             existing = conn.execute(
-                "SELECT run_id,payload=%s AS identical,revision FROM live_run_changes WHERE change_id=%s",
-                (Jsonb(payload), change.change_id),
+                "SELECT payload=%s AS identical,revision FROM live_run_changes "
+                "WHERE run_id=%s AND change_id=%s",
+                (Jsonb(payload), run_id, change.change_id),
             ).fetchone()
             if existing:
-                if str(existing["run_id"]) != str(run_id) or not existing["identical"]:
+                if not existing["identical"]:
                     raise ConflictError("Run change UUID reused with different content")
                 return {"run_id": str(run_id), "revision": existing["revision"], "changed": False}
             if row["revision"] != change.expected_revision:
