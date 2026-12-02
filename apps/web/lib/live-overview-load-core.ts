@@ -222,3 +222,47 @@ export async function loadLiveOverviewWith(
     listTruncated: page.data.next_cursor !== null,
   };
 }
+
+/** Loads currently being read, by `liveLoadKey`; see `shareInFlightLoad`. */
+export type InFlightLoads = Map<string, Promise<LiveOverviewLoad>>;
+
+/**
+ * What makes two Home loads the same read: the signed-in user, the admin scope (undefined for
+ * a member's own enterprise) and the requested group. JSON, not a delimiter, so a model label
+ * holding any character cannot make two different requests collide.
+ */
+export function liveLoadKey(request: {
+  userId: string;
+  enterprise: string | undefined;
+  model: string | undefined;
+  unlabelled: boolean;
+}): string {
+  return JSON.stringify([
+    request.userId,
+    request.enterprise ?? null,
+    request.model ?? null,
+    request.unlabelled,
+  ]);
+}
+
+/**
+ * Lets identical concurrent requests wait on one load instead of each making the Home's worker
+ * reads (up to 41 requests). This is not a cache: the entry is removed the moment the load
+ * settles, whether it resolved or rejected, so nothing is served afterwards and an error is
+ * never kept. Callers must key by everything that changes the answer (`liveLoadKey`).
+ */
+export function shareInFlightLoad(
+  inFlight: InFlightLoads,
+  key: string,
+  start: () => Promise<LiveOverviewLoad>,
+): Promise<LiveOverviewLoad> {
+  const existing = inFlight.get(key);
+  if (existing !== undefined) return existing;
+  const shared: Promise<LiveOverviewLoad> = (async () => start())().finally(
+    () => {
+      if (inFlight.get(key) === shared) inFlight.delete(key);
+    },
+  );
+  inFlight.set(key, shared);
+  return shared;
+}

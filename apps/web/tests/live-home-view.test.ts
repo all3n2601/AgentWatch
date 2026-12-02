@@ -138,3 +138,48 @@ test("unavailable text always carries its reason and the em-dash prefix", () => 
     "Unavailable — No baseline exists.",
   );
 });
+
+test("the scope line says M of the newest N runs when fewer step snapshots loaded than were sampled", () => {
+  const partial = liveScopeLine({
+    scopeName: "Acme",
+    scope: scope({ stepRunsSampled: 20, stepRunsCovered: 14 }),
+    modelLabel: "Qwen3 1.7B",
+    listTruncated: false,
+  });
+  assert.equal(
+    partial,
+    "Newest 50 recorded runs in Acme; step figures cover 14 of the newest 20 runs of Qwen3 1.7B.",
+  );
+  const none = liveScopeLine({
+    scopeName: "Acme",
+    scope: scope({ stepRunsSampled: 1, stepRunsCovered: 0, runsListed: 3 }),
+    modelLabel: null,
+    listTruncated: false,
+  });
+  assert.equal(
+    none,
+    "Newest 3 recorded runs in Acme; step figures cover 0 of the 1 newest run with no model recorded.",
+  );
+  const full = liveScopeLine({
+    scopeName: "Acme",
+    scope: scope({ stepRunsSampled: 20, stepRunsCovered: 20 }),
+    modelLabel: "x",
+    listTruncated: false,
+  });
+  assert.doesNotMatch(full, / of the newest 20/);
+});
+
+test("the unassigned scope reads as runs recorded before accounts, not 'in Unassigned runs'", () => {
+  const line = liveScopeLine({
+    scopeName: "Unassigned runs",
+    unassigned: true,
+    scope: scope({ runsListed: 4, stepRunsSampled: 4, stepRunsCovered: 4 }),
+    modelLabel: "alpha",
+    listTruncated: false,
+  });
+  assert.equal(
+    line,
+    "Newest 4 runs recorded before accounts (unassigned); step figures cover the newest 4 runs of alpha.",
+  );
+  assert.doesNotMatch(line, /in Unassigned runs/);
+});

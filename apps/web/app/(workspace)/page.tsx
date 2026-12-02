@@ -11,7 +11,7 @@ import {
 } from "@/components/pages/home/live-home";
 import { loadDatasetSnapshot } from "@/lib/dataset-load";
 import { loadEnterpriseChoices } from "@/lib/enterprise-options";
-import { ENTERPRISE_PARAM } from "@/lib/enterprise-scope";
+import { ENTERPRISE_PARAM, UNASSIGNED_SCOPE } from "@/lib/enterprise-scope";
 import {
   homeAudience,
   liveHomeQuery,
@@ -35,7 +35,7 @@ const DATASET_METADATA: Metadata = {
 
 const LIVE_METADATA: Metadata = {
   title: { absolute: "Home · AgentWatch" },
-  description: "Your recorded runs by model, with what they cannot show",
+  description: "Recorded runs by model, with what they cannot show",
 };
 
 type Params = Record<string, string | string[] | undefined>;
@@ -74,20 +74,24 @@ async function overviewState(model?: string): Promise<ModelOverviewState> {
 
 /** Reads the live Home's runs and names the scope; the enterprise list is read only for an admin. */
 async function LiveHomeData({
+  userId,
   enterprise,
   memberEnterpriseName,
   params,
 }: {
+  userId: string;
   enterprise: string | undefined;
   memberEnterpriseName: string | undefined;
   params: Params;
 }) {
   // The enterprise list is a worker admin route: with web auth off there is no admin identity
-  // to read it with, so the scope is then named by its id.
+  // to read it with, so the scope is then named by its id. `unassigned` has no name to look up.
   const namesEnterprise =
-    enterprise !== undefined && webAuthMode() === "required";
+    enterprise !== undefined &&
+    enterprise !== UNASSIGNED_SCOPE &&
+    webAuthMode() === "required";
   const [load, choices] = await Promise.all([
-    loadLiveOverview(enterprise, liveHomeQuery(params)),
+    loadLiveOverview(userId, enterprise, liveHomeQuery(params)),
     namesEnterprise ? loadEnterpriseChoices() : null,
   ]);
   return (
@@ -127,6 +131,7 @@ export default async function Home({
           }
         >
           <LiveHomeData
+            userId={session.user.user_id}
             enterprise={audience.enterprise}
             memberEnterpriseName={memberEnterpriseName}
             params={params}

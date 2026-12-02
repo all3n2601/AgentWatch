@@ -23,22 +23,37 @@ const plural = (count: number, noun: string, suffix = "s") =>
  */
 export function liveScopeLine({
   scopeName,
+  unassigned = false,
   scope,
   modelLabel,
   listTruncated,
 }: {
   scopeName: string;
-  scope: Pick<LiveOverview["scope"], "runsListed" | "stepRunsSampled">;
+  /** The admin scope of runs recorded before accounts; it has no enterprise name to put after "in". */
+  unassigned?: boolean;
+  scope: Pick<
+    LiveOverview["scope"],
+    "runsListed" | "stepRunsSampled" | "stepRunsCovered"
+  >;
   /** The selected model's display name; null is the group with no model recorded. */
   modelLabel: string | null;
   listTruncated: boolean;
 }): string {
-  const listed = `Newest ${plural(scope.runsListed, "recorded run")} in ${scopeName}`;
+  const listed = unassigned
+    ? `Newest ${plural(scope.runsListed, "run")} recorded before accounts (unassigned)`
+    : `Newest ${plural(scope.runsListed, "recorded run")} in ${scopeName}`;
   const older = listTruncated ? " (older runs are not counted)" : "";
+  // Fewer step readings than sampled runs: say how many, never the full sample.
   const sampled =
-    scope.stepRunsSampled === 1
-      ? "the newest run"
-      : `the newest ${count(scope.stepRunsSampled)} runs`;
+    scope.stepRunsCovered < scope.stepRunsSampled
+      ? `${scope.stepRunsCovered} of the ${
+          scope.stepRunsSampled === 1
+            ? "1 newest run"
+            : `newest ${count(scope.stepRunsSampled)} runs`
+        }`
+      : scope.stepRunsSampled === 1
+        ? "the newest run"
+        : `the newest ${count(scope.stepRunsSampled)} runs`;
   const target =
     modelLabel === null
       ? `${sampled} with no model recorded`

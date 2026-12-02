@@ -11,7 +11,12 @@ import {
   type LiveRunPage,
   type LiveRunSnapshot,
 } from "../lib/live-api-schema";
-import { loadLiveOverviewWith } from "../lib/live-overview-load-core";
+import {
+  liveLoadKey,
+  loadLiveOverviewWith,
+  shareInFlightLoad,
+  type LiveOverviewLoad,
+} from "../lib/live-overview-load-core";
 import { LIVE_STEP_RUN_LIMIT } from "../lib/live-overview";
 import {
   attributionItem,
@@ -353,4 +358,156 @@ test("a truncated list is reported so the page can say older runs are not counte
     {},
   );
   if (complete.kind === "ready") assert.equal(complete.listTruncated, false);
+});
+
+test("the concurrency cap holds when reads reject or fail", async () => {
+  const specs: RunSpec[] = Array.from({ length: 20 }, (_, n) => ({
+    model: "alpha",
+    second: n,
+  }));
+  const run = scripted(ok(runPage(specs)), {
+    delayMs: 3,
+    snapshot: (id) => {
+      if (Number.parseInt(id.slice(-2), 16) % 2 === 0)
+        throw new Error("The connection was reset.");
+      return failure("The live API did not respond within 8 s.");
+    },
+    attributions: () => {
+      throw new Error("The connection was reset.");
+    },
+  });
+  const load = await loadLiveOverviewWith(run.deps, {});
+  assert.equal(load.kind, "ready");
+  assert.ok(run.peak() <= 4, `peak ${run.peak()}`);
+  assert.ok(run.peak() >= 2, "reads actually overlap");
+  // Every sampled read was still attempted: a rejection never stops the others.
+  assert.equal(
+    run.log.filter((entry) => entry.startsWith("snapshot:")).length,
+    20,
+  );
+  assert.equal(
+    run.log.filter((entry) => entry.startsWith("attributions:")).length,
+    20,
+  );
+  if (load.kind === "ready") assert.equal(load.overview.steps.available, false);
+});
+
+test("the in-flight key separates users, scopes, groups and unlabelled, whatever the label holds", () => {
+  const base = {
+    userId: "u1",
+    enterprise: undefined,
+    model: "a",
+    unlabelled: false,
+  };
+  const keys = [
+    liveLoadKey(base),
+    liveLoadKey({ ...base, userId: "u2" }),
+    liveLoadKey({ ...base, enterprise: "unassigned" }),
+    liveLoadKey({
+      ...base,
+      enterprise: "3b0c7a3e-0000-4000-8000-000000000001",
+    }),
+    liveLoadKey({ ...base, model: "b" }),
+    liveLoadKey({ ...base, model: undefined }),
+    liveLoadKey({ ...base, model: undefined, unlabelled: true }),
+    // A delimiter inside a label cannot make two different requests collide.
+    liveLoadKey({ ...base, userId: "u1|a", model: undefined }),
+    liveLoadKey({ ...base, userId: "u1", model: "|a" }),
+  ];
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(liveLoadKey(base), liveLoadKey({ ...base }));
+});
+
+function countingStart(result: LiveOverviewLoad = { kind: "empty" }) {
+  let starts = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    starts: () => starts,
+    release: () => release(),
+    start: async (): Promise<LiveOverviewLoad> => {
+      starts += 1;
+      await gate;
+      return result;
+    },
+  };
+}
+
+test("concurrent identical loads share one set of worker calls", async () => {
+  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
+  const counting = countingStart();
+  const key = liveLoadKey({
+    userId: "u1",
+    enterprise: undefined,
+    model: "alpha",
+    unlabelled: false,
+  });
+  const pending = Array.from({ length: 5 }, () =>
+    shareInFlightLoad(inFlight, key, counting.start),
+  );
+  assert.equal(counting.starts(), 1);
+  assert.equal(inFlight.size, 1);
+  counting.release();
+  const results = await Promise.all(pending);
+  assert.ok(results.every((result) => result === results[0]));
+  // Settled: nothing is retained, so the next request reads again (this is not a cache).
+  assert.equal(inFlight.size, 0);
+  let restarted = 0;
+  await shareInFlightLoad(inFlight, key, async () => {
+    restarted += 1;
+    return { kind: "empty" };
+  });
+  assert.equal(restarted, 1);
+});
+
+test("a different user, scope, group or unlabelled flag never shares a load", async () => {
+  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
+  const counting = countingStart();
+  const base = {
+    userId: "u1",
+    enterprise: undefined,
+    model: "a",
+    unlabelled: false,
+  };
+  const variants = [
+    base,
+    { ...base, userId: "u2" },
+    { ...base, enterprise: "unassigned" },
+    { ...base, model: "b" },
+    { ...base, model: undefined, unlabelled: true },
+  ];
+  const pending = variants.flatMap((variant) => [
+    shareInFlightLoad(inFlight, liveLoadKey(variant), counting.start),
+    shareInFlightLoad(inFlight, liveLoadKey(variant), counting.start),
+  ]);
+  assert.equal(counting.starts(), variants.length);
+  counting.release();
+  await Promise.all(pending);
+  assert.equal(inFlight.size, 0);
+});
+
+test("a failed or throwing load is not retained and the next request starts again", async () => {
+  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
+  await assert.rejects(
+    shareInFlightLoad(inFlight, "k", async () => {
+      throw new Error("boom");
+    }),
+    /boom/,
+  );
+  assert.equal(inFlight.size, 0);
+  await assert.rejects(
+    shareInFlightLoad(inFlight, "k", () => {
+      throw new Error("sync boom");
+    }),
+    /sync boom/,
+  );
+  assert.equal(inFlight.size, 0);
+  const later = await shareInFlightLoad(inFlight, "k", async () => ({
+    kind: "unavailable",
+    message: "down",
+  }));
+  assert.deepEqual(later, { kind: "unavailable", message: "down" });
+  assert.equal(inFlight.size, 0);
 });

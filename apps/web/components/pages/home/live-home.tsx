@@ -9,6 +9,7 @@ import {
   Skeleton,
   UnavailableState,
 } from "@/components/widgets/state-views";
+import { UNASSIGNED_SCOPE } from "@/lib/enterprise-scope";
 import { liveScopeLine } from "@/lib/live-home-view";
 import type { LiveOverviewLoad } from "@/lib/live-overview-load-core";
 import { routes } from "@/lib/routes";
@@ -41,7 +42,11 @@ export function LiveHome({
     return (
       <HomeFrame scopeName={scopeName}>
         <UnavailableState
-          title="Your recorded runs could not be read"
+          title={
+            enterprise === undefined
+              ? "Your recorded runs could not be read"
+              : "The recorded runs for this scope could not be read"
+          }
           reason={
             <>
               {load.message} Nothing is shown rather than a guess; reload the
@@ -97,6 +102,7 @@ export function LiveHome({
           <span data-testid="live-home-scope" className="min-w-0 break-words">
             {liveScopeLine({
               scopeName,
+              unassigned: enterprise === UNASSIGNED_SCOPE,
               scope: overview.scope,
               modelLabel: selected.label === null ? null : selected.displayName,
               listTruncated: load.listTruncated,
@@ -141,7 +147,7 @@ export function LiveHomeLayout({ children }: { children: React.ReactNode }) {
 export function LiveHomeLoading({ scopeName }: { scopeName: string }) {
   return (
     <HomeFrame scopeName={scopeName}>
-      <Skeleton label="Loading your recorded runs" className="h-24" />
+      <Skeleton label="Loading recorded runs" className="h-24" />
       <Skeleton className="h-64" />
     </HomeFrame>
   );

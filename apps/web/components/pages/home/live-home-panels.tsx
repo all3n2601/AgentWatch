@@ -20,10 +20,12 @@ import {
   coverageNotes,
   stepsLowerBound,
   stepTimingNote,
+  UNAVAILABLE_PREFIX,
 } from "@/lib/live-home-view";
 import type { LiveOverview } from "@/lib/live-overview";
 import { formatQuantity, formatSeconds } from "@/lib/measurement-format";
 import type { Tone } from "@/lib/tone";
+import { cn } from "@/lib/utils";
 import { UnavailableRow } from "./unavailable-row";
 
 const count = (value: number) => formatQuantity(value, "count");
@@ -240,23 +242,39 @@ export function LiveEvidencePanel({ overview }: { overview: LiveOverview }) {
 
 function Definition({
   term,
+  unavailable = false,
   children,
 }: {
   term: string;
+  /** The value is a reason a figure is missing: muted like every other unavailable reading. */
+  unavailable?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
       <dt className="text-sm text-ink-muted">{term}</dt>
-      <dd className="text-sm font-medium tabular-nums text-ink">{children}</dd>
+      <dd
+        className={cn(
+          "text-sm",
+          unavailable ? "text-ink-muted" : "font-medium tabular-nums text-ink",
+        )}
+      >
+        {children}
+      </dd>
     </div>
   );
 }
 
 function WaitingTime({ overview }: { overview: LiveOverview }) {
   const { steps } = overview;
+  // The heading is the same element whether or not the figures exist, so the outline is stable.
   if (!steps.available)
-    return <UnavailableRow label="Queue and execution time" reading={steps} />;
+    return (
+      <div className="min-w-0">
+        <Heading3>Queue and execution time</Heading3>
+        <UnavailableRow label="Queue and execution time" reading={steps} />
+      </div>
+    );
   const { value } = steps;
   const note = stepTimingNote(value);
   const measured = (
@@ -265,21 +283,32 @@ function WaitingTime({ overview }: { overview: LiveOverview }) {
     what: string,
   ) =>
     seconds === null
-      ? `Unavailable — no finished step reported a measured ${what} time.`
-      : `${formatSeconds(seconds)} over ${plural(measuredSteps, "step")}`;
+      ? {
+          unavailable: true,
+          text: `${UNAVAILABLE_PREFIX}no finished step reported a measured ${what} time.`,
+        }
+      : {
+          unavailable: false,
+          text: `${formatSeconds(seconds)} over ${plural(measuredSteps, "step")}`,
+        };
+  const queue = measured(value.queueSeconds, value.queueMeasuredSteps, "queue");
+  const execution = measured(
+    value.executionSeconds,
+    value.executionMeasuredSteps,
+    "execution",
+  );
   return (
     <div className="min-w-0">
       <Heading3>Queue and execution time</Heading3>
       <dl className="space-y-1.5">
-        <Definition term="Queue time">
-          {measured(value.queueSeconds, value.queueMeasuredSteps, "queue")}
+        <Definition term="Queue time" unavailable={queue.unavailable}>
+          {queue.text}
         </Definition>
-        <Definition term="Execution wall time">
-          {measured(
-            value.executionSeconds,
-            value.executionMeasuredSteps,
-            "execution",
-          )}
+        <Definition
+          term="Execution wall time"
+          unavailable={execution.unavailable}
+        >
+          {execution.text}
         </Definition>
       </dl>
       <p className="mt-2 text-xs text-ink-muted">
@@ -294,7 +323,12 @@ function WaitingTime({ overview }: { overview: LiveOverview }) {
 function LearnedModel({ overview }: { overview: LiveOverview }) {
   const { learnedModel } = overview;
   if (!learnedModel.available)
-    return <UnavailableRow label="Learned model" reading={learnedModel} />;
+    return (
+      <div className="min-w-0">
+        <Heading3>Learned model</Heading3>
+        <UnavailableRow label="Learned model" reading={learnedModel} />
+      </div>
+    );
   const { value } = learnedModel;
   const lowerBound = attributionLowerBound(overview.attributionCoverage);
   return (
@@ -329,7 +363,7 @@ export function LiveDetailPanel({ overview }: { overview: LiveOverview }) {
       <PanelHeader
         titleId="live-detail"
         icon={Timer}
-        title="Waiting time and attribution"
+        title="Queue and execution time and attribution"
         description="Directly measured queue delay and execution wall time are kept apart from the attribution readings."
       />
       <InsetCard className="grid gap-6 lg:grid-cols-2 lg:gap-8">
