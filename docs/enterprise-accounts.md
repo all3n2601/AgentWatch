@@ -208,10 +208,14 @@ Read these before exposing the app to an enterprise.
 8. Ten failed sign-ins for an invitee's email before the invite is accepted leave that email rate
    limited; the new user gets a session on accepting but cannot sign in again for 15 minutes.
 9. Of the in-repo clients only the web app, the Python SDK (and so the agent runner and CLI
-   through `LiveClient`) and the attribution-latency measurement send a credential, from
-   `AGENTWATCH_API_KEY`. The run publisher (`agentwatch_worker.publish`) and the Go CLI do not
-   yet and get `401` from a `required` worker. The SDK sends the key over plain `http://` if you give it one: use `https://` off a
-   private network.
+   through `LiveClient`), and the attribution-latency measurement send a credential, from
+   `AGENTWATCH_API_KEY` (the measurement reads a platform-only route, so it needs the service
+   token). The run publisher (`agentwatch_worker.publish`) and the dataset extractor's API
+   source (`agentwatch_data.extract`, used by `python -m agentwatch_data.build --source api:...` and by
+   the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set) do not yet and get `401` from a
+   `required` worker; builds from local run directories are unaffected. The Go CLI only prints
+   its version and never calls the worker. The SDK sends the key
+   over plain `http://` if you give it one: use `https://` off a private network.
 10. Password recovery is an admin-issued reset only; there is no operator command to reset the
     last platform admin when no admin session is left.
 11. The sign-in lockout (10 failures per 15 minutes per email, unknown emails included) can be

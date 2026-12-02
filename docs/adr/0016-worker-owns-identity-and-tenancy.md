@@ -52,7 +52,9 @@ that the operator now owns, and no SSO, MFA or self-service password recovery (g
 enterprise Home and run assignment to an enterprise are later PRs. The Python SDK `api_key`
 argument, `AGENTWATCH_API_KEY` and the `model` label arrived in the SDK PR (PR 3), which also
 makes the agent runner and CLI, through `LiveClient`, and the attribution-latency measurement
-send a credential; the run publisher and Go CLI still send none.
+send a credential; the run publisher (`agentwatch_worker.publish`) and the dataset extractor's
+API source (`agentwatch_data.extract`, used by the pipeline DAG when `AGENTWATCH_DATASET_API_URL`
+is set) still send none.
 
 ## Web layer (PR 2)
 
@@ -104,9 +106,16 @@ These are stated so reviewers and operators do not assume more isolation than ex
    window passes.
 9. **Some clients still send no credential.** The Python SDK (and the agent runner and CLI
    built on it) and the attribution-latency measurement send `AGENTWATCH_API_KEY` as the bearer
-   since PR 3, and the web server sends the session. The run publisher
-   (`agentwatch_worker.publish`) and the Go CLI send nothing and receive `401` from a
-   `required` worker. The SDK sends the key over plain `http://` if given one; nothing in the
+   since PR 3, and the web server sends the session. Two clients
+   send nothing and receive `401` from a `required` worker: the run publisher
+   (`agentwatch_worker.publish`, `POST /v1/runs`) and the dataset extractor's API source
+   (`agentwatch_data.extract.get_json`, `GET /v1/runs`, used by `python -m agentwatch_data.build --source
+   api:...` and by the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set); dataset builds from
+   local run directories are unaffected. Both routes are platform-only, so a fix would send the
+   service token. The extractor was not changed here because its source text is part of the
+   replay label fingerprint (`labels-v2+d803a9c6`, pinned in the evaluation contracts and
+   `test_replay_labels.py`), so editing it needs a coordinated label-version decision. The Go CLI
+   (`apps/cli`) only prints its version and never calls the worker. The SDK sends the key over plain `http://` if given one; nothing in the
    client enforces `https`.
 10. **Password recovery is an admin-issued reset only.** A platform admin can issue a single-use
     reset token for any active user, including another platform admin
@@ -184,7 +193,7 @@ by restoring the backup taken before upgrading. Upgrade in this order:
 
 Until the web sign-in and SDK-key PRs land, a shared deployment must stay on the pre-upgrade
 worker: do not upgrade a shared worker until its clients can send credentials (the run
-publisher and Go CLI still cannot). `open` mode makes
+publisher and the dataset extractor's API source still cannot). `open` mode makes
 every caller without a header the platform service, which reads every enterprise's runs, so it
 is only for a single-operator worker on a private network with no enterprise data; the worker
 enforces the last part by refusing open mode beside enterprise accounts unless

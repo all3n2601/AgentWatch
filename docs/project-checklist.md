@@ -2195,12 +2195,15 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   real worker, an enterprise key, a revoked key and the shipped example), the `model` cases in
   `test_live_api.py` and `test_live_contracts.py` (contracts regenerated), and the agent's
   `test_delivery.py`, `test_runner.py` and `test_live_integration.py` (now against a `required`
-  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker/tests` 873 and
-  `services/agent/tests` 1363 passed against a dedicated PostgreSQL test database, `ruff check .`
+  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker/tests` and
+  `pipelines/data/tests` 2205 and `services/agent/tests` 1369 passed against a dedicated PostgreSQL test database, `ruff check .`
   clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
   not a GPU host. Still open: the wheel build and download (PR 3 tasks 2 and 3); the run
-  publisher (`agentwatch_worker.publish`) and Go CLI still send no credential and get `401` from
-  a `required` worker; the SDK does not require `https`; a worker that predates `model` answers
+  publisher (`agentwatch_worker.publish`) and the dataset extractor's API source
+  (`agentwatch_data.extract`, used by the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set)
+  still send no credential and get `401` from a `required` worker (the extractor is part of the
+  replay label fingerprint, so changing it needs a label-version decision; the Go CLI never calls
+  the worker); the SDK does not require `https`; a worker that predates `model` answers
   `422` to the agent runner, so upgrade the worker first.
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
   with an audit event.

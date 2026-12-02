@@ -154,6 +154,33 @@ def test_bad_key_in_the_environment_is_rejected_naming_the_variable(bad_key, mon
     assert "aw_live_" not in str(raised.value)
 
 
+def test_key_length_is_capped(monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    LiveClient("http://127.0.0.1:1", api_key="k" * 512)
+    with pytest.raises(ValueError, match="1 to 512") as raised:
+        LiveClient("http://127.0.0.1:1", api_key="k" * 513)
+    assert "kkkk" not in str(raised.value)
+    monkeypatch.setenv(API_KEY_VARIABLE, "k" * 513)
+    with pytest.raises(ValueError, match=API_KEY_VARIABLE):
+        LiveClient("http://127.0.0.1:1")
+
+
+def test_auth_error_closes_the_response_it_replaces(fake_server, monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    closed = []
+    original = HTTPError.close
+
+    def recording_close(self):
+        closed.append(self.code)
+        original(self)
+
+    monkeypatch.setattr(HTTPError, "close", recording_close)
+    server = fake_server(status=401)
+    with pytest.raises(AgentWatchAuthError):
+        LiveClient(server.url).list_runs()
+    assert 401 in closed
+
+
 def test_non_string_key_is_rejected(monkeypatch):
     monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
     with pytest.raises(ValueError):

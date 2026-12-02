@@ -3,6 +3,7 @@
 import math
 import os
 import re
+from email.message import Message
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID
@@ -32,7 +33,8 @@ MAX_RESPONSE_BYTES = 8_388_608
 API_KEY_VARIABLE = "AGENTWATCH_API_KEY"
 # Visible ASCII only: a space, control character or non-ASCII byte in a header value is either
 # rejected by the HTTP stack or lets a pasted newline smuggle in a second header.
-API_KEY_PATTERN = re.compile(r"[\x21-\x7e]+")
+MAX_API_KEY_CHARACTERS = 512
+API_KEY_PATTERN = re.compile(rf"[\x21-\x7e]{{1,{MAX_API_KEY_CHARACTERS}}}")
 POLICY_TARGET_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
@@ -67,7 +69,7 @@ class AgentWatchAuthError(HTTPError):
             status,
             f"AgentWatch {problem}. Set {API_KEY_VARIABLE} or pass api_key= with a current SDK "
             "key from Settings > SDK keys.",
-            {},  # type: ignore[arg-type]  # HTTPError accepts any mapping of headers
+            Message(),
             None,
         )
 
@@ -76,8 +78,8 @@ def _checked_api_key(api_key: object, source: str) -> str:
     """The key as given, or ValueError naming `source`; the value is never echoed."""
     if type(api_key) is not str or API_KEY_PATTERN.fullmatch(api_key) is None:
         raise ValueError(
-            f"{source} must be a non-empty string of visible ASCII characters without spaces; "
-            "check it for a trailing newline or stray whitespace"
+            f"{source} must be 1 to {MAX_API_KEY_CHARACTERS} visible ASCII characters without "
+            "spaces; check it for a trailing newline or stray whitespace"
         )
     return api_key
 
@@ -135,6 +137,7 @@ class LiveClient:
                 result = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as error:
             if error.code in (401, 403):
+                error.close()  # release the connection before replacing the error
                 raise AgentWatchAuthError(
                     error.url or self.base_url + path, error.code, self._api_key is not None
                 ) from None

@@ -31,8 +31,15 @@ fi
 # way first. The key goes to curl through a stdin config, not argv, so `ps` never shows it.
 if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
   # Visible ASCII without quote or backslash, so the value cannot alter the curl config line.
-  if [ "$(printf '%s' "$AGENTWATCH_API_KEY" | LC_ALL=C tr -d '[:graph:]')" != "" ] ||
-    case $AGENTWATCH_API_KEY in *\"* | *\\*) true ;; *) false ;; esac; then
+  # A glob over the value itself (command substitution would strip a trailing newline unseen),
+  # in the C locale so a non-ASCII character cannot fall inside the range.
+  key_problem=$(
+    LC_ALL=C
+    case $AGENTWATCH_API_KEY in
+      (*[!\!-~]* | *\"* | *\\*) echo rejected ;;
+    esac
+  )
+  if [ -n "$key_problem" ]; then
     echo "AGENTWATCH_API_KEY must be visible ASCII without spaces, quotes or backslashes; check it for a trailing newline." >&2
     exit 2
   fi
