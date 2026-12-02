@@ -43,8 +43,9 @@ request or test job was limited; each run's admission records are.
 | `GET /v1/live/runs/{UUID}/policy` | `RunPolicy`: `{run_id, target, applicable, versions}`; `404` for an unknown run |
 
 The change body is `{request_id, expected_version, action, limits?, restored_from?,
-inference_service?, operator, reason}`. `operator` is bounded free text (max 128) and `reason` is required (max 512); no login
-system exists, so `operator` is self-reported.
+inference_service?, operator, reason}`. `operator` is bounded free text (max 128) and `reason` is required (max 512). A login
+system now exists and policy routes are platform-only, but `operator` is still a self-reported
+field that is not bound to the authenticated principal.
 
 | Action | Body shape | Resulting limits |
 | --- | --- | --- |

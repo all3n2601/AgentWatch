@@ -41,8 +41,7 @@ its purpose. The question was where identity and tenant filtering live.
 **Consequences.** Isolation is enforced next to the data and tested per route; SSO later is
 another way to obtain a session mapped onto the same `users` table, so the tenancy code does not
 change. The costs are security-sensitive code in Python (hashing, sessions, rate limiting, audit)
-that the operator now owns, and no SSO, MFA or password-reset email: the admin issues a new
-invite. This change covers the worker only. The web sign-in and admin pages, the Python SDK
+that the operator now owns, and no SSO, MFA or password recovery (gap 10). This change covers the worker only. The web sign-in and admin pages, the Python SDK
 `api_key` argument and `model` label, the enterprise Home and run assignment to an enterprise are
 later PRs, and the in-repo clients do not send a credential yet.
 
@@ -83,12 +82,26 @@ These are stated so reviewers and operators do not assume more isolation than ex
    window passes.
 9. **Not yet exercised by clients.** No in-repo client (publisher, agent CLI, dashboard server
    fetches, Python SDK) sends a credential yet. Against a `required` worker they receive `401`.
+10. **No password recovery.** No route sets a password after sign-up, and creating an invite for
+    an email that already has a user is refused with `409`, so a user who forgets their password
+    stays locked out. Follow-up in the admin dashboard PR: an admin "reset password" action
+    issuing a single-use reset invite, plus an operator CLI to reset a platform admin.
+11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
+    within 15 minutes rate limit that email, and failures are counted for unknown emails too.
+    Anyone who can reach the worker can sustain the lockout indefinitely, including for every
+    platform admin, which blocks `/v1/admin/*` administration (it needs an admin session).
+    Follow-up: per-source limiting (the web server forwards the client address as a trusted
+    service principal) and/or an operator-side unlock command. The limiter is unchanged here.
 
-**Migration 0007, upgrade and recovery.** The migration is additive and transactional, but it
-drops the old `UNIQUE(request_id)` on `live_runs` and the global primary keys of `live_records` and
-`live_run_changes`. Once two enterprises share a `request_id` or a record id, those constraints
-cannot be restored, so a rollback of the schema means restoring a backup taken before upgrading;
-an application rollback alone needs no schema change. Upgrade in this order:
+**Migration 0007, upgrade and recovery.** The migration is transactional and adds tables and
+columns, but it also drops the old `UNIQUE(request_id)` on `live_runs` and the global primary keys
+of `live_records` and `live_run_changes`. Once two enterprises share a `request_id` or a record
+id, those constraints cannot be restored. Rolling the application back is not a safe recovery: the
+pre-`0007` worker has no authentication and no tenant scoping, and its registration lookup is
+`WHERE request_id = %s` with `fetchone`, so once two enterprises share a `request_id` a retry
+resolves to an arbitrary enterprise's run. An application-only rollback is acceptable only on a
+private single-operator network before any enterprise data or shared ids exist; otherwise recover
+by restoring the backup taken before upgrading. Upgrade in this order:
 
 1. Back up the database (`pg_dump`) and keep the backup until the upgrade is accepted.
 2. Deploy the new worker. Startup applies `0007` under the migration lock and refuses a malformed
@@ -96,8 +109,11 @@ an application rollback alone needs no schema change. Upgrade in this order:
 3. Run `AGENTWATCH_ADMIN_PASSWORD=<value from your secret store> make create-admin EMAIL=<address>`
    once (or omit the variable to be prompted).
 4. Set `AGENTWATCH_SERVICE_TOKEN` on the worker and give the same value to the agent, CLI and web
-   server once they send it (they do not in this PR; until then keep their workers in `open` mode
-   or on a private network).
+   server once they send it (they do not in this PR).
 
-`make dev-worker` runs in `AGENTWATCH_AUTH_MODE=open` and is for local development only; any shared
-or production deployment must leave the default `required`.
+Until the web sign-in and SDK-key PRs land, a shared deployment must stay on the pre-upgrade
+worker: do not upgrade a shared worker until its clients can send credentials. `open` mode makes
+every caller without a header the platform service, which reads every enterprise's runs, so it
+is only for a single-operator worker on a private network with no enterprise data.
+`make dev-worker` runs in `AGENTWATCH_AUTH_MODE=open` for local development only; any shared or
+production deployment must leave the default `required`.

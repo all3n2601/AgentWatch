@@ -92,7 +92,7 @@ expires_at, revoked_at); `api_keys` (id, enterprise_id, name, visible prefix, ke
 created_by, created_at, last_used_at, revoked_at); `audit_events` (at, actor, enterprise,
 action, target, detail; append-only).
 
-Existing tables get an `enterprise_id` column, nullable and additive: `live_runs` and
+Existing tables get a nullable `enterprise_id` column (existing rows keep NULL): `live_runs` and
 the legacy `runs` (spans, samples, live_records, attributions and policy links reach the
 tenant through `run_id`). `live_runs.request_id` is globally unique today; it becomes
 unique per `(enterprise_id, request_id)`, because otherwise an idempotent re-registration
@@ -229,8 +229,17 @@ none is stacked on unmerged work.
   reactivation.
 - Platform admins and the platform service may ingest into and change any enterprise's run.
 - `audit_events` is append-only by convention, not by a trigger.
-- Migration `0007` cannot be undone in place once two enterprises share ids; rollback means
-  restoring a backup. See ADR 0016 for the full list.
+- No password recovery yet: a user who forgets their password stays locked out. Follow-up: an
+  admin "reset password" action issuing a single-use reset invite, plus an operator CLI to reset
+  a platform admin.
+- The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too) can
+  be sustained indefinitely by anyone who can reach the worker, including against every platform
+  admin, which blocks admin routes. Follow-up: per-source limiting (the web server forwards the
+  client address as a trusted service principal) and/or an operator-side unlock command.
+- Migration `0007` drops `UNIQUE(request_id)` and two primary keys and cannot be undone in place
+  once two enterprises share ids. Rolling the application back removes all authentication and
+  tenant scoping, so recovery means restoring a backup taken before upgrading. See ADR 0016 for
+  the full list.
 
 ## Verification
 
@@ -257,7 +266,9 @@ packaging mechanism, and how the live-run overview adapter is shaped.
 - Two roles only; enterprise members can create and revoke their own enterprise's SDK keys.
 - Enterprises do not see Controls, Experiments or Quality in this work.
 - Existing history is "unassigned", platform-admin-only, with assignment deferred.
-- Invites are copied links, not emails; passwords reset only by the platform admin issuing a new invite.
+- Invites are copied links, not emails. Password reset by the platform admin issuing a new invite
+  is NOT yet met by PR 1: an invite for an existing email is refused (`409`) and no route sets a
+  password. Follow-up in the admin dashboard PR (see Known limits).
 - Python SDK only.
 - A "platform service" principal exists so the agent CLI, demos, CI and the Overview keep
   working; its runs are unassigned. Production refuses unauthenticated access by default.

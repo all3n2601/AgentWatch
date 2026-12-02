@@ -106,9 +106,9 @@ enterprise ("unassigned") and are visible only to platform principals.
 
 Failures: `401` for an absent (in `required` mode), malformed, unknown, revoked or expired
 credential, with `WWW-Authenticate: Bearer` and one message for every cause; `403` for an
-authenticated principal the route does not allow, or one whose enterprise is suspended or whose
-user is deactivated (checked on every request, so suspension and revocation take effect on the
-next call); `404` for a run outside the caller's enterprise, identical to a run that does not
+authenticated principal the route does not allow, or a member or SDK key of a suspended
+enterprise (checked on every request, so suspension and revocation take effect on the next call;
+deactivating a user revokes that user's sessions, so their tokens then get `401`); `404` for a run outside the caller's enterprise, identical to a run that does not
 exist; `429` with `Retry-After` for sign-in. Dependencies run before body validation, so an
 unauthenticated well-formed request is `401`, but malformed JSON can receive `422` before the
 credential is checked, and the body-size bounds above run first.
@@ -123,8 +123,12 @@ Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policie
 `/v1/auth/`, `/v1/admin/` and `/v1/enterprise/`, and 16 MiB for legacy `/v1/runs`; each has a
 10-second receive timeout (`408`). `login` and `accept-invite` cost one argon2 operation each:
 at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
-`429`, and 10 failed sign-ins for one email within 15 minutes also return `429`. Both limits are
-per process or per database as noted in [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
+`429`. The first 10 failed sign-ins for one email within 15 minutes return `401`; attempts after
+them return `429` until the window passes, whether or not the email exists. Anyone who can reach
+the worker can therefore keep an account, including a platform admin, locked out, and a user who
+forgets a password has no recovery route yet. The hashing limit is per process and the lockout is
+per database; see the known gaps in
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
 
 Bootstrap, with no default account: run `make create-admin EMAIL=you@example.com` once
 (password from `AGENTWATCH_ADMIN_PASSWORD` or a prompt). The admin signs in, creates an
@@ -137,8 +141,16 @@ SDK `api_key` argument and `model` label, the enterprise Home, and assigning exi
 an enterprise. The in-repo clients (`publish`, the agent CLI, the dashboard's server fetches,
 the Python SDK) do not send an `Authorization` header yet, so against a worker in `required`
 mode they receive `401`; use `make dev-worker` (`open` mode) for local work until those
-changes land. Every route and field is described in [identity OpenAPI](../api/openapi/identity.json)
-and the live, policy and attribution documents.
+changes land. The sign-in, admin and enterprise routes are described in
+[identity OpenAPI](../api/openapi/identity.json) and the live, policy and attribution routes in
+their documents; the legacy `/v1/runs*` routes and the health and documentation routes are in no
+published OpenAPI document.
+
+Recovery: rolling the worker back to a pre-`0007` version removes all authentication and tenant
+scoping, and once two enterprises share a `request_id` its registration lookup can return another
+enterprise's run. Roll back the application alone only on a private single-operator network
+before any enterprise data exists; otherwise restore the backup taken before the upgrade (ADR
+0016, upgrade and recovery).
 
 ## Dashboard behavior
 
