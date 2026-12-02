@@ -36,6 +36,17 @@ per-enterprise `request_id` rule are in
    undeclared interval is omitted from the stored registration, so retrying a registration
    created before the field existed stays an exact retry; reusing a `request_id` with a
    different (or newly declared) interval returns `409`.
+
+   Optional `model` labels the model the producer ran: 1 to 128 characters with a non-blank
+   character and no control, format, line-separator or unassigned characters, otherwise `422`.
+   The agent runner sends its configured model name; the SDK and worker never guess one, so a
+   run registered without it has no model recorded. Like the interval, an unset label is omitted
+   from the stored registration, so retrying a registration created before the field existed
+   stays an exact retry; reusing a `request_id` with a different (or newly declared) `model`
+   returns `409`. The label is the producer's claim, not a verified model identity. Registration
+   bodies are strict, so a worker that predates the field answers `422` to a registration that
+   carries it (the agent runner always sends its model name): upgrade the worker before its
+   producers.
 2. `POST /v1/live/runs/{UUID}/state` with a retained `change_id`, `expected_revision`, `state`
    and explicit nullable `reason`. Revision zero starts queued. Allowed transitions are
    queued → running → completed/failed/cancelled, or queued → failed/cancelled. Failure and
@@ -302,6 +313,7 @@ does not establish a cause, so never describe it causally.
 from uuid import uuid4
 from agentwatch_sdk import LiveClient, RunCreate, RunChange
 
+# The key (Settings > SDK keys) is read from AGENTWATCH_API_KEY; pass api_key= to override.
 client = LiveClient("http://127.0.0.1:8090", timeout_seconds=10)
 registration = RunCreate(
     contract_version="live-contracts-v1",
@@ -311,6 +323,7 @@ registration = RunCreate(
     clock_ids=[producer_clock_id],
     resources=[],  # Register actual targets before emitting resource records.
     sampling_interval_seconds=producer_sampling_interval_seconds,  # Omit if not sampling.
+    model="qwen3:1.7b",  # Optional label of the model that ran; omit if there is none.
 )
 run_id = client.create_run(registration).run_id
 client.change_state(run_id, RunChange(
@@ -320,7 +333,12 @@ snapshot = client.get_run(run_id)
 ```
 
 The task/configuration/clock variables must come from actual producer settings; this snippet
-creates no measured telemetry. Retain each change object before sending, for idempotent retries.
+creates no measured telemetry. [`packages/sdk-python/examples/record_run.py`](../packages/sdk-python/examples/record_run.py)
+is a complete minimal run (register, one step, finish) that the tests run against a real worker.
+A key the worker refuses raises `AgentWatchAuthError` (an `HTTPError` for `401` or `403`) whose
+message names `AGENTWATCH_API_KEY`; the key never appears in it. The client reads the key once,
+rejects one containing whitespace or non-ASCII characters before sending, and does not forward it
+across a redirect; see the [SDK README](../packages/sdk-python/README.md). Retain each change object before sending, for idempotent retries.
 Benoy/Akshayaa can emit shared `StepEvent`, `ResourceSample` and `LiveBatch` models. Meghana can
 consume `RunSnapshot`, `RunPage` and `BatchResult` types after validating external responses;
 wire types alone cannot validate runtime measurements. Regenerate schemas/types with

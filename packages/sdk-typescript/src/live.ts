@@ -135,6 +135,7 @@ export interface RunCreate {
   clock_ids: Array<string>;
   resources: Array<ResourceRegistration>;
   sampling_interval_seconds?: number | null;
+  model?: string | null;
 }
 
 export interface RunPage {
@@ -157,6 +158,7 @@ export interface RunRegistrationSnapshot {
   clock_ids: Array<string>;
   resources: Array<ResourceRegistrationSnapshot>;
   sampling_interval_seconds?: number | null;
+  model?: string | null;
 }
 
 export interface RunSnapshot {

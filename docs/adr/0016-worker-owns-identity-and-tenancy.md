@@ -49,9 +49,10 @@ its purpose. The question was where identity and tenant filtering live.
 another way to obtain a session mapped onto the same `users` table, so the tenancy code does not
 change. The costs are security-sensitive code in Python (hashing, sessions, rate limiting, audit)
 that the operator now owns, and no SSO, MFA or self-service password recovery (gap 10). This change covers the worker; the web sign-in and admin pages follow in PR 2 (below). The
-Python SDK `api_key` argument and `model` label, the enterprise Home and run assignment to an
-enterprise are later PRs, and the in-repo clients other than the web app do not send a credential
-yet.
+enterprise Home and run assignment to an enterprise are later PRs. The Python SDK `api_key`
+argument, `AGENTWATCH_API_KEY` and the `model` label arrived in the SDK PR (PR 3), which also
+makes the agent runner and CLI, through `LiveClient`, and the attribution-latency measurement
+send a credential; the run publisher and Go CLI still send none.
 
 ## Web layer (PR 2)
 
@@ -101,8 +102,12 @@ These are stated so reviewers and operators do not assume more isolation than ex
    email before the invite was accepted leaves that email rate limited. Accepting the invite
    still returns a session, but the new user cannot sign in again until the 15-minute failure
    window passes.
-9. **Not yet exercised by clients.** No in-repo client (publisher, agent CLI, dashboard server
-   fetches, Python SDK) sends a credential yet. Against a `required` worker they receive `401`.
+9. **Some clients still send no credential.** The Python SDK (and the agent runner and CLI
+   built on it) and the attribution-latency measurement send `AGENTWATCH_API_KEY` as the bearer
+   since PR 3, and the web server sends the session. The run publisher
+   (`agentwatch_worker.publish`) and the Go CLI send nothing and receive `401` from a
+   `required` worker. The SDK sends the key over plain `http://` if given one; nothing in the
+   client enforces `https`.
 10. **Password recovery is an admin-issued reset only.** A platform admin can issue a single-use
     reset token for any active user, including another platform admin
     (`POST /v1/admin/users/{user_id}/password-reset`); the user sets a new password at
@@ -173,11 +178,13 @@ by restoring the backup taken before upgrading. Upgrade in this order:
    migration lock. In `open` mode it then refuses to start if any enterprise exists.
 3. Run `AGENTWATCH_ADMIN_PASSWORD=<value from your secret store> make create-admin EMAIL=<address>`
    once (or omit the variable to be prompted).
-4. Set `AGENTWATCH_SERVICE_TOKEN` on the worker and give the same value to the agent, CLI and web
-   server once they send it (they do not in this PR).
+4. Set `AGENTWATCH_SERVICE_TOKEN` on the worker. The agent, CLI and attribution-latency
+   measurement present the same value as `AGENTWATCH_API_KEY` (or an enterprise SDK key to
+   record into one enterprise); the web server presents it only with `AGENTWATCH_WEB_AUTH=off`.
 
 Until the web sign-in and SDK-key PRs land, a shared deployment must stay on the pre-upgrade
-worker: do not upgrade a shared worker until its clients can send credentials. `open` mode makes
+worker: do not upgrade a shared worker until its clients can send credentials (the run
+publisher and Go CLI still cannot). `open` mode makes
 every caller without a header the platform service, which reads every enterprise's runs, so it
 is only for a single-operator worker on a private network with no enterprise data; the worker
 enforces the last part by refusing open mode beside enterprise accounts unless

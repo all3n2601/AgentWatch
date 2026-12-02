@@ -40,6 +40,7 @@ from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
 from agentwatch_sdk.attribution import AttributionItem, AttributionPage, ModelStatusView
+from agentwatch_sdk.client import resolve_api_key
 from agentwatch_sdk.live import (
     NANOSECONDS_PER_SECOND,
     BatchResult,
@@ -116,15 +117,24 @@ class Transport(Protocol):
 
 
 class HttpTransport:
-    """The standard library HTTP client, bounded by a socket inactivity timeout per request."""
+    """The standard library HTTP client, bounded by a socket inactivity timeout per request.
+
+    Sends `AGENTWATCH_API_KEY` as the bearer when set. The model-status route this measurement
+    reads is platform-only, so against a worker in `required` mode the value must be the
+    platform service token (the worker's `AGENTWATCH_SERVICE_TOKEN`), not an enterprise SDK key.
+    """
 
     def __init__(self, base_url: str, timeout_seconds: float = REQUEST_TIMEOUT_SECONDS) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self._api_key = resolve_api_key()
 
     def __call__(self, method: str, path: str, payload: bytes | None) -> bytes:
         headers = {} if payload is None else {"Content-Type": "application/json"}
         request = Request(self.base_url + path, data=payload, headers=headers, method=method)
+        if self._api_key is not None:
+            # Unredirected, so a redirect cannot hand the key to another host.
+            request.add_unredirected_header("Authorization", f"Bearer {self._api_key}")
         with urlopen(request, timeout=self.timeout_seconds) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
         if len(body) > MAX_RESPONSE_BYTES:

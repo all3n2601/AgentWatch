@@ -30,7 +30,8 @@ belongs to, so a forged or expired cookie never grants access.
 | `DATABASE_URL` | worker, `make create-admin` | PostgreSQL DSN. |
 | `AGENTWATCH_AUTH_MODE` | worker | `required` (default): every request needs a bearer. `open` is for local development only and the worker refuses to start in it once any enterprise exists. Leave it unset. |
 | `AGENTWATCH_SERVICE_TOKEN` | worker; web server only with `AGENTWATCH_WEB_AUTH=off` | Optional platform service secret (at least 16 characters, use 32 random bytes; guesses are not rate limited). A production web build ignores it. |
-| `AGENTWATCH_API_URL` | web server | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
+| `AGENTWATCH_API_KEY` | Python SDK, agent runner and CLI, attribution-latency measurement | The bearer these producers send: an enterprise SDK key (Settings > SDK keys) to record into that enterprise, or the worker's `AGENTWATCH_SERVICE_TOKEN` value for platform-level producers. Unset or empty sends no header. A value with whitespace or non-ASCII characters stops the client at construction. Never commit it. |
+| `AGENTWATCH_API_URL` | web server, SDK example, agent CLI | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
 | `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
 | `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
 | `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
@@ -100,9 +101,12 @@ Open the web app and sign in at `/login`. An admin lands on `/admin`.
 3. The invitee opens the link, chooses a password of at least 12 characters, and is signed in on
    Home. The enterprise page then lists them under Users.
 4. A member creates SDK keys under Settings > SDK keys. A key is shown once, to the member who
-   creates it; admins see only each key's visible prefix. The SDK cannot send a key until the
-   SDK PR lands, but the worker accepts them (`Authorization: Bearer aw_live_...`) on the live
-   routes.
+   creates it; admins see only each key's visible prefix. Give the key to the producer as
+   `AGENTWATCH_API_KEY` (or `LiveClient(url, api_key=...)`); the SDK sends it as
+   `Authorization: Bearer aw_live_...` and the run is recorded under the key's enterprise. A
+   revoked key or a suspended enterprise gets `401` or `403` on the next request; the SDK raises
+   `AgentWatchAuthError`, whose message never contains the key. See the
+   [SDK README](../packages/sdk-python/README.md).
 
 ## Suspending, deactivating and revoking
 
@@ -203,8 +207,11 @@ Read these before exposing the app to an enterprise.
    credential is checked; the body-size and timeout middleware runs before authentication.
 8. Ten failed sign-ins for an invitee's email before the invite is accepted leave that email rate
    limited; the new user gets a session on accepting but cannot sign in again for 15 minutes.
-9. No in-repo client except the web app sends a credential yet (publisher, agent CLI, Python
-   SDK); against a `required` worker they get `401`.
+9. Of the in-repo clients only the web app, the Python SDK (and so the agent runner and CLI
+   through `LiveClient`) and the attribution-latency measurement send a credential, from
+   `AGENTWATCH_API_KEY`. The run publisher (`agentwatch_worker.publish`) and the Go CLI do not
+   yet and get `401` from a `required` worker. The SDK sends the key over plain `http://` if you give it one: use `https://` off a
+   private network.
 10. Password recovery is an admin-issued reset only; there is no operator command to reset the
     last platform admin when no admin session is left.
 11. The sign-in lockout (10 failures per 15 minutes per email, unknown emails included) can be

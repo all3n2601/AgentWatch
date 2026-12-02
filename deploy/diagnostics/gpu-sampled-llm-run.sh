@@ -3,8 +3,9 @@
 # the GPU at a 250 ms target interval. This is a diagnostic for measurement access, not the
 # AgentWatch GPU sampler (planned under A04); its GPU samples are not ingested or
 # step-correlated. The runner reports its own steps to the live API, which must be running in
-# AGENTWATCH_AUTH_MODE=open because the runner sends no credential yet; the probe checks this
-# before sampling starts.
+# AGENTWATCH_AUTH_MODE=open, or the runner must have AGENTWATCH_API_KEY set (the worker's
+# AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key); the probe checks this before sampling
+# starts.
 #
 # Usage: OLLAMA_URL=http://127.0.0.1:11435 deploy/diagnostics/gpu-sampled-llm-run.sh [NAME]
 # Optional: AGENTWATCH_API_URL (default http://127.0.0.1:8090), AGENT_TASK (default
@@ -25,11 +26,23 @@ if ! curl -fsS --max-time 5 "$api_url/readyz" >/dev/null; then
   echo "The live API at $api_url is not ready (GET /readyz failed); start the worker API and PostgreSQL first." >&2
   exit 2
 fi
-# The agent runner sends no credential yet, so a worker that requires one would fail it mid-run.
-# Probe an authenticated route the same way first.
-live_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
-if [ "$live_status" = 401 ]; then
-  echo "The live API at $api_url requires credentials (401 on GET /v1/live/runs), and the agent runner sends none yet. Start the worker with AGENTWATCH_AUTH_MODE=open, only on a single-operator private network with no enterprise data (see docs/gpu-measurement-access.md)." >&2
+# The agent runner presents AGENTWATCH_API_KEY when set, so a worker that requires a credential
+# would fail it mid-run if the key were missing or wrong. Probe an authenticated route the same
+# way first. The key goes to curl through a stdin config, not argv, so `ps` never shows it.
+if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
+  # Visible ASCII without quote or backslash, so the value cannot alter the curl config line.
+  if [ "$(printf '%s' "$AGENTWATCH_API_KEY" | LC_ALL=C tr -d '[:graph:]')" != "" ] ||
+    case $AGENTWATCH_API_KEY in *\"* | *\\*) true ;; *) false ;; esac; then
+    echo "AGENTWATCH_API_KEY must be visible ASCII without spaces, quotes or backslashes; check it for a trailing newline." >&2
+    exit 2
+  fi
+  live_status=$(printf 'header = "Authorization: Bearer %s"\n' "$AGENTWATCH_API_KEY" |
+    curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
+else
+  live_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
+fi
+if [ "$live_status" = 401 ] || [ "$live_status" = 403 ]; then
+  echo "The live API at $api_url refused the probe (status $live_status on GET /v1/live/runs). Export AGENTWATCH_API_KEY (the worker's AGENTWATCH_SERVICE_TOKEN value) so the agent runner can send it, or start the worker with AGENTWATCH_AUTH_MODE=open, only on a single-operator private network with no enterprise data (see docs/gpu-measurement-access.md)." >&2
   exit 2
 elif [ "$live_status" != 200 ]; then
   echo "The live API at $api_url answered GET /v1/live/runs with status $live_status; expected 200." >&2

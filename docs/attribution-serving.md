@@ -65,10 +65,12 @@ append-only. Field meanings, cursors and the late-sample flag are in
 ## Measuring step completion to visible attribution
 
 `agentwatch_worker.attribution_latency` drives a synthetic workload through a running worker's
-live API and writes a JSON report. The client sends no credential and reads the platform-only
-model status route, so the worker must run with `AGENTWATCH_AUTH_MODE=open` (`make dev-worker`
-sets it), only for a single operator on a private network with no enterprise data; against a
-worker in the default `required` mode every request is `401`:
+live API and writes a JSON report. The client sends `AGENTWATCH_API_KEY` as the bearer when set and reads the
+platform-only model status route, so against a worker in the default `required` mode set it to
+the worker's `AGENTWATCH_SERVICE_TOKEN` value (an enterprise SDK key gets `403` there). With it
+unset the worker must run with `AGENTWATCH_AUTH_MODE=open` (`make dev-worker` sets it), only for
+a single operator on a private network with no enterprise data; otherwise every request is
+`401`:
 
 ```bash
 make measure-attribution-latency BASE_URL=http://127.0.0.1:8090 STEPS=50 \

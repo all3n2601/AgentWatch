@@ -1,0 +1,66 @@
+# AgentWatch Python SDK
+
+Producer models and a synchronous client for the AgentWatch live API
+(`live-contracts-v1`). Python 3.13 or later; the only dependency is pydantic.
+
+## Install
+
+From a checkout of this repository:
+
+```bash
+uv pip install ./packages/sdk-python      # or: pip install ./packages/sdk-python
+```
+
+A packaged wheel for operators is a separate, later change.
+
+## Authenticate
+
+Create an SDK key in the web app under Settings > SDK keys; it is shown once. The client
+sends it as `Authorization: Bearer <key>`:
+
+```bash
+export AGENTWATCH_API_URL=https://agentwatch.example.com
+export AGENTWATCH_API_KEY=aw_live_...        # never commit this
+```
+
+```python
+from agentwatch_sdk import LiveClient
+
+client = LiveClient("https://agentwatch.example.com")  # reads AGENTWATCH_API_KEY
+client = LiveClient("https://agentwatch.example.com", api_key=key)  # the argument wins
+```
+
+- With neither the argument nor a non-empty `AGENTWATCH_API_KEY`, no `Authorization` header is
+  sent. A worker in the default `required` mode then answers `401`.
+- The key is read once, when the client is built. A key with whitespace, a newline (common when
+  pasted from a file) or non-ASCII characters raises `ValueError` instead of being sent.
+- The key is sent only to the base URL you give, and never forwarded across a redirect. Use
+  `https://` for any address that is not on a private network: over plain `http://` the key
+  travels unencrypted.
+- The key never appears in `repr(client)`, in exceptions or in the SDK's messages. Do not log it.
+- A `401` or `403` raises `AgentWatchAuthError`, a subclass of `urllib.error.HTTPError` (`.status`
+  and `.code` hold the status). Its message says whether a key was sent and points to
+  `AGENTWATCH_API_KEY` and Settings > SDK keys. A `404` for a run is also what another
+  enterprise's run looks like, so check the key belongs to the enterprise that recorded it.
+
+Runs recorded with a key belong to that key's enterprise. Members of other enterprises cannot
+read them.
+
+## Record a run
+
+[`examples/record_run.py`](examples/record_run.py) registers a run, records one step with its
+queue delay, wall time and process CPU time, and completes the run:
+
+```bash
+python packages/sdk-python/examples/record_run.py --model qwen3:1.7b
+```
+
+`--model` (or `RunCreate(model=...)`) is an optional label of at most 128 characters without
+control characters. It is shown as given and is never inferred; a run without one is shown as
+having no model recorded. Retrying a registration with the same `request_id` but a different
+`model` is a `409` conflict, like any other changed registration field.
+
+The client does not retry. After an uncertain outcome (a timeout, a dropped connection), resend
+the same registration, record or change with the identities you kept; the API treats exact
+retries as idempotent. See [live ingestion](../../docs/live-ingestion.md) for the full contract,
+bounds and limits.

@@ -179,7 +179,7 @@ held-out-feature-availability: ## Compare the frozen classifier's feature availa
 	@test -n "$(SPLIT)" || { echo 'Set SPLIT to the frozen split file: make held-out-feature-availability TRUTH="<truth dir> ..." SPLIT=<split file>' >&2; exit 2; }
 	uv run --package agentwatch-model python -m agentwatch_model.feature_availability --truth $(TRUTH) --sweep-root "$(SWEEP_ROOT)" --split "$(SPLIT)" --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --candidates $(CANDIDATES_OUTPUT) --calibrated $(CALIBRATION_OUTPUT) --output $(HELD_OUT_FEATURES_OUTPUT)
 
-measure-attribution-latency: ## Time step completion to visible attribution on a synthetic workload through a running worker in auth mode open, e.g. make dev-worker; the client sends no credential (BASE_URL, STEPS, POLL_INTERVAL_SECONDS, STEP_DURATION_SECONDS, VISIBLE_TIMEOUT_SECONDS, OUTPUT optional)
+measure-attribution-latency: ## Time step completion to visible attribution on a synthetic workload through a running worker: auth mode open (make dev-worker) or, in required mode, AGENTWATCH_API_KEY set to the worker's service token (BASE_URL, STEPS, POLL_INTERVAL_SECONDS, STEP_DURATION_SECONDS, VISIBLE_TIMEOUT_SECONDS, OUTPUT optional)
 	uv run --package agentwatch-worker python -m agentwatch_worker.attribution_latency --base-url "$(or $(BASE_URL),http://127.0.0.1:8090)" --steps "$(or $(STEPS),50)" --poll-interval-seconds "$(or $(POLL_INTERVAL_SECONDS),2.0)" --step-duration-seconds "$(or $(STEP_DURATION_SECONDS),0.2)" --visible-timeout-seconds "$(or $(VISIBLE_TIMEOUT_SECONDS),30)" --output "$(or $(OUTPUT),.data/attribution-latency/report.json)"
 
 freeze-dataset-schema: ## Regenerate the frozen TFDV schema from the newest release; review the diff in a PR

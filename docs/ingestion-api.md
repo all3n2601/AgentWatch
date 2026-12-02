@@ -95,6 +95,13 @@ echoed in a response or a log.
 | Platform admin | `aw_sess_...` session of a user with role `platform_admin` | `sessions` |
 | Platform service | `AGENTWATCH_SERVICE_TOKEN` (or no header in `open` mode) | The environment; its runs belong to no enterprise |
 
+The Python SDK's `LiveClient` sends a bearer from its `api_key` argument, else
+`AGENTWATCH_API_KEY`, and sends no header when neither is set. Give a producer an SDK key to
+record into one enterprise; give it the platform service token to record unassigned runs (the
+agent runner and demos, which read the same variable). A `401` or `403` raises
+`AgentWatchAuthError` naming the variable, never the key. See the
+[SDK README](../packages/sdk-python/README.md).
+
 | Route | Member | SDK key | Platform admin | Platform service |
 |---|---|---|---|---|
 | `GET /healthz`, `GET /readyz`, `/docs`, `/redoc`, `/openapi.json` | public | public | public | public |

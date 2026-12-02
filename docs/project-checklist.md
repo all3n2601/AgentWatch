@@ -2183,15 +2183,27 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
 - [x] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2,
   2026-12-02, branch `feature/enterprise-web-admin`, not yet reviewed or merged); see "Web sign-in
   and the admin dashboard" below for what was verified and what was not.
-- [ ] Python SDK `api_key` argument and `AGENTWATCH_API_KEY`, the `model` label and the wheel
-  download (PR 3); until then the publisher, the agent CLI, the dashboard's server fetches and
-  the SDK send no `Authorization` header and get `401` from a worker in `required` mode. They
-  work against `make dev-worker`, which sets `AGENTWATCH_AUTH_MODE=open` (local development
-  only, and only on a database without enterprise accounts, since `open` mode refuses to start
-  beside them). The GPU access probe, the attribution-latency client and their runbooks likewise
-  need an `open`-mode worker; `gpu-sampled-llm-run.sh` stops before sampling on a `401`.
+- [x] Python SDK API key and `model` label (PR 3 task 1, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): `LiveClient(api_key=...)` or
+  `AGENTWATCH_API_KEY` sends `Authorization: Bearer`, rejects a key with whitespace or
+  non-ASCII characters at construction, never forwards it across a redirect or prints it, and
+  raises `AgentWatchAuthError` (an `HTTPError`, so the agent's retry logic is unchanged) on `401`
+  or `403`; `RunCreate.model` (optional, omitted when unset, a changed value is a `409`); the
+  agent runner sends its model name, the attribution-latency client sends the bearer, and
+  `packages/sdk-python/examples/record_run.py` plus its README are run against a real
+  `required`-mode worker. Verified by `services/worker/tests/test_sdk_client.py` (33, including a
+  real worker, an enterprise key, a revoked key and the shipped example), the `model` cases in
+  `test_live_api.py` and `test_live_contracts.py` (contracts regenerated), and the agent's
+  `test_delivery.py`, `test_runner.py` and `test_live_integration.py` (now against a `required`
+  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker/tests` 873 and
+  `services/agent/tests` 1363 passed against a dedicated PostgreSQL test database, `ruff check .`
+  clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
+  not a GPU host. Still open: the wheel build and download (PR 3 tasks 2 and 3); the run
+  publisher (`agentwatch_worker.publish`) and Go CLI still send no credential and get `401` from
+  a `required` worker; the SDK does not require `https`; a worker that predates `model` answers
+  `422` to the agent runner, so upgrade the worker first.
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
-  with an audit event; `AGENTWATCH_SERVICE_TOKEN` presented by the agent, CLI and web server.
+  with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
   counting is not fully met (ADR 0016, gap 1).

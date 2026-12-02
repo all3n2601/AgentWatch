@@ -279,3 +279,41 @@ def test_vllm_and_dcgm_metrics_are_bounded_inference_readings(metric, definition
 def test_gpu_percentages_are_bounded(metric):
     with pytest.raises(ValidationError, match="outside registered bounds"):
         ResourceSample.model_validate(gpu_sample(metric, value=100.5))
+
+
+@pytest.mark.parametrize(
+    ("label", "valid"),
+    [
+        ("qwen3:1.7b", True),
+        ("hf.co/org/model-Q4_K_M:latest", True),
+        ("modèle 日本語", True),
+        ("a" * 128, True),
+        ("a" * 129, False),
+        ("", False),
+        (" ", False),
+        ("tab\there", False),
+        ("new\nline", False),
+        ("nul\x00", False),
+        ("esc\x1b[0m", False),
+        ("rlo\u202e", False),
+        ("lone\ud800", False),
+        (7, False),
+        (True, False),
+    ],
+)
+def test_model_label_bounds_and_characters(registration, label, valid):
+    declared = registration | {"model": label}
+    if valid:
+        assert RunCreate.model_validate(declared).model == label
+        assert RunCreate.model_validate_json(json.dumps(declared)).model == label
+    else:
+        with pytest.raises(ValidationError):
+            RunCreate.model_validate(declared)
+
+
+def test_unset_model_is_not_serialized(registration):
+    undeclared = RunCreate.model_validate(registration | {"model": None})
+    assert undeclared.model is None
+    assert "model" not in undeclared.model_dump(mode="json")
+    assert "model" not in json.loads(undeclared.model_dump_json())
+    assert json.loads(RunCreate.model_validate(registration).model_dump_json()) == registration
