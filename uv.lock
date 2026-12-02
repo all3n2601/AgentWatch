@@ -154,7 +154,6 @@ requires-dist = [{ name = "agentwatch-sdk", editable = "packages/sdk-python" }]
 
 [[package]]
 name = "agentwatch-sdk"
-version = "0.1.0"
 source = { editable = "packages/sdk-python" }
 dependencies = [
     { name = "pydantic" },

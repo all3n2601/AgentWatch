@@ -32,6 +32,7 @@ belongs to, so a forged or expired cookie never grants access.
 | `AGENTWATCH_SERVICE_TOKEN` | worker; web server only with `AGENTWATCH_WEB_AUTH=off` | Optional platform service secret (at least 16 characters, use 32 random bytes; guesses are not rate limited). A production web build ignores it. |
 | `AGENTWATCH_API_KEY` | Python SDK, agent runner and CLI, attribution-latency measurement | The bearer these producers send: an enterprise SDK key (Settings > SDK keys) to record into that enterprise, or the worker's `AGENTWATCH_SERVICE_TOKEN` value for platform-level producers. Unset or empty sends no header. A value with whitespace or non-ASCII characters stops the client at construction. Never commit it. |
 | `AGENTWATCH_API_URL` | web server, SDK example, agent CLI | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
+| `AGENTWATCH_SDK_DIR` | web server | Directory with the SDK wheel and `manifest.json` built by `make sdk-wheel`; default `../../dist/sdk` from `apps/web`. Not a secret. See [Building the SDK wheel](#building-the-sdk-wheel). |
 | `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
 | `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
 | `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
@@ -107,6 +108,41 @@ Open the web app and sign in at `/login`. An admin lands on `/admin`.
    revoked key or a suspended enterprise gets `401` or `403` on the next request; the SDK raises
    `AgentWatchAuthError`, whose message never contains the key. See the
    [SDK README](../packages/sdk-python/README.md).
+
+## Building the SDK wheel
+
+The Python SDK is distributed as one wheel built from `packages/sdk-python`. Build it when you
+cut a release, on a machine with [uv](https://docs.astral.sh/uv/) and the release commit checked
+out:
+
+```sh
+make sdk-wheel
+```
+
+This writes two files to `dist/sdk/` (gitignored; no wheel is ever committed), or to
+`SDK_WHEEL_DIR=<dir>` if you set it:
+
+- `agentwatch_sdk-<version>-py3-none-any.whl`, containing only the `agentwatch_sdk` package.
+- `manifest.json` with `filename`, `version`, `sha256`, `size_bytes`, `requires_python` and
+  `built_from_commit`. The commit ends in `-dirty` when `packages/sdk-python` has uncommitted
+  changes, so a wheel built from a modified tree is never labelled as the clean commit.
+
+The build is reproducible: every timestamp in the wheel comes from `SOURCE_DATE_EPOCH`, which
+defaults to the commit time of `HEAD`, so rebuilding the same commit gives the same SHA-256.
+Set `SOURCE_DATE_EPOCH` yourself to build outside a git checkout (the script refuses to guess a
+clock). The wheel is built in a scratch directory and moved into place before the manifest, so a
+failed or interrupted build never leaves a half-written wheel; a wheel from an older version is
+removed after the new manifest is written. The version is declared once, in
+`packages/sdk-python/src/agentwatch_sdk/__init__.py`.
+
+Give the web server the directory through `AGENTWATCH_SDK_DIR` (mount or copy `dist/sdk` next to
+it; the default `../../dist/sdk` resolves from `apps/web`). The web app serves the wheel to
+signed-in members and checks its SHA-256 against the manifest on every download. When the
+directory, manifest or wheel is absent, unreadable or does not match, the SDK tab says the
+package is unavailable instead of serving anything, and the rest of the app is unaffected. The
+download route and the Settings SDK tab are added by the same change set after the build step
+and are not described as working until they land; this section covers only the build and the
+directory.
 
 ## Suspending, deactivating and revoking
 

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -236,6 +236,10 @@ requirements: ## Export pinned requirements.txt files from the uv lockfiles, for
 	cd pipelines/validation && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 	cd pipelines/versioning && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 	cd pipelines/orchestration && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
+
+sdk-wheel: ## Build the Python SDK wheel and manifest.json into dist/sdk (AGENTWATCH_SDK_DIR for the web app; SOURCE_DATE_EPOCH defaults to the HEAD commit time, so the same commit gives the same SHA-256; SDK_WHEEL_DIR=<dir> optional)
+	@command -v uv >/dev/null || { echo "uv is required to build the SDK wheel: https://docs.astral.sh/uv/" >&2; exit 1; }
+	uv run --no-project python scripts/build_sdk_wheel.py $(if $(SDK_WHEEL_DIR),--output "$(SDK_WHEEL_DIR)")
 
 pipeline-setup: ## Prepare every stage environment once and warm TensorFlow, so the first DAG run does not pay for it
 	uv sync --frozen --all-packages --compile-bytecode

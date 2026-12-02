@@ -2205,6 +2205,23 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   replay label fingerprint, so changing it needs a label-version decision; the Go CLI never calls
   the worker); the SDK does not require `https`; a worker that predates `model` answers
   `422` to the agent runner, so upgrade the worker first.
+- [x] Reproducible SDK wheel and manifest (PR 3 task 2, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): `make sdk-wheel`
+  (`scripts/build_sdk_wheel.py`) builds `agentwatch_sdk-<version>-py3-none-any.whl` and
+  `manifest.json` (`filename`, `version`, `sha256`, `size_bytes`, `requires_python`,
+  `built_from_commit`) into the gitignored `dist/sdk/`; `SOURCE_DATE_EPOCH` defaults to the HEAD
+  commit time; the wheel is built in a scratch directory and moved into place, manifest last.
+  The version has one source (`agentwatch_sdk.__version__`, read by hatch). Verified by
+  `services/worker/tests/test_sdk_wheel.py` (two builds in different directories give the same
+  SHA-256, a different clock changes it, manifest equals the wheel's own metadata, wheel holds only
+  the SDK package, a missing `uv` or clock fails with a message, and the wheel installs with its
+  `pydantic` dependency from the local uv cache into a clean `uv venv` and imports). The
+  clean-venv test runs `uv pip install --offline`, so it needs pydantic in the uv cache; on a
+  machine with a cold cache it fails rather than skips. Still open: reproducibility was checked
+  on one machine and one platform (macOS arm64, uv 0.13.1), not across machines or CI; the web
+  download route, Settings SDK tab and real-wheel check (PR 3 task 3); wheel signing and
+  publication to a package index (the SHA-256 in the manifest is an integrity check against
+  corruption on the server, not a signature).
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
   with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
