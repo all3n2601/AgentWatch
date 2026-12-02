@@ -126,6 +126,13 @@ class IdentityStore:
     def __init__(self, store: RunStore) -> None:
         self.store = store
 
+    def has_enterprises(self) -> bool:
+        """Whether any enterprise exists, whatever its status."""
+        with self.store.connect() as conn:
+            row = conn.execute("SELECT EXISTS (SELECT 1 FROM enterprises) AS found").fetchone()
+        assert row is not None
+        return bool(row["found"])
+
     @staticmethod
     def record(
         conn: Connection,

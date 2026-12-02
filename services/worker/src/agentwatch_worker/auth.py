@@ -8,6 +8,7 @@ may read or write. Presented credentials are never echoed in a response or a log
 from __future__ import annotations
 
 import hmac
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Literal
@@ -20,6 +21,8 @@ from agentwatch_worker.identity_store import API_KEY_PREFIX, SESSION_TOKEN_PREFI
 
 AUTH_MODE_VARIABLE = "AGENTWATCH_AUTH_MODE"
 SERVICE_TOKEN_VARIABLE = "AGENTWATCH_SERVICE_TOKEN"
+# Open mode refuses to start beside enterprise accounts unless this is "1".
+ALLOW_OPEN_WITH_ENTERPRISES_VARIABLE = "AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES"
 MIN_SERVICE_TOKEN_LENGTH = 16
 # Real tokens are far shorter; the bound keeps hashing and comparison work trivial.
 MAX_PRESENTED_TOKEN_LENGTH = 512
@@ -27,6 +30,8 @@ UNASSIGNED = "unassigned"
 BEARER_SCHEME = "bearer"
 
 PLATFORM_KINDS = ("platform_admin", "platform_service")
+
+logger = logging.getLogger(__name__)
 
 # Documented on every guarded router so the published OpenAPI states the credential contract.
 AUTH_ERRORS = {
@@ -96,9 +101,11 @@ class Principal:
 class AuthConfig:
     mode: Literal["required", "open"]
     service_token: str | None
+    allow_open_with_enterprises: bool = False
 
     @classmethod
     def from_environ(cls, environ: Mapping[str, str]) -> AuthConfig:
+        """Parse the auth settings; any malformed value raises ValueError without echoing it."""
         requested = environ.get(AUTH_MODE_VARIABLE, "required")
         if requested == "required":
             mode: Literal["required", "open"] = "required"
@@ -111,7 +118,50 @@ class AuthConfig:
             raise ValueError(
                 f"{SERVICE_TOKEN_VARIABLE} must be at least {MIN_SERVICE_TOKEN_LENGTH} characters"
             )
-        return cls(mode=mode, service_token=service_token)
+        if service_token is not None:
+            # os.environ turns undecodable bytes into lone surrogates; such a token can never
+            # match a presented one, so it must stop startup rather than silently disable itself.
+            try:
+                service_token.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(f"{SERVICE_TOKEN_VARIABLE} must be valid UTF-8") from None
+        override = environ.get(ALLOW_OPEN_WITH_ENTERPRISES_VARIABLE, "")
+        if override not in ("", "0", "1"):
+            raise ValueError(f"{ALLOW_OPEN_WITH_ENTERPRISES_VARIABLE} must be '1', '0' or unset")
+        return cls(
+            mode=mode, service_token=service_token, allow_open_with_enterprises=override == "1"
+        )
+
+
+def check_open_mode(config: AuthConfig, enterprises_exist: bool) -> None:
+    """Warn whenever the worker runs open, and refuse open mode beside enterprise accounts.
+
+    Called at startup after migrating. Raises RuntimeError when the mode is open, the database
+    holds an enterprise and the override is not set. Messages name settings, never values.
+    """
+    if config.mode != "open":
+        return
+    logger.warning(
+        "%s=open: a request without an Authorization header acts as the platform service, "
+        "which reads and changes every run. Use it only for local development on a "
+        "single-operator private network.",
+        AUTH_MODE_VARIABLE,
+    )
+    if not enterprises_exist:
+        return
+    if not config.allow_open_with_enterprises:
+        raise RuntimeError(
+            f"{AUTH_MODE_VARIABLE}=open refused: this database holds enterprise accounts, and "
+            "open mode would let any caller without a credential read and change their runs. "
+            f"Unset {AUTH_MODE_VARIABLE} (the default is 'required'), or set "
+            f"{ALLOW_OPEN_WITH_ENTERPRISES_VARIABLE}=1 to accept that exposure on a private "
+            "single-operator network."
+        )
+    logger.warning(
+        "%s=1: open mode is running beside enterprise accounts; unauthenticated callers can "
+        "read and change their runs.",
+        ALLOW_OPEN_WITH_ENTERPRISES_VARIABLE,
+    )
 
 
 def unauthenticated() -> HTTPException:

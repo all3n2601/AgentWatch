@@ -16,7 +16,7 @@ from psycopg.errors import LockNotAvailable
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
-from agentwatch_worker.auth import AuthConfig, require_platform
+from agentwatch_worker.auth import AuthConfig, check_open_mode, require_platform
 from agentwatch_worker.contracts import RunIngest, TelemetryBatch
 from agentwatch_worker.identity_api import (
     admin_router,
@@ -35,12 +35,15 @@ from agentwatch_worker.store import ConflictError, RunStore, database_url
 
 @asynccontextmanager
 async def lifespan(app):
+    # Parsed before migrating: a malformed mode, override or service token stops startup
+    # instead of weakening auth, and before migration 0007, which cannot be undone in place.
+    auth = AuthConfig.from_environ(os.environ)
     app.state.store = RunStore(database_url(os.environ))
     app.state.store.migrate()
     app.state.identity = IdentityStore(app.state.store)
+    check_open_mode(auth, app.state.identity.has_enterprises())
+    app.state.auth = auth
     app.state.auth_hash_limiter = anyio.CapacityLimiter(AUTH_HASH_CONCURRENCY)
-    # A malformed mode or a short service token stops startup instead of weakening auth.
-    app.state.auth = AuthConfig.from_environ(os.environ)
     # Rules and the model pair are read once here; a pair that cannot be served is reported
     # through the model status, never a worker that fails to start.
     app.state.attribution = AttributionStore(

@@ -367,6 +367,32 @@ def test_auth_config_rejects_short_service_token_without_echoing_it():
     assert short not in str(error.value)
 
 
+def test_auth_config_rejects_a_service_token_that_is_not_utf8_without_echoing_it():
+    # os.environ decodes undecodable bytes to lone surrogates; such a token could never match.
+    token = "s" * 20 + "\udcff"
+    with pytest.raises(ValueError, match="AGENTWATCH_SERVICE_TOKEN") as error:
+        AuthConfig.from_environ({"AGENTWATCH_SERVICE_TOKEN": token})
+
+    assert token not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "allowed"), [(None, False), ("", False), ("0", False), ("1", True)]
+)
+def test_auth_config_reads_the_open_mode_enterprise_override(value, allowed):
+    environ = {"AGENTWATCH_AUTH_MODE": "open"}
+    if value is not None:
+        environ["AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES"] = value
+
+    assert AuthConfig.from_environ(environ).allow_open_with_enterprises is allowed
+
+
+@pytest.mark.parametrize("value", ["yes", "true", " 1"])
+def test_auth_config_rejects_an_unknown_open_mode_override(value):
+    with pytest.raises(ValueError, match="AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES"):
+        AuthConfig.from_environ({"AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES": value})
+
+
 def test_service_token_comparison_handles_unset_and_unencodable_values():
     assert is_service_token("a" * 20, "a" * 20)
     assert not is_service_token("a" * 20, "b" * 20)
