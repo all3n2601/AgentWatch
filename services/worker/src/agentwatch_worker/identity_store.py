@@ -84,6 +84,10 @@ class InviteInvalidError(IdentityError):
     """The invite token is unknown, expired, already used or no longer usable (400)."""
 
 
+class ResetInvalidError(IdentityError):
+    """The password-reset token is unknown, expired, already used or no longer usable (400)."""
+
+
 class AuthFailedError(IdentityError):
     """Login failed; one generic message covers every cause (401)."""
 
@@ -306,7 +310,7 @@ class IdentityStore:
         with self.store.connect() as conn:
             invite = conn.execute(
                 "SELECT email, role, enterprise_id FROM invites WHERE token_hash=%s "
-                "AND accepted_at IS NULL AND expires_at > now() FOR UPDATE",
+                "AND purpose='invite' AND accepted_at IS NULL AND expires_at > now() FOR UPDATE",
                 (token_hash,),
             ).fetchone()
             if invite is None:
@@ -335,6 +339,113 @@ class IdentityStore:
                 # Unreachable for a user inserted in this transaction; rolling back keeps the
                 # invite usable instead of consuming it without a session.
                 raise InviteInvalidError("Invite is invalid or expired")
+        return session
+
+    def create_password_reset(self, actor: UUID, user_id: UUID) -> dict[str, Any]:
+        """Issue a single-use reset token for an active user and return it once.
+
+        The token reuses the invite lifetime and storage (`purpose='password_reset'`); only its
+        hash is stored. A newer token supersedes any unused older one for the same user. A
+        deactivated user or a user of a suspended enterprise cannot sign in, so issuing one is a
+        conflict.
+        """
+        token = mint_token(INVITE_TOKEN_PREFIX)
+        with self.store.connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE user_id=%s", (actor,)).fetchone() is None:
+                raise NotFoundError("Resetting user not found")
+            user = conn.execute(
+                "SELECT u.email, u.role, u.enterprise_id, u.status, "
+                "e.status AS enterprise_status FROM users u "
+                "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id "
+                "WHERE u.user_id=%s FOR UPDATE OF u",
+                (user_id,),
+            ).fetchone()
+            if user is None:
+                raise NotFoundError("User not found")
+            if user["status"] != "active":
+                raise ConflictIdentityError("User is deactivated")
+            if user["enterprise_status"] not in (None, "active"):
+                raise ConflictIdentityError("Enterprise is suspended")
+            conn.execute(
+                "UPDATE invites SET expires_at=now() WHERE user_id=%s AND purpose='password_reset' "
+                "AND accepted_at IS NULL AND expires_at > now()",
+                (user_id,),
+            )
+            expires = conn.execute(
+                "INSERT INTO invites(token_hash, email, role, enterprise_id, expires_at, "
+                "created_by, purpose, user_id) "
+                "VALUES (%s,%s,%s,%s, now() + %s, %s, 'password_reset', %s) RETURNING expires_at",
+                (
+                    hash_token(token),
+                    user["email"],
+                    user["role"],
+                    user["enterprise_id"],
+                    timedelta(seconds=INVITE_SECONDS),
+                    actor,
+                    user_id,
+                ),
+            ).fetchone()
+            self.record(
+                conn,
+                "password.reset_requested",
+                actor=actor,
+                enterprise_id=user["enterprise_id"],
+                target=str(user_id),
+            )
+        assert expires is not None
+        return {"token": token, "expires_at": expires["expires_at"], "email": user["email"]}
+
+    def reset_password(self, token: str, password: str) -> dict[str, Any]:
+        """Consume a reset token, set the new password and open a session for the user.
+
+        One transaction: the token is consumed, the argon2id hash replaced, every earlier
+        session of the user revoked and a fresh one opened, so a rejected attempt leaves the
+        token usable. The result has the shape of `login`. The per-email failed-login count is
+        derived from append-only audit rows, so there is nothing to clear; this session is
+        returned directly and does not consult the limit.
+        """
+        validate_password(password)
+        try:
+            token_hash = hash_token(token)
+        except ValueError:
+            raise ResetInvalidError("Reset link is invalid or expired") from None
+        password_hash = hash_password(password)
+        with self.store.connect() as conn:
+            reset = conn.execute(
+                "SELECT user_id, email FROM invites WHERE token_hash=%s "
+                "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now() "
+                "FOR UPDATE",
+                (token_hash,),
+            ).fetchone()
+            if reset is None:
+                raise ResetInvalidError("Reset link is invalid or expired")
+            user = conn.execute(
+                "SELECT enterprise_id, status FROM users WHERE user_id=%s FOR UPDATE",
+                (reset["user_id"],),
+            ).fetchone()
+            if user is None or user["status"] != "active":
+                raise ResetInvalidError("Reset link is invalid or expired")
+            conn.execute(
+                "UPDATE users SET password_hash=%s WHERE user_id=%s",
+                (password_hash, reset["user_id"]),
+            )
+            conn.execute(
+                "UPDATE sessions SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL",
+                (reset["user_id"],),
+            )
+            conn.execute("UPDATE invites SET accepted_at=now() WHERE token_hash=%s", (token_hash,))
+            self.record(
+                conn,
+                "password.reset",
+                actor=reset["user_id"],
+                enterprise_id=user["enterprise_id"],
+                target=str(reset["user_id"]),
+            )
+            session = self._open_session(conn, login_key(reset["email"]), reset["user_id"])
+            if session is None:
+                # The enterprise was suspended after the token was issued; rolling back keeps
+                # the old password and the token intact.
+                raise ResetInvalidError("Reset link is invalid or expired")
         return session
 
     def create_platform_admin(self, email: str, password: str) -> dict[str, Any]:
@@ -629,13 +740,29 @@ class IdentityStore:
             )
         return {"key_id": key_id, "token": token, "visible_prefix": prefix}
 
+    @staticmethod
+    def _keys_of(conn: Connection, enterprise_id: UUID) -> list[dict[str, Any]]:
+        return conn.execute(
+            f"SELECT {KEY_COLUMNS} FROM api_keys WHERE enterprise_id=%s "
+            "ORDER BY created_at, key_id",
+            (enterprise_id,),
+        ).fetchall()
+
     def list_keys(self, enterprise_id: UUID) -> list[dict[str, Any]]:
         with self.store.connect() as conn:
-            return conn.execute(
-                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE enterprise_id=%s "
-                "ORDER BY created_at, key_id",
-                (enterprise_id,),
-            ).fetchall()
+            return self._keys_of(conn, enterprise_id)
+
+    def list_keys_for_admin(self, enterprise_id: UUID) -> list[dict[str, Any]]:
+        """Every key of one enterprise, revoked ones included; NotFoundError if it is unknown."""
+        with self.store.connect() as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM enterprises WHERE enterprise_id=%s", (enterprise_id,)
+                ).fetchone()
+                is None
+            ):
+                raise NotFoundError("Enterprise not found")
+            return self._keys_of(conn, enterprise_id)
 
     def revoke_key(self, actor: UUID, key_id: UUID, enterprise_id: UUID | None) -> dict[str, Any]:
         """Revoke a key. With `enterprise_id` the key must belong to it, else NotFoundError.

@@ -14,9 +14,10 @@ MAX_PASSWORD_LENGTH = 256
 LOGIN_LOCK_TIMEOUT_SECONDS = 3
 LOGIN_STATEMENT_TIMEOUT_SECONDS = 5
 
-# Unauthenticated login and accept-invite each cost one argon2 hash or verification. At most
-# this many run at once per worker process; a request that cannot get a slot within the wait
-# is refused as rate limited rather than queueing threads and memory behind the hashes.
+# Unauthenticated login, accept-invite and reset-password each cost one argon2 hash or
+# verification. At most this many run at once per worker process; a request that cannot get a
+# slot within the wait is refused as rate limited rather than queueing threads and memory
+# behind the hashes.
 AUTH_HASH_CONCURRENCY = 4
 AUTH_HASH_WAIT_SECONDS = 2
 

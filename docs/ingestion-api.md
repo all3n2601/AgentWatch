@@ -98,9 +98,9 @@ echoed in a response or a log.
 | Route | Member | SDK key | Platform admin | Platform service |
 |---|---|---|---|---|
 | `GET /healthz`, `GET /readyz`, `/docs`, `/redoc`, `/openapi.json` | public | public | public | public |
-| `POST /v1/auth/login`, `POST /v1/auth/accept-invite` | public | public | public | public |
+| `POST /v1/auth/login`, `POST /v1/auth/accept-invite`, `POST /v1/auth/reset-password` | public | public | public | public |
 | `POST /v1/auth/logout`, `GET /v1/auth/me` | yes | no | yes | no |
-| `/v1/admin/*` (enterprises, users, invites, key revoke, audit) | no | no | yes | no |
+| `/v1/admin/*` (enterprises, enterprise key list, users, password reset, invites, key revoke, audit) | no | no | yes | no |
 | `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
 | `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `/v1/policies/concurrency/*`, `GET /v1/live/attribution/model` | no | no | yes | yes |
@@ -133,7 +133,7 @@ not rewritten.
 
 Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policies/`, 16 KiB for
 `/v1/auth/`, `/v1/admin/` and `/v1/enterprise/`, and 16 MiB for legacy `/v1/runs`; each has a
-10-second receive timeout (`408`). `login` and `accept-invite` cost one argon2 operation each:
+10-second receive timeout (`408`). `login`, `accept-invite` and `reset-password` cost one argon2 operation each:
 at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
 `429`. The first 10 failed sign-ins for one email within 15 minutes return `401`; attempts after
 them return `429` until the window passes, whether or not the email exists. A failed sign-in is
@@ -142,9 +142,8 @@ otherwise only as `hash:` plus 16 hex characters of its SHA-256; the failure cou
 same value. A password typed into the email field is therefore not stored, unless it happens to
 pass the email check (exactly one `@`, no spaces, at most 254 characters). Anyone who can reach
 the worker can therefore keep an account, including a platform admin, from signing in (admins
-with a live session keep access until it expires), and a user who
-forgets a password has no recovery route yet. The hashing limit is per process and the lockout is
-per database; see the known gaps in
+with a live session keep access until it expires). The hashing limit is per process and the
+lockout is per database; see the known gaps in
 [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
 
 Bootstrap, with no default account: run `make create-admin EMAIL=you@example.com` once
@@ -152,6 +151,22 @@ Bootstrap, with no default account: run `make create-admin EMAIL=you@example.com
 enterprise, and creates an invite; the response carries the invite token once, to be copied
 to the invitee (no email is sent). The invitee accepts it with a password, signs in, and creates
 SDK keys; a key is shown once at creation.
+
+Password reset is issued by a platform admin: `POST /v1/admin/users/{user_id}/password-reset`
+returns `{token, email, expires_at}` once (`201`, `Cache-Control: no-store`; `404` for an
+unknown user, `409` for a deactivated user or one of a suspended enterprise). The admin copies
+the token to the user (no email is sent), who submits `{token, password}` to the public
+`POST /v1/auth/reset-password` (`201` with a session as `login` returns; `400` for an unknown,
+expired, used or wrong-purpose token). A reset token lasts 7 days, is stored only as a hash, is
+single use, and is superseded by a newer one for the same user; it works only on
+`reset-password`, and invite tokens work only on `accept-invite`. Resetting sets the new
+argon2id hash, revokes every session of that user and writes `password.reset_requested` and
+`password.reset` audit events (never the token or password). A platform admin can be reset by
+another admin or by themselves. A lockout from failed sign-ins is counted from append-only audit
+rows and is not cleared by a reset, but the reset returns a session directly. There is no
+operator command yet to reset the last platform admin when no admin session is left.
+`GET /v1/admin/enterprises/{enterprise_id}/keys` lists one enterprise's keys (`visible_prefix`,
+never a secret; revoked keys included; `404` for an unknown enterprise).
 
 Not part of this change, and not available yet: the web sign-in and admin pages, the Python
 SDK `api_key` argument and `model` label, the enterprise Home, and assigning existing runs to

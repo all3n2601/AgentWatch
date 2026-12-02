@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from importlib.resources import files
 from uuid import uuid4
 
 import psycopg
@@ -461,13 +462,17 @@ def test_migration_preserves_populated_legacy_history(client, evidence, live):
     assert snapshot(client, live)["state"] == "queued"
     assert client.get(f"/v1/runs/{live}").status_code == 404
     with client.app.state.store.connect() as conn:
-        assert len(conn.execute("SELECT version FROM schema_migrations").fetchall()) == 7
+        applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations")}
+    shipped = {
+        item.name
+        for item in files("agentwatch_worker").joinpath("migrations").iterdir()
+        if item.name.endswith(".sql")
+    }
+    assert applied == shipped
 
 
 def test_migration_upgrades_existing_schema(client, evidence):
     # Create an independent legacy schema populated before 0002 is applied.
-    from importlib.resources import files
-
     from agentwatch_worker.store import RunStore
     from psycopg import sql
     from psycopg.conninfo import make_conninfo

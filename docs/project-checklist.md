@@ -2172,6 +2172,14 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   `.env.example`, the `dev-worker` line and the `measure-attribution-latency` help text of the
   `Makefile`, and the up-front `401` probe in `deploy/diagnostics/gpu-sampled-llm-run.sh`
   (exercised by hand against a `required` and an `open` worker on 2026-12-02).
+- [x] Worker support for the admin pages (2026-12-02, branch `feature/enterprise-web-admin`):
+  `GET /v1/admin/enterprises/{id}/keys`, admin-issued single-use password reset
+  (`POST /v1/admin/users/{id}/password-reset`, public `POST /v1/auth/reset-password`, migration
+  `0008`), tested in `services/worker/tests/test_identity_reset.py` and
+  `test_identity_admin_keys.py` (including the 0007 to 0008 upgrade over existing invites);
+  full `services/worker/tests` 800 passed against a dedicated PostgreSQL test database, `ruff
+  check .` clean. Open: an operator CLI to reset the last platform admin, and the web pages
+  that call these routes.
 - [ ] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2).
 - [ ] Python SDK `api_key` argument and `AGENTWATCH_API_KEY`, the `model` label and the wheel
   download (PR 3); until then the publisher, the agent CLI, the dashboard's server fetches and

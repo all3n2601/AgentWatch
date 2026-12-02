@@ -229,9 +229,12 @@ none is stacked on unmerged work.
   reactivation.
 - Platform admins and the platform service may ingest into and change any enterprise's run.
 - `audit_events` is append-only by convention, not by a trigger.
-- No password recovery yet: a user who forgets their password stays locked out. Follow-up: an
-  admin "reset password" action issuing a single-use reset invite, plus an operator CLI to reset
-  a platform admin.
+- Password recovery is an admin-issued reset: a platform admin issues a single-use token
+  (7 days, copied link, any active user including platform admins) and the user sets a new
+  password, which revokes their sessions. There is no self-service recovery and no email
+  delivery. The sign-in lockout is not cleared by a reset (it is counted from append-only audit
+  rows). Follow-up: an operator CLI to reset the last platform admin when no admin session is
+  left.
 - The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too) can
   be sustained indefinitely by anyone who can reach the worker, including against every platform
   admin. It blocks new sign-ins, so admin routes are blocked once existing admin sessions expire
@@ -267,9 +270,9 @@ packaging mechanism, and how the live-run overview adapter is shaped.
 - Two roles only; enterprise members can create and revoke their own enterprise's SDK keys.
 - Enterprises do not see Controls, Experiments or Quality in this work.
 - Existing history is "unassigned", platform-admin-only, with assignment deferred.
-- Invites are copied links, not emails. Password reset by the platform admin issuing a new invite
-  is NOT yet met by PR 1: an invite for an existing email is refused (`409`) and no route sets a
-  password. Follow-up in the admin dashboard PR (see Known limits).
+- Invites are copied links, not emails. Password reset by the platform admin is met by an
+  admin-issued single-use reset token (`purpose='password_reset'`, migration `0008`), not by a
+  new invite: an invite for an existing email is still refused (`409`) (see Known limits).
 - Python SDK only.
 - A "platform service" principal exists so the agent CLI, demos, CI and the Overview keep
   working; its runs are unassigned. Production refuses unauthenticated access by default.

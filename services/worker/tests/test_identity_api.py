@@ -27,6 +27,7 @@ from test_tenancy_other_routes import flatten_routes
 LOGIN = "/v1/auth/login"
 LOGOUT = "/v1/auth/logout"
 ACCEPT = "/v1/auth/accept-invite"
+RESET = "/v1/auth/reset-password"
 ME = "/v1/auth/me"
 ENTERPRISES = "/v1/admin/enterprises"
 USERS = "/v1/admin/users"
@@ -45,12 +46,15 @@ EXPECTED_ROUTES = {
     ("POST", LOGIN),
     ("POST", LOGOUT),
     ("POST", ACCEPT),
+    ("POST", RESET),
     ("GET", ME),
     ("GET", ENTERPRISES),
     ("POST", ENTERPRISES),
     ("PATCH", ENTERPRISES + "/{enterprise_id}"),
+    ("GET", ENTERPRISES + "/{enterprise_id}/keys"),
     ("GET", USERS),
     ("PATCH", USERS + "/{user_id}"),
+    ("POST", USERS + "/{user_id}/password-reset"),
     ("POST", INVITES),
     ("POST", "/v1/admin/keys/{key_id}/revoke"),
     ("GET", AUDIT),
@@ -114,7 +118,7 @@ def test_identity_route_table_is_exactly_the_documented_one(auth_client):
     assert found == EXPECTED_ROUTES
 
 
-@pytest.mark.parametrize("method,path", [("POST", LOGIN), ("POST", ACCEPT)])
+@pytest.mark.parametrize("method,path", [("POST", LOGIN), ("POST", ACCEPT), ("POST", RESET)])
 def test_open_routes_reject_a_malformed_body_without_credentials(auth_client, method, path):
     response = auth_client.request(method, path, json={})
     assert response.status_code == 422
@@ -682,8 +686,10 @@ ADMIN_ROUTES = [
     ("GET", ENTERPRISES, None),
     ("POST", ENTERPRISES, {"name": "X Corp", "slug": "x-corp"}),
     ("PATCH", ENTERPRISES + "/{enterprise}", {"status": "suspended"}),
+    ("GET", ENTERPRISES + "/{enterprise}/keys", None),
     ("GET", USERS, None),
     ("PATCH", USERS + "/{user}", {"status": "deactivated"}),
+    ("POST", USERS + "/{user}/password-reset", None),
     ("POST", INVITES, {"email": "z@x.example.com", "role": "platform_admin"}),
     ("POST", "/v1/admin/keys/{key}/revoke", None),
     ("GET", AUDIT, None),
@@ -911,6 +917,7 @@ def test_minting_responses_are_not_cacheable(auth_client, tenants):
     [
         (LOGIN, "POST"),
         (ACCEPT, "POST"),
+        (RESET, "POST"),
         (LOGOUT, "POST"),
         (ENTERPRISES, "POST"),
         (f"{USERS}/{uuid4()}", "PATCH"),

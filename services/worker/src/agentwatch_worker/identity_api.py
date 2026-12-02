@@ -1,4 +1,4 @@
-"""Sign-in, invites, the platform-admin API and enterprise SDK-key management.
+"""Sign-in, invites, password resets, the platform-admin API and enterprise SDK-key management.
 
 Handlers are thin: they authorize through the dependencies in `auth`, validate the request
 shape and delegate to IdentityStore. Secrets (session, invite and key tokens) appear only in
@@ -47,6 +47,7 @@ from agentwatch_worker.identity_store import (
     InviteInvalidError,
     NotFoundError,
     RateLimitedError,
+    ResetInvalidError,
 )
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, IDENTITY_MAX_BODY_BYTES
 
@@ -104,6 +105,8 @@ async def identity_error_response(request: Request, error: Exception) -> JSONRes
         return JSONResponse(status_code=409, content={"detail": str(error)})
     if isinstance(error, InviteInvalidError):
         return JSONResponse(status_code=400, content={"detail": "Invite is invalid or expired"})
+    if isinstance(error, ResetInvalidError):
+        return JSONResponse(status_code=400, content={"detail": "Reset link is invalid or expired"})
     if isinstance(error, AuthFailedError):
         return JSONResponse(status_code=401, content={"detail": "Invalid email or password"})
     raise error
@@ -190,6 +193,10 @@ class AcceptInviteRequest(RequestBody):
     password: Annotated[
         str, StringConstraints(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
     ]
+
+
+class ResetPasswordRequest(AcceptInviteRequest):
+    """Same shape as accepting an invite; a separate model keeps the contracts distinct."""
 
 
 class EnterpriseCreate(RequestBody):
@@ -355,7 +362,8 @@ Member = Annotated[Principal, Depends(require_member)]
 Session = Annotated[Principal, Depends(require_session)]
 
 
-# Sign-in. login and accept-invite are the only routes reachable without credentials.
+# Sign-in. login, accept-invite and reset-password are the only routes reachable without
+# credentials; the last two are gated by a single-use token instead.
 
 
 @auth_router.post(
@@ -395,6 +403,31 @@ async def accept_invite(
     async with hash_slot(request):
         session = await anyio.to_thread.run_sync(
             stored, identity.accept_invite, body.token, body.password
+        )
+    response.headers.update(NO_STORE)
+    return session
+
+
+@auth_router.post(
+    "/reset-password",
+    response_model=SessionOut,
+    status_code=201,
+    responses={
+        **BODY_ERRORS,
+        **RATE_LIMITED,
+        400: {
+            "model": ErrorResponse,
+            "description": "Reset link is invalid or expired, or the body is unparseable or has "
+            "an invalid Content-Length",
+        },
+    },
+)
+async def reset_password(
+    body: ResetPasswordRequest, request: Request, identity: Identity, response: Response
+):
+    async with hash_slot(request):
+        session = await anyio.to_thread.run_sync(
+            stored, identity.reset_password, body.token, body.password
         )
     response.headers.update(NO_STORE)
     return session
@@ -462,6 +495,13 @@ def set_enterprise_status(
     return stored(identity.set_enterprise_status, acting_user(caller), enterprise_id, body.status)
 
 
+@admin_router.get(
+    "/enterprises/{enterprise_id}/keys", response_model=KeyListOut, responses=NOT_FOUND
+)
+def list_enterprise_keys(enterprise_id: UUID, identity: Identity):
+    return {"keys": identity.list_keys_for_admin(enterprise_id)}
+
+
 @admin_router.get("/users", response_model=UserListOut)
 def list_users(identity: Identity, enterprise: UUID | None = None):
     return {"users": identity.list_users(enterprise)}
@@ -477,6 +517,18 @@ def set_user_status(user_id: UUID, body: UserStatusChange, identity: Identity, c
     if body.status == "deactivated" and user_id == actor:
         raise HTTPException(409, "You cannot deactivate your own account")
     return stored(identity.set_user_status, actor, user_id, body.status)
+
+
+@admin_router.post(
+    "/users/{user_id}/password-reset",
+    response_model=InviteOut,
+    status_code=201,
+    responses={**BODY_ERRORS, **NOT_FOUND, **CONFLICT},
+)
+def create_password_reset(user_id: UUID, identity: Identity, caller: Admin, response: Response):
+    reset = stored(identity.create_password_reset, acting_user(caller), user_id)
+    response.headers.update(NO_STORE)
+    return reset
 
 
 @admin_router.post(

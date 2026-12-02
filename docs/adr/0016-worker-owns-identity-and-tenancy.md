@@ -48,7 +48,7 @@ its purpose. The question was where identity and tenant filtering live.
 **Consequences.** Isolation is enforced next to the data and tested per route; SSO later is
 another way to obtain a session mapped onto the same `users` table, so the tenancy code does not
 change. The costs are security-sensitive code in Python (hashing, sessions, rate limiting, audit)
-that the operator now owns, and no SSO, MFA or password recovery (gap 10). This change covers the worker only. The web sign-in and admin pages, the Python SDK
+that the operator now owns, and no SSO, MFA or self-service password recovery (gap 10). This change covers the worker only. The web sign-in and admin pages, the Python SDK
 `api_key` argument and `model` label, the enterprise Home and run assignment to an enterprise are
 later PRs, and the in-repo clients do not send a credential yet.
 
@@ -89,10 +89,17 @@ These are stated so reviewers and operators do not assume more isolation than ex
    window passes.
 9. **Not yet exercised by clients.** No in-repo client (publisher, agent CLI, dashboard server
    fetches, Python SDK) sends a credential yet. Against a `required` worker they receive `401`.
-10. **No password recovery.** No route sets a password after sign-up, and creating an invite for
-    an email that already has a user is refused with `409`, so a user who forgets their password
-    stays locked out. Follow-up in the admin dashboard PR: an admin "reset password" action
-    issuing a single-use reset invite, plus an operator CLI to reset a platform admin.
+10. **Password recovery is an admin-issued reset only.** A platform admin can issue a single-use
+    reset token for any active user, including another platform admin
+    (`POST /v1/admin/users/{user_id}/password-reset`); the user sets a new password at
+    `POST /v1/auth/reset-password`, which revokes all of that user's sessions and returns a new
+    one. Migration `0008` stores the token as an `invites` row with `purpose='password_reset'`
+    (7-day lifetime, hash only, single use; a newer token supersedes an unused older one), and
+    `accept-invite` and `reset-password` each refuse the other's token. The token is delivered by
+    the admin out of band, like an invite link. The sign-in lockout is counted from append-only
+    audit rows, so a reset does not clear it; the reset's own session does not consult it.
+    Still missing: an operator CLI to reset the last platform admin when no admin session is
+    left.
 11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
     within 15 minutes rate limit that email, and failures are counted for unknown emails too.
     Anyone who can reach the worker can sustain the lockout indefinitely, including for every

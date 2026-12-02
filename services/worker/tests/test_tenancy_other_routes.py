@@ -39,10 +39,11 @@ PUBLIC_ROUTES = {
     ("GET", "/docs/oauth2-redirect"),
 }
 # Routes that must be reachable without credentials because they establish them (login,
-# accepting an invite). Everything else under /v1/auth, /v1/admin and /v1/enterprise is guarded.
+# accepting an invite or a reset token). Everything else under /v1/auth, /v1/admin and /v1/enterprise is guarded.
 OPEN_IDENTITY_ROUTES: set[tuple[str, str]] = {
     ("POST", "/v1/auth/login"),
     ("POST", "/v1/auth/accept-invite"),
+    ("POST", "/v1/auth/reset-password"),
 }
 # A credential with a valid shape that no principal owns.
 UNKNOWN_KEY = "aw_live_" + "0" * 40

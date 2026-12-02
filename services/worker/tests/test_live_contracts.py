@@ -36,7 +36,11 @@ def test_published_identity_contract_matches_router():
 
 
 # The sign-in routes are the only operations reachable without credentials.
-OPEN_IDENTITY_OPERATIONS = {("post", "/v1/auth/login"), ("post", "/v1/auth/accept-invite")}
+OPEN_IDENTITY_OPERATIONS = {
+    ("post", "/v1/auth/login"),
+    ("post", "/v1/auth/accept-invite"),
+    ("post", "/v1/auth/reset-password"),
+}
 
 
 def test_every_guarded_operation_documents_credential_errors():

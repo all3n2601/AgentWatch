@@ -38,7 +38,7 @@ from test_live_api import change, event, post, sample
 INTERVAL_SECONDS = 5e-9  # a 10 ns window holds two whole intervals
 MIGRATION = "0005_step_attributions.sql"
 AUDIT_MIGRATION = "0006_attribution_evidence_audit.sql"
-LATER_MIGRATION = "0007_enterprise_identity.sql"
+LATER_MIGRATIONS = ("0007_enterprise_identity.sql", "0008_password_reset.sql")
 # An ingest or poll that waited behind an attribution transaction would take the 3 s lock_timeout.
 PROMPT_SECONDS = 2.0
 SECRET = "producer-secret-7f3a"
@@ -1042,8 +1042,10 @@ def test_migration_is_additive_and_applies_after_0004(pre_0005_dsn: str) -> None
             (run_id, request_id),
         )
         # This test scopes additivity to 0005 and 0006. Later migrations change other tables
-        # on purpose (0007 adds enterprise_id), so mark them applied and let migrate() skip them.
-        conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (LATER_MIGRATION,))
+        # on purpose (0007 adds enterprise_id, 0008 adds invite columns), so mark them applied
+        # and let migrate() skip them.
+        for later in LATER_MIGRATIONS:
+            conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (later,))
         before = schema_shape(conn)
         existing = conn.execute("SELECT * FROM live_runs").fetchall()
 
@@ -1059,7 +1061,7 @@ def test_migration_is_additive_and_applies_after_0004(pre_0005_dsn: str) -> None
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == [*EARLIER_MIGRATIONS, MIGRATION, AUDIT_MIGRATION, LATER_MIGRATION]
+        assert versions == [*EARLIER_MIGRATIONS, MIGRATION, AUDIT_MIGRATION, *LATER_MIGRATIONS]
         columns = conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE "
             "table_schema=current_schema() AND table_name='live_step_attributions' ORDER BY 1"
