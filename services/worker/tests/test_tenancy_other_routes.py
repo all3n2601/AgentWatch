@@ -3,12 +3,21 @@
 Every run, step and policy here is a synthetic test fixture, never recorded-run evidence.
 """
 
+import asyncio
+from copy import deepcopy
 from uuid import UUID, uuid4
 
 import pytest
 from agentwatch_sdk.policy import RUNNER_SERVICE_ID
+from agentwatch_worker import attribution_api
 from agentwatch_worker.attribution_store import AttributionStore
 from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_limits import (
+    LEGACY_MAX_BODY_BYTES,
+    MAX_BODY_BYTES,
+    LiveBodyLimit,
+    body_cap,
+)
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
 from test_live_api import event
@@ -19,11 +28,21 @@ POLICY = "/v1/policies/concurrency/coding-agent"
 MODEL_STATUS = "/v1/live/attribution/model"
 LEGACY_ARTIFACT = "results.json"
 
-# Documentation and health routes stay public; FastAPI's schema is not secret.
-PUBLIC_PATHS = {"/healthz", "/readyz", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
+# Documentation and health routes stay public; FastAPI's schema is not secret. Exemptions are
+# (method, path) pairs so a new method on a public path is not exempt by accident.
+PUBLIC_ROUTES = {
+    ("GET", "/healthz"),
+    ("GET", "/readyz"),
+    ("GET", "/docs"),
+    ("GET", "/redoc"),
+    ("GET", "/openapi.json"),
+    ("GET", "/docs/oauth2-redirect"),
+}
 # Routes that must be reachable without credentials because they establish them (login,
 # accepting an invite). Empty until the identity routes land.
-OPEN_IDENTITY_PATHS: set[str] = set()
+OPEN_IDENTITY_ROUTES: set[tuple[str, str]] = set()
+# A credential with a valid shape that no principal owns.
+UNKNOWN_KEY = "aw_live_" + "0" * 40
 
 
 def policy_change(expected_version: int = 0) -> dict:
@@ -291,20 +310,139 @@ def concrete_path(route) -> str:
     return path
 
 
-def test_every_route_requires_authentication_in_required_mode(auth_client):
-    exempt = PUBLIC_PATHS | OPEN_IDENTITY_PATHS
-    routes = flatten_routes(auth_client.app.routes)
+def guarded_routes(app) -> list[tuple[str, object]]:
+    """Every (method, route) that is not an explicit public or identity-establishing route."""
+    exempt = PUBLIC_ROUTES | OPEN_IDENTITY_ROUTES
+    routes = flatten_routes(app.routes)
     assert routes, "route inventory is empty"
+    return [
+        (method, route)
+        for route in routes
+        for method in sorted(route.methods - {"HEAD", "OPTIONS"})
+        if (method, route.path) not in exempt
+    ]
+
+
+# Ordering contract. FastAPI reads and decodes a JSON body before it resolves dependencies, so a
+# body that is not parseable JSON can answer 422 before authentication runs; nothing is
+# disclosed by that. A schema-invalid or valid body is validated only after the route's
+# authentication dependency, so it answers 401 without credentials. The size bound
+# (`LiveBodyLimit`) runs before both and answers 413 for an oversized body.
+def test_every_route_requires_authentication_in_required_mode(auth_client):
     checked = 0
-    for route in routes:
-        if route.path in exempt:
-            continue
-        for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-            response = auth_client.request(method, concrete_path(route), json={})
+    for method, route in guarded_routes(auth_client.app):
+        path = concrete_path(route)
+        for headers in ({}, bearer(UNKNOWN_KEY)):
+            response = auth_client.request(method, path, json={}, headers=headers)
             assert response.status_code == 401, (
-                f"{method} {route.path} answered {response.status_code} without credentials"
+                f"{method} {route.path} answered {response.status_code} without valid credentials"
             )
-            checked += 1
+        checked += 1
     # 6 live run + 3 policy + 2 attribution + 5 legacy routes at the time of writing; a
     # silently empty inventory must not pass.
     assert checked >= 16
+
+
+def test_malformed_json_is_never_accepted_without_credentials(auth_client):
+    posts = [(m, r) for m, r in guarded_routes(auth_client.app) if m == "POST"]
+    assert len(posts) >= 6
+    for method, route in posts:
+        for headers in ({}, bearer(UNKNOWN_KEY)):
+            response = auth_client.request(
+                method,
+                concrete_path(route),
+                content=b"{not json",
+                headers=headers | {"Content-Type": "application/json"},
+            )
+            # 422 is FastAPI decoding the body before the dependency; see the contract above.
+            assert response.status_code in (401, 422), (
+                f"{method} {route.path} answered {response.status_code} to malformed JSON"
+            )
+
+
+def test_legacy_run_bodies_are_size_bounded_before_authentication(auth_client, tenants, evidence):
+    oversized = b" " * (LEGACY_MAX_BODY_BYTES + 1)
+    for path in ("/v1/runs", f"/v1/runs/{uuid4()}/telemetry"):
+        for headers in ({}, bearer(tenants.admin_token), bearer(tenants.first.member_token)):
+            response = auth_client.post(
+                path, content=oversized, headers=headers | {"Content-Type": "application/json"}
+            )
+            assert response.status_code == 413, path
+            assert response.json() == {"detail": f"Request exceeds {LEGACY_MAX_BODY_BYTES} bytes"}
+    # A normal run is still accepted for the platform principals.
+    for token in platform_tokens(tenants):
+        copy = deepcopy(evidence)
+        run_id = str(uuid4())
+        copy["result"]["run_id"] = run_id
+        copy["spans"][0]["attributes"]["agentwatch.run_id"] = run_id
+        created = auth_client.post("/v1/runs", json=copy, headers=bearer(token))
+        assert created.status_code == 201, created.text
+
+
+def test_legacy_body_limit_rejects_on_content_length_without_reading_the_body():
+    reads = []
+    sent = []
+
+    async def downstream(scope, receive, send):
+        raise AssertionError("An oversized request must not reach the application")
+
+    async def receive():
+        reads.append(True)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/runs",
+        "headers": [(b"content-length", str(LEGACY_MAX_BODY_BYTES + 1).encode())],
+    }
+    asyncio.run(LiveBodyLimit(downstream)(scope, receive, send))
+
+    assert reads == []
+    assert sent[0]["status"] == 413
+
+
+def test_body_limit_leaves_other_paths_and_methods_alone():
+    assert body_cap("/v1/runs")[0] == LEGACY_MAX_BODY_BYTES
+    assert body_cap(f"/v1/runs/{uuid4()}/telemetry")[0] == LEGACY_MAX_BODY_BYTES
+    assert body_cap("/v1/live/runs")[0] == MAX_BODY_BYTES
+    assert body_cap("/v1/policies/concurrency/coding-agent/versions")[0] == MAX_BODY_BYTES
+    assert body_cap("/v1/runsX") is None
+    assert body_cap("/healthz") is None
+
+
+# A foreign poll must not trigger attribution work on someone else's run.
+
+
+def test_foreign_attribution_poll_does_no_attribution_work(
+    auth_client, tenants, registration, monkeypatch
+):
+    run_id = new_run(auth_client, tenants.first.member_token, registration_of(registration))
+    close_step(auth_client, tenants.first.member_token, run_id)
+    # The pass after the ingest already attributed the step; drop its row so work is pending.
+    with auth_client.app.state.store.connect() as conn:
+        conn.execute("DELETE FROM live_step_attributions WHERE run_id=%s", (run_id,))
+    attribution = auth_client.app.state.attribution
+    calls: list[str] = []
+    real_work = attribution.has_attribution_work
+
+    def spy_work(target):
+        calls.append("has_attribution_work")
+        return real_work(target)
+
+    def spy_attribute(store, target):
+        calls.append("attribute_run_logged")
+
+    monkeypatch.setattr(attribution, "has_attribution_work", spy_work)
+    monkeypatch.setattr(attribution_api, "attribute_run_logged", spy_attribute)
+    url = f"{RUNS}/{run_id}/attributions"
+
+    for token in (tenants.second.member_token, tenants.second.key_token):
+        assert auth_client.get(url, headers=bearer(token)).status_code == 404
+    assert calls == []
+
+    assert auth_client.get(url, headers=bearer(tenants.first.member_token)).status_code == 200
+    assert calls == ["has_attribution_work", "attribute_run_logged"]

@@ -54,6 +54,8 @@ Linux pressure/cgroup measurements or explicit unavailable values with nanosecon
 
 New runs return 201. Repeated identical imports return 200 and counts of newly added telemetry.
 Conflicting identities return 409, invalid contracts return 422, and missing runs return 404.
+A `POST` body over 16 MiB (`LEGACY_MAX_BODY_BYTES`, about twice the largest contract-valid run) returns 413 before
+authentication and before the body is buffered.
 Database failures return 503 without exposing connection details. Empty optional telemetry batches
 are permitted; list requests accept 1–100 runs. The dashboard initially loads 100 and offers
 older-page loading when a cursor is available.
