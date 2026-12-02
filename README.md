@@ -202,7 +202,11 @@ make pipeline-ui                                          # scheduler and UI on 
 Airflow's home (metadata database and task logs) is `.data/airflow`. Tasks read
 `AGENTWATCH_ROOT` (default: this checkout), `AGENTWATCH_DATASET_API_URL` (also build from runs
 saved through the ingestion API), and `AGENTWATCH_STAGE_TIMEOUT_SECONDS` (default 1800). The DAG
-does not commit the updated `data/*.dvc` files; commit them yourself after a run.
+does not commit the updated `data/*.dvc` files; commit them yourself after a run. The API source
+(`AGENTWATCH_DATASET_API_URL`, or `--source api:...`) and the run publisher behind `make
+record-*` and `make import-runs` send no credential, so a worker in the default `required` auth
+mode answers them `401`; builds from local run directories are unaffected
+([details](docs/enterprise-accounts.md#known-limits)).
 
 ### Slack alerts
 

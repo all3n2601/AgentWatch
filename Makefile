@@ -35,13 +35,13 @@ demo-cpu: ## Run the local CPU queue experiment and generate a report
 demo-coding: ## Profile a real Python test tool with clean and busy-worker runs
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --workload coding --output .data/coding-demo
 
-record-coding: ## Run the coding experiment and save it in PostgreSQL through the API
+record-coding: ## Run the coding experiment and save it through the API (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --workload coding --output .data/coding-demo --publish
 
-record-cpu: ## Run the CPU experiment and save it through the API
+record-cpu: ## Run the CPU experiment and save it through the API (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --publish
 
-import-runs: ## Import existing local experiment results, spans, and samples
+import-runs: ## Import existing local experiment results, spans, and samples (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.publish --output .data/coding-demo --kind coding
 	uv run --package agentwatch-worker python -m agentwatch_worker.publish --output .data/cpu-demo --kind cpu
 
@@ -59,7 +59,7 @@ add-evidence: ## Validate recorded run directories or replay experiment director
 	$(if $(RUN),,$(error Set RUN to one or more recorded run directories or replay experiment directories, for example RUN=.data/coding-demo))
 	$(DATA).evidence --store $(DATASET_EVIDENCE) $(RUN)
 
-dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090")
+dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential)
 	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)
 
 VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.3.pbtxt

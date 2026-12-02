@@ -98,7 +98,9 @@ echoed in a response or a log.
 The Python SDK's `LiveClient` sends a bearer from its `api_key` argument, else
 `AGENTWATCH_API_KEY`, and sends no header when neither is set. Give a producer an SDK key to
 record into one enterprise; give it the platform service token to record unassigned runs (the
-agent runner and demos, which read the same variable). A `401` or `403` raises
+agent runner and CLI read the same variable). The run publisher behind `make record-*` and
+`make import-runs` (`agentwatch_worker.publish`) and the dataset extractor's API source send no
+credential and get `401` from a `required` worker. A `401` or `403` raises
 `AgentWatchAuthError` naming the variable, never the key. See the
 [SDK README](../packages/sdk-python/README.md).
 

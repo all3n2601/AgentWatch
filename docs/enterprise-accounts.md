@@ -33,6 +33,7 @@ belongs to, so a forged or expired cookie never grants access.
 | `AGENTWATCH_API_KEY` | Python SDK, agent runner and CLI, attribution-latency measurement | The bearer these producers send: an enterprise SDK key (Settings > SDK keys) to record into that enterprise, or the worker's `AGENTWATCH_SERVICE_TOKEN` value for platform-level producers. Unset or empty sends no header. A value with whitespace or non-ASCII characters stops the client at construction. Never commit it. |
 | `AGENTWATCH_API_URL` | web server, SDK example, agent CLI | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
 | `AGENTWATCH_SDK_DIR` | web server | Directory with the SDK wheel and `manifest.json` built by `make sdk-wheel`; default `../../dist/sdk` from `apps/web`. Not a secret. See [Building the SDK wheel](#building-the-sdk-wheel). |
+| `AGENTWATCH_SDK_API_URL` | web server | Optional. The address SDK users can reach the worker on (it need not equal `AGENTWATCH_API_URL`, which is where the web server reaches it). The SDK tab puts it in the first-run `export AGENTWATCH_API_URL=...` command; unset, the tab shows the placeholder `https://<worker-address-from-your-administrator>`. Plain `http` or `https` address only: no username, password, query or fragment, at most 200 characters. An invalid value is ignored with one warning in the web server log (the value is not logged) and the placeholder is shown. Not a secret. |
 | `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
 | `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
 | `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
@@ -156,9 +157,10 @@ name and size, the build label from the manifest (`built_from_commit`, shown as 
 be `unknown` or end in `-dirty`) and its SHA-256, with a copy button and a download button. Under
 that are the install commands (`pip install ./<file>` and `uv pip install ./<file>`) and the first
 run: create a key on the SDK keys tab, save the example script, set `AGENTWATCH_API_URL` and
-`AGENTWATCH_API_KEY`, and run it with an optional `--model` label. The API address is not shown
-to members (it describes platform infrastructure), so the tab gives a placeholder; tell members
-the address to use. The script and commands on the tab are the text of
+`AGENTWATCH_API_KEY`, and run it with an optional `--model` label. The tab shows the address from
+`AGENTWATCH_SDK_API_URL` in the environment commands when an operator set it, and otherwise an
+unmistakable placeholder (`https://<worker-address-from-your-administrator>`) that is not a valid
+command until replaced; the worker's own address is never shown. The script and commands on the tab are the text of
 `packages/sdk-python/examples/record_run.py`, kept identical by a test.
 
 `GET /api/sdk/wheel` serves the file to any signed-in member or platform admin (`401` JSON with
@@ -167,14 +169,15 @@ wheel once, compares its size and SHA-256 with the manifest and returns those sa
 `Content-Disposition: attachment`, `X-Content-SHA256` and `Cache-Control: no-store`. The file
 name comes only from the manifest and only when it matches
 `agentwatch_sdk-<version>-py3-none-any.whl`, a bare name read from inside `AGENTWATCH_SDK_DIR`
-(not through a symlink); the request chooses nothing. Failures answer `503` with JSON
+(on POSIX systems the file is opened with `O_NOFOLLOW`, so a symlink is refused; where the
+platform has no `O_NOFOLLOW`, such as Windows, that guard is not applied); the request chooses nothing. Failures answer `503` with JSON
 `{error, kind}` and no wheel bytes:
 
 | `kind` | Cause | The tab says |
 |---|---|---|
-| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator |
+| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator, and an operator builds it with `make sdk-wheel` (see [Building the SDK wheel](#building-the-sdk-wheel)) |
 | `unreadable` | Manifest unparseable, oversized or of the wrong shape, or the wheel cannot be opened | The package could not be read; ask your administrator |
-| `integrity` | The manifest names something other than a bare wheel name, or the wheel is absent, a symlink, over 32 MiB, or differs in size or SHA-256 | The package does not match its manifest; ask your administrator to rebuild it |
+| `integrity` | The manifest names something other than a bare wheel name, or the wheel is absent, a symlink (POSIX only), over 32 MiB, or differs in size or SHA-256 | The package does not match its manifest; ask your administrator to rebuild it |
 
 The check protects against a stale, truncated or damaged file, for example a rebuild that
 replaced the wheel but not yet the manifest. It is not a signature: whoever can write

@@ -2163,8 +2163,9 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   on touched files, `git diff --check` and the Compose config clean. The full repository
   `pytest` was not re-run after these fixes.
 - [x] `requirements.txt` re-exported (`make requirements`) for `argon2-cffi`, which CI checks.
-  The agent's live integration tests now run their worker in `open` mode because the agent sends
-  no credential yet.
+  The agent's live integration tests first ran their worker in `open` mode because the agent sent
+  no credential; since PR 3 task 1 they run it in `required` mode with the service token as
+  `AGENTWATCH_API_KEY`.
 - [ ] Not run locally, so unverified here: `pnpm lint/typecheck/test/build` and Playwright, the Go
   checks, the pipelines versioning/orchestration/validation suites, `make sandbox-image` with
   `AGENTWATCH_TEST_DOCKER=1`; the required `javascript`, `python`, `go` and `infrastructure` CI
@@ -2191,13 +2192,14 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   or `403`; `RunCreate.model` (optional, omitted when unset, a changed value is a `409`); the
   agent runner sends its model name, the attribution-latency client sends the bearer, and
   `packages/sdk-python/examples/record_run.py` plus its README are run against a real
-  `required`-mode worker. Verified by `services/worker/tests/test_sdk_client.py` (33, including a
-  real worker, an enterprise key, a revoked key and the shipped example), the `model` cases in
+  `required`-mode worker. Verified by `services/worker/tests/test_sdk_client.py` (37, including a
+  real worker, an enterprise key, a revoked key, the shipped example and the redirect diagnostic:
+  a `401` after a redirect says the key was not forwarded and names the final address), the `model` cases in
   `test_live_api.py` and `test_live_contracts.py` (contracts regenerated), and the agent's
   `test_delivery.py`, `test_runner.py` and `test_live_integration.py` (now against a `required`
-  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker/tests` and
-  `pipelines/data/tests` 2205 and `services/agent/tests` 1369 passed against a dedicated PostgreSQL test database, `ruff check .`
-  clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
+  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker` and
+  `pipelines/data` 2218 and `services/agent/tests` 1369 passed against the dedicated
+  `agentwatch_test_web` PostgreSQL database in the final run (2026-12-02), `ruff check .` clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
   not a GPU host. Still open: the run
   publisher (`agentwatch_worker.publish`) and the dataset extractor's API source
   (`agentwatch_data.extract`, used by the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set)
@@ -2234,10 +2236,12 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   with no session, `403` suspended) reads the manifest and the wheel once, checks size and
   SHA-256, and returns those bytes, or `503` JSON (`not_built`, `unreadable`, `integrity`) with
   no wheel bytes; the file name is taken only from a manifest value matching the wheel pattern
-  and is read from inside `AGENTWATCH_SDK_DIR` without following a symlink. Verified by
+  and is read from inside `AGENTWATCH_SDK_DIR` without following a symlink on POSIX (`O_NOFOLLOW`;
+  where it is missing, such as Windows, the guard is not applied). Verified by
   `tests/sdk-wheel.test.ts` (20: valid, wrong-shape and traversal manifests, tamper, truncation,
-  symlink, route status and headers, no query input), `tests/sdk-snippets.test.ts` (4, including
-  the drift test against the example file) and `tests/guard-coverage.test.ts`; `e2e/sdk.spec.ts`
+  symlink, route status and headers, no query input), `tests/sdk-snippets.test.ts` (6, including
+  the drift test against the example file), `tests/sdk-api-address.test.ts` (5: validation of the
+  operator-set `AGENTWATCH_SDK_API_URL`, one warning that never repeats the value) and `tests/guard-coverage.test.ts`; `e2e/sdk.spec.ts`
   (6: download bytes equal the displayed SHA-256, copy buttons, tampered and not-built states,
   `401`, admin) and `e2e/auth-layout.spec.ts` (ready and damaged SDK tab at 390, 768, 1280 and
   200% zoom, no page-level horizontal scroll, no serious or critical axe finding), all against a
@@ -2256,7 +2260,13 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   has to tell them; the platform admin's Settings has no SDK tab (the route works for admins);
   the wheel is only as trustworthy as the directory (no signature); the run publisher and dataset
   extractor still send no credential (an owner decision on the frozen replay label version);
-  200% zoom and screen readers were not checked against the real stack.
+  200% zoom and screen readers were not checked against the real stack. Final-review fixes
+  (2026-12-02): an operator-set `AGENTWATCH_SDK_API_URL` replaces the placeholder in the tab's
+  environment commands (otherwise `https://<worker-address-from-your-administrator>`), the
+  not-built text names `make sdk-wheel`, the tab shows `sha256sum`, `shasum -a 256` and
+  `Get-FileHash` commands, and a `401` after a redirect says the key was not forwarded.
+  Final-run counts: `pnpm test` 542 passed, `pnpm test:e2e` 183 passed (`e2e/sdk.spec.ts` 6),
+  `pnpm lint`, `typecheck` and `build` clean.
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
   with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the

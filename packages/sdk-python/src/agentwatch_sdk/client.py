@@ -5,6 +5,7 @@ import os
 import re
 from email.message import Message
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
@@ -47,10 +48,13 @@ def _policy_path(target: str) -> str:
 class AgentWatchAuthError(HTTPError):
     """The worker answered 401 or 403. An HTTPError, so callers that branch on `code` still work.
 
-    The message names the status and where the key comes from, never the key itself.
+    The message names the status and where the key comes from, never the key itself. When the
+    request was redirected (`url` differs from `requested_url`) it says so: the key is not
+    forwarded across a redirect, so a plain http address that a proxy sends to https ends here
+    with a 401 that is not the key's fault.
     """
 
-    def __init__(self, url: str, status: int, key_sent: bool):
+    def __init__(self, url: str, status: int, key_sent: bool, requested_url: str | None = None):
         if status == 401:
             problem = (
                 "rejected the API key (unknown, revoked or expired)"
@@ -64,14 +68,45 @@ class AgentWatchAuthError(HTTPError):
                 if key_sent
                 else "refused the request, and no API key was sent"
             )
-        super().__init__(
-            url,
-            status,
-            f"AgentWatch {problem}. Set {API_KEY_VARIABLE} or pass api_key= with a current SDK "
-            "key from Settings > SDK keys.",
-            Message(),
-            None,
-        )
+        if requested_url is not None and url != requested_url:
+            # The rejection came from the redirect target, which never saw the key.
+            problem = f"answered {status} to a redirected request"
+            advice = _redirect_advice(url, requested_url, key_sent)
+        else:
+            advice = (
+                f"Set {API_KEY_VARIABLE} or pass api_key= with a current SDK key from "
+                "Settings > SDK keys."
+            )
+        super().__init__(url, status, f"AgentWatch {problem}. {advice}", Message(), None)
+
+
+def _redirect_advice(final_url: str, requested_url: str, key_sent: bool) -> str:
+    """Explain a redirected 401/403 using only the final URL's scheme, host and path.
+
+    The query string and any userinfo are dropped so a redirect target cannot put a secret into
+    an error message.
+    """
+    final = urlsplit(final_url)
+    host = final.hostname or "?"
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = f":{final.port}" if final.port is not None else ""
+    except ValueError:
+        port = ""
+    origin = f"{final.scheme}://{host}{port}"
+    request_path = urlsplit(requested_url).path
+    api_path = (
+        final.path[: -len(request_path)]
+        if request_path and final.path.endswith(request_path)
+        else final.path
+    )
+    forwarded = "The API key was not forwarded to the new address. " if key_sent else ""
+    return (
+        f"The request was redirected to {origin}{final.path}. {forwarded}"
+        f"Use {origin}{api_path.rstrip('/')} as AGENTWATCH_API_URL (or pass it as base_url)"
+        f"{' and keep the same API key' if key_sent else ''}."
+    )
 
 
 def _checked_api_key(api_key: object, source: str) -> str:
@@ -138,8 +173,9 @@ class LiveClient:
         except HTTPError as error:
             if error.code in (401, 403):
                 error.close()  # release the connection before replacing the error
+                requested_url = self.base_url + path
                 raise AgentWatchAuthError(
-                    error.url or self.base_url + path, error.code, self._api_key is not None
+                    error.url or requested_url, error.code, self._api_key is not None, requested_url
                 ) from None
             raise
         if len(result) > MAX_RESPONSE_BYTES:

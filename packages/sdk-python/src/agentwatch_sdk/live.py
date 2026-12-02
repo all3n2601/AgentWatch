@@ -34,7 +34,7 @@ def label_text(value: str) -> str:
 Identifier = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(postgres_text)
 ]
-# A producer-chosen model name (for example "qwen3:1.7b"), shown as given and never guessed.
+# A producer-chosen model name (for example "qwen3:1.7b"), recorded as given and never guessed.
 ModelLabel = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(label_text)
 ]

@@ -38,7 +38,9 @@ client = LiveClient("https://agentwatch.example.com", api_key=key)  # the argume
   pasted from a file) or non-ASCII characters raises `ValueError` instead of being sent.
 - The key is sent only to the base URL you give, and never forwarded across a redirect. Use
   `https://` for any address that is not on a private network: over plain `http://` the key
-  travels unencrypted.
+  travels unencrypted. If the address redirects (for example `http://` to `https://`), the
+  retry has no key and the `401` message says the request was redirected and names the final
+  address to use as `AGENTWATCH_API_URL`.
 - The key never appears in `repr(client)`, in exceptions or in the SDK's messages. Do not log it.
 - A `401` or `403` raises `AgentWatchAuthError`, a subclass of `urllib.error.HTTPError` (`.status`
   and `.code` hold the status). Its message says whether a key was sent and points to
@@ -58,8 +60,8 @@ python packages/sdk-python/examples/record_run.py --model qwen3:1.7b
 ```
 
 `--model` (or `RunCreate(model=...)`) is an optional label of at most 128 characters without
-control characters. It is shown as given and is never inferred; a run without one is shown as
-having no model recorded. Retrying a registration with the same `request_id` but a different
+control characters. It is recorded as given with the run's registration (the run's record in the
+API holds it) and is never inferred; a run without one is registered with no model. Retrying a registration with the same `request_id` but a different
 `model` is a `409` conflict, like any other changed registration field.
 
 The client does not retry. After an uncertain outcome (a timeout, a dropped connection), resend

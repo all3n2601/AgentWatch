@@ -69,6 +69,19 @@ Next.js's `Origin` and `Host` comparison, so a deployment behind a proxy that do
 the public host must list it in `serverActions.allowedOrigins`. Operator steps, what a member
 sees and the web-specific limits are in [enterprise accounts](../enterprise-accounts.md).
 
+## SDK distribution (PR 3)
+
+The Python SDK reaches enterprises as one wheel, not through a package index. The wheel is built
+at release time with `make sdk-wheel` (`scripts/build_sdk_wheel.py`), which writes the wheel and a
+`manifest.json` (file name, version, SHA-256, size, Python requirement, commit) to a directory
+the operator mounts and points the web server at with `AGENTWATCH_SDK_DIR`. The web server
+re-reads the manifest and wheel on every request and re-checks the file's size and SHA-256
+against the manifest before serving those same bytes; any mismatch is a `503` with no wheel. That
+check catches a stale, truncated or damaged file. It is not a signature: whoever can write the
+directory can write both files. Downloads are not audited because the worker's audit log has no
+such action, and the symlink guard on the served file relies on `O_NOFOLLOW` (POSIX only). The
+SHA-256 is reproducible only for the same toolchain, and was checked on one machine.
+
 ## Known gaps and limits
 
 These are stated so reviewers and operators do not assume more isolation than exists.
@@ -191,9 +204,10 @@ by restoring the backup taken before upgrading. Upgrade in this order:
    measurement present the same value as `AGENTWATCH_API_KEY` (or an enterprise SDK key to
    record into one enterprise); the web server presents it only with `AGENTWATCH_WEB_AUTH=off`.
 
-Until the web sign-in and SDK-key PRs land, a shared deployment must stay on the pre-upgrade
-worker: do not upgrade a shared worker until its clients can send credentials (the run
-publisher and the dataset extractor's API source still cannot). `open` mode makes
+The web sign-in and SDK-key work exists on unmerged branches. Until it merges and the run
+publisher and the dataset extractor's API source can send a credential (they still cannot), a
+shared deployment must stay on the pre-upgrade worker: do not upgrade a shared worker until its
+clients can send credentials. `open` mode makes
 every caller without a header the platform service, which reads every enterprise's runs, so it
 is only for a single-operator worker on a private network with no enterprise data; the worker
 enforces the last part by refusing open mode beside enterprise accounts unless

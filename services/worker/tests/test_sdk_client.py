@@ -235,6 +235,31 @@ def test_key_is_not_forwarded_to_a_redirect_target(fake_server, monkeypatch):
     assert "authorization" not in elsewhere.seen[-1]
 
 
+def test_redirected_rejection_says_the_key_was_not_forwarded(fake_server, monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    elsewhere = fake_server(status=401, body=b'{"detail":"no"}')
+    origin = fake_server(redirect_to=f"{elsewhere.url}/v1/live/runs?token=hunter2&limit=50")
+    with pytest.raises(AgentWatchAuthError) as raised:
+        LiveClient(origin.url, api_key=KEY).list_runs()
+    message = str(raised.value)
+    assert "redirected to " + elsewhere.url + "/v1/live/runs." in message
+    assert "was not forwarded" in message
+    assert f"Use {elsewhere.url} as AGENTWATCH_API_URL" in message
+    assert "rejected the API key" not in message
+    assert KEY not in message
+    assert "hunter2" not in message and "token=" not in message
+    assert "authorization" not in elsewhere.seen[-1]
+
+
+def test_unredirected_rejection_keeps_the_key_advice(fake_server, monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    server = fake_server(status=401, body=b'{"detail":"no"}')
+    with pytest.raises(AgentWatchAuthError) as raised:
+        LiveClient(server.url, api_key=KEY).list_runs()
+    assert "redirected" not in str(raised.value)
+    assert "Settings > SDK keys" in str(raised.value)
+
+
 # ---- end to end: a key made through the identity store, a real worker in required mode ----
 
 
