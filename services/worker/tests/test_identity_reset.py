@@ -6,11 +6,13 @@ Every credential is generated at runtime; no test uses a fixed password or token
 import json
 import os
 import secrets
+import threading
 from importlib.resources import files
 from uuid import uuid4
 
 import psycopg
 import pytest
+from agentwatch_worker import identity_store
 from agentwatch_worker.credentials import hash_token
 from agentwatch_worker.identity_limits import INVITE_SECONDS, LOGIN_FAILURE_LIMIT
 from agentwatch_worker.identity_store import (
@@ -19,6 +21,7 @@ from agentwatch_worker.identity_store import (
     IdentityStore,
     InviteInvalidError,
     NotFoundError,
+    RateLimitedError,
     ResetInvalidError,
 )
 from psycopg import sql
@@ -261,6 +264,78 @@ def test_reset_does_not_change_other_enterprise_users(
     assert identity.resolve_session(other_session["session_token"]) is None
     first = identity.login("a@x.com", member_password)
     assert identity.resolve_session(first["session_token"])["user_id"] == member["user_id"]
+
+
+def test_login_in_flight_during_a_reset_does_not_keep_access(
+    identity, admin, member, member_password, monkeypatch
+):
+    """A login that verified the old password before the reset commits must not outlive it."""
+    verified = threading.Event()
+    proceed = threading.Event()
+    real_verify = identity_store.verify_password
+
+    def verify_then_wait(password, stored_hash):
+        result = real_verify(password, stored_hash)
+        if result:
+            verified.set()
+            assert proceed.wait(timeout=30)
+        return result
+
+    monkeypatch.setattr(identity_store, "verify_password", verify_then_wait)
+    outcome: dict[str, object] = {}
+
+    def sign_in_with_old_password():
+        try:
+            outcome["session"] = identity.login("a@x.com", member_password)
+        except AuthFailedError as error:  # the only acceptable refusal, asserted below
+            outcome["error"] = error
+
+    reset = identity.create_password_reset(admin["user_id"], member["user_id"])
+    login_thread = threading.Thread(target=sign_in_with_old_password)
+    login_thread.start()
+    assert verified.wait(timeout=30)
+    new_password = fresh_password()
+    reset_thread = threading.Thread(
+        target=lambda: outcome.__setitem__(
+            "reset", identity.reset_password(reset["token"], new_password)
+        )
+    )
+    reset_thread.start()
+    # With the per-email lock the reset waits for the login; without it the reset commits now.
+    reset_thread.join(timeout=2)
+    proceed.set()
+    login_thread.join(timeout=30)
+    reset_thread.join(timeout=30)
+
+    assert not login_thread.is_alive()
+    assert not reset_thread.is_alive()
+    assert "reset" in outcome
+    in_flight = outcome.get("session")
+    if in_flight is not None:
+        assert identity.resolve_session(in_flight["session_token"]) is None
+    else:
+        assert isinstance(outcome["error"], AuthFailedError)
+    # The reset's own session works and the new password signs in.
+    assert identity.resolve_session(outcome["reset"]["session_token"]) is not None
+    identity.login("a@x.com", new_password)
+
+
+def test_reset_waiting_on_the_login_lock_is_rate_limited_and_keeps_the_token(
+    client, identity, admin, member, monkeypatch
+):
+    monkeypatch.setattr(identity_store, "LOGIN_LOCK_TIMEOUT_SECONDS", 1)
+    reset = identity.create_password_reset(admin["user_id"], member["user_id"])
+    with client.app.state.store.connect() as holder:
+        holder.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+            (identity_store.LOGIN_LOCK_NAMESPACE, "a@x.com"),
+        )
+
+        with pytest.raises(RateLimitedError):
+            identity.reset_password(reset["token"], fresh_password())
+
+    # The refused attempt consumed nothing.
+    identity.reset_password(reset["token"], fresh_password())
 
 
 # HTTP routes.

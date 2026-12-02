@@ -403,6 +403,12 @@ class IdentityStore:
         token usable. The result has the shape of `login`. The per-email failed-login count is
         derived from append-only audit rows, so there is nothing to clear; this session is
         returned directly and does not consult the limit.
+
+        The reset takes the per-email advisory lock that `login` holds, so a login that already
+        verified the old password finishes (and its session is revoked here) before the hash
+        changes, and a later login waits and sees the new hash. Locks are taken in the order
+        advisory lock, user row, invite row, which matches `login` and `create_password_reset`;
+        the invite row is first read without a lock only to learn whose lock to take.
         """
         validate_password(password)
         try:
@@ -411,19 +417,37 @@ class IdentityStore:
             raise ResetInvalidError("Reset link is invalid or expired") from None
         password_hash = hash_password(password)
         with self.store.connect() as conn:
+            target = conn.execute(
+                "SELECT user_id, email FROM invites WHERE token_hash=%s "
+                "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now()",
+                (token_hash,),
+            ).fetchone()
+            if target is None:
+                raise ResetInvalidError("Reset link is invalid or expired")
+            conn.execute(
+                "SELECT set_config('lock_timeout', %s, true)", (f"{LOGIN_LOCK_TIMEOUT_SECONDS}s",)
+            )
+            try:
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+                    (LOGIN_LOCK_NAMESPACE, login_key(target["email"])),
+                )
+            except LockNotAvailable:
+                raise RateLimitedError("Too many attempts; try again later") from None
+            # Row locks below wait as long as their holders' short transactions run.
+            conn.execute("SELECT set_config('lock_timeout', '0', true)")
+            user = conn.execute(
+                "SELECT enterprise_id, status FROM users WHERE user_id=%s FOR UPDATE",
+                (target["user_id"],),
+            ).fetchone()
+            # Re-check under the row lock: another reset or a newer token may have used it.
             reset = conn.execute(
                 "SELECT user_id, email FROM invites WHERE token_hash=%s "
                 "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now() "
                 "FOR UPDATE",
                 (token_hash,),
             ).fetchone()
-            if reset is None:
-                raise ResetInvalidError("Reset link is invalid or expired")
-            user = conn.execute(
-                "SELECT enterprise_id, status FROM users WHERE user_id=%s FOR UPDATE",
-                (reset["user_id"],),
-            ).fetchone()
-            if user is None or user["status"] != "active":
+            if reset is None or user is None or user["status"] != "active":
                 raise ResetInvalidError("Reset link is invalid or expired")
             conn.execute(
                 "UPDATE users SET password_hash=%s WHERE user_id=%s",
