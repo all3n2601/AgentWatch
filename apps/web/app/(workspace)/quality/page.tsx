@@ -4,6 +4,7 @@ import {
   type QualityPageState,
 } from "@/components/pages/quality/quality-page";
 import { loadDatasetSnapshot } from "@/lib/dataset-load";
+import { requirePageAdmin } from "@/lib/page-guards";
 import { buildQualityPage } from "@/lib/quality-page";
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
+  await requirePageAdmin();
   const { view } = await searchParams;
   return (
     <QualityPage

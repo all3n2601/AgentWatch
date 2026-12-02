@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 import { ComparePageView } from "@/components/pages/compare/compare-page";
 import { buildComparePage, compareTab } from "@/lib/compare-page";
 import { loadRequestedRuns } from "@/lib/experiments";
+import { requirePageSession } from "@/lib/page-guards";
+import {
+  canReadSavedHistory,
+  noSavedHistory,
+} from "@/lib/saved-history-access";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -14,6 +19,7 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const session = await requirePageSession();
   const query = await searchParams;
   // A repeated query key is ambiguous, so it selects nothing rather than a guess.
   const single = (value: string | string[] | undefined) =>
@@ -22,7 +28,10 @@ export default async function Page({
     run: single(query.run),
     baseline: single(query.baseline),
   };
-  const data = await loadRequestedRuns([requested.run, requested.baseline]);
+  // Saved runs are platform research data; a member compares none until their own runs can be.
+  const data = canReadSavedHistory(session.user.role)
+    ? await loadRequestedRuns([requested.run, requested.baseline])
+    : noSavedHistory();
   return (
     <ComparePageView
       model={buildComparePage(data, requested)}

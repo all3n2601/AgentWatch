@@ -3,10 +3,12 @@ import {
   ModelOverviewPage,
   type ModelOverviewState,
 } from "@/components/model-overview";
+import { MemberHome } from "@/components/pages/home/member-home";
 import { loadDatasetSnapshot } from "@/lib/dataset-load";
 import { loadImportMap } from "@/lib/import-map";
 import { insightConfig } from "@/lib/insights";
 import { buildModelOverview } from "@/lib/model-overview";
+import { requirePageSession } from "@/lib/page-guards";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -31,6 +33,14 @@ export default async function Home({
 }: {
   searchParams: Promise<{ model?: string }>;
 }) {
+  const session = await requirePageSession();
+  // The overview is the project's own dataset; an enterprise member never reads it.
+  if (session.user.role !== "platform_admin")
+    return (
+      <MemberHome
+        enterpriseName={session.enterprise?.name ?? "Your enterprise"}
+      />
+    );
   const { model } = await searchParams;
   return (
     <ModelOverviewPage

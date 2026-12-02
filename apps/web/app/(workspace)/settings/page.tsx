@@ -3,6 +3,7 @@ import type { SettingsConnection } from "@/components/pages/settings/settings-fo
 import { SettingsPage } from "@/components/pages/settings/settings-page";
 import { apiUrl } from "@/lib/experiments";
 import { insightConfig } from "@/lib/insights";
+import { requirePageSession } from "@/lib/page-guards";
 import {
   checkApiReadiness,
   displayServiceUrl,
@@ -37,6 +38,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
+  await requirePageSession();
   const { view } = await searchParams;
   return (
     <SettingsPage

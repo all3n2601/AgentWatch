@@ -55,7 +55,7 @@ export function TopBar({
         action={searchAction}
         className="order-last basis-full lg:order-none lg:mx-auto lg:max-w-xl lg:basis-auto"
       />
-      <div className="ml-auto flex items-center gap-2 lg:ml-0">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 lg:ml-0">
         {actions}
         <ThemeToggle
           compact

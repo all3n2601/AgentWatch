@@ -465,14 +465,19 @@ export type LiveRunsResult =
 export type RunsPageData = {
   saved: {
     rows: RunsPageRow[];
-    /** "local" means run history was unreachable and local artifacts are shown. */
-    source: "database" | "local";
+    /**
+     * "local" means run history was unreachable and local artifacts are shown;
+     * "restricted" means saved research history does not apply to this account.
+     */
+    source: "database" | "local" | "restricted";
     warnings: string[];
     nextCursor: number | null;
   };
   live: LiveRunsResult;
   /** The live-run cursor this page was read at; null for the newest page. */
   liveBefore: number | null;
+  /** The enterprise filter applied to the live list (a platform admin's); kept across live pages. */
+  enterprise?: string;
 };
 
 const olderHistorySchema = z.object({

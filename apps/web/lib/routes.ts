@@ -37,9 +37,28 @@ export const SECTION_PATHS = {
 
 export type Section = keyof typeof SECTION_PATHS;
 
+/**
+ * The platform admin area. The pages are built with the admin dashboard, so these are the
+ * literal paths typed as `Route` until they exist for Next's typed-route check; they are
+ * deliberately not in `SECTION_PATHS`, which holds single-segment workspace sections.
+ */
+export const ADMIN_PATHS = {
+  admin: "/admin" as Route,
+  audit: "/admin/audit" as Route,
+} as const;
+
+/** Pages that work without a session (proxy-core.ts `PUBLIC_PATHS`). */
+export const AUTH_PATHS = {
+  login: "/login",
+  acceptInvite: "/accept-invite",
+  resetPassword: "/reset-password",
+} as const satisfies Record<string, Route>;
+
 /** Query parameters of the Runs page link; typed from the selection so they cannot drift. */
 export type RunsQueryParams = Partial<Record<SelectionParam, string>> & {
   liveBefore?: string;
+  /** A platform admin's enterprise filter (lib/enterprise-scope.ts). */
+  enterprise?: string;
 };
 
 const withQuery = (path: string, query: Record<string, string | undefined>) => {
@@ -59,7 +78,10 @@ export const routes = {
     withQuery(`/runs/${encodeURIComponent(runId)}`, { tab }),
   compare: (run?: string, baseline?: string) =>
     withQuery("/compare", { run, baseline }),
-  live: (liveRun?: string) => withQuery("/live", { liveRun }),
+  live: (liveRun?: string, enterprise?: string) =>
+    withQuery("/live", { liveRun, enterprise }),
+  adminEnterprise: (enterpriseId: string) =>
+    `/admin/enterprises/${encodeURIComponent(enterpriseId)}` as Route,
   liveExport: (runId: string) =>
     `/api/live/runs/${encodeURIComponent(runId)}/export`,
 };

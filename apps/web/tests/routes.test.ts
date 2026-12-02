@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import nextConfig from "../next.config";
-import { routes, SECTION_PATHS } from "../lib/routes";
+import { ADMIN_PATHS, AUTH_PATHS, routes, SECTION_PATHS } from "../lib/routes";
 
 const RUN = "127d9be5-079e-4122-96fb-d5995bf71752";
 
@@ -23,6 +23,21 @@ test("every section path is a distinct top-level route", () => {
   const paths = Object.values(SECTION_PATHS);
   assert.equal(new Set(paths).size, paths.length);
   for (const path of paths) assert.match(path, /^\/[a-z]*$/);
+});
+
+test("admin and sign-in paths are kept apart from the single-segment workspace sections", () => {
+  const sections = new Set<string>(Object.values(SECTION_PATHS));
+  for (const path of [
+    ...Object.values(ADMIN_PATHS),
+    ...Object.values(AUTH_PATHS),
+  ]) {
+    assert.ok(!sections.has(path), path);
+    assert.match(path, /^\/[a-z-]+(\/[a-z-]+)*$/);
+  }
+  assert.equal(ADMIN_PATHS.admin, "/admin");
+  assert.equal(AUTH_PATHS.login, "/login");
+  assert.equal(routes.adminEnterprise("3f1c"), "/admin/enterprises/3f1c");
+  assert.equal(routes.adminEnterprise("a/b"), "/admin/enterprises/a%2Fb");
 });
 
 test("legacy pages redirect, with a run id to that run's tab and without one to the replacement", async () => {

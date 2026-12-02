@@ -1,9 +1,12 @@
 import * as React from "react";
+import { EnterpriseSelector } from "@/components/shell/enterprise-selector";
 import { NavRail } from "@/components/shell/nav-rail";
-import { WORKSPACE_NAVIGATION } from "@/components/shell/navigation";
+import { navigationFor } from "@/components/shell/navigation";
 import { TopBar } from "@/components/shell/top-bar";
 import { WorkspacePreferences } from "@/components/shell/workspace-preferences";
 import type { AccountSummary } from "@/lib/account-summary";
+import type { EnterpriseChoice } from "@/lib/enterprise-scope";
+import type { Role } from "@/lib/identity-api";
 import { cn } from "@/lib/utils";
 
 /**
@@ -16,9 +19,15 @@ import { cn } from "@/lib/utils";
 export function WorkspaceFrame({
   children,
   account,
+  role,
+  enterprises,
 }: {
   children: React.ReactNode;
   account?: AccountSummary;
+  /** Decides which pages the sidebar lists; the pages themselves also check the role. */
+  role: Role;
+  /** A platform admin's enterprise filter choices; null when unreadable, unused for members. */
+  enterprises: readonly EnterpriseChoice[] | null;
 }) {
   return (
     <div className="aw-canvas min-h-dvh fit:flex fit:h-dvh fit:flex-col fit:overflow-hidden">
@@ -29,10 +38,21 @@ export function WorkspaceFrame({
       >
         Skip to content
       </a>
-      <TopBar workspace="Agent Flow Studio" account={account} />
+      <TopBar
+        workspace="Agent Flow Studio"
+        account={account}
+        actions={
+          role === "platform_admin" ? (
+            // useSearchParams needs a boundary; the control renders nothing off Runs and Live.
+            <React.Suspense fallback={null}>
+              <EnterpriseSelector enterprises={enterprises} />
+            </React.Suspense>
+          ) : undefined
+        }
+      />
       <div className="flex flex-col gap-4 px-4 pt-4 pb-6 sm:px-6 md:flex-row md:items-start md:gap-6 fit:min-h-0 fit:flex-1 fit:items-stretch fit:pb-3">
         <NavRail
-          items={WORKSPACE_NAVIGATION}
+          items={navigationFor(role)}
           className="md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:shrink-0 fit:static fit:h-full fit:max-h-none"
         />
         <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">{children}</div>

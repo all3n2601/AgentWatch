@@ -101,6 +101,8 @@ const auditEventSchema = z.object({
   detail: z.record(z.string(), z.unknown()),
 });
 
+/** The two kinds of account the worker issues sessions to. */
+export type Role = z.infer<typeof role>;
 export type UserOut = z.infer<typeof userSchema>;
 export type EnterpriseRef = z.infer<typeof enterpriseRefSchema>;
 export type Me = z.infer<typeof meSchema>;

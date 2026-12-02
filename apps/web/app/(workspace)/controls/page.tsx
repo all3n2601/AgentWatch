@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ControlsPage } from "@/components/pages/controls/controls-page";
+import { requirePageAdmin } from "@/lib/page-guards";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -7,6 +8,7 @@ export const metadata: Metadata = {
   description: "Versioned manual concurrency limits for coding-agent runs",
 };
 
-export default function Page() {
+export default async function Page() {
+  await requirePageAdmin();
   return <ControlsPage />;
 }

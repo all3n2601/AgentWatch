@@ -124,15 +124,23 @@ export function useRunFeed(runId: string | null) {
   return { feed: visible, readAgain };
 }
 
-/** Polls the newest page of live runs, and remembers the newest run when first listed. */
-export function useRunList() {
+/**
+ * Polls the newest page of live runs, and remembers the newest run when first listed.
+ * `enterprise` is a platform admin's validated filter; callers remount the hook's owner when
+ * it changes so the remembered newest run never belongs to another scope.
+ */
+export function useRunList(enterprise?: string) {
   const [list, setList] = useState<RunListFeed>(initialRunList);
   const [firstNewest, setFirstNewest] = useState<string | null>(null);
   const poller = useRef<ReturnType<typeof startPolling> | null>(null);
   useEffect(() => {
     let current = initialRunList;
+    const liveListApi = createLiveApi("/api/live/runs", {
+      timeoutMs: BROWSER_TIMEOUT_MS,
+      enterprise,
+    });
     const polling = startPolling(async (signal) => {
-      const result = await liveApi.runPage(undefined, signal);
+      const result = await liveListApi.runPage(undefined, signal);
       if (signal.aborted) return null;
       current = result.ok
         ? { page: result.data, connection: { status: "connected" } }
@@ -154,7 +162,7 @@ export function useRunList() {
       polling.stop();
       poller.current = null;
     };
-  }, []);
+  }, [enterprise]);
   const readAgain = useCallback(() => poller.current?.now(), []);
   return { list, firstNewest, readAgain };
 }

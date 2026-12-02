@@ -251,7 +251,10 @@ export function RunsBrowser({
 
   const liveUnavailable = data.live.status === "unavailable";
   // Another live page holds other rows, so it opens on its first list page.
-  const otherLivePage = runsSelectionQuery({ ...selection, page: 0 });
+  const otherLivePage = {
+    ...runsSelectionQuery({ ...selection, page: 0 }),
+    enterprise: data.enterprise,
+  };
   const liveNext =
     data.live.status === "ready" && data.live.nextCursor !== null
       ? routes.runs({

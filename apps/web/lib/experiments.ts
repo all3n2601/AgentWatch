@@ -76,8 +76,8 @@ export const liveRunsUrl = () => `${apiUrl()}/v1/live/runs`;
 export const policyUrl = () =>
   `${apiUrl()}/v1/policies/concurrency/coding-agent`;
 /** Live runs API client for the web server: worker calls carry the signed-in session. */
-export const serverLiveApi = () =>
-  createLiveApi(liveRunsUrl(), { fetchImpl: workerFetch });
+export const serverLiveApi = (enterprise?: string) =>
+  createLiveApi(liveRunsUrl(), { fetchImpl: workerFetch, enterprise });
 /** Policy API client for the web server: worker calls carry the signed-in session. */
 export const serverPolicyApi = () =>
   createPolicyApi(

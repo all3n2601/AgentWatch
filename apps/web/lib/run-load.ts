@@ -1,28 +1,19 @@
+import type { Role } from "./identity-api";
 import {
   loadExperiments,
   loadRequestedRuns,
   serverLiveApi,
 } from "./experiments";
-import { isLiveRunId } from "./live-api";
-import type { DashboardData } from "./experiment-schema";
-import type { RunView } from "./unified-runs";
+import { loadRunViewWith } from "./run-load-core";
 
-/**
- * One run for its own page or summary, whichever store holds it: the live API is asked first,
- * then saved history. Null means neither has it; no other run is substituted.
- */
-export async function loadRunView(
-  runId: string,
-): Promise<{ view: RunView; data: DashboardData } | null> {
-  if (!isLiveRunId(runId)) return null;
-  const live = await serverLiveApi().runSnapshot(runId, 0, {
-    limit: 1,
-  });
-  // A live run needs no saved-run lookup, and a failed lookup would add a misleading warning.
-  const data = live.ok
-    ? await loadExperiments()
-    : await loadRequestedRuns([runId]);
-  if (live.ok) return { view: { source: "live", snapshot: live.data }, data };
-  const saved = data.experiments.find((run) => run.run_id === runId);
-  return saved ? { view: { source: "saved", run: saved }, data } : null;
-}
+/** One run for its own page or summary, as `loadRunViewWith` reads it for this role. */
+export const loadRunView = (runId: string, role: Role) =>
+  loadRunViewWith(
+    {
+      liveSnapshot: (id) => serverLiveApi().runSnapshot(id, 0, { limit: 1 }),
+      loadExperiments: () => loadExperiments(),
+      loadRequestedRuns,
+    },
+    runId,
+    role,
+  );

@@ -2,6 +2,7 @@ import "server-only";
 import type { AssistantSources, Loaded } from "./assistant-tools";
 import { loadDatasetSnapshot } from "./dataset-load";
 import { loadExperiments, serverLiveApi } from "./experiments";
+import type { Role } from "./identity-api";
 import { loadImportMap } from "./import-map";
 import type { Ready } from "./overview-model";
 import { loadRunView } from "./run-load";
@@ -12,7 +13,7 @@ import { fromLivePage, fromSaved, type UnifiedRun } from "./unified-runs";
  * and the ingestion database's live and saved runs. Each source is read at
  * most once per request; a failure is reported to the model, not hidden.
  */
-export function requestSources(): AssistantSources {
+export function requestSources(role: Role): AssistantSources {
   const once = <T>(load: () => Promise<T>) => {
     let pending: Promise<T> | undefined;
     return () => (pending ??= load());
@@ -48,6 +49,6 @@ export function requestSources(): AssistantSources {
     importMap: once(() => loadImportMap()),
     liveRuns,
     savedRuns,
-    runView: async (runId) => (await loadRunView(runId))?.view ?? null,
+    runView: async (runId) => (await loadRunView(runId, role))?.view ?? null,
   };
 }

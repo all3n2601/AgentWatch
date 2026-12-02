@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { RunDetailPage } from "@/components/pages/run-detail/run-detail-page";
 import { insightConfig } from "@/lib/insights";
+import { requirePageSession } from "@/lib/page-guards";
 import { loadRunView } from "@/lib/run-load";
 export const dynamic = "force-dynamic";
 
@@ -24,15 +25,20 @@ export default async function RunRoute({
 }: {
   params: Promise<{ runId: string }>;
 }) {
+  const session = await requirePageSession();
   const { runId } = await params;
-  const loaded = await loadRunView(runId);
+  const role = session.user.role;
+  const loaded = await loadRunView(runId, role);
   if (!loaded) notFound();
   return (
     <RunDetailPage
       key={runId}
       view={loaded.view}
       data={loaded.data}
-      insightsEnabled={insightConfig(process.env) !== null}
+      // AI summaries read platform data through an admin-only route.
+      insightsEnabled={
+        role === "platform_admin" && insightConfig(process.env) !== null
+      }
     />
   );
 }
