@@ -90,6 +90,9 @@ export const routes = {
       unlabelled: unlabelled ? "1" : undefined,
       enterprise,
     }),
+  /** Settings; `view` opens one of a member's tabs (components/pages/settings/sections.ts). */
+  settings: (view?: "account" | "keys" | "sdk") =>
+    withQuery("/settings", { view }),
   /** The Runs page: its selection parameters (lib/runs-page.ts) and live-run cursor. */
   runs: (query: RunsQueryParams = {}) => withQuery("/runs", query),
   run: (runId: string, tab?: RunTab) =>

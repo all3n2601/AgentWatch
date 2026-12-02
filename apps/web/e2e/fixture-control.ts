@@ -153,6 +153,18 @@ export async function restoreSavedHistory(request: APIRequestContext) {
   if (!response.ok()) throw new Error("Restoring saved history failed");
 }
 
+/** Makes the live run list answer 503 until the next reset or `restoreLiveList`. */
+export async function takeLiveListDown(request: APIRequestContext) {
+  const response = await request.post(`${CONTROL_URL}/live-list-down`);
+  if (!response.ok()) throw new Error("Taking the live run list down failed");
+}
+
+/** Brings the live run list back after `takeLiveListDown`. */
+export async function restoreLiveList(request: APIRequestContext) {
+  const response = await request.post(`${CONTROL_URL}/live-list-up`);
+  if (!response.ok()) throw new Error("Restoring the live run list failed");
+}
+
 /** Moves a run's attributions to their next scripted state; the last state then repeats. */
 export async function advanceAttributions(
   request: APIRequestContext,

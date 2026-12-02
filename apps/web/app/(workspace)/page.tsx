@@ -1,22 +1,66 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import {
   ModelOverviewPage,
   type ModelOverviewState,
 } from "@/components/model-overview";
-import { MemberHome } from "@/components/pages/home/member-home";
+import {
+  LiveHome,
+  LiveHomeLayout,
+  LiveHomeLoading,
+} from "@/components/pages/home/live-home";
 import { loadDatasetSnapshot } from "@/lib/dataset-load";
+import { loadEnterpriseChoices } from "@/lib/enterprise-options";
+import { ENTERPRISE_PARAM } from "@/lib/enterprise-scope";
+import {
+  homeAudience,
+  liveHomeQuery,
+  liveScopeName,
+} from "@/lib/home-audience";
 import { loadImportMap } from "@/lib/import-map";
 import { insightConfig } from "@/lib/insights";
+import { loadLiveOverview } from "@/lib/live-overview-load";
 import { buildModelOverview } from "@/lib/model-overview";
 import { requirePageSession } from "@/lib/page-guards";
+import { getSession, type Session } from "@/lib/session";
+import { webAuthMode } from "@/lib/web-auth";
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
+const DATASET_METADATA: Metadata = {
   // The root layout's title template only applies to nested routes.
   title: { absolute: "Overview · AgentWatch" },
   description:
     "One agent model's runs: outcomes, waiting by stage and the largest observed slowdown",
 };
+
+const LIVE_METADATA: Metadata = {
+  title: { absolute: "Home · AgentWatch" },
+  description: "Your recorded runs by model, with what they cannot show",
+};
+
+type Params = Record<string, string | string[] | undefined>;
+
+/**
+ * The tab title follows the page that renders. A session that cannot be read here is left to
+ * the page and layout, which report it; the title then stays the default.
+ */
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<Params>;
+}): Promise<Metadata> {
+  let session: Session | null;
+  try {
+    session = await getSession();
+  } catch {
+    return DATASET_METADATA;
+  }
+  if (!session) return DATASET_METADATA;
+  const { [ENTERPRISE_PARAM]: enterprise } = await searchParams;
+  return homeAudience(session.user.role, enterprise).kind === "live"
+    ? LIVE_METADATA
+    : DATASET_METADATA;
+}
 
 async function overviewState(model?: string): Promise<ModelOverviewState> {
   const snapshot = await loadDatasetSnapshot();
@@ -28,23 +72,74 @@ async function overviewState(model?: string): Promise<ModelOverviewState> {
     : { status: "no-models", release: snapshot.manifest.dataset_version };
 }
 
+/** Reads the live Home's runs and names the scope; the enterprise list is read only for an admin. */
+async function LiveHomeData({
+  enterprise,
+  memberEnterpriseName,
+  params,
+}: {
+  enterprise: string | undefined;
+  memberEnterpriseName: string | undefined;
+  params: Params;
+}) {
+  // The enterprise list is a worker admin route: with web auth off there is no admin identity
+  // to read it with, so the scope is then named by its id.
+  const namesEnterprise =
+    enterprise !== undefined && webAuthMode() === "required";
+  const [load, choices] = await Promise.all([
+    loadLiveOverview(enterprise, liveHomeQuery(params)),
+    namesEnterprise ? loadEnterpriseChoices() : null,
+  ]);
+  return (
+    <LiveHome
+      load={load}
+      scopeName={liveScopeName({ enterprise, memberEnterpriseName, choices })}
+      enterprise={enterprise}
+    />
+  );
+}
+
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ model?: string }>;
+  searchParams: Promise<Params>;
 }) {
   const session = await requirePageSession();
-  // The overview is the project's own dataset; an enterprise member never reads it.
-  if (session.user.role !== "platform_admin")
+  const params = await searchParams;
+  // The role is the verified session's; a member's `?enterprise=` and `?model=` are never
+  // trusted for scope (the worker pins members to their enterprise).
+  const audience = homeAudience(session.user.role, params[ENTERPRISE_PARAM]);
+  if (audience.kind === "live") {
+    const query = liveHomeQuery(params);
+    const memberEnterpriseName = session.enterprise?.name;
     return (
-      <MemberHome
-        enterpriseName={session.enterprise?.name ?? "Your enterprise"}
-      />
+      <LiveHomeLayout>
+        <Suspense
+          key={`${audience.enterprise}:${query.model}:${query.unlabelled}`}
+          fallback={
+            <LiveHomeLoading
+              scopeName={liveScopeName({
+                enterprise: audience.enterprise,
+                memberEnterpriseName,
+                choices: null,
+              })}
+            />
+          }
+        >
+          <LiveHomeData
+            enterprise={audience.enterprise}
+            memberEnterpriseName={memberEnterpriseName}
+            params={params}
+          />
+        </Suspense>
+      </LiveHomeLayout>
     );
-  const { model } = await searchParams;
+  }
   return (
     <ModelOverviewPage
-      state={await overviewState(model)}
+      state={await overviewState(
+        typeof params.model === "string" ? params.model : undefined,
+      )}
       chatEnabled={insightConfig(process.env) !== null}
     />
   );

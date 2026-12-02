@@ -14,13 +14,22 @@ import {
 } from "@/lib/enterprise-scope";
 import { SECTION_PATHS } from "@/lib/routes";
 
-/** The pages whose data the filter narrows; it is hidden everywhere else. */
+/**
+ * The pages whose data the filter narrows; it is hidden everywhere else. On Home it switches an
+ * admin between the dataset Overview (no enterprise) and one enterprise's recorded runs.
+ */
 const SCOPED_PATHS: readonly string[] = [
+  SECTION_PATHS.overview,
   SECTION_PATHS.runs,
   SECTION_PATHS.live,
 ];
-/** Cursors and selections that belong to the previous scope's list. */
-const RESET_ON_CHANGE = ["liveBefore", "liveRun"] as const;
+/** Cursors and selections that belong to the previous scope's list or models. */
+const RESET_ON_CHANGE = [
+  "liveBefore",
+  "liveRun",
+  "model",
+  "unlabelled",
+] as const;
 
 /**
  * A platform admin's enterprise filter for the Runs and Live pages, kept in `?enterprise=` so

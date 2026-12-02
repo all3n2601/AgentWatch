@@ -37,6 +37,8 @@ const identity = createIdentityFixture();
 const IDENTITY_ROUTE_ROOTS = new Set(["v1/auth", "v1/admin", "v1/enterprise"]);
 /** While set, saved history answers 503, as the worker does without its database. */
 let savedHistoryDown = false;
+/** While set, the live run list answers 503 (sign-in and run reads keep working). */
+let liveListDown = false;
 
 const send = (res: http.ServerResponse, status: number, body?: unknown) => {
   if (body === undefined) return void res.writeHead(status).end();
@@ -176,6 +178,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       savedRuns.clear();
       requestLog.length = 0;
       savedHistoryDown = false;
+      liveListDown = false;
       return send(res, 204);
     }
     if (req.method === "GET" && parts[1] === "requests")
@@ -193,6 +196,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     }
     if (req.method === "POST" && parts[1] === "saved-history-up") {
       savedHistoryDown = false;
+      return send(res, 204);
+    }
+    if (req.method === "POST" && parts[1] === "live-list-down") {
+      liveListDown = true;
+      return send(res, 204);
+    }
+    if (req.method === "POST" && parts[1] === "live-list-up") {
+      liveListDown = false;
       return send(res, 204);
     }
     const run = runs.get(parts[2] ?? "");
@@ -268,6 +279,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       : send(res, 404, { detail: "Run not found" });
   }
   if (parts.join("/") === "v1/live/runs") {
+    if (liveListDown) return send(res, 503, { detail: "Database unavailable" });
     const scope = identity.liveScope(
       req.headers.authorization,
       url.searchParams.get("enterprise"),

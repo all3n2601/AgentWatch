@@ -263,7 +263,7 @@ export function stepSampleRunIds(
 const STEP_TYPE_LABELS: Record<string, string> = {
   model_call: "Model calls",
   tool: "Tool calls",
-  retrieval: "Retrieval",
+  retrieval: "Retrieval calls",
   other: "Other",
 };
 const STEP_STATE_LABELS: Record<StepState, string> = {
