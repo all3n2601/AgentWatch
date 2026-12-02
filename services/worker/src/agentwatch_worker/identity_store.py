@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg import Connection
-from psycopg.errors import UniqueViolation
+from psycopg.errors import LockNotAvailable, UniqueViolation
 from psycopg.types.json import Jsonb
 
 from agentwatch_worker.credentials import (
@@ -28,6 +28,8 @@ from agentwatch_worker.identity_limits import (
     KEY_USED_UPDATE_SECONDS,
     LOGIN_FAILURE_LIMIT,
     LOGIN_FAILURE_WINDOW_SECONDS,
+    LOGIN_LOCK_TIMEOUT_SECONDS,
+    LOGIN_STATEMENT_TIMEOUT_SECONDS,
     SESSION_ABSOLUTE_SECONDS,
     SESSION_IDLE_SECONDS,
 )
@@ -37,6 +39,12 @@ INVITE_TOKEN_PREFIX = "aw_inv_"
 SESSION_TOKEN_PREFIX = "aw_sess_"
 API_KEY_PREFIX = "aw_live_"
 LOGIN_FAILED_MESSAGE = "Invalid email or password"
+# First key of the two-integer advisory lock serializing login attempts per email. The
+# two-integer key space is separate from the single-bigint one the migration (730501),
+# run-creation (730502) and policy (730503) locks use, so an attacker-chosen email cannot
+# collide with them; the number is distinct (attribution uses 730504) so a grep finds one
+# lock per number.
+LOGIN_LOCK_NAMESPACE = 730505
 ROLES = ("platform_admin", "enterprise_member")
 ENTERPRISE_STATUSES = ("active", "suspended")
 USER_STATUSES = ("active", "deactivated")
@@ -411,8 +419,19 @@ class IdentityStore:
         """
         key = login_key(email)
         with self.store.connect() as conn:
-            # Own lock id space (hashed key); the migration locks use fixed ids.
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+            conn.execute(
+                "SELECT set_config('lock_timeout', %s, true), "
+                "set_config('statement_timeout', %s, true)",
+                (f"{LOGIN_LOCK_TIMEOUT_SECONDS}s", f"{LOGIN_STATEMENT_TIMEOUT_SECONDS}s"),
+            )
+            try:
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (LOGIN_LOCK_NAMESPACE, key)
+                )
+            except LockNotAvailable:
+                raise RateLimitedError("Too many failed logins; try again later") from None
+            # The count below must see failures committed by attempts that held this lock
+            # before us, which relies on the default READ COMMITTED isolation.
             failures = conn.execute(
                 "SELECT count(*) AS n FROM audit_events WHERE action='login.failed' "
                 "AND target=%s AND at > now() - %s",

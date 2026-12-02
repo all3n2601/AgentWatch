@@ -1,6 +1,7 @@
 """Login, sessions and SDK keys against isolated PostgreSQL schemas."""
 
 import threading
+import time
 from uuid import uuid4
 
 import pytest
@@ -8,6 +9,7 @@ from agentwatch_worker import credentials
 from agentwatch_worker.credentials import hash_token
 from agentwatch_worker.identity_limits import LOGIN_FAILURE_LIMIT
 from agentwatch_worker.identity_store import (
+    LOGIN_LOCK_NAMESPACE,
     AuthFailedError,
     ConflictIdentityError,
     IdentityStore,
@@ -166,10 +168,54 @@ def test_parallel_failed_logins_cannot_exceed_the_rate_limit(client, identity, m
     assert not any(thread.is_alive() for thread in threads)
     assert len(outcomes) == attempts
     assert not any(isinstance(o, threading.BrokenBarrierError) for o in outcomes)
-    assert len(verifications) <= LOGIN_FAILURE_LIMIT
-    assert sum(isinstance(o, AuthFailedError) for o in outcomes) == len(verifications)
-    assert sum(isinstance(o, RateLimitedError) for o in outcomes) == attempts - len(verifications)
-    assert len(audit_rows(client, "login.failed")) == len(verifications)
+    # Attempts are serialized per key, so exactly the limit's worth get verified.
+    assert len(verifications) == LOGIN_FAILURE_LIMIT
+    assert sum(isinstance(o, AuthFailedError) for o in outcomes) == LOGIN_FAILURE_LIMIT
+    assert sum(isinstance(o, RateLimitedError) for o in outcomes) == attempts - LOGIN_FAILURE_LIMIT
+    assert len(audit_rows(client, "login.failed")) == LOGIN_FAILURE_LIMIT
+
+
+# hashtextextended(email, 0) of this address is exactly 730502, the run-creation lock id,
+# so the single-bigint form of the login lock would collide with it.
+COLLIDING_EMAIL = "#}:%*x.rj3:<@example.com"
+
+
+def test_login_lock_does_not_collide_with_the_run_creation_lock(client, identity):
+    with client.app.state.store.connect() as conn:
+        collision = conn.execute(
+            "SELECT hashtextextended(%s, 0) AS id", (COLLIDING_EMAIL,)
+        ).fetchone()
+    assert collision["id"] == 730502
+    outcome = []
+
+    def attempt():
+        try:
+            identity.login(COLLIDING_EMAIL, "wrong-password-xx")
+        except (AuthFailedError, RateLimitedError) as exc:
+            outcome.append(exc)
+
+    with client.app.state.store.connect() as holder:
+        holder.execute("SELECT pg_advisory_xact_lock(730502)")
+        thread = threading.Thread(target=attempt)
+        thread.start()
+        thread.join(timeout=2)
+        finished = not thread.is_alive()
+    thread.join(timeout=20)
+    assert finished, "login waited on the run-creation advisory lock"
+    assert [type(o) for o in outcome] == [AuthFailedError]
+
+
+def test_login_waiting_on_its_key_lock_times_out_as_rate_limited(client, identity, member):
+    started = time.monotonic()
+    with client.app.state.store.connect() as holder:
+        holder.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (LOGIN_LOCK_NAMESPACE, "a@x.com")
+        )
+        with pytest.raises(RateLimitedError):
+            identity.login("A@x.com", MEMBER_PASSWORD)
+    assert time.monotonic() - started < 15
+    assert audit_rows(client, "login.failed") == []
+    assert identity.login("a@x.com", MEMBER_PASSWORD)["session_token"]
 
 
 def test_login_failures_older_than_the_window_are_ignored(client, identity, member):
