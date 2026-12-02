@@ -47,6 +47,17 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@agentwatch/ui"],
   // Links are checked against the app's routes at typecheck time (lib/routes.ts).
   typedRoutes: true,
+  // Invite and reset links carry a token in the URL: no Referer leaves these pages, and
+  // nothing about them is cached.
+  async headers() {
+    return ["/login", "/accept-invite", "/reset-password"].map((source) => ({
+      source,
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+      ],
+    }));
+  },
   async redirects() {
     return [
       { source: "/overview", destination: "/", permanent: false },

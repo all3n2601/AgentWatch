@@ -4,6 +4,7 @@ import type {
   Me,
   UserOut,
 } from "./identity-api";
+import { SESSION_REASON } from "./proxy-core";
 import { safeNextPath, type WebAuthMode } from "./web-auth";
 
 // Session resolution and the page guards, with the cookie, worker call and Next.js
@@ -21,6 +22,17 @@ export class WorkerUnavailableError extends Error {
   constructor(detail: string) {
     super(`The sign-in service is unavailable: ${detail}`);
     this.name = "WorkerUnavailableError";
+  }
+}
+
+/**
+ * The worker refused the session because the account's enterprise is suspended (or the user
+ * deactivated). The guards send this to a login page that says so, rather than a bare sign-in.
+ */
+export class AccountSuspendedError extends Error {
+  constructor() {
+    super("This account or its enterprise is suspended.");
+    this.name = "AccountSuspendedError";
   }
 }
 
@@ -56,9 +68,10 @@ export async function resolveSession({
   if (!token) return null;
   const result = await me(token);
   if (result.ok) return { token, ...result.data };
-  // An expired, revoked or deactivated session is a sign-out; an unreachable worker is not.
-  if (result.kind === "unauthenticated" || result.kind === "forbidden")
-    return null;
+  // An expired or revoked session is a sign-out; a refused one (403: suspended enterprise)
+  // is told apart so the user learns why; an unreachable worker is neither.
+  if (result.kind === "unauthenticated") return null;
+  if (result.kind === "forbidden") throw new AccountSuspendedError();
   throw new WorkerUnavailableError(result.message);
 }
 
@@ -73,7 +86,14 @@ export function createGuards({
 }) {
   /** The signed-in session, or a redirect to sign in that returns to `nextPath` afterwards. */
   async function requireSession(nextPath?: string): Promise<Session> {
-    const session = await getSession();
+    let session: Session | null;
+    try {
+      session = await getSession();
+    } catch (error) {
+      if (error instanceof AccountSuspendedError)
+        return redirect(`/login?reason=${SESSION_REASON.suspended}`);
+      throw error;
+    }
     if (session) return session;
     const next = safeNextPath(nextPath);
     return redirect(

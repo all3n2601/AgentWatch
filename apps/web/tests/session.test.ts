@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { IdentityResult, Me } from "../lib/identity-api";
 import {
+  AccountSuspendedError,
   createGuards,
   LOCAL_DEV_SESSION,
   resolveSession,
@@ -98,15 +99,24 @@ test("a valid cookie becomes a session with the worker's user and enterprise", a
   assert.deepEqual(session, { token: "cookie-token", ...MEMBER_ME });
 });
 
-test("a worker 401 or 403 means no session", async () => {
-  for (const kind of ["unauthenticated", "forbidden"] as const) {
-    const session = await resolveSession({
+test("a worker 401 means no session", async () => {
+  const session = await resolveSession({
+    mode: "required",
+    readToken: async () => "stale",
+    me: async () => ({ ok: false, kind: "unauthenticated", message: "no" }),
+  });
+  assert.equal(session, null);
+});
+
+test("a worker 403 is a suspended account, not a plain sign-out", async () => {
+  await assert.rejects(
+    resolveSession({
       mode: "required",
       readToken: async () => "stale",
-      me: async () => ({ ok: false, kind, message: "no" }),
-    });
-    assert.equal(session, null, kind);
-  }
+      me: async () => ({ ok: false, kind: "forbidden", message: "suspended" }),
+    }),
+    AccountSuspendedError,
+  );
 });
 
 test("an unavailable or malformed worker answer throws instead of signing the user out", async () => {
@@ -134,9 +144,12 @@ test("an unavailable or malformed worker answer throws instead of signing the us
     );
 });
 
-function guards(session: Session | null) {
+function guards(session: Session | null | Error) {
   const api = createGuards({
-    getSession: async () => session,
+    getSession: async () => {
+      if (session instanceof Error) throw session;
+      return session;
+    },
     redirect: (url: string): never => {
       throw new Error(`redirect:${url}`);
     },
@@ -190,4 +203,21 @@ test("requireMember sends an admin to /admin and anonymous users to login", asyn
   await assert.rejects(guards(null).api.requireMember("/keys"), {
     message: "redirect:/login?next=%2Fkeys",
   });
+});
+
+test("a suspended account is sent to a login page that explains why, from every guard", async () => {
+  const suspended = guards(new AccountSuspendedError()).api;
+  for (const guard of [
+    suspended.requireSession,
+    suspended.requireAdmin,
+    suspended.requireMember,
+  ])
+    await assert.rejects(guard("/runs"), {
+      message: "redirect:/login?reason=suspended",
+    });
+});
+
+test("guards pass an unreachable worker through instead of redirecting", async () => {
+  const down = guards(new WorkerUnavailableError("worker down")).api;
+  await assert.rejects(down.requireSession("/runs"), WorkerUnavailableError);
 });

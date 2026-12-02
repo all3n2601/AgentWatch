@@ -3,12 +3,12 @@ import type { Route } from "next";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import { apiUrl } from "./worker-fetch-core";
-import { createIdentityApi } from "./identity-api";
+import { serverIdentityApi } from "./identity-server";
 import { createGuards, resolveSession } from "./session-core";
 import { SESSION_COOKIE, warnWebAuthOff, webAuthMode } from "./web-auth";
 
 export {
+  AccountSuspendedError,
   LOCAL_DEV_SESSION,
   WorkerUnavailableError,
   type Session,
@@ -25,7 +25,7 @@ export const getSession = cache(() =>
     warnOffMode: warnWebAuthOff,
     readToken: async () => (await cookies()).get(SESSION_COOKIE)?.value || null,
     // Plain fetch: the token is passed explicitly, so no second cookie read is needed.
-    me: (token) => createIdentityApi(apiUrl()).me(token),
+    me: (token) => serverIdentityApi().me(token),
   }),
 );
 

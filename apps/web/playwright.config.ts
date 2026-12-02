@@ -53,6 +53,9 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         AGENTWATCH_API_URL: fixtureApiUrl,
+        // These specs test the workspace, not sign-in (Task 7 adds the sign-in flows), so
+        // the production server runs with web auth off against the scripted fixture API.
+        AGENTWATCH_WEB_AUTH: "off",
         // No local artifacts or GPU probes: the page must show only fixture API data.
         AGENTWATCH_DATA_DIR: E2E_DATA_DIR,
       },

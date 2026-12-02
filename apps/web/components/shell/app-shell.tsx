@@ -3,6 +3,7 @@ import { NavRail } from "@/components/shell/nav-rail";
 import { WORKSPACE_NAVIGATION } from "@/components/shell/navigation";
 import { TopBar } from "@/components/shell/top-bar";
 import { WorkspacePreferences } from "@/components/shell/workspace-preferences";
+import type { AccountSummary } from "@/lib/account-summary";
 import { cn } from "@/lib/utils";
 
 /**
@@ -12,7 +13,13 @@ import { cn } from "@/lib/utils";
  * fills the viewport and pages lay out inside it without page scroll; below
  * that the document scrolls.
  */
-export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
+export function WorkspaceFrame({
+  children,
+  account,
+}: {
+  children: React.ReactNode;
+  account?: AccountSummary;
+}) {
   return (
     <div className="aw-canvas min-h-dvh fit:flex fit:h-dvh fit:flex-col fit:overflow-hidden">
       <WorkspacePreferences />
@@ -22,7 +29,7 @@ export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
       >
         Skip to content
       </a>
-      <TopBar workspace="Agent Flow Studio" />
+      <TopBar workspace="Agent Flow Studio" account={account} />
       <div className="flex flex-col gap-4 px-4 pt-4 pb-6 sm:px-6 md:flex-row md:items-start md:gap-6 fit:min-h-0 fit:flex-1 fit:items-stretch fit:pb-3">
         <NavRail
           items={WORKSPACE_NAVIGATION}

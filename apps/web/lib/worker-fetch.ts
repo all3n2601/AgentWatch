@@ -6,7 +6,11 @@ import {
   warnWebAuthOff,
   webAuthMode,
 } from "./web-auth";
-import { apiUrl, createWorkerFetch } from "./worker-fetch-core";
+import {
+  apiUrl,
+  createWorkerFetch,
+  warnApiUrlUserinfo,
+} from "./worker-fetch-core";
 
 /**
  * `fetch` for calls from the web server to the worker. It attaches the signed-in user's
@@ -22,6 +26,7 @@ export const workerFetch = createWorkerFetch({
   serviceToken: () => serviceToken(),
   nodeEnv: () => process.env.NODE_ENV,
   warnOffMode: warnWebAuthOff,
+  warnApiUrl: warnApiUrlUserinfo,
   sessionToken: async () =>
     (await cookies()).get(SESSION_COOKIE)?.value || null,
 });

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWorkerFetch } from "../lib/worker-fetch-core";
+import {
+  createApiUrlWarning,
+  createWorkerFetch,
+} from "../lib/worker-fetch-core";
 import { createOffModeWarning, type WebAuthMode } from "../lib/web-auth";
 
 const BASE = "http://127.0.0.1:8090";
@@ -228,4 +231,35 @@ test("off mode warns once, differently in production, and required mode never wa
   const required = harness();
   await required.workerFetch(`${BASE}/v1/a`);
   assert.deepEqual(required.warnings, []);
+});
+
+test("a worker URL with a username or password is reported once, without printing the URL", () => {
+  const lines: string[] = [];
+  const warn = createApiUrlWarning((line) => lines.push(line));
+  warn("http://127.0.0.1:8090");
+  assert.deepEqual(lines, []);
+  warn("http://svc:hunter2@worker.internal:8090");
+  warn("http://svc:hunter2@worker.internal:8090");
+  assert.equal(lines.length, 1);
+  const line: string = lines.join("\n");
+  assert.match(line, /AGENTWATCH_API_URL/);
+  assert.ok(!line.includes("hunter2") && !line.includes("svc"));
+  warn("not a url");
+  assert.equal(lines.length, 1);
+});
+
+test("worker calls check the base URL, so the userinfo misconfiguration is not silent", async () => {
+  const checked: string[] = [];
+  const workerFetch = createWorkerFetch({
+    baseUrl: () => "http://svc:pw@worker.internal:8090",
+    mode: () => "required",
+    serviceToken: () => undefined,
+    nodeEnv: () => "development",
+    warnOffMode: () => {},
+    warnApiUrl: (base) => checked.push(base),
+    sessionToken: async () => "cookie-token",
+    fetchImpl: async () => new Response("{}"),
+  });
+  await workerFetch("http://worker.internal:8090/v1/runs");
+  assert.equal(checked.length, 1);
 });
