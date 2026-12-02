@@ -5,6 +5,7 @@ so a rolled-back change leaves no audit row. Audit `detail` never carries tokens
 passwords or hashes. Callers map the error classes to HTTP statuses.
 """
 
+import hashlib
 import re
 from datetime import timedelta
 from typing import Any
@@ -51,6 +52,9 @@ USER_STATUSES = ("active", "deactivated")
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 200
 MAX_AUDIT_TARGET_LENGTH = 254
+# Failed sign-ins whose typed value is not an email are counted and audited under this digest.
+HASHED_LOGIN_KEY_PREFIX = "hash:"
+HASHED_LOGIN_KEY_HEX_LENGTH = 16
 # Must equal the slug rule of the enterprise API (2 to 39 characters); Task 8 imports it.
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}$")
 
@@ -108,11 +112,21 @@ def audit_target(value: str) -> str:
 def login_key(email: str) -> str:
     """Normalize a presented email for the failure count and audit target.
 
-    Unencodable characters and NUL (which PostgreSQL text rejects) become "?" so a
-    hostile login attempt is recorded as an ordinary failure instead of an error.
+    A value that is a plausible email (it encodes as UTF-8 and passes `validate_email`, which
+    also rejects NUL and other unprintable characters) is kept lowercase, so admins can read whose sign-in failed. Anything else, such as a
+    password typed into the email field, is stored only as a digest, so the admin-readable
+    audit log never holds it; the failure count still applies to it under that digest. A
+    digest key never equals the presented email, so it is never looked up as an account.
     """
-    safe = email.lower().encode("utf-8", "replace").decode("utf-8").replace("\x00", "?")
-    return audit_target(safe)
+    lowered = email.lower()
+    try:
+        lowered.encode("utf-8")
+        validate_email(lowered)
+    except ValueError:
+        # surrogatepass keeps distinct unencodable inputs distinct in the digest.
+        digest = hashlib.sha256(lowered.encode("utf-8", "surrogatepass")).hexdigest()
+        return HASHED_LOGIN_KEY_PREFIX + digest[:HASHED_LOGIN_KEY_HEX_LENGTH]
+    return lowered
 
 
 class IdentityStore:
@@ -468,9 +482,9 @@ class IdentityStore:
             assert failures is not None
             if failures["n"] >= LOGIN_FAILURE_LIMIT:
                 raise RateLimitedError("Too many failed logins; try again later")
-            # Look up only when the sanitised key is the presented email itself: a
-            # hostile "a\ud800@x.com" must not match the real account "a?@x.com", and an
-            # over-long email (key is truncated) cannot match a stored one.
+            # Look up only when the key is the presented email itself, never a digest key:
+            # a hostile "a\ud800@x.com" must not match the real account "a?@x.com", and an
+            # over-long email cannot match a stored one.
             user = (
                 conn.execute(
                     "SELECT u.user_id, u.email, u.role, u.enterprise_id, u.status, u.created_at, "

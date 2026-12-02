@@ -132,6 +132,47 @@ def test_login_rate_limit(client, identity, member, admin):
     assert len(audit_rows(client, "login.failed")) == 2 * LOGIN_FAILURE_LIMIT
 
 
+def audit_text(client) -> str:
+    rows = run_sql(client, "SELECT target, detail::text AS detail FROM audit_events")
+    return "\n".join(f"{row['target']} {row['detail']}" for row in rows)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "correct horse battery staple " + uuid4().hex,  # a password typed into the email field
+        "no-at-sign-" + uuid4().hex,
+        "two@at@signs-" + uuid4().hex,
+        "x" * 300 + "@example.com",
+        "a\ud800@x.com",
+    ],
+)
+def test_failed_login_audit_never_stores_typed_text_that_is_not_an_email(
+    client, identity, member, typed
+):
+    for _ in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(AuthFailedError):
+            identity.login(typed, MEMBER_PASSWORD)
+    # The limit still counts per typed value, under its digest.
+    with pytest.raises(RateLimitedError):
+        identity.login(typed.upper(), MEMBER_PASSWORD)
+    targets = {row["target"] for row in audit_rows(client, "login.failed")}
+    assert len(targets) == 1
+    (target,) = targets
+    assert target.startswith("hash:") and len(target) == len("hash:") + 16
+    assert typed not in audit_text(client)
+    assert typed[:20] not in audit_text(client)
+    # Another typed value has its own count.
+    with pytest.raises(AuthFailedError):
+        identity.login("other-" + typed, MEMBER_PASSWORD)
+
+
+def test_failed_login_audit_keeps_a_typed_email_readable(client, identity, member):
+    with pytest.raises(AuthFailedError):
+        identity.login("Nobody@Example.com", MEMBER_PASSWORD)
+    assert [row["target"] for row in audit_rows(client, "login.failed")] == ["nobody@example.com"]
+
+
 def test_hostile_email_does_not_match_a_sanitised_account(identity, admin, enterprise):
     invite = identity.create_invite(
         admin["user_id"], "a?@x.com", "enterprise_member", enterprise["enterprise_id"]
