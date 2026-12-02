@@ -5,8 +5,8 @@
 
 The key comes from Settings > SDK keys. The step does a small real computation and records its
 queue delay, wall time and process CPU time from the clocks below; it records no resource samples,
-so the run has no resource-saturation evidence. The --model option is an optional label shown
-with the run; leave it out and the run is shown as having no model recorded.
+so the run has no resource-saturation evidence. The --model option is an optional label that is
+recorded with the run's registration; leave it out and the run is registered with no model.
 """
 
 import argparse

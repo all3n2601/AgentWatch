@@ -21,6 +21,7 @@ const ROOT_ENV_KEYS = [
   "AGENTWATCH_WEB_PUBLIC_URL",
   "AGENTWATCH_SERVICE_TOKEN",
   "AGENTWATCH_SDK_DIR",
+  "AGENTWATCH_SDK_API_URL",
 ] as const;
 
 function loadRootEnv(file = path.resolve(process.cwd(), "../../.env")) {

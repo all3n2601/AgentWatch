@@ -89,6 +89,11 @@ test("a missing directory or manifest means the package was not built", async ()
   const noManifest = await readSdkWheel(sdkDirectory(null));
   assert.ok(!noManifest.ok);
   assert.equal(noManifest.kind, "not_built");
+  // The operator-facing clause that tells whoever reads the tab how the package gets built.
+  assert.match(
+    noManifest.message,
+    /`make sdk-wheel`.*docs\/enterprise-accounts\.md/,
+  );
 });
 
 test("an unparseable manifest or one of the wrong shape is unreadable", async () => {

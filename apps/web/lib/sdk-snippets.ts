@@ -16,8 +16,8 @@ export const EXAMPLE_SOURCE = String.raw`"""Record one small run with the AgentW
 
 The key comes from Settings > SDK keys. The step does a small real computation and records its
 queue delay, wall time and process CPU time from the clocks below; it records no resource samples,
-so the run has no resource-saturation evidence. The --model option is an optional label shown
-with the run; leave it out and the run is shown as having no model recorded.
+so the run has no resource-saturation evidence. The --model option is an optional label that is
+recorded with the run's registration; leave it out and the run is registered with no model.
 """
 
 import argparse
@@ -167,10 +167,30 @@ export function installCommands(wheelFilename: string) {
   return { pip: `pip install ${path}`, uv: `uv pip install ${path}` };
 }
 
-/** Placeholders only: the API address comes from an administrator and the key from the SDK keys tab. */
-export const ENVIRONMENT_COMMANDS = [
-  "export AGENTWATCH_API_URL=https://agentwatch.example.com",
-  "export AGENTWATCH_API_KEY=aw_live_...",
-].join("\n");
+/** Commands that print the downloaded file's SHA-256: one per system, since each ships a different tool. */
+export function checksumCommands(wheelFilename: string) {
+  const path = shellWord(wheelFilename);
+  return {
+    linux: `sha256sum ${path}`,
+    macos: `shasum -a 256 ${path}`,
+    windows: `Get-FileHash -Algorithm SHA256 ${path}`,
+  };
+}
+
+/** Shown when no operator has set `AGENTWATCH_SDK_API_URL`; the angle brackets are not valid shell, so it cannot be run as is. */
+export const API_ADDRESS_PLACEHOLDER =
+  "https://<worker-address-from-your-administrator>";
+
+/**
+ * The environment commands for the first run. `apiAddress` is the operator-configured address
+ * (already validated, see sdk-api-address.ts) or null for the placeholder; the key is always a
+ * placeholder because it comes from the SDK keys tab.
+ */
+export function environmentCommands(apiAddress: string | null): string {
+  return [
+    `export AGENTWATCH_API_URL=${apiAddress ?? API_ADDRESS_PLACEHOLDER}`,
+    "export AGENTWATCH_API_KEY=aw_live_...",
+  ].join("\n");
+}
 
 export const RUN_COMMAND = `python ${EXAMPLE_FILENAME} --model ${EXAMPLE_MODEL}`;

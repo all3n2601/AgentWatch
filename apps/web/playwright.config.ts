@@ -7,7 +7,11 @@ import {
   WEB_PORT,
 } from "./e2e/fixture-control";
 import { E2E_DATA_DIR } from "./e2e/local-data";
-import { restoreSdkFixture, SDK_FIXTURE_DIR } from "./e2e/sdk-fixture";
+import {
+  restoreSdkFixture,
+  SDK_E2E_API_ADDRESS,
+  SDK_FIXTURE_DIR,
+} from "./e2e/sdk-fixture";
 
 // Browser tests of the live view against a scripted live API (e2e/fixture-api.ts). They run
 // the production build, so run `pnpm build` first; CI builds before this step. The sign-in and
@@ -133,6 +137,8 @@ export default defineConfig({
         AGENTWATCH_SERVICE_TOKEN: "",
         AGENTWATCH_DATA_DIR: E2E_DATA_DIR,
         AGENTWATCH_SDK_DIR: SDK_FIXTURE_DIR,
+        // The address the SDK tab puts in the first-run commands (specs read it back).
+        AGENTWATCH_SDK_API_URL: SDK_E2E_API_ADDRESS,
       },
     },
   ],

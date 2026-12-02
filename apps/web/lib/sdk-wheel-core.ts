@@ -63,7 +63,7 @@ export type SdkWheelResult =
 
 const FAILURES = {
   not_built:
-    "The SDK package has not been built on this server. Ask your administrator.",
+    "The SDK package has not been built on this server. Ask your administrator. An operator builds it with `make sdk-wheel`; see docs/enterprise-accounts.md.",
   integrity:
     "The SDK package on this server does not match its manifest, so it is not offered. Ask your administrator to rebuild it.",
   unreadable:

@@ -2,9 +2,10 @@ import { Download, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TONE_SURFACE } from "@/components/ui/status-badge";
 import {
-  ENVIRONMENT_COMMANDS,
   EXAMPLE_FILENAME,
+  environmentCommands,
   EXAMPLE_SOURCE,
+  checksumCommands,
   installCommands,
   RUN_COMMAND,
 } from "@/lib/sdk-snippets";
@@ -22,13 +23,17 @@ function Snippet({
   label,
   text,
   maxHeightClass,
+  caption,
 }: {
   label: string;
   text: string;
   maxHeightClass?: string;
+  /** Visible text above the command, for a command that applies to one system. */
+  caption?: string;
 }) {
   return (
     <div className="space-y-2">
+      {caption ? <p className="text-sm text-ink-muted">{caption}</p> : null}
       <div
         role="region"
         aria-label={`${label}, scrolls when long`}
@@ -126,9 +131,17 @@ function Facts({ wheel }: { wheel: Extract<SdkWheelResult, { ok: true }> }) {
  * `wheel` is the verified result of reading `AGENTWATCH_SDK_DIR`; nothing is shown as
  * downloadable unless the server's own check of the file against its manifest just passed.
  */
-export function SdkPanel({ wheel }: { wheel: SdkWheelResult }) {
+export function SdkPanel({
+  wheel,
+  apiAddress,
+}: {
+  wheel: SdkWheelResult;
+  /** The operator-set `AGENTWATCH_SDK_API_URL` (validated), or null when none is configured. */
+  apiAddress: string | null;
+}) {
   if (!wheel.ok) return <Unavailable result={wheel} />;
   const install = installCommands(wheel.filename);
+  const checksum = checksumCommands(wheel.filename);
   return (
     <div className="space-y-6">
       <p className="text-sm text-ink-muted">
@@ -158,9 +171,24 @@ export function SdkPanel({ wheel }: { wheel: SdkWheelResult }) {
           file; it is not a signature, so it does not prove who built the
           package. The same commit, build clock, uv and pinned build backend
           give the same checksum, and a different toolchain can give different
-          bytes. After downloading, <code>shasum -a 256 {wheel.filename}</code>{" "}
-          should print the value above.
+          bytes. After downloading, the command for your system should print the
+          value above.
         </p>
+        <Snippet
+          caption="Linux"
+          label="the Linux checksum command"
+          text={checksum.linux}
+        />
+        <Snippet
+          caption="macOS"
+          label="the macOS checksum command"
+          text={checksum.macos}
+        />
+        <Snippet
+          caption="Windows PowerShell"
+          label="the Windows PowerShell checksum command"
+          text={checksum.windows}
+        />
       </section>
 
       <section aria-labelledby="sdk-install" className="space-y-3">
@@ -194,9 +222,11 @@ export function SdkPanel({ wheel }: { wheel: SdkWheelResult }) {
             Save the example below as <code>{EXAMPLE_FILENAME}</code>.
           </li>
           <li>
-            Set the API address and your key, then run it. Your administrator
-            gives you the API address; use the key from step 1 and never put it
-            in code or commit it.
+            Set the API address and your key, then run it.{" "}
+            {apiAddress === null
+              ? "Your administrator gives you the API address; replace the placeholder with it. "
+              : "Your administrator set the API address below. "}
+            Use the key from step 1 and never put it in code or commit it.
           </li>
         </ol>
         <Snippet
@@ -206,14 +236,14 @@ export function SdkPanel({ wheel }: { wheel: SdkWheelResult }) {
         />
         <Snippet
           label="the environment variables"
-          text={ENVIRONMENT_COMMANDS}
+          text={environmentCommands(apiAddress)}
         />
         <Snippet label="the run command" text={RUN_COMMAND} />
         <p className="text-sm text-ink-muted">
           The run appears under your enterprise on Runs and Live. The model
-          label is optional and is shown exactly as you give it. If the key is
-          wrong or revoked, the script prints a message that names the setting
-          to check, never the key.
+          label is optional and is recorded with the run{"’"}s registration. If
+          the key is wrong or revoked, the script prints a message that names
+          the setting to check, never the key.
         </p>
       </section>
     </div>

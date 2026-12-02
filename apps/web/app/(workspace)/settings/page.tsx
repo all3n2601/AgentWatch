@@ -21,6 +21,7 @@ import { sessionIdentityApi } from "@/lib/identity-server";
 import { insightConfig } from "@/lib/insights";
 import { loadOwnKeysWith } from "@/lib/own-keys";
 import { requirePageSession } from "@/lib/page-guards";
+import { configuredSdkApiAddress } from "@/lib/sdk-api-address";
 import { readConfiguredSdkWheel } from "@/lib/sdk-wheel";
 import type { Session } from "@/lib/session";
 import {
@@ -60,7 +61,12 @@ async function OwnKeyManager() {
 
 /** Reads the SDK wheel and checks it against its manifest, so the tab shows only a verified file. */
 async function SdkDownload() {
-  return <SdkPanel wheel={await readConfiguredSdkWheel()} />;
+  return (
+    <SdkPanel
+      wheel={await readConfiguredSdkWheel()}
+      apiAddress={configuredSdkApiAddress()}
+    />
+  );
 }
 
 function memberTabs(session: Session): AccountTab[] {

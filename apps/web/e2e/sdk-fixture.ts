@@ -13,6 +13,8 @@ export const SDK_FIXTURE_DIR = path.join(
   os.tmpdir(),
   "agentwatch-e2e-sdk-wheel",
 );
+/** The AGENTWATCH_SDK_API_URL the auth web server runs with; the tab shows it in the commands. */
+export const SDK_E2E_API_ADDRESS = "https://agentwatch-api.sdk-e2e.test:8443";
 export const SDK_FIXTURE = {
   filename: "agentwatch_sdk-9.9.9-py3-none-any.whl",
   version: "9.9.9",

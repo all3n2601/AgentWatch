@@ -7,6 +7,7 @@ import { resetAuthFixture } from "./identity-control";
 import {
   removeSdkManifest,
   restoreSdkFixture,
+  SDK_E2E_API_ADDRESS,
   SDK_FIXTURE,
   SDK_FIXTURE_SHA256,
   tamperSdkFixture,
@@ -89,6 +90,25 @@ test("the install and first-run commands are copyable and use the manifest's fil
     `pip install ./${SDK_FIXTURE.filename}`,
   );
 
+  // The operator-set API address replaces the placeholder in the environment commands.
+  await page
+    .getByRole("button", { name: "Copy the environment variables" })
+    .click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    `export AGENTWATCH_API_URL=${SDK_E2E_API_ADDRESS}\nexport AGENTWATCH_API_KEY=aw_live_...`,
+  );
+  await expect(
+    page.getByText("worker-address-from-your-administrator"),
+  ).toHaveCount(0);
+
+  // The checksum commands for each system name the manifest's file name.
+  for (const command of [
+    `sha256sum ${SDK_FIXTURE.filename}`,
+    `shasum -a 256 ${SDK_FIXTURE.filename}`,
+    `Get-FileHash -Algorithm SHA256 ${SDK_FIXTURE.filename}`,
+  ])
+    await expect(page.getByText(command, { exact: true })).toBeVisible();
+
   await page.getByRole("button", { name: "Copy the SHA-256" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     SDK_FIXTURE_SHA256,
@@ -146,6 +166,9 @@ test("with no manifest the tab and route say the package was not built", async (
   await expect(
     page.getByText("The SDK package has not been built on this server."),
   ).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "has not been built" }),
+  ).toContainText("`make sdk-wheel`");
   await expect(page.getByRole("link", { name: /^Download / })).toHaveCount(0);
 });
 
