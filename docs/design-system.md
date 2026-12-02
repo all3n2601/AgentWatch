@@ -11,7 +11,8 @@ The approved direction is the "aggregate glass workspace" and its six supporting
 panels on a soft green-grey canvas, one brand green, an isometric campus on the Overview,
 and solid-versus-hatched bars for work versus waiting.
 
-Review every component at `/design-system` while running `pnpm --filter @agentwatch/web dev`.
+Review every component at `/design-system` while running `make dev-web` (or `pnpm --filter
+@agentwatch/web dev` with `AGENTWATCH_WEB_AUTH=off`; without it the app asks you to sign in).
 The page shows illustrative values only and returns 404 in production builds.
 
 ## Tokens

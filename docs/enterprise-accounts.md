@@ -31,12 +31,34 @@ belongs to, so a forged or expired cookie never grants access.
 | `AGENTWATCH_AUTH_MODE` | worker | `required` (default): every request needs a bearer. `open` is for local development only and the worker refuses to start in it once any enterprise exists. Leave it unset. |
 | `AGENTWATCH_SERVICE_TOKEN` | worker; web server only with `AGENTWATCH_WEB_AUTH=off` | Optional platform service secret (at least 16 characters, use 32 random bytes; guesses are not rate limited). A production web build ignores it. |
 | `AGENTWATCH_API_URL` | web server | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
-| `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. |
+| `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
 | `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
 | `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
 
 `.env.example` documents each with a placeholder. The web server reads the root `.env` through
 `apps/web/next.config.ts`; a value already in the shell wins.
+
+## Local development with web sign-in off
+
+The web app now defaults to `AGENTWATCH_WEB_AUTH=required`, so **every** way of starting it needs
+a signed-in account unless you opt out: `next start`, `pnpm dev` and `pnpm --filter
+@agentwatch/web dev` (the root `package.json` `dev` script and the design-system page's
+instructions) all land on `/login` now. For local development use `make dev-web`, or set
+`AGENTWATCH_WEB_AUTH=off` yourself, and run the worker in `open` mode (`make dev-worker`).
+
+`off` has no account: every visitor is treated as a platform admin in the UI and the web server
+presents `AGENTWATCH_SERVICE_TOKEN` to the worker when one is set. The worker's admin routes need
+a real platform-admin session, which `off` mode cannot provide, so in `off` mode:
+
+- the Admin link, `/admin/**` (answers 404), the Settings "Open Admin" link and the Runs and Live
+  enterprise selector are not offered, and invites, resets and key revocation are unavailable;
+- the pages that read local files (experiments, Data quality, Controls, the assistant and
+  insights) still open for everyone.
+
+To use the admin pages, run the web app with `AGENTWATCH_WEB_AUTH` unset and sign in as a platform
+admin (see below). Do not set `off` on a deployed host: a production build logs a warning and
+sends no worker credential, but it still opens **every page that reads local files** (dataset,
+experiments, assistant, insights) to any anonymous visitor, not only the UI shell.
 
 ## First platform admin
 
@@ -89,8 +111,11 @@ Open the web app and sign in at `/login`. An admin lands on `/admin`.
   page load goes to `/login?reason=suspended`, which says the account or enterprise is
   suspended; signing in again shows the generic "email or password is incorrect" message, because
   the worker does not reveal why. Reactivate with one click; members sign in again.
-- **Deactivate a user** (Users table): revokes that user's sessions. It does not revoke the SDK
-  keys they created (ADR 0016, gap 14); revoke those yourself.
+  Suspending also expires every unused invite and password-reset link of that enterprise, so
+  reactivating does not bring old links back; issue new ones.
+- **Deactivate a user** (Users table): revokes that user's sessions and expires their unused
+  password-reset link (reactivating does not bring it back; issue a new one). It does not revoke
+  the SDK keys they created (ADR 0016, gap 14); revoke those yourself.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
   it on its next use. Revocation is permanent; the key stays listed as revoked.
 - Every one of these is a confirm step in the UI, and each writes an audit event.
@@ -103,7 +128,12 @@ an invite; valid 7 days, single use, a newer reset supersedes an unused older on
 opens `/reset-password?token=...`, chooses a new password, and is signed in. Resetting revokes
 all of that user's other sessions. A reset does not clear a sign-in lockout (10 failures per
 15 minutes per email, ADR 0016, gaps 8 and 11), but the reset's own session does not consult it.
-An admin can reset another admin.
+An admin can reset another admin. Because the admin who issues a reset link also sees the link,
+an admin can reset **any** user, including another admin, open the link, and sign in as them.
+The `password.reset` audit event is recorded with the target user as its actor, so the audit
+log shows that a reset happened but cannot show who redeemed the link; the earlier
+`password.reset_requested` event names the admin who issued it. Treat reset links as
+credentials (ADR 0016, gap 10).
 
 ## Audit log
 
@@ -200,8 +230,10 @@ Read these before exposing the app to an enterprise.
 - Admin pages show the first 10 recent runs of an enterprise and say so; the run page is not
   filtered by `?enterprise=` (a run is read by its id); the enterprise list is read twice per
   admin page load.
-- A member's run page shows the concurrency policy panel as unavailable (its route is
-  admin-only); a member-aware panel is planned for the enterprise Home PR.
+- A member's run page shows the run's own concurrency policy (the linked versions and what the
+  runner applied) but not the operator's current policy: that row reads "Not shown to
+  enterprise accounts" because its route is admin-only. A member-aware panel is planned for the
+  enterprise Home PR.
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

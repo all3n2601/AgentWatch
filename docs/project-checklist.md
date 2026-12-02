@@ -2177,7 +2177,7 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   (`POST /v1/admin/users/{id}/password-reset`, public `POST /v1/auth/reset-password`, migration
   `0008`), tested in `services/worker/tests/test_identity_reset.py` and
   `test_identity_admin_keys.py` (including the 0007 to 0008 upgrade over existing invites);
-  full `services/worker/tests` 800 passed against a dedicated PostgreSQL test database, `ruff
+  full `services/worker/tests` 804 passed against a dedicated PostgreSQL test database, `ruff
   check .` clean. Open: an operator CLI to reset the last platform admin, and the web pages
   that call these routes.
 - [x] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2,
@@ -2239,7 +2239,7 @@ reviewed or merged). Operator steps and what a member can see:
   (`HttpOnly`, `SameSite=Lax`, `Secure` in a production build); proxy plus per-page, per-route and
   per-action session checks; a safe `?next=`; a suspended-account notice; role-aware navigation
   (members: Home, Runs, Compare, Live, Settings); admin-only pages answer 404 and admin-only API
-  routes 403 for members. Verified by `apps/web` unit tests (`pnpm test`: 505 pass, 0 fail,
+  routes 403 for members. Verified by `apps/web` unit tests (`pnpm test`: 510 pass, 0 fail,
   including the guard-coverage test that fails when a page, route or action lacks its guard) and
   by the browser specs `e2e/auth.spec.ts` and `e2e/admin.spec.ts` against a scripted worker
   (`e2e/fixture-identity.ts`, web auth `required`, synthetic `aw_*_TEST_*` tokens). The password
@@ -2249,6 +2249,16 @@ reviewed or merged). Operator steps and what a member can see:
   `/reset-password` and is signed in, the old session and old password stop working, the link is
   single use, audit events); the worker side is covered by `test_identity_reset.py`. It was not
   run against the real worker.
+- [x] Final-review fixes (2026-12-02, same branch): with `AGENTWATCH_WEB_AUTH=off` the Admin link,
+  `/admin/**` (404), the Settings "Open Admin" link and the Runs/Live enterprise selector are
+  hidden, because the worker's admin routes need a real platform-admin session
+  (`e2e/web-auth-off.spec.ts`, `tests/session.test.ts`, `tests/navigation.test.ts`); a member's run
+  page no longer polls the admin-only current-policy route (`tests/run-policy-read.test.ts`,
+  `e2e/auth.spec.ts` "member run policy"); deactivating a user and suspending an enterprise
+  expire pending reset links (and, for a suspension, unused invites)
+  (`services/worker/tests/test_identity_reset.py`); `pnpm test` 510 pass, `pnpm test:e2e` 173
+  passed, `services/worker/tests` 804 passed against a dedicated PostgreSQL test database, `ruff
+  check .` clean.
 - [x] Member Settings: account details and an SDK key manager (a key's token is shown once, in
   component state only; revoke asks for confirmation); admin dashboard: enterprises, users,
   invites (link shown once), resets (link shown once), suspend and reactivate, key revoke and
@@ -2277,7 +2287,8 @@ reviewed or merged). Operator steps and what a member can see:
   than Chromium; any load or latency measurement; the Playwright specs in CI (they run in the
   existing `javascript` job through `pnpm test:e2e` and must be confirmed on the PR).
 - [ ] Known web limits, listed in [enterprise accounts](enterprise-accounts.md#known-limits): a
-  member's run page shows the concurrency policy panel as unavailable; Compare is empty for
+  member's run page shows the run's own concurrency policy but not the operator's current policy
+  ("Not shown to enterprise accounts"; that route is admin-only); Compare is empty for
   members (their own live runs cannot be compared yet); the admin enterprise page shows 10 recent
   runs and reads the enterprise list twice; Server Actions behind a proxy need
   `serverActions.allowedOrigins`; per-source login rate limiting is not built.

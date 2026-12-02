@@ -263,6 +263,10 @@ make dev-api
 make dev-worker
 ```
 
+`make dev-web` runs the web app with sign-in off for local development. Started any other way
+(`pnpm dev`, `next start`) it requires a signed-in account unless `AGENTWATCH_WEB_AUTH=off` is
+set; see [enterprise accounts](docs/enterprise-accounts.md#local-development-with-web-sign-in-off).
+
 The web app runs at `http://localhost:3000`, the control plane at `http://localhost:8080`,
 and the worker administration API at `http://localhost:8090`.
 

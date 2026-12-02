@@ -112,8 +112,12 @@ These are stated so reviewers and operators do not assume more isolation than ex
     `accept-invite` and `reset-password` each refuse the other's token. The token is delivered by
     the admin out of band, like an invite link. The sign-in lockout is counted from append-only
     audit rows, so a reset does not clear it; the reset's own session does not consult it.
-    Still missing: an operator CLI to reset the last platform admin when no admin session is
-    left.
+    Deactivating a user, and suspending an enterprise, expire the pending reset links (and, for a
+    suspension, the unused invites) so reactivation does not revive them. An admin can reset any
+    user, including another admin, and then sign in as them with the link they issued: the
+    `password.reset` audit event records the target user as actor, so the log cannot show who
+    redeemed the link (`password.reset_requested` names the issuing admin). Still missing: an
+    operator CLI to reset the last platform admin when no admin session is left.
 11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
     within 15 minutes rate limit that email, and failures are counted for unknown emails too.
     Anyone who can reach the worker can sustain the lockout indefinitely, including for every
