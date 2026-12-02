@@ -34,6 +34,7 @@ from agentwatch_worker.attribution import (
     predict_batch,
 )
 from agentwatch_worker.attribution_model import ModelService
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.store import RunStore
@@ -235,14 +236,17 @@ class AttributionStore:
             ).fetchone()
         return bool(row["work"])
 
-    def page(self, run_id: UUID, after: int, limit: int) -> dict:
+    def page(self, run_id: UUID, after: int, limit: int, scope: Scope) -> dict:
         """Stored rows of the selected run after the `after` cursor, oldest first.
+
+        A run outside `scope` is reported as missing, exactly like an unknown run.
 
         Rows of every serving key are returned; each carries its own. `next_cursor` is set only
         when more rows exist.
         """
         if after < 0 or limit < 1:
             raise ValueError("after must be non-negative and limit at least 1")
+        self.live.require_in_scope(run_id, scope)
         with self.live.connect() as conn:
             self.require_run(conn, run_id)
             rows = conn.execute(

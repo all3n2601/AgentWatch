@@ -6,7 +6,7 @@ from uuid import UUID
 
 import psycopg
 from agentwatch_attribution.rules import load_rules
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
-from agentwatch_worker.auth import AuthConfig
+from agentwatch_worker.auth import AuthConfig, require_platform
 from agentwatch_worker.contracts import RunIngest, TelemetryBatch
 from agentwatch_worker.identity_store import IdentityStore
 from agentwatch_worker.live_api import router as live_router
@@ -99,7 +99,12 @@ def ready(request: Request):
     return {"status": "ready", "storage": "postgresql"}
 
 
-@app.post("/v1/runs", status_code=201)
+# Legacy non-live runs belong to no enterprise: platform principals only. The dependency runs
+# before body validation, so an unauthenticated request is a 401, never a 422.
+PLATFORM_ONLY = [Depends(require_platform)]
+
+
+@app.post("/v1/runs", status_code=201, dependencies=PLATFORM_ONLY)
 def ingest(batch: RunIngest, request: Request, response: Response):
     try:
         result = request.app.state.store.ingest(batch)
@@ -111,14 +116,14 @@ def ingest(batch: RunIngest, request: Request, response: Response):
     return result
 
 
-@app.get("/v1/runs")
+@app.get("/v1/runs", dependencies=PLATFORM_ONLY)
 def history(
     request: Request, limit: int = Query(50, ge=1, le=100), before: int | None = Query(None, gt=0)
 ):
     return request.app.state.store.list_runs(limit, before)
 
 
-@app.get("/v1/runs/{run_id}")
+@app.get("/v1/runs/{run_id}", dependencies=PLATFORM_ONLY)
 def get_run(run_id: UUID, request: Request):
     run = request.app.state.store.get(run_id)
     if run is None:
@@ -126,7 +131,7 @@ def get_run(run_id: UUID, request: Request):
     return run
 
 
-@app.post("/v1/runs/{run_id}/telemetry")
+@app.post("/v1/runs/{run_id}/telemetry", dependencies=PLATFORM_ONLY)
 def telemetry(run_id: UUID, batch: TelemetryBatch, request: Request):
     try:
         added = request.app.state.store.append_telemetry(run_id, batch)
@@ -141,7 +146,7 @@ def telemetry(run_id: UUID, batch: TelemetryBatch, request: Request):
     return {"run_id": str(run_id), "added": added}
 
 
-@app.get("/v1/runs/{run_id}/artifacts/{filename}")
+@app.get("/v1/runs/{run_id}/artifacts/{filename}", dependencies=PLATFORM_ONLY)
 def artifact(run_id: UUID, filename: str, request: Request):
     if filename not in {"results.json", "spans.jsonl", "samples.jsonl"}:
         raise HTTPException(404, "Unknown artifact")

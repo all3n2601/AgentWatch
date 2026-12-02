@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Query, Request
 
 from agentwatch_worker.identity_store import API_KEY_PREFIX, SESSION_TOKEN_PREFIX
 
@@ -193,3 +193,17 @@ def require_session(p: Annotated[Principal, Depends(principal)]) -> Principal:
     if p.kind not in ("member", "platform_admin"):
         raise forbidden()
     return p
+
+
+Caller = Annotated[Principal, Depends(principal)]
+# Platform principals may narrow reads to one enterprise or to unassigned runs; members and
+# keys are pinned to their own enterprise and the value is ignored for them.
+EnterpriseFilter = Annotated[str | None, Query(max_length=36)]
+
+
+def read_scope(caller: Principal, enterprise: str | None) -> Scope:
+    """Return the caller's read scope, or a 422 for a malformed enterprise filter."""
+    try:
+        return caller.read_scope(enterprise)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid enterprise filter") from error

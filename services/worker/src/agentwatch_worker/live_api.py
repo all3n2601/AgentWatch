@@ -1,6 +1,5 @@
 """Live transport: bounded JSON batches and cursor-based polling, separate from imports."""
 
-from typing import Annotated
 from uuid import UUID
 
 from agentwatch_sdk.live import (
@@ -18,10 +17,10 @@ from agentwatch_sdk.live import (
     StepEvent,
 )
 from agentwatch_sdk.policy import RunPolicy
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
 from agentwatch_worker.attribution_api import attribute_after_ingest
-from agentwatch_worker.auth import Principal, Scope, principal
+from agentwatch_worker.auth import Caller, EnterpriseFilter, read_scope
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
@@ -60,19 +59,6 @@ router = APIRouter(
 
 def store(request: Request) -> LiveStore:
     return LiveStore(request.app.state.store)
-
-
-Caller = Annotated[Principal, Depends(principal)]
-# Platform principals may narrow reads to one enterprise or to unassigned runs; members and
-# keys are pinned to their own enterprise and the value is ignored for them.
-EnterpriseFilter = Annotated[str | None, Query(max_length=36)]
-
-
-def read_scope(caller: Principal, enterprise: str | None) -> Scope:
-    try:
-        return caller.read_scope(enterprise)
-    except ValueError as error:
-        raise HTTPException(422, "Invalid enterprise filter") from error
 
 
 @router.post(
@@ -125,10 +111,12 @@ def get_run(
     "enforcement. `versions` is empty for runs that are not coding-agent runs or that were "
     "registered before policy tracking.",
 )
-def get_run_policy(run_id: UUID, request: Request, caller: Caller):
-    # Authentication only: Task 7 scopes this route to the caller's enterprise.
+def get_run_policy(
+    run_id: UUID, request: Request, caller: Caller, enterprise: EnterpriseFilter = None
+):
     try:
-        return PolicyStore(request.app.state.store).run_policy(run_id)
+        scope = read_scope(caller, enterprise)
+        return PolicyStore(request.app.state.store).run_policy(run_id, scope)
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
 

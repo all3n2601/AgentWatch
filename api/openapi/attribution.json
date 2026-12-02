@@ -26,6 +26,23 @@
             }
           },
           {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          },
+          {
             "name": "after",
             "in": "query",
             "required": false,

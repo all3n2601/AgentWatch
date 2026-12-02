@@ -25,6 +25,7 @@ from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore, StoredRow
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import MissingRunError
 from agentwatch_worker.store import RunStore
@@ -284,7 +285,7 @@ def test_late_sample_sets_evidence_changed_and_keeps_the_stored_row(
     feature_row = after["record"]["feature_row"]
     assert feature_row["source_sample_ids"] == [first_sample["sample_id"]]
     assert feature_row["features"]["cpu_pressure_max_avg10"] == 7.0
-    [served] = attribution.page(UUID(live), 0, 10)["attributions"]
+    [served] = attribution.page(UUID(live), 0, 10, Scope("all"))["attributions"]
     assert served["evidence_changed"] is True
 
 
@@ -317,7 +318,7 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
     assert model["calibration_version"] == CALIBRATION_VERSION
     assert rows[2]["record"]["rules"]["version"] == "rules-v1+synthetic"
     assert not old.has_attribution_work(UUID(live))
-    served = new.page(UUID(live), 0, 10)
+    served = new.page(UUID(live), 0, 10, Scope("all"))
     assert served["model"]["state"] == "ready_not_promoted"
     assert served["model"]["reason"] is None
     assert served["model"]["not_promoted"] is True
@@ -327,7 +328,7 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
     # Every stored serving configuration stays readable: the page is not filtered to one key,
     # and names the current key so superseded rows are never mistaken for current ones.
     for store, current_row in ((old, rows[0]), (new, rows[1]), (other_rules, rows[2])):
-        page = store.page(UUID(live), 0, 10)
+        page = store.page(UUID(live), 0, 10, Scope("all"))
         assert page["model"]["serving_key"] == store.serving_key
         assert len(page["attributions"]) == 3
         current = [a for a in page["attributions"] if a["serving_key"] == store.serving_key]
@@ -343,7 +344,7 @@ def test_page_cursor_and_limit(
     assert attribution.attribute_run(UUID(live)) == 3
     sequences = [row["sequence"] for row in stored(client, live)]
 
-    first = attribution.page(UUID(live), 0, 2)
+    first = attribution.page(UUID(live), 0, 2, Scope("all"))
     assert first["run_id"] == live
     assert first["model"] == {
         "state": "not_configured",
@@ -355,12 +356,12 @@ def test_page_cursor_and_limit(
     assert [a["sequence"] for a in first["attributions"]] == sequences[:2]
     assert all(set(a) == ATTRIBUTION_KEYS for a in first["attributions"])
     assert first["next_cursor"] == sequences[1]
-    second = attribution.page(UUID(live), first["next_cursor"], 2)
+    second = attribution.page(UUID(live), first["next_cursor"], 2, Scope("all"))
     assert [a["sequence"] for a in second["attributions"]] == sequences[2:]
     assert [a["record"]["step_id"] for a in second["attributions"]] == ["tool-3"]
     assert second["next_cursor"] is None
-    assert attribution.page(UUID(live), 0, 3)["next_cursor"] is None
-    beyond = attribution.page(UUID(live), sequences[-1], 2)
+    assert attribution.page(UUID(live), 0, 3, Scope("all"))["next_cursor"] is None
+    beyond = attribution.page(UUID(live), sequences[-1], 2, Scope("all"))
     assert beyond["attributions"] == []
     assert beyond["next_cursor"] is None
 
@@ -373,13 +374,13 @@ def test_unknown_run_raises_missing_run_error_and_empty_run_is_an_empty_page(
     with pytest.raises(MissingRunError):
         attribution.attribute_run(unknown)
     with pytest.raises(MissingRunError):
-        attribution.page(unknown, 0, 10)
+        attribution.page(unknown, 0, 10, Scope("all"))
     with pytest.raises(MissingRunError):
         attribution.has_attribution_work(unknown)
 
     assert attribution.attribute_run(UUID(live)) == 0
     assert not attribution.has_attribution_work(UUID(live))
-    empty = attribution.page(UUID(live), 0, 10)
+    empty = attribution.page(UUID(live), 0, 10, Scope("all"))
     assert empty["run_id"] == live
     assert empty["attributions"] == []
     assert empty["next_cursor"] is None
@@ -405,11 +406,11 @@ def test_attribution_never_mixes_runs(
 
     assert attribution.attribute_run(UUID(live)) == 1
     assert attribution.has_attribution_work(UUID(other))
-    assert attribution.page(UUID(other), 0, 10)["attributions"] == []
+    assert attribution.page(UUID(other), 0, 10, Scope("all"))["attributions"] == []
     assert attribution.attribute_run(UUID(other)) == 1
 
     for run_id, expected_sample in ((live, live_sample), (other, other_sample)):
-        [served] = attribution.page(UUID(run_id), 0, 10)["attributions"]
+        [served] = attribution.page(UUID(run_id), 0, 10, Scope("all"))["attributions"]
         record = served["record"]
         assert record["run_id"] == run_id
         assert record["feature_row"]["run_id"] == run_id

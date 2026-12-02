@@ -14,7 +14,8 @@ from agentwatch_sdk.policy import SUPPORTED_TARGETS, PolicyChange, PolicyVersion
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from agentwatch_worker.live_store import MissingRunError
+from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.store import ConflictError, RunStore
 
 # Lock order is always 730502 (live run creation) before 730503 (policy) to avoid deadlock.
@@ -246,7 +247,9 @@ class PolicyStore:
                 (run_id, target, version),
             )
 
-    def run_policy(self, run_id: UUID) -> dict[str, Any]:
+    def run_policy(self, run_id: UUID, scope: Scope) -> dict[str, Any]:
+        """The policy versions linked to a run; a run outside `scope` is reported as missing."""
+        LiveStore(self.store).require_in_scope(run_id, scope)
         # O02 has a single target; a run's applicability is decided by its registration.
         (target,) = SUPPORTED_TARGETS
         with self.connect() as conn:

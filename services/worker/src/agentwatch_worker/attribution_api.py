@@ -14,9 +14,10 @@ from uuid import UUID
 import psycopg
 from agentwatch_sdk.attribution import AttributionPage, ModelStatusView
 from agentwatch_sdk.live import MAX_CURSOR, ErrorResponse
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from agentwatch_worker.attribution_store import AttributionStore
+from agentwatch_worker.auth import Caller, EnterpriseFilter, read_scope, require_platform
 from agentwatch_worker.live_store import MissingRunError
 
 MAX_PAGE_ROWS = 256
@@ -101,16 +102,21 @@ def attribute_after_ingest(store: AttributionStore, run_id: UUID) -> None:
 def get_attributions(
     run_id: UUID,
     request: Request,
+    caller: Caller,
+    enterprise: EnterpriseFilter = None,
     after: int = Query(0, ge=0, le=MAX_CURSOR),
     limit: int = Query(50, ge=1, le=MAX_PAGE_ROWS),
 ) -> dict:
     attribution = store(request)
+    scope = read_scope(caller, enterprise)
     try:
+        # Check scope before any attribution work so a foreign run is never computed on.
+        attribution.live.require_in_scope(run_id, scope)
         # A poll computes only the steps that lack a row and, on a closed run, the rows not yet
         # audited, so once a run is settled it costs two cheap queries.
         if attribution.has_attribution_work(run_id):
             attribute_run_logged(attribution, run_id)
-        return attribution.page(run_id, after, limit)
+        return attribution.page(run_id, after, limit, scope)
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
 
@@ -118,6 +124,7 @@ def get_attributions(
 @router.get(
     "/attribution/model",
     response_model=ModelStatusView,
+    dependencies=[Depends(require_platform)],
     description="The serving model's state, reason and identity, as every attribution page "
     f"reports it. {ATTRIBUTION_NOTE}",
 )

@@ -1,0 +1,310 @@
+"""Policy, attribution and legacy run routes are restricted by principal.
+
+Every run, step and policy here is a synthetic test fixture, never recorded-run evidence.
+"""
+
+from uuid import UUID, uuid4
+
+import pytest
+from agentwatch_sdk.policy import RUNNER_SERVICE_ID
+from agentwatch_worker.attribution_store import AttributionStore
+from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_store import LiveStore, MissingRunError
+from agentwatch_worker.policy_store import PolicyStore
+from test_live_api import event
+from test_tenancy_live import bearer, new_run
+
+RUNS = "/v1/live/runs"
+POLICY = "/v1/policies/concurrency/coding-agent"
+MODEL_STATUS = "/v1/live/attribution/model"
+LEGACY_ARTIFACT = "results.json"
+
+# Documentation and health routes stay public; FastAPI's schema is not secret.
+PUBLIC_PATHS = {"/healthz", "/readyz", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
+# Routes that must be reachable without credentials because they establish them (login,
+# accepting an invite). Empty until the identity routes land.
+OPEN_IDENTITY_PATHS: set[str] = set()
+
+
+def policy_change(expected_version: int = 0) -> dict:
+    return {
+        "request_id": str(uuid4()),
+        "expected_version": expected_version,
+        "action": "set",
+        "limits": {"test_jobs": 2},
+        "operator": "fixture-operator",
+        "reason": "fixture policy change",
+    }
+
+
+def registration_of(base: dict, service_id: str = RUNNER_SERVICE_ID) -> dict:
+    resource = base["resources"][0] | {"service_id": service_id}
+    return base | {"request_id": str(uuid4()), "resources": [resource]}
+
+
+def close_step(client, token: str, run_id: str, step_id: str = "tool-1") -> None:
+    records = [
+        event(run_id, 0, "queued", step_id=step_id, service_id=RUNNER_SERVICE_ID),
+        event(run_id, 1, "running", step_id=step_id, service_id=RUNNER_SERVICE_ID),
+        event(run_id, 2, "completed", step_id=step_id, service_id=RUNNER_SERVICE_ID),
+    ]
+    response = client.post(
+        f"{RUNS}/{run_id}/records", json={"records": records}, headers=bearer(token)
+    )
+    assert response.status_code == 200, response.text
+
+
+def platform_tokens(tenants) -> list[str]:
+    return [tenants.admin_token, tenants.service_token]
+
+
+def enterprise_tokens(tenants) -> list[str]:
+    return [
+        tenants.first.member_token,
+        tenants.first.key_token,
+        tenants.second.member_token,
+        tenants.second.key_token,
+    ]
+
+
+# Policy and model status: project level.
+
+
+@pytest.mark.parametrize("path", [POLICY, f"{POLICY}/versions", MODEL_STATUS])
+def test_enterprise_principals_cannot_read_project_policy_or_model_status(
+    auth_client, tenants, path
+):
+    for token in enterprise_tokens(tenants):
+        assert auth_client.get(path, headers=bearer(token)).status_code == 403
+    for token in platform_tokens(tenants):
+        assert auth_client.get(path, headers=bearer(token)).status_code == 200
+
+
+def test_enterprise_principals_cannot_change_policy(auth_client, tenants):
+    for token in enterprise_tokens(tenants):
+        response = auth_client.post(
+            f"{POLICY}/versions", json=policy_change(), headers=bearer(token)
+        )
+        assert response.status_code == 403
+    # Nothing was written by the refused calls.
+    active = auth_client.get(POLICY, headers=bearer(tenants.admin_token)).json()
+    assert active["version"] == 0
+
+
+def test_platform_principals_can_change_policy(auth_client, tenants):
+    admin = auth_client.post(
+        f"{POLICY}/versions", json=policy_change(0), headers=bearer(tenants.admin_token)
+    )
+    service = auth_client.post(
+        f"{POLICY}/versions", json=policy_change(1), headers=bearer(tenants.service_token)
+    )
+    assert admin.status_code == 201
+    assert service.status_code == 201
+
+
+def test_policy_routes_authenticate_before_validating_the_body(auth_client, tenants):
+    assert auth_client.post(f"{POLICY}/versions", json={}).status_code == 401
+    refused = auth_client.post(
+        f"{POLICY}/versions", json={}, headers=bearer(tenants.first.member_token)
+    )
+    assert refused.status_code == 403
+
+
+# Policy link and attributions of one run.
+
+
+def test_member_and_key_see_the_policy_link_and_attributions_of_their_own_run(
+    auth_client, tenants, registration
+):
+    owner = tenants.first
+    run_id = new_run(auth_client, owner.key_token, registration_of(registration))
+    close_step(auth_client, owner.key_token, run_id)
+
+    for token in (owner.member_token, owner.key_token):
+        policy = auth_client.get(f"{RUNS}/{run_id}/policy", headers=bearer(token))
+        assert policy.status_code == 200
+        assert policy.json()["run_id"] == run_id
+        assert policy.json()["applicable"] is True
+        assert [v["version"] for v in policy.json()["versions"]] == [0]
+
+        attributions = auth_client.get(f"{RUNS}/{run_id}/attributions", headers=bearer(token))
+        assert attributions.status_code == 200
+        page = attributions.json()
+        assert page["run_id"] == run_id
+        assert [a["record"]["step_id"] for a in page["attributions"]] == ["tool-1"]
+        assert page["model"]["state"]
+
+
+@pytest.mark.parametrize("suffix", ["policy", "attributions"])
+def test_another_enterprises_run_is_byte_identical_to_a_missing_run(
+    auth_client, tenants, registration, suffix
+):
+    run_id = new_run(auth_client, tenants.first.member_token, registration_of(registration))
+    close_step(auth_client, tenants.first.member_token, run_id)
+
+    for token in (tenants.second.member_token, tenants.second.key_token):
+        foreign = auth_client.get(f"{RUNS}/{run_id}/{suffix}", headers=bearer(token))
+        absent = auth_client.get(f"{RUNS}/{uuid4()}/{suffix}", headers=bearer(token))
+        assert absent.status_code == 404
+        assert foreign.status_code == absent.status_code
+        assert foreign.content == absent.content
+    # The foreign poll did no attribution work for the owner's run.
+    owner = auth_client.get(
+        f"{RUNS}/{run_id}/attributions", headers=bearer(tenants.first.member_token)
+    )
+    assert owner.status_code == 200
+
+
+@pytest.mark.parametrize("suffix", ["policy", "attributions"])
+def test_platform_principals_read_any_run_and_the_filter_narrows(
+    auth_client, tenants, registration, suffix
+):
+    run_id = new_run(auth_client, tenants.first.member_token, registration_of(registration))
+    wrong = {"enterprise": str(tenants.second.enterprise_id)}
+    right = {"enterprise": str(tenants.first.enterprise_id)}
+
+    for token in platform_tokens(tenants):
+        assert (
+            auth_client.get(f"{RUNS}/{run_id}/{suffix}", headers=bearer(token)).status_code == 200
+        )
+    admin = bearer(tenants.admin_token)
+    assert (
+        auth_client.get(f"{RUNS}/{run_id}/{suffix}", params=right, headers=admin).status_code == 200
+    )
+    assert (
+        auth_client.get(f"{RUNS}/{run_id}/{suffix}", params=wrong, headers=admin).status_code == 404
+    )
+    malformed = auth_client.get(
+        f"{RUNS}/{run_id}/{suffix}", params={"enterprise": "nope"}, headers=admin
+    )
+    assert malformed.status_code == 422
+
+
+def test_member_cannot_widen_the_policy_scope_with_the_enterprise_filter(
+    auth_client, tenants, registration
+):
+    run_id = new_run(auth_client, tenants.second.member_token, registration_of(registration))
+    response = auth_client.get(
+        f"{RUNS}/{run_id}/policy",
+        params={"enterprise": str(tenants.second.enterprise_id)},
+        headers=bearer(tenants.first.member_token),
+    )
+    assert response.status_code == 404
+
+
+# Stores directly.
+
+
+def test_stores_report_a_foreign_run_like_a_random_run(auth_client, tenants, registration):
+    run_id = UUID(new_run(auth_client, tenants.first.member_token, registration_of(registration)))
+    foreign = Scope("enterprise", tenants.second.enterprise_id)
+    own = Scope("enterprise", tenants.first.enterprise_id)
+    store = auth_client.app.state.store
+    policies = PolicyStore(store)
+    attribution = auth_client.app.state.attribution
+    assert isinstance(attribution, AttributionStore)
+
+    live = LiveStore(store)
+
+    def messages(target: UUID, scope: Scope) -> list[str]:
+        calls = (
+            lambda: policies.run_policy(target, scope),
+            lambda: attribution.page(target, 0, 10, scope),
+            lambda: live.require_in_scope(target, scope),
+        )
+        found = []
+        for call in calls:
+            with pytest.raises(MissingRunError) as raised:
+                call()
+            found.append(str(raised.value))
+        return found
+
+    for scope in (foreign, Scope("unassigned")):
+        assert messages(run_id, scope) == messages(uuid4(), scope)
+    assert policies.run_policy(run_id, own)["run_id"] == str(run_id)
+    assert attribution.page(run_id, 0, 10, Scope("all"))["run_id"] == str(run_id)
+
+
+# Legacy runs.
+
+
+def test_legacy_runs_are_platform_only(auth_client, tenants, evidence):
+    run_id = evidence["result"]["run_id"]
+    telemetry = {"spans": evidence["spans"]}
+    created = auth_client.post("/v1/runs", json=evidence, headers=bearer(tenants.admin_token))
+    assert created.status_code == 201, created.text
+
+    def calls(token: str):
+        headers = bearer(token)
+        return {
+            "ingest": auth_client.post("/v1/runs", json=evidence, headers=headers),
+            "list": auth_client.get("/v1/runs", headers=headers),
+            "get": auth_client.get(f"/v1/runs/{run_id}", headers=headers),
+            "telemetry": auth_client.post(
+                f"/v1/runs/{run_id}/telemetry", json=telemetry, headers=headers
+            ),
+            "artifact": auth_client.get(
+                f"/v1/runs/{run_id}/artifacts/{LEGACY_ARTIFACT}", headers=headers
+            ),
+        }
+
+    for token in enterprise_tokens(tenants):
+        assert {name: r.status_code for name, r in calls(token).items()} == dict.fromkeys(
+            ("ingest", "list", "get", "telemetry", "artifact"), 403
+        )
+    for token in platform_tokens(tenants):
+        results = calls(token)
+        assert results["ingest"].status_code == 200
+        assert results["list"].status_code == 200
+        assert results["get"].status_code == 200
+        assert results["telemetry"].status_code == 200
+        assert results["artifact"].status_code == 200
+        assert run_id in {run["run_id"] for run in results["list"].json()["runs"]}
+
+
+# Route inventory.
+
+
+def flatten_routes(routes) -> list:
+    """Every concrete route, descending into routers included with `include_router`.
+
+    FastAPI wraps an included router in an object that exposes its routes, with prefixes
+    applied, through `effective_candidates()`. An entry that is neither a route nor such a
+    wrapper fails the test instead of being skipped, so a new kind of route cannot hide here.
+    """
+    flat = []
+    for route in routes:
+        if hasattr(route, "effective_candidates"):
+            flat.extend(flatten_routes(route.effective_candidates()))
+        elif hasattr(route, "path") and hasattr(route, "methods"):
+            flat.append(route)
+        else:
+            raise AssertionError(f"Unrecognized route entry: {route!r}")
+    return flat
+
+
+def concrete_path(route) -> str:
+    path = route.path
+    for name in route.param_convertors:
+        value = LEGACY_ARTIFACT if name == "filename" else str(uuid4())
+        path = path.replace("{" + name + "}", value)
+    return path
+
+
+def test_every_route_requires_authentication_in_required_mode(auth_client):
+    exempt = PUBLIC_PATHS | OPEN_IDENTITY_PATHS
+    routes = flatten_routes(auth_client.app.routes)
+    assert routes, "route inventory is empty"
+    checked = 0
+    for route in routes:
+        if route.path in exempt:
+            continue
+        for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            response = auth_client.request(method, concrete_path(route), json={})
+            assert response.status_code == 401, (
+                f"{method} {route.path} answered {response.status_code} without credentials"
+            )
+            checked += 1
+    # 6 live run + 3 policy + 2 attribution + 5 legacy routes at the time of writing; a
+    # silently empty inventory must not pass.
+    assert checked >= 16

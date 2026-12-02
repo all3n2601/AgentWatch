@@ -234,20 +234,20 @@ def test_new_version_links_only_active_agent_runs(client, policies):
         conn.execute("UPDATE live_runs SET state='completed' WHERE run_id=%s", (finished,))
     policies.change(TARGET, change(0, limits={"inference_requests": 1}))
 
-    agent_policy = policies.run_policy(agent)
+    agent_policy = policies.run_policy(agent, Scope("all"))
     assert agent_policy["applicable"] is True
     assert agent_policy["target"] == TARGET
     assert [v["version"] for v in agent_policy["versions"]] == [0, 1]
     assert agent_policy["versions"][1]["limits"] == {"inference_requests": 1}
-    assert policies.run_policy(other) == {
+    assert policies.run_policy(other, Scope("all")) == {
         "run_id": str(other),
         "target": TARGET,
         "applicable": False,
         "versions": [],
     }
-    assert [v["version"] for v in policies.run_policy(finished)["versions"]] == [0]
+    assert [v["version"] for v in policies.run_policy(finished, Scope("all"))["versions"]] == [0]
     with pytest.raises(MissingRunError):
-        policies.run_policy(uuid4())
+        policies.run_policy(uuid4(), Scope("all"))
 
 
 def test_link_new_run_records_active_version(client, policies):
@@ -257,20 +257,20 @@ def test_link_new_run_records_active_version(client, policies):
     with store.connect() as conn:
         PolicyStore.link_new_run(conn, agent, run_registration(RUNNER_SERVICE_ID))
         PolicyStore.link_new_run(conn, other, run_registration("fixture-service"))
-    baseline = policies.run_policy(agent)["versions"]
+    baseline = policies.run_policy(agent, Scope("all"))["versions"]
     assert [v["version"] for v in baseline] == [0]
     assert baseline[0]["action"] == "baseline"
-    assert policies.run_policy(other)["versions"] == []
+    assert policies.run_policy(other, Scope("all"))["versions"] == []
     policies.change(TARGET, change(0, limits={"test_jobs": 2}))
-    assert [v["version"] for v in policies.run_policy(agent)["versions"]] == [0, 1]
+    assert [v["version"] for v in policies.run_policy(agent, Scope("all"))["versions"]] == [0, 1]
 
 
 def test_runs_record_version_active_at_registration(client, policies):
     run_a = create_run(client)
     policies.change(TARGET, change(0, limits={"test_jobs": 1}))
     run_b = create_run(client)
-    assert [v["version"] for v in policies.run_policy(run_a)["versions"]] == [0, 1]
-    assert [v["version"] for v in policies.run_policy(run_b)["versions"]] == [1]
+    assert [v["version"] for v in policies.run_policy(run_a, Scope("all"))["versions"]] == [0, 1]
+    assert [v["version"] for v in policies.run_policy(run_b, Scope("all"))["versions"]] == [1]
 
 
 def test_terminal_runs_not_linked_to_later_versions(client, policies):
@@ -290,13 +290,13 @@ def test_terminal_runs_not_linked_to_later_versions(client, policies):
             Scope("all"),
         )
     policies.change(TARGET, change(0, limits={"test_jobs": 1}))
-    assert [v["version"] for v in policies.run_policy(run_id)["versions"]] == [0]
+    assert [v["version"] for v in policies.run_policy(run_id, Scope("all"))["versions"]] == [0]
 
 
 def test_non_agent_runs_not_applicable(client, policies):
     other = create_run(client, service_id="fixture-service")
     policies.change(TARGET, change(0, limits={"test_jobs": 1}))
-    assert policies.run_policy(other) == {
+    assert policies.run_policy(other, Scope("all")) == {
         "run_id": str(other),
         "target": TARGET,
         "applicable": False,
@@ -316,7 +316,7 @@ def test_retried_registration_does_not_duplicate_links(client):
 
 def test_run_policy_unknown_run(policies):
     with pytest.raises(MissingRunError):
-        policies.run_policy(uuid4())
+        policies.run_policy(uuid4(), Scope("all"))
 
 
 def test_run_policy_missing_stored_version_is_integrity_error(client, policies):
@@ -324,7 +324,7 @@ def test_run_policy_missing_stored_version_is_integrity_error(client, policies):
     with client.app.state.store.connect() as conn:
         conn.execute("INSERT INTO live_run_policy_links VALUES (%s,%s,%s)", (run_id, TARGET, 7))
     with pytest.raises(RuntimeError, match="missing policy version"):
-        policies.run_policy(run_id)
+        policies.run_policy(run_id, Scope("all"))
 
 
 def test_failed_change_rolls_back(client, policies, monkeypatch):
@@ -394,12 +394,12 @@ def test_migration_upgrades_populated_0003_schema(client):
         assert LiveStore(upgraded).get(UUID(run["run_id"]), scope=Scope("all"))["state"] == "queued"
         upgraded_policies = PolicyStore(upgraded)
         assert upgraded_policies.active(TARGET)["version"] == 0
-        legacy_policy = upgraded_policies.run_policy(legacy_run_id)
+        legacy_policy = upgraded_policies.run_policy(legacy_run_id, Scope("all"))
         assert legacy_policy["applicable"] is True
         assert legacy_policy["versions"] == []
         # The still-queued legacy run is linked to later changes like any open agent run.
         upgraded_policies.change(TARGET, change(0, limits={"test_jobs": 1}))
-        linked = upgraded_policies.run_policy(legacy_run_id)["versions"]
+        linked = upgraded_policies.run_policy(legacy_run_id, Scope("all"))["versions"]
         assert [version["version"] for version in linked] == [1]
     finally:
         with psycopg.connect(dsn, autocommit=True) as conn:
