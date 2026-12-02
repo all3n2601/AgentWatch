@@ -34,6 +34,7 @@ import {
   filterMenu,
   filterRows,
   MAX_QUERY_LENGTH,
+  liveUnavailableDetail,
   mergeOlderSaved,
   parseOlderSaved,
   RUNS_PAGE_SIZE,
@@ -547,7 +548,7 @@ export function RunsBrowser({
             <AlertBanner
               tone="warning"
               title="Live runs could not be read"
-              detail={`${data.live.status === "unavailable" ? data.live.reason : ""} The list shows saved runs only.`}
+              detail={liveUnavailableDetail(data)}
             />
           )}
           {filterBar}

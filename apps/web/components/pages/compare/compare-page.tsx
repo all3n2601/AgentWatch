@@ -10,6 +10,7 @@ import { StatusBadge, StatusIcon } from "@/components/ui/status-badge";
 import { AlertBanner } from "@/components/widgets/alert-banner";
 import { EmptyState, UnavailableState } from "@/components/widgets/state-views";
 import {
+  compareSource,
   formatStoredAt,
   type ComparePageModel,
   type CompareTab,
@@ -37,12 +38,6 @@ import {
 import { RunPicker } from "./run-picker";
 
 const ROLE_NAMES = { candidate: "Candidate", baseline: "Baseline" } as const;
-
-function sourceLabel(source: ComparePageModel["source"]) {
-  return source === "database"
-    ? "Saved run history"
-    : "Local artifact fallback";
-}
 
 function pickerSlot(slot: RunSlot, options: readonly RunOption[]) {
   const run = slot.status === "selected" ? slot.run : null;
@@ -233,7 +228,11 @@ function NoComparison({ model }: { model: ComparePageModel }) {
     return (
       <UnavailableState
         title="No runs available to compare"
-        reason="Neither saved run history nor local artifacts returned a run. Record an experiment, then return here."
+        reason={
+          model.source === "restricted"
+            ? "Saved run history is project-level and not available to your account. Comparing your own recorded runs is not available yet."
+            : "Neither saved run history nor local artifacts returned a run. Record an experiment, then return here."
+        }
         action={
           <Button asChild variant="glass" size="pill">
             <Link href={routes.section("runs")}>
@@ -300,14 +299,14 @@ export function ComparePageView({
         description="Measure observed differences between compatible workloads"
         scope={
           <>
-            {sourceLabel(model.source)} ·{" "}
+            {compareSource(model.source).label} ·{" "}
             {formatQuantity(model.loadedRuns, "count")} runs loaded
             {comparison &&
               ` · candidate ${comparison.candidate.id.slice(0, 8)} vs baseline ${comparison.baseline.id.slice(0, 8)}`}
           </>
         }
         actions={
-          model.source !== "database" ? (
+          compareSource(model.source).localFallback ? (
             <Chip size="sm">Local files, not saved history</Chip>
           ) : undefined
         }

@@ -23,5 +23,6 @@ export function loadRunsPage(
     },
     query,
     role,
+    scope,
   ).then((data) => ({ ...data, enterprise: scope }));
 }

@@ -13,6 +13,7 @@ export function canReadSavedHistory(role: Role): boolean {
 export function noSavedHistory(): DashboardData {
   return {
     experiments: [],
+    source: "restricted",
     warnings: [
       "Saved research runs are not available to enterprise accounts. Your recorded runs appear on the Runs and Live pages.",
     ],

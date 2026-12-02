@@ -6,38 +6,16 @@ import { PageHeader } from "@/components/shell/page-header";
 import { GlassPanel } from "@/components/ui/glass-panel";
 import { Skeleton } from "@/components/widgets/state-views";
 import type { Role } from "@/lib/identity-api";
-import { formatQuantity } from "@/lib/measurement-format";
-import type {
-  RunsPageData,
-  RunsQuery,
-  RunsSelection,
-  RunsView,
+import {
+  runsScopeLine,
+  type RunsQuery,
+  type RunsSelection,
+  type RunsView,
 } from "@/lib/runs-page";
 import { loadRunsPage } from "@/lib/runs-page-load";
 import { RunsBrowser } from "./runs-browser";
 
 const TITLE = "Runs";
-const count = (value: number) => formatQuantity(value, "count");
-
-function savedScope(data: RunsPageData) {
-  if (data.saved.source === "restricted") return null;
-  return `${count(data.saved.rows.length)} ${
-    data.saved.source === "database"
-      ? "saved runs (newest history page)"
-      : "local artifact files (history unavailable)"
-  }`;
-}
-
-function scopeLine(data: RunsPageData) {
-  const saved = savedScope(data);
-  const live =
-    data.live.status === "ready"
-      ? `${count(data.live.rows.length)} live runs (${
-          data.liveBefore === null ? "newest page" : "older page"
-        })`
-      : "live runs unavailable";
-  return `${saved ? `${saved} · ` : ""}${live} · filters apply to loaded runs`;
-}
 
 /** Glass shell for the Runs page, with the investigation assistant collapsed. */
 export function RunsPageFrame({
@@ -92,7 +70,7 @@ export async function RunsData({
       data={data}
       initialSelection={initialSelection}
       initialView={initialView}
-      header={<PageHeader title={TITLE} scope={scopeLine(data)} />}
+      header={<PageHeader title={TITLE} scope={runsScopeLine(data)} />}
     />
   );
 }

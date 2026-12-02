@@ -43,10 +43,26 @@ export async function loadRunsPageWith(
   deps: RunsPageDeps,
   query: RunsQuery,
   role: Role,
+  /** A platform admin's validated enterprise filter (`enterpriseScopeFor`), if any. */
+  enterprise?: string,
 ): Promise<RunsPageData> {
   if (!canReadSavedHistory(role))
     return {
       saved: { rows: [], source: "restricted", warnings: [], nextCursor: null },
+      live: await loadLiveRows(deps, query),
+      liveBefore: query.liveBefore,
+    };
+  // Saved project history has no enterprise and the worker cannot filter it, so under any
+  // enterprise filter (including `unassigned`, which names live runs by platform principals)
+  // it is left out rather than mixed in, and the page says so.
+  if (enterprise !== undefined)
+    return {
+      saved: {
+        rows: [],
+        source: "filtered_out",
+        warnings: [],
+        nextCursor: null,
+      },
       live: await loadLiveRows(deps, query),
       liveBefore: query.liveBefore,
     };

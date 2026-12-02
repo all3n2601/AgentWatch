@@ -26,6 +26,22 @@ import {
  * causal claim. When a recorded setting differs, no difference is calculated.
  */
 
+/**
+ * How Compare names where its runs came from. Only "local" is the local-file fallback;
+ * "restricted" means saved history does not apply to the account and nothing was read.
+ */
+export function compareSource(source: DashboardData["source"]) {
+  if (source === "database")
+    return { label: "Saved run history", localFallback: false };
+  if (source === "restricted")
+    return {
+      label:
+        "Saved run history is project-level and not available to your account",
+      localFallback: false,
+    };
+  return { label: "Local artifact fallback", localFallback: true };
+}
+
 export type CompareRole = "candidate" | "baseline";
 
 /** The Compare page's tabs, in display order; the first is the default. */

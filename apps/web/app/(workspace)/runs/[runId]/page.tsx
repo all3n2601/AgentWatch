@@ -39,6 +39,7 @@ export default async function RunRoute({
       insightsEnabled={
         role === "platform_admin" && insightConfig(process.env) !== null
       }
+      showAssistant={role === "platform_admin"}
     />
   );
 }

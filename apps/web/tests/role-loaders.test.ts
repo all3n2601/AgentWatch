@@ -8,6 +8,8 @@ import {
   type LiveRunPage,
   type LiveRunSnapshot,
 } from "../lib/live-api-schema";
+import { compareSource } from "../lib/compare-page";
+import { liveUnavailableDetail, runsScopeLine } from "../lib/runs-page";
 import { loadRunViewWith } from "../lib/run-load-core";
 import { loadRunsPageWith } from "../lib/runs-page-load-core";
 import {
@@ -166,4 +168,92 @@ test("an unreadable live page is reported as unavailable for a member too", asyn
     "enterprise_member",
   );
   assert.deepEqual(data.live, { status: "unavailable", reason: "down" });
+});
+
+const ACME = "33333333-3333-4333-8333-333333333333";
+
+test("under an enterprise or unassigned filter a platform admin's Runs page leaves saved history out and says so", async () => {
+  for (const scope of [ACME, "unassigned"]) {
+    const { reads, deps } = recorder();
+    const data = await loadRunsPageWith(
+      { ...deps, runPage: livePage },
+      query,
+      "platform_admin",
+      scope,
+    );
+    assert.deepEqual(reads, [], scope);
+    assert.equal(data.saved.source, "filtered_out");
+    assert.deepEqual(data.saved.rows, []);
+    assert.equal(data.live.status, "ready");
+    assert.match(
+      runsScopeLine(data),
+      /saved project history excluded under the enterprise filter/,
+    );
+    assert.doesNotMatch(runsScopeLine(data), /local artifact/);
+  }
+});
+
+test("without a filter the admin's scope line still counts saved runs", async () => {
+  const { deps } = recorder();
+  const data = await loadRunsPageWith(
+    { ...deps, runPage: livePage },
+    query,
+    "platform_admin",
+  );
+  assert.match(
+    runsScopeLine(data),
+    /local artifact files \(history unavailable\)/,
+  );
+});
+
+test("a member's scope line does not mention saved history at all", async () => {
+  const { deps } = recorder();
+  const data = await loadRunsPageWith(
+    { ...deps, runPage: livePage },
+    query,
+    "enterprise_member",
+  );
+  assert.doesNotMatch(runsScopeLine(data), /saved|local/);
+});
+
+test("a down live API never tells a member or a filtered admin that saved runs are listed", async () => {
+  const { deps } = recorder();
+  const down = async (): Promise<LiveApiResult<LiveRunPage>> => ({
+    ok: false,
+    kind: "unavailable",
+    message: "down",
+  });
+  for (const [role, scope] of [
+    ["enterprise_member", undefined],
+    ["platform_admin", ACME],
+  ] as const) {
+    const data = await loadRunsPageWith(
+      { ...deps, runPage: down },
+      query,
+      role,
+      scope,
+    );
+    assert.doesNotMatch(liveUnavailableDetail(data), /shows saved runs only/);
+    assert.match(liveUnavailableDetail(data), /No saved runs apply/);
+  }
+  const admin = await loadRunsPageWith(
+    { ...deps, runPage: down },
+    query,
+    "platform_admin",
+  );
+  assert.match(liveUnavailableDetail(admin), /shows saved runs only/);
+});
+
+test("Compare names a member's restricted history honestly, never as the local fallback", () => {
+  assert.equal(noSavedHistory().source, "restricted");
+  const restricted = compareSource(noSavedHistory().source);
+  assert.equal(restricted.localFallback, false);
+  assert.doesNotMatch(restricted.label, /[Ll]ocal/);
+  assert.match(restricted.label, /not available to your account/);
+  assert.deepEqual(compareSource("database"), {
+    label: "Saved run history",
+    localFallback: false,
+  });
+  assert.equal(compareSource("local").localFallback, true);
+  assert.equal(compareSource(undefined).localFallback, true);
 });
