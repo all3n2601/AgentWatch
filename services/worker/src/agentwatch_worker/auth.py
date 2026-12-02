@@ -62,9 +62,14 @@ class Principal:
         if enterprise == UNASSIGNED:
             return Scope("unassigned")
         try:
-            return Scope("enterprise", UUID(enterprise))
+            parsed = UUID(enterprise)
         except ValueError:
-            raise ValueError("enterprise must be 'unassigned' or an enterprise UUID") from None
+            parsed = None
+        # UUID() also accepts braces, a urn: prefix and unhyphenated hex; only the canonical
+        # hyphenated form is a valid filter value.
+        if parsed is None or str(parsed) != enterprise.lower():
+            raise ValueError("enterprise must be 'unassigned' or an enterprise UUID")
+        return Scope("enterprise", parsed)
 
     def write_enterprise_id(self) -> UUID | None:
         """Return the enterprise that owns new rows; platform principals own none."""

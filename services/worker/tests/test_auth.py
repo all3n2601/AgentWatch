@@ -296,10 +296,28 @@ def test_read_scope_table(who, enterprise, expected):
 
 
 @pytest.mark.parametrize("who", [ADMIN, SERVICE])
-@pytest.mark.parametrize("enterprise", ["", "all", "not-a-uuid", "Unassigned"])
+@pytest.mark.parametrize(
+    "enterprise",
+    [
+        "",
+        "all",
+        "not-a-uuid",
+        "Unassigned",
+        "{" + str(OTHER_ENTERPRISE) + "}",
+        "urn:uuid:" + str(OTHER_ENTERPRISE),
+        " " + str(OTHER_ENTERPRISE),
+        str(OTHER_ENTERPRISE) + " ",
+        str(OTHER_ENTERPRISE).replace("-", ""),
+    ],
+)
 def test_platform_read_scope_rejects_other_strings(who, enterprise):
     with pytest.raises(ValueError):
         who.read_scope(enterprise)
+
+
+@pytest.mark.parametrize("who", [ADMIN, SERVICE])
+def test_platform_read_scope_accepts_an_uppercase_canonical_uuid(who):
+    assert who.read_scope(str(OTHER_ENTERPRISE).upper()) == Scope("enterprise", OTHER_ENTERPRISE)
 
 
 def test_write_enterprise_id_is_own_enterprise_or_none():

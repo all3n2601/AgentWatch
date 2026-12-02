@@ -7,6 +7,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from agentwatch_sdk.live import RunCreate
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_store import LiveStore
 from psycopg.types.json import Jsonb
 
@@ -84,7 +85,7 @@ def test_create_retry_and_concurrent_identity(client, registration):
     store = LiveStore(client.app.state.store)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(
-            pool.map(lambda _: store.create(RunCreate.model_validate(registration)), [0, 1])
+            pool.map(lambda _: store.create(RunCreate.model_validate(registration), None), [0, 1])
         )
     assert len({r["run_id"] for r in results}) == 1
     assert sum(r["created"] for r in results) == 1
@@ -428,7 +429,7 @@ def test_concurrent_step_retries_apply_once(client, live):
     store = LiveStore(client.app.state.store)
     batch = LiveBatch.model_validate({"records": [event(live)]})
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: store.ingest(UUID(live), batch), [0, 1]))
+        results = list(pool.map(lambda _: store.ingest(UUID(live), batch, Scope("all")), [0, 1]))
     assert sum(r["added"] for r in results) == 1
     assert len(snapshot(client, live)["records"]) == 1
 
@@ -497,7 +498,8 @@ def test_migration_upgrades_existing_schema(client, evidence):
                         "clock_ids": ["clock"],
                         "resources": [],
                     }
-                )
+                ),
+                None,
             )["created"]
             is True
         )

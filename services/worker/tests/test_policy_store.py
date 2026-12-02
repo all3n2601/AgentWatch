@@ -8,6 +8,7 @@ import psycopg
 import pytest
 from agentwatch_sdk.live import RunChange, RunCreate
 from agentwatch_sdk.policy import RUNNER_SERVICE_ID, PolicyChange
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import (
     InvalidRestoreError,
@@ -286,6 +287,7 @@ def test_terminal_runs_not_linked_to_later_versions(client, policies):
                     "reason": None,
                 }
             ),
+            Scope("all"),
         )
     policies.change(TARGET, change(0, limits={"test_jobs": 1}))
     assert [v["version"] for v in policies.run_policy(run_id)["versions"]] == [0]
@@ -389,7 +391,7 @@ def test_migration_upgrades_populated_0003_schema(client):
             )
         run = {"run_id": str(legacy_run_id)}
         upgraded.migrate()
-        assert LiveStore(upgraded).get(UUID(run["run_id"]))["state"] == "queued"
+        assert LiveStore(upgraded).get(UUID(run["run_id"]), scope=Scope("all"))["state"] == "queued"
         upgraded_policies = PolicyStore(upgraded)
         assert upgraded_policies.active(TARGET)["version"] == 0
         legacy_policy = upgraded_policies.run_policy(legacy_run_id)

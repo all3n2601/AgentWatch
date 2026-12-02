@@ -19,12 +19,15 @@ from agentwatch_sdk.live import (
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.store import ConflictError, RunStore
 
 MAX_RECORDS = 100_000
 MAX_STEPS = 1000
 MAX_PENDING = 256
 GAP_EXPIRY_SECONDS = 300
+# Default for `LiveStore.lock` only, so internal callers stay unscoped; public methods take no default.
+UNSCOPED = Scope("all")
 
 
 class MissingRunError(Exception):
@@ -48,15 +51,32 @@ class LiveStore:
         conn.execute("SET LOCAL lock_timeout = '3s'")
 
     @staticmethod
-    def lock(conn: Connection, run_id: UUID) -> dict:
+    def lock(conn: Connection, run_id: UUID, scope: Scope = UNSCOPED) -> dict:
+        """Lock one run row; a run outside `scope` is reported exactly like a missing run.
+
+        The unscoped default exists only for internal callers that run after a scoped write
+        authorized the run id or offline (`live_features`); every public method requires a scope.
+        """
+        predicate, params = scope.predicate("enterprise_id")
         row = conn.execute(
             "SELECT sequence,run_id,request_id,registration,state,revision,reason,cleanup_requested,"
-            "unfinished_steps,created_at,updated_at FROM live_runs WHERE run_id=%s FOR UPDATE",
-            (run_id,),
+            f"unfinished_steps,created_at,updated_at FROM live_runs WHERE run_id=%s AND {predicate} "
+            "FOR UPDATE",
+            (run_id, *params),
         ).fetchone()
         if row is None:
             raise MissingRunError("Live run not found")
         return row
+
+    def require_in_scope(self, run_id: UUID, scope: Scope) -> None:
+        """Raise MissingRunError unless `run_id` exists inside `scope`; takes no row lock."""
+        predicate, params = scope.predicate("enterprise_id")
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT 1 FROM live_runs WHERE run_id=%s AND {predicate}", (run_id, *params)
+            ).fetchone()
+        if row is None:
+            raise MissingRunError("Live run not found")
 
     @staticmethod
     def expire(conn: Connection, run_id: UUID) -> None:
@@ -67,7 +87,7 @@ class LiveStore:
             (run_id, GAP_EXPIRY_SECONDS),
         )
 
-    def create(self, registration: RunCreate) -> dict:
+    def create(self, registration: RunCreate, enterprise_id: UUID | None) -> dict:
         # RunCreate omits an undeclared sampling_interval_seconds, so the stored and compared
         # payload of such a registration matches rows stored before that field existed.
         payload = registration.model_dump(mode="json")
@@ -75,8 +95,9 @@ class LiveStore:
             # Serialize creation retries before assigning the server-owned run UUID.
             conn.execute("SELECT pg_advisory_xact_lock(730502)")
             row = conn.execute(
-                "SELECT run_id,registration=%s AS identical FROM live_runs WHERE request_id=%s",
-                (Jsonb(payload), registration.request_id),
+                "SELECT run_id,registration=%s AS identical FROM live_runs "
+                "WHERE request_id=%s AND enterprise_id IS NOT DISTINCT FROM %s",
+                (Jsonb(payload), registration.request_id, enterprise_id),
             ).fetchone()
             if row:
                 if not row["identical"]:
@@ -84,8 +105,9 @@ class LiveStore:
                 return {"run_id": str(row["run_id"]), "created": False}
             run_id = uuid4()
             conn.execute(
-                "INSERT INTO live_runs(run_id,request_id,registration) VALUES (%s,%s,%s)",
-                (run_id, registration.request_id, Jsonb(payload)),
+                "INSERT INTO live_runs(run_id,request_id,registration,enterprise_id) "
+                "VALUES (%s,%s,%s,%s)",
+                (run_id, registration.request_id, Jsonb(payload), enterprise_id),
             )
             # Imported locally: policy_store imports MissingRunError from this module.
             from agentwatch_worker.policy_store import PolicyStore
@@ -184,9 +206,9 @@ class LiveStore:
             )
             previous = event
 
-    def ingest(self, run_id: UUID, batch: LiveBatch) -> dict:
+    def ingest(self, run_id: UUID, batch: LiveBatch, scope: Scope) -> dict:
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             known_steps = {
                 r["step_id"]
@@ -308,10 +330,10 @@ class LiveStore:
             for r in rows
         ]
 
-    def change(self, run_id: UUID, change: RunChange) -> dict:
+    def change(self, run_id: UUID, change: RunChange, scope: Scope) -> dict:
         payload = change.model_dump(mode="json")
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             existing = conn.execute(
                 "SELECT run_id,payload=%s AS identical,revision FROM live_run_changes WHERE change_id=%s",
@@ -356,9 +378,9 @@ class LiveStore:
             )
         return {"run_id": str(run_id), "revision": revision, "changed": True}
 
-    def get(self, run_id: UUID, after: int = 0, limit: int = 256) -> dict:
+    def get(self, run_id: UUID, after: int = 0, limit: int = 256, *, scope: Scope) -> dict:
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             rows = conn.execute(
                 "SELECT sequence,record_id,payload,disposition,received_at FROM live_records "
@@ -383,13 +405,15 @@ class LiveStore:
                 "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
             }
 
-    def list_runs(self, before: int | None, limit: int) -> dict:
+    def list_runs(self, before: int | None, limit: int, *, scope: Scope) -> dict:
+        # The scope is in the SQL, so next_cursor is taken only from rows the caller may see.
+        predicate, params = scope.predicate("enterprise_id")
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT run_id,registration,state,revision,cleanup_requested,created_at,updated_at,"
-                "sequence FROM live_runs WHERE (%s::bigint IS NULL OR sequence<%s) "
+                f"sequence FROM live_runs WHERE {predicate} AND (%s::bigint IS NULL OR sequence<%s) "
                 "ORDER BY sequence DESC LIMIT %s",
-                (before, before, limit + 1),
+                (*params, before, before, limit + 1),
             ).fetchall()
         return {
             "runs": rows[:limit],
