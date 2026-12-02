@@ -112,11 +112,12 @@ def audit_target(value: str) -> str:
 def login_key(email: str) -> str:
     """Normalize a presented email for the failure count and audit target.
 
-    A value that is a plausible email (it encodes as UTF-8 and passes `validate_email`, which
-    also rejects NUL and other unprintable characters) is kept lowercase, so admins can read whose sign-in failed. Anything else, such as a
-    password typed into the email field, is stored only as a digest, so the admin-readable
-    audit log never holds it; the failure count still applies to it under that digest. A
-    digest key never equals the presented email, so it is never looked up as an account.
+    A plausible email (it encodes as UTF-8 and passes `validate_email`, which also rejects NUL
+    and other unprintable characters) is kept lowercase, so admins can read whose sign-in
+    failed. Anything else, such as a password with a space typed into the email field, is
+    kept only as a digest, so the admin-readable audit log does not hold it; a password that
+    passes the email check is still stored as typed. The failure count applies to the digest
+    too. A digest key never equals the presented email, so it is never looked up.
     """
     lowered = email.lower()
     try:

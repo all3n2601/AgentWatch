@@ -73,10 +73,17 @@ header. `AGENTWATCH_AUTH_MODE` selects what an absent header means:
 | Mode | Absent `Authorization` header | Use |
 |---|---|---|
 | `required` (default) | `401` | Any shared or production deployment |
-| `open` | The platform service principal | Local development only; `make dev-worker` sets it for that command alone |
+| `open` | The platform service principal | Local development only, on a database with no enterprise accounts; `make dev-worker` sets it for that command alone |
 
-A malformed value of `AGENTWATCH_AUTH_MODE`, or an `AGENTWATCH_SERVICE_TOKEN` shorter than 16
-characters, stops the worker at startup. A presented token is always checked, even in `open`
+A malformed value of `AGENTWATCH_AUTH_MODE` or `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES`, or an
+`AGENTWATCH_SERVICE_TOKEN` shorter than 16 characters or not valid UTF-8, stops the worker at
+startup before any migration runs. Use at least 32 random bytes for the service token; attempts
+to guess it are not rate limited. In `open` mode the worker logs a warning at every startup and,
+after migrating, refuses to start (`RuntimeError`) when the `enterprises` table has any row,
+because every caller without a header could then read and change those enterprises' runs. To
+accept that exposure on a private single-operator network, set
+`AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`; the worker then starts and logs a second warning.
+`required` mode is unaffected. A presented token is always checked, even in `open`
 mode: an unknown, revoked or expired token is `401` there too. Tokens are random, opaque and
 stored only as hashes. Passwords use argon2id (12 to 256 characters). A credential is never
 echoed in a response or a log.
@@ -104,6 +111,11 @@ principals; members and keys are pinned to their own enterprise and the value is
 Runs recorded before accounts existed, and runs posted by a platform principal, have no
 enterprise ("unassigned") and are visible only to platform principals.
 
+`GET /v1/live/runs/{UUID}/policy` shows a member or SDK key each linked policy version's target,
+version, action, limits, `restored_from`, controlled services, enforcement scope and creation
+time, with the platform operator's `operator`, `reason` and `request_id` set to `null`. Platform
+principals see those three fields.
+
 Failures: `401` for an absent (in `required` mode), malformed, unknown, revoked or expired
 credential, with `WWW-Authenticate: Bearer` and one message for every cause; `403` for an
 authenticated principal the route does not allow, or a member or SDK key of a suspended
@@ -124,7 +136,11 @@ Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policie
 10-second receive timeout (`408`). `login` and `accept-invite` cost one argon2 operation each:
 at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
 `429`. The first 10 failed sign-ins for one email within 15 minutes return `401`; attempts after
-them return `429` until the window passes, whether or not the email exists. Anyone who can reach
+them return `429` until the window passes, whether or not the email exists. A failed sign-in is
+audited with the lowercase email as its target when the typed value is a valid email, and
+otherwise only as `hash:` plus 16 hex characters of its SHA-256; the failure count uses the
+same value. A password typed into the email field is therefore not stored, unless it happens to
+pass the email check (exactly one `@`, no spaces, at most 254 characters). Anyone who can reach
 the worker can therefore keep an account, including a platform admin, from signing in (admins
 with a live session keep access until it expires), and a user who
 forgets a password has no recovery route yet. The hashing limit is per process and the lockout is

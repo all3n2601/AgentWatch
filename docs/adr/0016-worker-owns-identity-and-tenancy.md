@@ -35,6 +35,13 @@ its purpose. The question was where identity and tenant filtering live.
   once and stored as hashes. Sign-in is rate limited and the hashing work is bounded.
 - `AGENTWATCH_AUTH_MODE` is `required` by default. `open` keeps an absent header meaning the
   platform service, for local development; `make dev-worker` sets it for its own command only.
+  The auth settings are parsed before migrating, so a malformed value stops startup before
+  `0007` runs. Open mode logs a warning at every startup and refuses to start when the
+  `enterprises` table has any row, unless `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`, which logs a
+  second warning.
+- A run's policy view (`GET /v1/live/runs/{id}/policy`) shows members and SDK keys what was
+  configured and when, with the platform operator's `operator`, `reason` and `request_id` set to
+  `null`; platform principals see them.
 - The first platform admin comes from `make create-admin` (`identity_cli`); there is no default
   account.
 
@@ -94,6 +101,35 @@ These are stated so reviewers and operators do not assume more isolation than ex
     absolute); admins with a live session keep access meanwhile.
     Follow-up: per-source limiting (the web server forwards the client address as a trusted
     service principal) and/or an operator-side unlock command. The limiter is unchanged here.
+12. **Failed sign-ins flood the audit log.** Sign-in needs no credential, every failed sign-in
+    appends a `login.failed` row to `audit_events`, and each distinct typed value gets its own 10
+    recorded failures before it is rate limited. Anyone who can reach the worker can therefore grow `audit_events` without bound
+    and push admin events off the first pages of `GET /v1/admin/audit`. A typed value that is
+    not a valid email is stored only as `hash:` plus 16 hex characters of its SHA-256, so the
+    log does not hold a password typed into the email field unless that password itself passes
+    the email check (exactly one `@`, no spaces, at most 254 characters). Follow-up: a separate, prunable
+    `login_attempts` table for the failure count, leaving `audit_events` to account changes.
+13. **Invites cannot be listed or revoked.** An unaccepted invite stays usable until it expires
+    7 days after creation, including a `platform_admin` invite, and there is no route to list
+    or cancel one; a leaked invite token is valid for that whole time. Follow-up before the
+    admin dashboard PR: list and revoke routes, and a shorter lifetime for admin invites.
+14. **SDK keys outlive their creator.** Deactivating a user revokes that user's sessions but
+    not the SDK keys the user created; they keep working until revoked or until the enterprise
+    is suspended.
+15. **Service token strength.** `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters, and
+    attempts to guess it are not rate limited or counted. Use at least 32 random bytes (for
+    example `secrets.token_urlsafe(32)`) and keep the worker off untrusted networks.
+16. **Per-request cost is unmeasured.** Resolving a credential opens its own PostgreSQL
+    connection in addition to the route's, and `resolve_session` writes `last_seen_at` on every
+    request. No load or latency measurement was made.
+17. **Record ids are unique per run, not per enterprise.** Since `0007` the same record or
+    change UUID in two runs of one enterprise is accepted as two separate records; before, it
+    was `409`. Within a run the rules are unchanged.
+18. **Tenants share global locks and have no quotas.** Live run creation from every enterprise
+    serializes on one advisory lock (730502), and coding-agent run creation and policy changes
+    also share the policy lock (730503), so one enterprise's registration burst delays every
+    other's. There are no per-enterprise quotas on
+    runs, records, keys or users.
 
 **Migration 0007, upgrade and recovery.** The migration is transactional and adds tables and
 columns, but it also drops the old `UNIQUE(request_id)` on `live_runs` and the global primary keys
@@ -106,8 +142,10 @@ private single-operator network before any enterprise data or shared ids exist; 
 by restoring the backup taken before upgrading. Upgrade in this order:
 
 1. Back up the database (`pg_dump`) and keep the backup until the upgrade is accepted.
-2. Deploy the new worker. Startup applies `0007` under the migration lock and refuses a malformed
-   `AGENTWATCH_AUTH_MODE` or an `AGENTWATCH_SERVICE_TOKEN` shorter than 16 characters.
+2. Deploy the new worker. Startup first refuses a malformed `AGENTWATCH_AUTH_MODE` or
+   `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES`, or an `AGENTWATCH_SERVICE_TOKEN` shorter than 16
+   characters or not valid UTF-8, before touching the schema, then applies `0007` under the
+   migration lock. In `open` mode it then refuses to start if any enterprise exists.
 3. Run `AGENTWATCH_ADMIN_PASSWORD=<value from your secret store> make create-admin EMAIL=<address>`
    once (or omit the variable to be prompted).
 4. Set `AGENTWATCH_SERVICE_TOKEN` on the worker and give the same value to the agent, CLI and web
@@ -116,6 +154,8 @@ by restoring the backup taken before upgrading. Upgrade in this order:
 Until the web sign-in and SDK-key PRs land, a shared deployment must stay on the pre-upgrade
 worker: do not upgrade a shared worker until its clients can send credentials. `open` mode makes
 every caller without a header the platform service, which reads every enterprise's runs, so it
-is only for a single-operator worker on a private network with no enterprise data.
+is only for a single-operator worker on a private network with no enterprise data; the worker
+enforces the last part by refusing open mode beside enterprise accounts unless
+`AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1` is set.
 `make dev-worker` runs in `AGENTWATCH_AUTH_MODE=open` for local development only; any shared or
 production deployment must leave the default `required`.

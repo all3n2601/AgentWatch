@@ -13,7 +13,10 @@ Every route below needs `Authorization: Bearer <token>`: an SDK key (`aw_live_..
 session records and reads the runs of its own enterprise, and a platform principal reads all
 runs or one enterprise's. A run of another enterprise is `404`, exactly like an unknown UUID.
 An absent credential is `401` in the default `required` mode and the platform service in `open`
-mode (local development only). Principals, modes, the route access table and the
+mode (local development only; the worker refuses to start in `open` mode when the database holds
+an enterprise account unless `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`). A run's policy view
+(`GET /v1/live/runs/{UUID}/policy`) returns `operator`, `reason` and `request_id` as `null` to
+members and SDK keys and in full to platform principals. Principals, modes, the route access table and the
 per-enterprise `request_id` rule are in
 [ingestion-api](ingestion-api.md#authentication-and-tenancy).
 
@@ -42,7 +45,9 @@ per-enterprise `request_id` rule are in
 3. `POST /v1/live/runs/{UUID}/records` with `{"records": [...]}` containing StepEvent and/or
    ResourceSample. Run/task/clock/resource/service must match registration. The batch is
    atomic: one invalid record or identity conflict rolls back all additions. Record UUIDs
-   share one namespace across live runs and record types.
+   share one namespace across record types within a run. Since migration `0007` they are
+   unique per run, so the same UUID in another run, even of the same enterprise, is a separate
+   record (before `0007` it was `409`).
 4. Poll `GET /v1/live/runs/{UUID}?after=0&limit=256` for current run/validated step states,
    derived timings, closure/change history, gaps and a bounded record page. Drain pages using
    `next_cursor`; retain the largest received record `sequence` for later polls, including

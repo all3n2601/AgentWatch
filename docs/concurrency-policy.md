@@ -40,7 +40,7 @@ request or test job was limited; each run's admission records are.
 | `GET /v1/policies/concurrency/{target}` | Active version (`PolicyVersion`) |
 | `GET /v1/policies/concurrency/{target}/versions?before=&limit=` | Newest first, `limit` 1–100 (default 50); `next_before` is the cursor for the next older page; version 0 closes the final page |
 | `POST /v1/policies/concurrency/{target}/versions` | `PolicyChangeResult`: `201` new version, `200` exact retry (`created: false`) |
-| `GET /v1/live/runs/{UUID}/policy` | `RunPolicy`: `{run_id, target, applicable, versions}`; `404` for an unknown run |
+| `GET /v1/live/runs/{UUID}/policy` | `RunPolicy`: `{run_id, target, applicable, versions}`; `404` for an unknown run or another enterprise's run; `operator`, `reason` and `request_id` are `null` for enterprise members and SDK keys |
 
 The change body is `{request_id, expected_version, action, limits?, restored_from?,
 inference_service?, operator, reason}`. `operator` is bounded free text (max 128) and `reason` is required (max 512). A login
