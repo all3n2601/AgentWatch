@@ -5,6 +5,10 @@ import {
   KeyManager,
   KeyManagerSkeleton,
 } from "@/components/pages/settings/key-manager";
+import {
+  SdkPanel,
+  SdkPanelSkeleton,
+} from "@/components/pages/settings/sdk-panel";
 import { ACCOUNT_TABS } from "@/components/pages/settings/sections";
 import type {
   AccountTab,
@@ -17,6 +21,7 @@ import { sessionIdentityApi } from "@/lib/identity-server";
 import { insightConfig } from "@/lib/insights";
 import { loadOwnKeysWith } from "@/lib/own-keys";
 import { requirePageSession } from "@/lib/page-guards";
+import { readConfiguredSdkWheel } from "@/lib/sdk-wheel";
 import type { Session } from "@/lib/session";
 import {
   checkApiReadiness,
@@ -53,8 +58,13 @@ async function OwnKeyManager() {
   return <KeyManager keys={await loadOwnKeysWith(sessionIdentityApi())} />;
 }
 
+/** Reads the SDK wheel and checks it against its manifest, so the tab shows only a verified file. */
+async function SdkDownload() {
+  return <SdkPanel wheel={await readConfiguredSdkWheel()} />;
+}
+
 function memberTabs(session: Session): AccountTab[] {
-  const [account, keys] = ACCOUNT_TABS;
+  const [account, keys, sdk] = ACCOUNT_TABS;
   return [
     { ...account, content: <AccountPanel account={accountDetails(session)} /> },
     {
@@ -62,6 +72,14 @@ function memberTabs(session: Session): AccountTab[] {
       content: (
         <Suspense fallback={<KeyManagerSkeleton />}>
           <OwnKeyManager />
+        </Suspense>
+      ),
+    },
+    {
+      ...sdk,
+      content: (
+        <Suspense fallback={<SdkPanelSkeleton />}>
+          <SdkDownload />
         </Suspense>
       ),
     },

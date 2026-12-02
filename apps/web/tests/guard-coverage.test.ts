@@ -110,3 +110,11 @@ test("admin-only API routes ask for the admin access level", () => {
       assert.match(call, /"admin"/, `${route}: ${call}`);
   }
 });
+
+test("the SDK wheel download is open to any signed-in session, with no path of its own", () => {
+  const source = read(path.join(APP, "api", "sdk", "wheel", "route.ts"));
+  assert.match(source, /guardedRoute\(\s*"session",/);
+  assert.doesNotMatch(source, /"admin"/);
+  // The file comes from the verified manifest; the route reads nothing from the request.
+  assert.doesNotMatch(source, /searchParams|nextUrl|request\.|new URL/);
+});

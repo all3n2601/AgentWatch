@@ -7,6 +7,7 @@ import {
   WEB_PORT,
 } from "./e2e/fixture-control";
 import { E2E_DATA_DIR } from "./e2e/local-data";
+import { restoreSdkFixture, SDK_FIXTURE_DIR } from "./e2e/sdk-fixture";
 
 // Browser tests of the live view against a scripted live API (e2e/fixture-api.ts). They run
 // the production build, so run `pnpm build` first; CI builds before this step. The sign-in and
@@ -19,7 +20,7 @@ const VIEWPORT_SPECS = /(responsive|a11y)\.spec\.ts$/;
  * Sign-in and admin specs. They need web auth `required`, so they run against their own fixture
  * API and web server (below) and the specs above, which run with web auth off, ignore them.
  */
-const AUTH_SPECS = /\/(auth|admin)\.spec\.ts$/;
+const AUTH_SPECS = /\/(auth|admin|sdk)\.spec\.ts$/;
 /** Layout and accessibility of the sign-in, member and admin pages, at the audit viewports. */
 const AUTH_LAYOUT_SPECS = /\/auth-layout\.spec\.ts$/;
 /** The viewports the brief asks of the sign-in pages: 390, 768, 1280 and 200% zoom. */
@@ -29,6 +30,10 @@ const AUTH_LAYOUT_VIEWPORTS = new Set([
   "desktop-1280x800",
   "zoom-200",
 ]);
+
+// The auth web server serves a tiny fake wheel from here (e2e/sdk-fixture.ts); written before
+// the servers start, and rewritten by the specs that damage it.
+restoreSdkFixture();
 
 const fixtureApiUrl = `http://127.0.0.1:${FIXTURE_API_PORT}`;
 const webUrl = `http://127.0.0.1:${WEB_PORT}`;
@@ -127,6 +132,7 @@ export default defineConfig({
         // value cannot reach this server.
         AGENTWATCH_SERVICE_TOKEN: "",
         AGENTWATCH_DATA_DIR: E2E_DATA_DIR,
+        AGENTWATCH_SDK_DIR: SDK_FIXTURE_DIR,
       },
     },
   ],

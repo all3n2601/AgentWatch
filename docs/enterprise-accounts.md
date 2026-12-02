@@ -8,10 +8,10 @@ decision and its known gaps in [ADR 0016](adr/0016-worker-owns-identity-and-tena
 worker's HTTP behaviour in the [ingestion API](ingestion-api.md#authentication-and-tenancy), and
 the status of each item in the [project checklist](project-checklist.md#enterprise-identity-and-tenant-isolation-in-the-worker--2026-12-02).
 
-Status (2026-12-02): the worker side (PR 1) and the web sign-in and admin dashboard (PR 2) are
-implemented on branches that are not merged. The Python SDK `api_key` argument, the SDK
-download and the enterprise Home are later PRs, so no in-repo client other than the web app
-presents a credential yet.
+Status (2026-12-02): the worker side (PR 1), the web sign-in and admin dashboard (PR 2) and the
+SDK key, `model` label and SDK download (PR 3) are implemented on branches that are not merged.
+The enterprise Home is a later PR. The run publisher and the dataset extractor's API source
+still present no credential (see the known limits).
 
 ## What runs where
 
@@ -143,12 +143,45 @@ or end in `-dirty` (the SDK sources had uncommitted changes), so do not parse it
 
 Give the web server the directory through `AGENTWATCH_SDK_DIR` (mount or copy `dist/sdk` next to
 it; the default `../../dist/sdk` resolves from `apps/web`). The web app serves the wheel to
-signed-in members and checks its SHA-256 against the manifest on every download. When the
-directory, manifest or wheel is absent, unreadable or does not match, the SDK tab says the
-package is unavailable instead of serving anything, and the rest of the app is unaffected. The
-download route and the Settings SDK tab are added by the same change set after the build step
-and are not described as working until they land; this section covers only the build and the
-directory.
+signed-in members and platform admins and checks its SHA-256 against the manifest on every
+download, as described next. When the directory, manifest or wheel is absent, unreadable or does
+not match, the SDK tab says the package is unavailable instead of serving anything, and the rest
+of the app is unaffected.
+
+## The SDK download
+
+A member's Settings has an **SDK** tab (next to Account and SDK keys). It shows the wheel's
+version, the Python requirement recorded in the wheel (for example `<3.15,>=3.13`), its file
+name and size, the build label from the manifest (`built_from_commit`, shown as given: it can
+be `unknown` or end in `-dirty`) and its SHA-256, with a copy button and a download button. Under
+that are the install commands (`pip install ./<file>` and `uv pip install ./<file>`) and the first
+run: create a key on the SDK keys tab, save the example script, set `AGENTWATCH_API_URL` and
+`AGENTWATCH_API_KEY`, and run it with an optional `--model` label. The API address is not shown
+to members (it describes platform infrastructure), so the tab gives a placeholder; tell members
+the address to use. The script and commands on the tab are the text of
+`packages/sdk-python/examples/record_run.py`, kept identical by a test.
+
+`GET /api/sdk/wheel` serves the file to any signed-in member or platform admin (`401` JSON with
+no session, `403` for a suspended account). For each request it reads the manifest, reads the
+wheel once, compares its size and SHA-256 with the manifest and returns those same bytes with
+`Content-Disposition: attachment`, `X-Content-SHA256` and `Cache-Control: no-store`. The file
+name comes only from the manifest and only when it matches
+`agentwatch_sdk-<version>-py3-none-any.whl`, a bare name read from inside `AGENTWATCH_SDK_DIR`
+(not through a symlink); the request chooses nothing. Failures answer `503` with JSON
+`{error, kind}` and no wheel bytes:
+
+| `kind` | Cause | The tab says |
+|---|---|---|
+| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator |
+| `unreadable` | Manifest unparseable, oversized or of the wrong shape, or the wheel cannot be opened | The package could not be read; ask your administrator |
+| `integrity` | The manifest names something other than a bare wheel name, or the wheel is absent, a symlink, over 32 MiB, or differs in size or SHA-256 | The package does not match its manifest; ask your administrator to rebuild it |
+
+The check protects against a stale, truncated or damaged file, for example a rebuild that
+replaced the wheel but not yet the manifest. It is not a signature: whoever can write
+`AGENTWATCH_SDK_DIR` can write both files, and the checksum does not prove who built the
+package. The wheel is reproducible only given the same toolchain (see above), so two builds on
+different machines can differ. Downloads are not audited: the worker's audit log has no event
+for them yet.
 
 ## Suspending, deactivating and revoking
 
@@ -224,7 +257,7 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 | Home | A static page naming the enterprise (a summary of their runs is the later enterprise Home PR) | The project overview |
 | Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Runs and Live filters to one enterprise or Unassigned |
 | Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
-| Settings | Account, SDK keys, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager |
+| Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
 | Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403 | Available |
 | `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
 

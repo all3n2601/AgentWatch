@@ -2198,7 +2198,7 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   worker with the service token as `AGENTWATCH_API_KEY`); `services/worker/tests` and
   `pipelines/data/tests` 2205 and `services/agent/tests` 1369 passed against a dedicated PostgreSQL test database, `ruff check .`
   clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
-  not a GPU host. Still open: the wheel build and download (PR 3 tasks 2 and 3); the run
+  not a GPU host. Still open: the run
   publisher (`agentwatch_worker.publish`) and the dataset extractor's API source
   (`agentwatch_data.extract`, used by the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set)
   still send no credential and get `401` from a `required` worker (the extractor is part of the
@@ -2223,9 +2223,40 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   the wheels `uv sync --frozen` caches, as CI's step does; it was run after a fresh-cache,
   fresh-venv `uv sync --all-packages --frozen`, but not in CI itself. Still open: reproducibility
   was checked on one machine and one platform (macOS arm64, uv 0.13.1), not across machines or
-  CI; the web download route, Settings SDK tab and real-wheel check (PR 3 task 3); wheel signing
-  and publication to a package index (the SHA-256 in the manifest is an integrity check against
-  corruption on the server, not a signature).
+  CI; wheel signing and publication to a package index (the SHA-256 in the manifest is an
+  integrity check against corruption on the server, not a signature).
+- [x] SDK download in member Settings (PR 3 task 3, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): the **SDK** tab shows the
+  wheel's version, its own Python requirement, file name and size, the manifest's build label,
+  the SHA-256 (copy button), a download button, the `pip` and `uv pip` install commands and the
+  first-run steps with the text of `packages/sdk-python/examples/record_run.py`;
+  `GET /api/sdk/wheel` (`guardedRoute("session")`, so members and platform admins; `401` JSON
+  with no session, `403` suspended) reads the manifest and the wheel once, checks size and
+  SHA-256, and returns those bytes, or `503` JSON (`not_built`, `unreadable`, `integrity`) with
+  no wheel bytes; the file name is taken only from a manifest value matching the wheel pattern
+  and is read from inside `AGENTWATCH_SDK_DIR` without following a symlink. Verified by
+  `tests/sdk-wheel.test.ts` (20: valid, wrong-shape and traversal manifests, tamper, truncation,
+  symlink, route status and headers, no query input), `tests/sdk-snippets.test.ts` (4, including
+  the drift test against the example file) and `tests/guard-coverage.test.ts`; `e2e/sdk.spec.ts`
+  (6: download bytes equal the displayed SHA-256, copy buttons, tampered and not-built states,
+  `401`, admin) and `e2e/auth-layout.spec.ts` (ready and damaged SDK tab at 390, 768, 1280 and
+  200% zoom, no page-level horizontal scroll, no serious or critical axe finding), all against a
+  tiny fake wheel in a temporary `AGENTWATCH_SDK_DIR` for the auth web server only. Real-wheel
+  hand check, 2026-12-02: `make sdk-wheel`, a throwaway database (dropped afterwards), the worker
+  in `required` mode, the production web build; an admin created two enterprises and invited a
+  member to each; member A downloaded the wheel in the browser (SHA-256 equal to the one shown
+  and to the manifest), installed it into a fresh venv (`uv pip install --offline`), and ran the
+  shipped example with a new SDK key and `--model qwen3:1.7b`: the run appeared for member A, the
+  admin unscoped and the admin filtered to enterprise A, not for member B (also with a forged
+  `?enterprise=`, and `404` on its id), not under Beta Corp or Unassigned; the registration held
+  `model`; a revoked key printed the `401` message that names `AGENTWATCH_API_KEY` and Settings >
+  SDK keys and not the key. One run on one machine, not a repeatable test; the screenshots are
+  not committed. Still open: no per-download audit event (the worker audit log has no such
+  action); members are not shown the API address (the tab gives a placeholder), so an operator
+  has to tell them; the platform admin's Settings has no SDK tab (the route works for admins);
+  the wheel is only as trustworthy as the directory (no signature); the run publisher and dataset
+  extractor still send no credential (an owner decision on the frozen replay label version);
+  200% zoom and screen readers were not checked against the real stack.
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
   with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the

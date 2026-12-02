@@ -11,7 +11,9 @@ From a checkout of this repository:
 uv pip install ./packages/sdk-python      # or: pip install ./packages/sdk-python
 ```
 
-A packaged wheel for operators is a separate, later change.
+Enterprise members download a built wheel from Settings > SDK in the web app (an operator builds
+it with `make sdk-wheel`; see [enterprise accounts](../../docs/enterprise-accounts.md#the-sdk-download)).
+Install that file with `pip install ./agentwatch_sdk-<version>-py3-none-any.whl`.
 
 ## Authenticate
 

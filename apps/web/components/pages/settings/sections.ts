@@ -15,4 +15,5 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
 export const ACCOUNT_TABS = [
   { id: "account", label: "Account", headingId: "settings-account" },
   { id: "keys", label: "SDK keys", headingId: "settings-keys" },
+  { id: "sdk", label: "SDK", headingId: "settings-sdk" },
 ] as const;

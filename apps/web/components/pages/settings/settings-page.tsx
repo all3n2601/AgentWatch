@@ -40,7 +40,7 @@ export function SettingsPage({
             title="Workspace settings"
             description={
               isMember
-                ? "Your account, your enterprise's SDK keys and how AgentWatch looks"
+                ? "Your account, your enterprise's SDK keys, the SDK download and how AgentWatch looks"
                 : "Configure how AgentWatch looks, refreshes and connects to evidence"
             }
             scope={

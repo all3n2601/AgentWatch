@@ -2,8 +2,10 @@
 
 Writes `<output>/agentwatch_sdk-<version>-py3-none-any.whl` and `<output>/manifest.json`
 (`filename`, `version`, `sha256`, `size_bytes`, `requires_python`, `built_from_commit`). The web
-app serves that directory (AGENTWATCH_SDK_DIR) and re-hashes the wheel against the manifest on
-every download.
+app (Settings > SDK and `GET /api/sdk/wheel`) serves that directory (AGENTWATCH_SDK_DIR) and
+checks the wheel's size and SHA-256 against the manifest on every download; it refuses a
+mismatch rather than serve it. The checksum guards against a damaged or stale file, not against
+someone who can write both files.
 
 The build is reproducible given the same toolchain: SOURCE_DATE_EPOCH fixes every timestamp
 inside the wheel. It defaults to the commit time of HEAD (`git log -1 --format=%ct`); set it to

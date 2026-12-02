@@ -11,6 +11,7 @@ import {
   signUpMember,
 } from "./auth-helpers";
 import { resetAuthFixture, SEEDED_ENTERPRISE } from "./identity-control";
+import { restoreSdkFixture, tamperSdkFixture } from "./sdk-fixture";
 
 // Layout and accessibility of the sign-in, member Settings and admin pages at 390, 768,
 // 1280 and 200% zoom (the auth-layout-* projects in playwright.config.ts): no page-level
@@ -92,6 +93,33 @@ test("member Settings fits, with the one-time key notice open", async ({
   await page.getByRole("button", { name: /^Revoke key / }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expectFits(page, "settings revoke sheet");
+});
+
+test("member SDK tab fits, ready and with a damaged package", async ({
+  page,
+  request,
+}) => {
+  restoreSdkFixture();
+  try {
+    await signUpMember(
+      page,
+      request,
+      "member-with-a-long-address@acme-research.test",
+    );
+    await page.goto("/settings?view=sdk");
+    await expect(page.getByTestId("sdk-sha256")).toBeVisible();
+    await expectFits(page, "settings sdk ready");
+
+    // The longest unavailable text, and the tab without its download.
+    tamperSdkFixture();
+    await page.goto("/settings?view=sdk");
+    await expect(
+      page.getByText("does not match its manifest", { exact: false }),
+    ).toBeVisible();
+    await expectFits(page, "settings sdk integrity failure");
+  } finally {
+    restoreSdkFixture();
+  }
 });
 
 test("admin pages fit, with the invite link notice open", async ({ page }) => {
