@@ -65,7 +65,10 @@ append-only. Field meanings, cursors and the late-sample flag are in
 ## Measuring step completion to visible attribution
 
 `agentwatch_worker.attribution_latency` drives a synthetic workload through a running worker's
-live API and writes a JSON report:
+live API and writes a JSON report. The client sends no credential and reads the platform-only
+model status route, so the worker must run with `AGENTWATCH_AUTH_MODE=open` (`make dev-worker`
+sets it), only for a single operator on a private network with no enterprise data; against a
+worker in the default `required` mode every request is `401`:
 
 ```bash
 make measure-attribution-latency BASE_URL=http://127.0.0.1:8090 STEPS=50 \
@@ -127,6 +130,8 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 - **Worker and database.** One `uvicorn agentwatch_worker.app:app` process (no reload) on
   `127.0.0.1:8091`, against a throwaway database `agentwatch_latency` created for the
   measurement in the local PostgreSQL 17.11 test cluster on port 55432 and dropped afterwards.
+  That worker predates authentication; repeating the run on a worker with migration `0007`
+  needs `AGENTWATCH_AUTH_MODE=open` on that process.
   The client, worker and database run on the same machine.
 - **Machine.** Apple M4 Pro, 14 CPUs, 24 GiB memory, macOS 27.0.1 (arm64), Python 3.14.7. Other
   desktop applications stay open; nothing else is deliberately loaded.

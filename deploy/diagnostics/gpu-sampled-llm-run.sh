@@ -2,7 +2,9 @@
 # A01 access probe: run the instrumented agent runner (services/agent) while nvidia-smi samples
 # the GPU at a 250 ms target interval. This is a diagnostic for measurement access, not the
 # AgentWatch GPU sampler (planned under A04); its GPU samples are not ingested or
-# step-correlated. The runner reports its own steps to the live API, which must be running.
+# step-correlated. The runner reports its own steps to the live API, which must be running in
+# AGENTWATCH_AUTH_MODE=open because the runner sends no credential yet; the probe checks this
+# before sampling starts.
 #
 # Usage: OLLAMA_URL=http://127.0.0.1:11435 deploy/diagnostics/gpu-sampled-llm-run.sh [NAME]
 # Optional: AGENTWATCH_API_URL (default http://127.0.0.1:8090), AGENT_TASK (default
@@ -21,6 +23,16 @@ fields=timestamp,index,name,pstate,utilization.gpu,utilization.memory,memory.use
 : "${OLLAMA_URL:?Set OLLAMA_URL to the Docker Ollama endpoint, e.g. http://127.0.0.1:11435}"
 if ! curl -fsS --max-time 5 "$api_url/readyz" >/dev/null; then
   echo "The live API at $api_url is not ready (GET /readyz failed); start the worker API and PostgreSQL first." >&2
+  exit 2
+fi
+# The agent runner sends no credential yet, so a worker that requires one would fail it mid-run.
+# Probe an authenticated route the same way first.
+live_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
+if [ "$live_status" = 401 ]; then
+  echo "The live API at $api_url requires credentials (401 on GET /v1/live/runs), and the agent runner sends none yet. Start the worker with AGENTWATCH_AUTH_MODE=open, only on a single-operator private network with no enterprise data (see docs/gpu-measurement-access.md)." >&2
+  exit 2
+elif [ "$live_status" != 200 ]; then
+  echo "The live API at $api_url answered GET /v1/live/runs with status $live_status; expected 200." >&2
   exit 2
 fi
 if [ -e "$out" ]; then
