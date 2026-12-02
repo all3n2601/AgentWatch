@@ -6,7 +6,7 @@ import { cache } from "react";
 import { apiUrl } from "./worker-fetch-core";
 import { createIdentityApi } from "./identity-api";
 import { createGuards, resolveSession } from "./session-core";
-import { SESSION_COOKIE, webAuthMode } from "./web-auth";
+import { SESSION_COOKIE, warnWebAuthOff, webAuthMode } from "./web-auth";
 
 export {
   LOCAL_DEV_SESSION,
@@ -22,6 +22,7 @@ export {
 export const getSession = cache(() =>
   resolveSession({
     mode: webAuthMode(),
+    warnOffMode: warnWebAuthOff,
     readToken: async () => (await cookies()).get(SESSION_COOKIE)?.value || null,
     // Plain fetch: the token is passed explicitly, so no second cookie read is needed.
     me: (token) => createIdentityApi(apiUrl()).me(token),

@@ -25,27 +25,33 @@ export class WorkerUnavailableError extends Error {
 }
 
 /** Platform admin for local development with `AGENTWATCH_WEB_AUTH=off`; matches no stored user. */
-export const LOCAL_DEV_SESSION: Session = {
+export const LOCAL_DEV_SESSION: Session = Object.freeze({
   token: "",
-  user: {
+  user: Object.freeze({
     user_id: "00000000-0000-4000-8000-000000000000",
     email: "local-development@agentwatch.invalid",
     role: "platform_admin",
     status: "active",
-  },
+  } as const),
   enterprise: null,
-};
+});
 
 export async function resolveSession({
   mode,
   readToken,
   me,
+  warnOffMode = () => {},
 }: {
   mode: WebAuthMode;
   readToken: () => Promise<string | null>;
   me: (token: string) => Promise<IdentityResult<Me>>;
+  /** Logs once that web auth is off; called when the synthetic session is used. */
+  warnOffMode?: () => void;
 }): Promise<Session | null> {
-  if (mode === "off") return LOCAL_DEV_SESSION;
+  if (mode === "off") {
+    warnOffMode();
+    return LOCAL_DEV_SESSION;
+  }
   const token = await readToken();
   if (!token) return null;
   const result = await me(token);

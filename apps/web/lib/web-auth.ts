@@ -26,7 +26,34 @@ export function webAuthMode(
   );
 }
 
-/** The optional bearer the web server presents to the worker when web auth is off. */
+/**
+ * A function that logs, the first time it is called, that web auth is off. In production the
+ * message also says the service token is ignored (see `createWorkerFetch`). Logger and
+ * environment are injected so tests do not touch globals.
+ */
+export function createOffModeWarning(
+  log: (message: string) => void = (message) => console.warn(message),
+  nodeEnv: () => string | undefined = () => process.env.NODE_ENV,
+): () => void {
+  let warned = false;
+  return () => {
+    if (warned) return;
+    warned = true;
+    log(
+      nodeEnv() === "production"
+        ? "AGENTWATCH_WEB_AUTH=off is for local development only. This is a production build, so AGENTWATCH_SERVICE_TOKEN is ignored and worker calls carry no credential; every visitor still acts as a platform admin in the UI. Remove AGENTWATCH_WEB_AUTH=off from this deployment."
+        : "AGENTWATCH_WEB_AUTH=off: every visitor acts as a platform admin and worker calls use AGENTWATCH_SERVICE_TOKEN. This is for local development only; never use it on a shared or deployed host.",
+    );
+  };
+}
+/** The process-wide warning, shared by worker calls and session lookups. */
+export const warnWebAuthOff = createOffModeWarning();
+
+/**
+ * The optional bearer the web server presents to the worker when web auth is off. It is never
+ * presented from a production build (`createWorkerFetch`), so a shared root `.env` that holds
+ * the deployment's service secret cannot turn an `off` setting into an open proxy.
+ */
 export const serviceToken = (
   env: Record<string, string | undefined> = process.env,
 ) => env.AGENTWATCH_SERVICE_TOKEN || undefined;

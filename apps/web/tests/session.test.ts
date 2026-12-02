@@ -55,6 +55,21 @@ test("off mode returns a synthetic admin session without calling the worker", as
   assert.deepEqual(session, LOCAL_DEV_SESSION);
 });
 
+test("the synthetic session is frozen and off mode warns through the injected logger", async () => {
+  assert.ok(Object.isFrozen(LOCAL_DEV_SESSION));
+  assert.ok(Object.isFrozen(LOCAL_DEV_SESSION.user));
+  let warnings = 0;
+  await resolveSession({
+    mode: "off",
+    readToken: async () => null,
+    me: async () => ({ ok: true, data: ADMIN_ME }),
+    warnOffMode: () => {
+      warnings += 1;
+    },
+  });
+  assert.equal(warnings, 1);
+});
+
 test("required mode without a cookie has no session and does not call the worker", async () => {
   let called = false;
   const session = await resolveSession({

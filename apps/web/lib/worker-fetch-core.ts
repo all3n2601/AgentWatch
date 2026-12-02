@@ -15,8 +15,12 @@ export type WorkerFetchDeps = {
   /** The worker's base URL (`apiUrl()`); credentials go only to URLs under it. */
   baseUrl: () => string;
   mode: () => WebAuthMode;
-  /** The service token used in `off` mode; unset sends no credential. */
+  /** The service token used in `off` mode outside production; unset sends no credential. */
   serviceToken: () => string | undefined;
+  /** `NODE_ENV`; the service token is never attached when it is "production". */
+  nodeEnv: () => string | undefined;
+  /** Called whenever an `off`-mode call is about to be credentialed; logs once. */
+  warnOffMode: () => void;
   /** The signed-in session's token from the request cookie, or null. */
   sessionToken: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
@@ -45,6 +49,8 @@ export function createWorkerFetch({
   baseUrl,
   mode,
   serviceToken,
+  nodeEnv,
+  warnOffMode,
   sessionToken,
   fetchImpl = fetch,
 }: WorkerFetchDeps): WorkerFetch {
@@ -55,9 +61,17 @@ export function createWorkerFetch({
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
     );
     if (!headers.has("authorization")) {
-      const token = mode() === "off" ? serviceToken() : await sessionToken();
+      let token: string | null | undefined;
+      if (mode() === "off") {
+        warnOffMode();
+        // Production ignores the service token: `off` there is a misconfiguration, and
+        // honouring it would make every anonymous visitor the platform service.
+        token = nodeEnv() === "production" ? undefined : serviceToken();
+      } else token = await sessionToken();
       if (token) headers.set("authorization", `Bearer ${token}`);
     }
-    return fetchImpl(input, { ...init, headers });
+    // The worker's routes do not redirect. A redirect is returned as is rather than followed,
+    // so the Authorization header is never replayed to the redirect target.
+    return fetchImpl(input, { ...init, headers, redirect: "manual" });
   };
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createOffModeWarning,
   safeNextPath,
   SESSION_COOKIE,
   sessionCookieOptions,
@@ -71,4 +72,24 @@ test("an unknown web auth mode fails closed instead of opening the app", () => {
     /AGENTWATCH_WEB_AUTH/,
   );
   assert.throws(() => webAuthMode({ AGENTWATCH_WEB_AUTH: "OFF" }), /off/);
+});
+
+test("the off-mode warning logs once per instance and names the production behaviour", () => {
+  const lines: string[] = [];
+  const warn = createOffModeWarning(
+    (line) => lines.push(line),
+    () => "development",
+  );
+  warn();
+  warn();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? "", /local development only/);
+
+  const production: string[] = [];
+  createOffModeWarning(
+    (line) => production.push(line),
+    () => "production",
+  )();
+  assert.match(production[0] ?? "", /production build/);
+  assert.match(production[0] ?? "", /AGENTWATCH_SERVICE_TOKEN is ignored/);
 });
