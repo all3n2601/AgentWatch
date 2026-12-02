@@ -14,7 +14,9 @@ from fastapi.responses import JSONResponse
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
+from agentwatch_worker.auth import AuthConfig
 from agentwatch_worker.contracts import RunIngest, TelemetryBatch
+from agentwatch_worker.identity_store import IdentityStore
 from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
@@ -29,6 +31,9 @@ async def lifespan(app):
         )
     )
     app.state.store.migrate()
+    app.state.identity = IdentityStore(app.state.store)
+    # A malformed mode or a short service token stops startup instead of weakening auth.
+    app.state.auth = AuthConfig.from_environ(os.environ)
     # Rules and the model pair are read once here; a pair that cannot be served is reported
     # through the model status, never a worker that fails to start.
     app.state.attribution = AttributionStore(

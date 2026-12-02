@@ -1,10 +1,13 @@
 import os
+import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from agentwatch_worker.app import app
+from agentwatch_worker.identity_store import IdentityStore
 from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -116,8 +119,8 @@ def agent_placement_evidence():
     }
 
 
-@pytest.fixture
-def client(monkeypatch):
+def isolated_client(monkeypatch):
+    """Yield a TestClient on its own PostgreSQL schema; callers set the auth environment first."""
     dsn = os.environ.get("AGENTWATCH_TEST_DATABASE_URL")
     if not dsn:
         pytest.skip("Set AGENTWATCH_TEST_DATABASE_URL for isolated PostgreSQL API tests")
@@ -131,6 +134,80 @@ def client(monkeypatch):
     finally:
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+@pytest.fixture
+def client(monkeypatch):
+    # Open mode keeps every pre-identity test unauthenticated and unchanged.
+    monkeypatch.setenv("AGENTWATCH_AUTH_MODE", "open")
+    monkeypatch.delenv("AGENTWATCH_SERVICE_TOKEN", raising=False)
+    yield from isolated_client(monkeypatch)
+
+
+@pytest.fixture
+def auth_client(monkeypatch):
+    """A client whose worker requires credentials; `service_token` is generated per test."""
+    service_token = secrets.token_urlsafe(24)
+    monkeypatch.setenv("AGENTWATCH_AUTH_MODE", "required")
+    monkeypatch.setenv("AGENTWATCH_SERVICE_TOKEN", service_token)
+    for test_client in isolated_client(monkeypatch):
+        test_client.service_token = service_token
+        yield test_client
+
+
+@dataclass(frozen=True)
+class TenantFixture:
+    enterprise_id: UUID
+    user_id: UUID
+    key_id: UUID
+    member_token: str
+    key_token: str
+
+
+@dataclass(frozen=True)
+class Tenants:
+    identity: IdentityStore
+    admin_id: UUID
+    admin_token: str
+    service_token: str
+    first: TenantFixture
+    second: TenantFixture
+
+
+def build_tenant(identity: IdentityStore, admin_id: UUID, name: str) -> TenantFixture:
+    enterprise = identity.create_enterprise(admin_id, name.title(), name)
+    email = f"member@{name}.example.com"
+    password = secrets.token_urlsafe(18)
+    invite = identity.create_invite(
+        admin_id, email, "enterprise_member", enterprise["enterprise_id"]
+    )
+    user = identity.accept_invite(invite["token"], password)
+    session = identity.login(email, password)
+    key = identity.create_key(admin_id, enterprise["enterprise_id"], f"{name} sdk")
+    return TenantFixture(
+        enterprise_id=enterprise["enterprise_id"],
+        user_id=user["user_id"],
+        key_id=key["key_id"],
+        member_token=session["session_token"],
+        key_token=key["token"],
+    )
+
+
+@pytest.fixture
+def tenants(auth_client):
+    """Two active enterprises with a member session and an SDK key each, plus a platform admin."""
+    identity = IdentityStore(auth_client.app.state.store)
+    password = secrets.token_urlsafe(18)
+    admin = identity.create_platform_admin("root@platform.example.com", password)
+    admin_token = identity.login("root@platform.example.com", password)["session_token"]
+    return Tenants(
+        identity=identity,
+        admin_id=admin["user_id"],
+        admin_token=admin_token,
+        service_token=auth_client.service_token,
+        first=build_tenant(identity, admin["user_id"], "acme"),
+        second=build_tenant(identity, admin["user_id"], "globex"),
+    )
 
 
 @pytest.fixture

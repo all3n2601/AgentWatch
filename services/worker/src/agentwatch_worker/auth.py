@@ -1,0 +1,190 @@
+"""Request principals, tenant scope and the worker auth mode.
+
+A request resolves to one Principal: an enterprise member, an SDK key, a platform
+admin or the platform service. The Principal decides which enterprise's rows a route
+may read or write. Presented credentials are never echoed in a response or a log.
+"""
+
+from __future__ import annotations
+
+import hmac
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request
+
+from agentwatch_worker.identity_store import API_KEY_PREFIX, SESSION_TOKEN_PREFIX
+
+AUTH_MODE_VARIABLE = "AGENTWATCH_AUTH_MODE"
+SERVICE_TOKEN_VARIABLE = "AGENTWATCH_SERVICE_TOKEN"
+MIN_SERVICE_TOKEN_LENGTH = 16
+# Real tokens are far shorter; the bound keeps hashing and comparison work trivial.
+MAX_PRESENTED_TOKEN_LENGTH = 512
+UNASSIGNED = "unassigned"
+BEARER_SCHEME = "bearer"
+
+PLATFORM_KINDS = ("platform_admin", "platform_service")
+
+
+@dataclass(frozen=True)
+class Scope:
+    kind: Literal["enterprise", "unassigned", "all"]
+    enterprise_id: UUID | None = None
+
+    def predicate(self, column: str = "enterprise_id") -> tuple[str, tuple[object, ...]]:
+        """Return a SQL fragment and its parameters; `column` must be a trusted identifier."""
+        if self.kind == "enterprise":
+            return f"{column} = %s", (self.enterprise_id,)
+        if self.kind == "unassigned":
+            return f"{column} IS NULL", ()
+        return "TRUE", ()
+
+
+@dataclass(frozen=True)
+class Principal:
+    kind: Literal["member", "sdk_key", "platform_admin", "platform_service"]
+    user_id: UUID | None
+    enterprise_id: UUID | None
+    key_id: UUID | None
+
+    def read_scope(self, enterprise: str | None) -> Scope:
+        """Return the rows this principal may read.
+
+        Members and keys are pinned to their own enterprise and ignore `enterprise`.
+        Platform principals read everything, the unassigned rows or one enterprise.
+        """
+        if self.kind in ("member", "sdk_key"):
+            return Scope("enterprise", self.enterprise_id)
+        if enterprise is None:
+            return Scope("all")
+        if enterprise == UNASSIGNED:
+            return Scope("unassigned")
+        try:
+            return Scope("enterprise", UUID(enterprise))
+        except ValueError:
+            raise ValueError("enterprise must be 'unassigned' or an enterprise UUID") from None
+
+    def write_enterprise_id(self) -> UUID | None:
+        """Return the enterprise that owns new rows; platform principals own none."""
+        if self.kind in ("member", "sdk_key"):
+            return self.enterprise_id
+        return None
+
+
+@dataclass(frozen=True)
+class AuthConfig:
+    mode: Literal["required", "open"]
+    service_token: str | None
+
+    @classmethod
+    def from_environ(cls, environ: Mapping[str, str]) -> AuthConfig:
+        requested = environ.get(AUTH_MODE_VARIABLE, "required")
+        if requested == "required":
+            mode: Literal["required", "open"] = "required"
+        elif requested == "open":
+            mode = "open"
+        else:
+            raise ValueError(f"{AUTH_MODE_VARIABLE} must be 'required' or 'open'")
+        service_token = environ.get(SERVICE_TOKEN_VARIABLE) or None
+        if service_token is not None and len(service_token) < MIN_SERVICE_TOKEN_LENGTH:
+            raise ValueError(
+                f"{SERVICE_TOKEN_VARIABLE} must be at least {MIN_SERVICE_TOKEN_LENGTH} characters"
+            )
+        return cls(mode=mode, service_token=service_token)
+
+
+def unauthenticated() -> HTTPException:
+    """One response for absent, malformed, unknown, revoked and expired credentials."""
+    return HTTPException(
+        status_code=401,
+        detail="Authentication required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def suspended() -> HTTPException:
+    return HTTPException(status_code=403, detail="Account suspended")
+
+
+def bearer_token(request: Request) -> str | None:
+    """Return the presented bearer token, None when no Authorization header was sent.
+
+    A header that is not exactly `Bearer <one token>` within the length bound is a 401.
+    """
+    values = request.headers.getlist("authorization")
+    if not values:
+        return None
+    if len(values) != 1:
+        raise unauthenticated()
+    parts = values[0].split()
+    if len(parts) != 2 or parts[0].lower() != BEARER_SCHEME:
+        raise unauthenticated()
+    token = parts[1]
+    if len(token) > MAX_PRESENTED_TOKEN_LENGTH:
+        raise unauthenticated()
+    return token
+
+
+def is_service_token(token: str, service_token: str | None) -> bool:
+    if service_token is None:
+        return False
+    try:
+        return hmac.compare_digest(token.encode("utf-8"), service_token.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
+SERVICE_PRINCIPAL = Principal("platform_service", None, None, None)
+
+
+def principal(request: Request) -> Principal:
+    """Resolve the request's credentials to a Principal or raise 401/403."""
+    config: AuthConfig = request.app.state.auth
+    token = bearer_token(request)
+    if token is None:
+        if config.mode == "open":
+            return SERVICE_PRINCIPAL
+        raise unauthenticated()
+    if is_service_token(token, config.service_token):
+        return SERVICE_PRINCIPAL
+    identity = request.app.state.identity
+    if token.startswith(SESSION_TOKEN_PREFIX):
+        session = identity.resolve_session(token)
+        if session is None:
+            raise unauthenticated()
+        if session["enterprise_status"] == "suspended" or session["user_status"] == "deactivated":
+            raise suspended()
+        kind = "platform_admin" if session["role"] == "platform_admin" else "member"
+        return Principal(kind, session["user_id"], session["enterprise_id"], None)
+    if token.startswith(API_KEY_PREFIX):
+        key = identity.resolve_key(token)
+        if key is None:
+            raise unauthenticated()
+        if key["enterprise_status"] == "suspended":
+            raise suspended()
+        return Principal("sdk_key", None, key["enterprise_id"], key["key_id"])
+    raise unauthenticated()
+
+
+def forbidden() -> HTTPException:
+    return HTTPException(status_code=403, detail="Forbidden")
+
+
+def require_platform(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    if p.kind not in PLATFORM_KINDS:
+        raise forbidden()
+    return p
+
+
+def require_admin(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    if p.kind != "platform_admin":
+        raise forbidden()
+    return p
+
+
+def require_session(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    if p.kind not in ("member", "platform_admin"):
+        raise forbidden()
+    return p
