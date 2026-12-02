@@ -30,7 +30,8 @@ USER_STATUSES = ("active", "deactivated")
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 200
 MAX_AUDIT_TARGET_LENGTH = 254
-SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Must equal the slug rule of the enterprise API (2 to 39 characters); Task 8 imports it.
+SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}$")
 
 ENTERPRISE_COLUMNS = "enterprise_id, name, slug, status, created_at"
 # password_hash is deliberately absent: it must never leave the store through these dicts.
@@ -72,6 +73,13 @@ def audit_target(value: str) -> str:
 
 
 class IdentityStore:
+    """Enterprise, user, invite and audit persistence.
+
+    Methods trust `actor`: authorizing the caller is the API layer's job. `audit` has no
+    upper bound on `limit`, so callers clamp it. Invalid input raises ValueError, which
+    callers map to a 4xx response.
+    """
+
     def __init__(self, store: RunStore) -> None:
         self.store = store
 
@@ -102,7 +110,7 @@ class IdentityStore:
         if not name.strip() or len(name) > MAX_NAME_LENGTH:
             raise ValueError("enterprise name must be 1 to 200 characters")
         if not SLUG_PATTERN.fullmatch(slug):
-            raise ValueError("slug must be 1 to 63 lowercase letters, digits or hyphens")
+            raise ValueError("slug must be 2 to 39 lowercase letters, digits or hyphens")
         enterprise_id = uuid4()
         with self.store.connect() as conn:
             try:
@@ -270,6 +278,13 @@ class IdentityStore:
         return user
 
     @staticmethod
+    def email_taken(conn: Connection, email: str) -> bool:
+        return (
+            conn.execute("SELECT 1 FROM users WHERE lower(email)=lower(%s)", (email,)).fetchone()
+            is not None
+        )
+
+    @staticmethod
     def insert_user(
         conn: Connection,
         email: str,
@@ -278,7 +293,7 @@ class IdentityStore:
         enterprise_id: UUID | None,
     ) -> dict[str, Any]:
         # The pre-check gives a clear error; the unique index closes the concurrent race.
-        if conn.execute("SELECT 1 FROM users WHERE lower(email)=lower(%s)", (email,)).fetchone():
+        if IdentityStore.email_taken(conn, email):
             raise ConflictIdentityError("A user with this email already exists")
         try:
             row = conn.execute(

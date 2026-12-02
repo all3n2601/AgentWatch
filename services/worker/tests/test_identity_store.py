@@ -1,12 +1,15 @@
 """Enterprise, user, invite and audit storage against isolated PostgreSQL schemas."""
 
 import json
+import threading
 from uuid import uuid4
 
 import pytest
 from agentwatch_worker.credentials import hash_token
 from agentwatch_worker.identity_store import (
+    SLUG_PATTERN,
     ConflictIdentityError,
+    IdentityError,
     IdentityStore,
     InviteInvalidError,
     NotFoundError,
@@ -93,7 +96,7 @@ def test_invite_email_case_cannot_create_second_account(identity, admin):
         )
 
 
-def test_accept_rechecks_email_when_two_invites_raced(identity, admin):
+def test_second_invite_for_same_email_is_refused_after_first_is_accepted(identity, admin):
     enterprise = new_enterprise(identity, admin)
     first = identity.create_invite(
         admin["user_id"], "A@x.com", "enterprise_member", enterprise["enterprise_id"]
@@ -298,3 +301,124 @@ def test_failed_mutation_leaves_no_audit_row(identity, admin):
         identity.create_enterprise(admin["user_id"], "Other", "acme")
     actions = [e["action"] for e in identity.audit(None, 50)["events"]]
     assert actions.count("enterprise.created") == 1
+
+
+@pytest.mark.parametrize(
+    ("slug", "valid"),
+    [
+        ("a", False),
+        ("ab", True),
+        ("a" * 39, True),
+        ("a" * 40, False),
+        ("Acme", False),
+        ("-acme", False),
+        ("ac_me", False),
+        ("a-1", True),
+    ],
+)
+def test_slug_rule_matches_api_rule(identity, admin, slug, valid):
+    assert bool(SLUG_PATTERN.fullmatch(slug)) is valid
+    if valid:
+        assert identity.create_enterprise(admin["user_id"], "Name", slug)["slug"] == slug
+    else:
+        with pytest.raises(ValueError):
+            identity.create_enterprise(admin["user_id"], "Name", slug)
+
+
+def test_concurrent_accepts_of_one_invite_create_exactly_one_user(client, identity, admin):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    barrier = threading.Barrier(2)
+    outcomes: list[object] = []
+
+    def accept():
+        barrier.wait(timeout=10)
+        try:
+            outcomes.append(identity.accept_invite(invite["token"], MEMBER_PASSWORD))
+        except IdentityError as error:  # recorded and asserted below
+            outcomes.append(error)
+
+    threads = [threading.Thread(target=accept) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+
+    users = [o for o in outcomes if isinstance(o, dict)]
+    failures = [o for o in outcomes if isinstance(o, IdentityError)]
+    assert len(users) == 1
+    assert len(failures) == 1
+    assert isinstance(failures[0], InviteInvalidError)
+    with client.app.state.store.connect() as conn:
+        assert (
+            conn.execute("SELECT count(*) AS n FROM users WHERE email='a@x.com'").fetchone()["n"]
+            == 1
+        )
+
+
+def test_accept_waits_for_a_concurrent_hold_on_the_invite_row(client, identity, admin):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    outcome: list[object] = []
+
+    def accept():
+        try:
+            outcome.append(identity.accept_invite(invite["token"], MEMBER_PASSWORD))
+        except IdentityError as error:  # recorded and asserted below
+            outcome.append(error)
+
+    holder = client.app.state.store.connect()
+    try:
+        holder.execute(
+            "SELECT 1 FROM invites WHERE token_hash=%s FOR UPDATE", (hash_token(invite["token"]),)
+        )
+        thread = threading.Thread(target=accept)
+        thread.start()
+        # Hashing the password takes tens of milliseconds, so a second is ample for an
+        # unlocked accept to finish; a locked one cannot until the holder commits.
+        thread.join(timeout=1)
+        assert thread.is_alive()
+        holder.commit()
+    finally:
+        holder.close()
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], dict)
+
+
+def test_unique_violation_at_insert_is_a_conflict_and_keeps_the_invite(
+    client, identity, admin, monkeypatch
+):
+    enterprise = new_enterprise(identity, admin)
+    new_member(identity, admin, enterprise, "A@x.com")
+    # A user created between the pre-check and the INSERT: the pre-check sees nobody,
+    # so only the unique index on lower(email) can stop the second account.
+    with client.app.state.store.connect() as conn:
+        token = mint_pending_invite(conn, admin, enterprise, "a@x.com")
+    monkeypatch.setattr(IdentityStore, "email_taken", staticmethod(lambda conn, email: False))
+    with pytest.raises(ConflictIdentityError):
+        identity.accept_invite(token, MEMBER_PASSWORD)
+    with client.app.state.store.connect() as conn:
+        invite = conn.execute(
+            "SELECT accepted_at FROM invites WHERE token_hash=%s", (hash_token(token),)
+        ).fetchone()
+        users = conn.execute("SELECT count(*) AS n FROM users WHERE lower(email)='a@x.com'")
+        assert users.fetchone()["n"] == 1
+    assert invite["accepted_at"] is None
+
+
+def mint_pending_invite(conn, admin, enterprise, email):
+    """Insert an invite row directly, bypassing the creation-time duplicate check."""
+    token = "aw_inv_" + uuid4().hex
+    conn.execute(
+        "INSERT INTO invites(token_hash, email, role, enterprise_id, expires_at, created_by) "
+        "VALUES (%s,%s,'enterprise_member',%s, now() + interval '1 day', %s)",
+        (hash_token(token), email, enterprise["enterprise_id"], admin["user_id"]),
+    )
+    return token
