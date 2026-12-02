@@ -6,12 +6,14 @@ Every credential here is generated at runtime; tests never use a fixed password 
 import logging
 import secrets
 import threading
+import time
 from uuid import uuid4
 
 import pytest
 from agentwatch_worker import identity_api
 from agentwatch_worker.identity_limits import (
     AUTH_HASH_CONCURRENCY,
+    AUTH_HASH_WAIT_SECONDS,
     IDENTITY_API_PREFIXES,
     LOGIN_FAILURE_LIMIT,
     LOGIN_FAILURE_WINDOW_SECONDS,
@@ -36,6 +38,8 @@ RUNS = "/v1/live/runs"
 INVALID_LOGIN = {"detail": "Invalid email or password"}
 INVALID_INVITE = {"detail": "Invite is invalid or expired"}
 RATE_LIMITED = {"detail": "Too many attempts; try again later"}
+# AnyIO's default worker-thread limit, which every sync route shares.
+THREAD_POOL_SIZE = 40
 
 EXPECTED_ROUTES = {
     ("POST", LOGIN),
@@ -261,27 +265,64 @@ def test_login_lock_timeout_is_rate_limited(auth_client, tenants, monkeypatch):
     assert response.headers["retry-after"] == str(LOGIN_FAILURE_WINDOW_SECONDS)
 
 
+def hash_limiter(client):
+    return client.app.state.auth_hash_limiter
+
+
+def hold_all_hash_slots(client) -> list[object]:
+    """Borrow every hashing slot from the test thread, through the app's own event loop."""
+    limiter = hash_limiter(client)
+    borrowers = [object() for _ in range(AUTH_HASH_CONCURRENCY)]
+    for borrower in borrowers:
+        client.portal.call(limiter.acquire_on_behalf_of, borrower)
+    return borrowers
+
+
+def release_hash_slots(client, borrowers) -> None:
+    limiter = hash_limiter(client)
+
+    async def release_all():
+        for borrower in borrowers:
+            limiter.release_on_behalf_of(borrower)
+
+    client.portal.call(release_all)
+
+
+def test_hash_limiter_is_sized_by_the_named_constant(auth_client):
+    assert hash_limiter(auth_client).total_tokens == AUTH_HASH_CONCURRENCY
+    assert hash_limiter(auth_client).borrowed_tokens == 0
+
+
 def test_hashing_concurrency_is_bounded(auth_client, tenants, monkeypatch):
     monkeypatch.setattr(identity_api, "AUTH_HASH_WAIT_SECONDS", 0.05)
-    held = 0
+    borrowers = hold_all_hash_slots(auth_client)
     try:
-        for _ in range(AUTH_HASH_CONCURRENCY):
-            assert identity_api.HASH_SLOTS.acquire(blocking=False)
-            held += 1
         # Both unauthenticated routes that cost a hash are refused while every slot is busy.
         login = auth_client.post(LOGIN, json={"email": "member@acme.example.com", "password": "x"})
         accept = auth_client.post(ACCEPT, json={"token": "aw_inv_x", "password": password()})
         assert login.status_code == accept.status_code == 429
         assert login.json() == accept.json() == RATE_LIMITED
     finally:
-        for _ in range(held):
-            identity_api.HASH_SLOTS.release()
+        release_hash_slots(auth_client, borrowers)
     # Every slot is back: the same call is served.
     again = auth_client.post(LOGIN, json={"email": "member@acme.example.com", "password": "x"})
     assert again.status_code == 401
     assert again.json() == INVALID_LOGIN
-    assert identity_api.HASH_SLOTS.acquire(blocking=False)
-    identity_api.HASH_SLOTS.release()
+    assert hash_limiter(auth_client).borrowed_tokens == 0
+
+
+def test_busy_hashing_answers_with_the_wait_as_retry_after(auth_client, tenants):
+    # Waits the real AUTH_HASH_WAIT_SECONDS once, so the header is checked against the constant.
+    borrowers = hold_all_hash_slots(auth_client)
+    try:
+        response = auth_client.post(
+            LOGIN, json={"email": "member@acme.example.com", "password": "x"}
+        )
+    finally:
+        release_hash_slots(auth_client, borrowers)
+    assert response.status_code == 429
+    assert response.json() == RATE_LIMITED
+    assert response.headers["retry-after"] == str(AUTH_HASH_WAIT_SECONDS)
 
 
 def test_hash_slot_is_released_when_the_store_fails(auth_client, tenants, monkeypatch):
@@ -292,12 +333,56 @@ def test_hash_slot_is_released_when_the_store_fails(auth_client, tenants, monkey
     for _ in range(AUTH_HASH_CONCURRENCY + 1):
         with pytest.raises(RuntimeError):
             auth_client.post(LOGIN, json={"email": "a@acme.example.com", "password": "x"})
-    assert identity_api.HASH_SLOTS.acquire(blocking=False)
-    identity_api.HASH_SLOTS.release()
+    assert hash_limiter(auth_client).borrowed_tokens == 0
 
 
-def test_hash_slots_are_a_bounded_semaphore():
-    assert isinstance(identity_api.HASH_SLOTS, type(threading.BoundedSemaphore()))
+def test_hash_waiters_do_not_occupy_the_shared_thread_pool(auth_client, tenants, monkeypatch):
+    """More waiting logins than the thread pool has threads must not stall other routes."""
+    monkeypatch.setattr(identity_api, "AUTH_HASH_WAIT_SECONDS", 60)
+    waiting = THREAD_POOL_SIZE + 10
+    statuses: list[int] = []
+    borrowers = hold_all_hash_slots(auth_client)
+    threads = [
+        threading.Thread(
+            target=lambda n=n: statuses.append(
+                auth_client.post(
+                    LOGIN, json={"email": f"waiter{n}@acme.example.com", "password": "x"}
+                ).status_code
+            )
+        )
+        for n in range(waiting)
+    ]
+    probes: dict[str, int] = {}
+    try:
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + 30
+        while hash_limiter(auth_client).statistics().tasks_waiting < waiting:
+            assert time.monotonic() < deadline, "login requests never reached the limiter"
+            time.sleep(0.01)
+
+        def probe(name, method, path, token=None):
+            headers = bearer(token) if token else {}
+            probes[name] = auth_client.request(method, path, headers=headers).status_code
+
+        others = [
+            threading.Thread(target=probe, args=("health", "GET", "/healthz")),
+            threading.Thread(target=probe, args=("runs", "GET", RUNS, tenants.service_token)),
+        ]
+        for thread in others:
+            thread.start()
+        for thread in others:
+            thread.join(timeout=20)
+        # Completing at all is the assertion: a sync route needs a pool thread to run.
+        assert not any(thread.is_alive() for thread in others)
+        assert probes == {"health": 200, "runs": 200}
+    finally:
+        release_hash_slots(auth_client, borrowers)
+        for thread in threads:
+            thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads)
+    assert statuses == [401] * waiting
+    assert hash_limiter(auth_client).borrowed_tokens == 0
 
 
 # Invites.
@@ -315,6 +400,43 @@ def test_invite_is_single_use_and_other_tokens_are_invalid(auth_client, tenants)
     )
     assert reused.status_code == unknown.status_code == 400
     assert reused.json() == unknown.json() == INVALID_INVITE
+
+
+def test_accept_invite_works_after_the_invited_email_is_flooded_with_failed_logins(
+    auth_client, tenants
+):
+    flow = Flow(auth_client)
+    enterprise = new_enterprise(flow, tenants)
+    email = "victim@initech.example.com"
+    invite = flow.call(
+        "POST",
+        INVITES,
+        tenants.admin_token,
+        json={
+            "email": email,
+            "role": "enterprise_member",
+            "enterprise_id": enterprise["enterprise_id"],
+        },
+    ).json()["token"]
+    # An unauthenticated attacker exhausts the login budget of the not-yet-registered email.
+    for _ in range(LOGIN_FAILURE_LIMIT):
+        assert (
+            flow.call("POST", LOGIN, json={"email": email, "password": password()}).status_code
+            == 401
+        )
+    assert (
+        flow.call("POST", LOGIN, json={"email": email, "password": password()}).status_code == 429
+    )
+
+    chosen = password()
+    accepted = flow.call("POST", ACCEPT, json={"token": invite, "password": chosen})
+    assert accepted.status_code == 201, accepted.text
+    me = flow.call("GET", ME, accepted.json()["session_token"])
+    assert me.status_code == 200
+    assert me.json()["user"]["email"] == email
+    # The invite is consumed exactly once, and the account exists.
+    again = flow.call("POST", ACCEPT, json={"token": invite, "password": password()})
+    assert again.status_code == 400
 
 
 def test_invite_role_and_enterprise_must_agree(auth_client, tenants):
@@ -698,6 +820,12 @@ def test_control_and_unencodable_text_is_refused_not_stored(auth_client, tenants
 # Secrets.
 
 
+def everything(response) -> str:
+    """The body and every header of a response, for the secret scan."""
+    headers = "\n".join(f"{name}: {value}" for name, value in response.headers.items())
+    return response.text + "\n" + headers
+
+
 def test_no_secret_appears_in_any_response_or_log(auth_client, tenants, registration, caplog):
     caplog.set_level(logging.DEBUG)
     flow = Flow(auth_client)
@@ -714,10 +842,12 @@ def test_no_secret_appears_in_any_response_or_log(auth_client, tenants, registra
     flow.call("GET", ENTERPRISES, tenants.admin_token)
     flow.call("GET", AUDIT, tenants.admin_token, params={"limit": 100})
     flow.call("POST", f"{OWN_KEYS}/{key['key_id']}/revoke", session_token)
-    flow.call("POST", ACCEPT, json={"token": invite_token, "password": password()})
+    reuse_password = password()
+    flow.call("POST", ACCEPT, json={"token": invite_token, "password": reuse_password})
     flow.call("POST", LOGIN, json={"email": "x@x.example.com", "password": wrong * 3})
     flow.call("POST", LOGOUT, session_token)
-    flow.call("POST", ACCEPT, json={"token": invite_token, "password": "short"})
+    short_password = "short-" + secrets.token_hex(2)
+    flow.call("POST", ACCEPT, json={"token": invite_token, "password": short_password})
 
     # Each secret appears in exactly the response that minted it, and nowhere else.
     minting = {
@@ -727,24 +857,26 @@ def test_no_secret_appears_in_any_response_or_log(auth_client, tenants, registra
         key["token"]: ("POST", OWN_KEYS),
     }
     for secret, (method, path) in minting.items():
-        holders = [r for r in flow.responses if secret in r.text]
+        holders = [r for r in flow.responses if secret in everything(r)]
         assert len(holders) == 1, (method, path, len(holders))
         assert holders[0].request.method == method
         assert holders[0].request.url.path == path
     never_returned = [
         chosen,
         wrong,
+        reuse_password,
+        short_password,
         tenants.first.member_token,
         tenants.first.key_token,
         tenants.admin_token,
         tenants.service_token,
     ]
     for secret in never_returned:
-        assert not [r for r in flow.responses if secret in r.text]
+        assert not [r for r in flow.responses if secret in everything(r)]
     for secret in [*minting, *never_returned]:
         assert secret not in caplog.text
     for banned in ("password_hash", "token_hash", "key_hash", "$argon2"):
-        assert not [r for r in flow.responses if banned in r.text]
+        assert not [r for r in flow.responses if banned in everything(r)]
 
 
 def test_minting_responses_are_not_cacheable(auth_client, tenants):

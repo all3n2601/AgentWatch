@@ -5,9 +5,12 @@ import threading
 from uuid import uuid4
 
 import pytest
+from agentwatch_worker import identity_store
 from agentwatch_worker.credentials import hash_token
+from agentwatch_worker.identity_limits import LOGIN_FAILURE_LIMIT
 from agentwatch_worker.identity_store import (
     SLUG_PATTERN,
+    AuthFailedError,
     ConflictIdentityError,
     IdentityError,
     IdentityStore,
@@ -37,7 +40,7 @@ def new_member(identity, admin, enterprise, email="a@x.com"):
     invite = identity.create_invite(
         admin["user_id"], email, "enterprise_member", enterprise["enterprise_id"]
     )
-    return identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    return identity.accept_invite(invite["token"], MEMBER_PASSWORD)["user"]
 
 
 def test_create_enterprise_rejects_duplicate_slug(identity, admin):
@@ -51,7 +54,8 @@ def test_invite_accepts_once(identity, admin):
     invite = identity.create_invite(
         admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
     )
-    user = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    accepted = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    user = accepted["user"]
     assert user["email"] == "a@x.com"
     assert user["enterprise_id"] == enterprise["enterprise_id"]
     assert "password_hash" not in user
@@ -155,12 +159,12 @@ def test_accept_invite_rejects_weak_password_and_keeps_invite_usable(identity, a
     )
     with pytest.raises(ValueError):
         identity.accept_invite(invite["token"], "short")
-    assert identity.accept_invite(invite["token"], MEMBER_PASSWORD)["email"] == "a@x.com"
+    assert identity.accept_invite(invite["token"], MEMBER_PASSWORD)["user"]["email"] == "a@x.com"
 
 
 def test_platform_admin_invite_creates_admin_without_enterprise(identity, admin):
     invite = identity.create_invite(admin["user_id"], "second@example.com", "platform_admin", None)
-    user = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    user = identity.accept_invite(invite["token"], MEMBER_PASSWORD)["user"]
     assert user["role"] == "platform_admin"
     assert user["enterprise_id"] is None
 
@@ -251,7 +255,8 @@ def test_every_mutation_is_audited(identity, admin):
     invite = identity.create_invite(
         admin["user_id"], "A@x.com", "enterprise_member", enterprise["enterprise_id"]
     )
-    member = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    accepted = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    member = accepted["user"]
     identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "suspended")
     identity.set_user_status(admin["user_id"], member["user_id"], "deactivated")
 
@@ -260,6 +265,7 @@ def test_every_mutation_is_audited(identity, admin):
     assert actions == [
         "user.status_changed",
         "enterprise.status_changed",
+        "login.succeeded",
         "invite.accepted",
         "invite.created",
         "enterprise.created",
@@ -267,7 +273,14 @@ def test_every_mutation_is_audited(identity, admin):
     ]
     assert page["next_cursor"] is None
     serialized = json.dumps(page["events"], default=str)
-    for secret in (invite["token"], hash_token(invite["token"]), MEMBER_PASSWORD, ADMIN_PASSWORD):
+    for secret in (
+        invite["token"],
+        hash_token(invite["token"]),
+        accepted["session_token"],
+        hash_token(accepted["session_token"]),
+        MEMBER_PASSWORD,
+        ADMIN_PASSWORD,
+    ):
         assert secret not in serialized
     assert "$argon2" not in serialized
     created = next(e for e in page["events"] if e["action"] == "invite.created")
@@ -422,3 +435,71 @@ def mint_pending_invite(conn, admin, enterprise, email):
         (hash_token(token), email, enterprise["enterprise_id"], admin["user_id"]),
     )
     return token
+
+
+def test_accept_invite_returns_a_working_session_in_the_login_shape(identity, admin):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    accepted = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    assert set(accepted) == {"session_token", "expires_at", "user"}
+    assert accepted["user"]["email"] == "a@x.com"
+    resolved = identity.resolve_session(accepted["session_token"])
+    assert resolved is not None
+    assert resolved["user_id"] == accepted["user"]["user_id"]
+    assert resolved["enterprise_id"] == enterprise["enterprise_id"]
+
+
+def test_accept_invite_ignores_the_failed_login_limit_for_the_invited_email(identity, admin):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    # Anyone can burn the failure budget of an email that has no account yet.
+    for _ in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(AuthFailedError):
+            identity.login("a@x.com", "wrong-" + uuid4().hex)
+    accepted = identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    assert identity.resolve_session(accepted["session_token"]) is not None
+
+
+def test_accept_invite_costs_one_password_hash_and_no_verification(identity, admin, monkeypatch):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    hashed: list[str] = []
+    real_hash = identity_store.hash_password
+
+    def counting_hash(password):
+        hashed.append(password)
+        return real_hash(password)
+
+    def forbidden_verify(password, stored_hash):
+        raise AssertionError("accept_invite must not verify a password")
+
+    monkeypatch.setattr(identity_store, "hash_password", counting_hash)
+    monkeypatch.setattr(identity_store, "verify_password", forbidden_verify)
+    identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    assert hashed == [MEMBER_PASSWORD]
+
+
+def test_failed_accept_leaves_no_session_and_keeps_the_invite_usable(
+    client, identity, admin, monkeypatch
+):
+    enterprise = new_enterprise(identity, admin)
+    invite = identity.create_invite(
+        admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    monkeypatch.setattr(IdentityStore, "_open_session", lambda *args: None)
+    with pytest.raises(InviteInvalidError):
+        identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    monkeypatch.undo()
+    with client.app.state.store.connect() as conn:
+        counts = conn.execute(
+            "SELECT (SELECT count(*) FROM users WHERE email='a@x.com') AS users, "
+            "(SELECT count(*) FROM sessions) AS sessions"
+        ).fetchone()
+    assert counts == {"users": 0, "sessions": 0}
+    assert identity.accept_invite(invite["token"], MEMBER_PASSWORD)["user"]["email"] == "a@x.com"

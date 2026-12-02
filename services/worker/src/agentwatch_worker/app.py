@@ -4,6 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from uuid import UUID
 
+import anyio
 import psycopg
 from agentwatch_attribution.rules import load_rules
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -24,7 +25,7 @@ from agentwatch_worker.identity_api import (
     identity_error_response,
     rate_limited,
 )
-from agentwatch_worker.identity_limits import IDENTITY_API_PREFIXES
+from agentwatch_worker.identity_limits import AUTH_HASH_CONCURRENCY, IDENTITY_API_PREFIXES
 from agentwatch_worker.identity_store import IdentityError, IdentityStore
 from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
@@ -41,6 +42,7 @@ async def lifespan(app):
     )
     app.state.store.migrate()
     app.state.identity = IdentityStore(app.state.store)
+    app.state.auth_hash_limiter = anyio.CapacityLimiter(AUTH_HASH_CONCURRENCY)
     # A malformed mode or a short service token stops startup instead of weakening auth.
     app.state.auth = AuthConfig.from_environ(os.environ)
     # Rules and the model pair are read once here; a pair that cannot be served is reported

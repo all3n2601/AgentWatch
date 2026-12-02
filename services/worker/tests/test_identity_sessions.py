@@ -41,7 +41,7 @@ def member(identity, admin, enterprise):
     invite = identity.create_invite(
         admin["user_id"], "a@x.com", "enterprise_member", enterprise["enterprise_id"]
     )
-    return identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    return identity.accept_invite(invite["token"], MEMBER_PASSWORD)["user"]
 
 
 def run_sql(client, statement, params=()):
@@ -62,9 +62,11 @@ def test_login_returns_session_and_audits(client, identity, member):
     assert result["user"]["user_id"] == member["user_id"]
     assert "password_hash" not in result["user"]
     rows = audit_rows(client, "login.succeeded")
-    assert [(r["actor_user_id"], r["target"]) for r in rows] == [(member["user_id"], "a@x.com")]
-    stored = run_sql(client, "SELECT token_hash FROM sessions")
-    assert [r["token_hash"] for r in stored] == [hash_token(result["session_token"])]
+    # The fixture's invite acceptance opened the first session; this login is the second.
+    assert [(r["actor_user_id"], r["target"]) for r in rows] == [(member["user_id"], "a@x.com")] * 2
+    stored = run_sql(client, "SELECT token_hash FROM sessions ORDER BY created_at, token_hash")
+    assert hash_token(result["session_token"]) in [r["token_hash"] for r in stored]
+    assert len(stored) == 2
 
 
 def test_login_failure_is_identical_for_unknown_email_and_wrong_password(client, identity, member):
@@ -251,7 +253,10 @@ def test_session_resolves_and_touches_last_seen(client, identity, member, enterp
         "enterprise_status": "active",
     }
     seen = run_sql(
-        client, "SELECT last_seen_at > now() - interval '1 minute' AS fresh FROM sessions"
+        client,
+        "SELECT last_seen_at > now() - interval '1 minute' AS fresh FROM sessions "
+        "WHERE token_hash=%s",
+        (hash_token(token),),
     )
     assert seen[0]["fresh"] is True
 
@@ -279,9 +284,11 @@ def test_session_expires_idle_and_absolute(client, identity, member):
 def test_expired_session_is_not_touched(client, identity, member):
     token = identity.login("a@x.com", MEMBER_PASSWORD)["session_token"]
     run_sql(client, "UPDATE sessions SET last_seen_at = now() - interval '13 hours'")
-    before = run_sql(client, "SELECT last_seen_at FROM sessions")[0]["last_seen_at"]
+    query = "SELECT last_seen_at FROM sessions WHERE token_hash=%s"
+    params = (hash_token(token),)
+    before = run_sql(client, query, params)[0]["last_seen_at"]
     assert identity.resolve_session(token) is None
-    assert run_sql(client, "SELECT last_seen_at FROM sessions")[0]["last_seen_at"] == before
+    assert run_sql(client, query, params)[0]["last_seen_at"] == before
 
 
 def test_unknown_and_unencodable_session_tokens_resolve_to_none(identity, member):

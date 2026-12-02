@@ -269,7 +269,12 @@ class IdentityStore:
         return {"token": token, "expires_at": expires["expires_at"], "email": email}
 
     def accept_invite(self, token: str, password: str) -> dict[str, Any]:
-        """Create the invited user and mark the invite used in one transaction."""
+        """Create the invited user, mark the invite used and open their first session.
+
+        All three happen in one transaction, so a consumed invite always yields a session.
+        The result has the shape of `login`. Accepting never consults the failed-login limit,
+        which an attacker could otherwise exhaust for an invitee's email to strand the invite.
+        """
         validate_password(password)
         try:
             token_hash = hash_token(token)
@@ -303,7 +308,12 @@ class IdentityStore:
                 target=invite["email"].lower(),
                 detail={"role": invite["role"]},
             )
-        return user
+            session = self._open_session(conn, login_key(invite["email"]), user["user_id"])
+            if session is None:
+                # Unreachable for a user inserted in this transaction; rolling back keeps the
+                # invite usable instead of consuming it without a session.
+                raise InviteInvalidError("Invite is invalid or expired")
+        return session
 
     def create_platform_admin(self, email: str, password: str) -> dict[str, Any]:
         validate_email(email)

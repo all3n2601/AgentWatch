@@ -181,7 +181,7 @@ def build_tenant(identity: IdentityStore, admin_id: UUID, name: str) -> TenantFi
     invite = identity.create_invite(
         admin_id, email, "enterprise_member", enterprise["enterprise_id"]
     )
-    user = identity.accept_invite(invite["token"], password)
+    user = identity.accept_invite(invite["token"], password)["user"]
     session = identity.login(email, password)
     key = identity.create_key(admin_id, enterprise["enterprise_id"], f"{name} sdk")
     return TenantFixture(

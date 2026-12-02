@@ -8,14 +8,16 @@ Response models list their fields explicitly so a hash column can never reach a 
 
 from __future__ import annotations
 
-import threading
+import math
 import unicodedata
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import anyio
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -30,7 +32,6 @@ from agentwatch_worker.auth import (
     unauthenticated,
 )
 from agentwatch_worker.identity_limits import (
-    AUTH_HASH_CONCURRENCY,
     AUTH_HASH_WAIT_SECONDS,
     LOGIN_FAILURE_WINDOW_SECONDS,
     MAX_PASSWORD_LENGTH,
@@ -57,15 +58,17 @@ DEFAULT_AUDIT_PAGE = 50
 MAX_AUDIT_CURSOR = 2**63 - 1
 RATE_LIMIT_DETAIL = "Too many attempts; try again later"
 
-# Per-process bound on concurrent argon2 work for the two unauthenticated routes.
-HASH_SLOTS = threading.BoundedSemaphore(AUTH_HASH_CONCURRENCY)
+# `app.state` holds the CapacityLimiter bounding concurrent argon2 work for the two
+# unauthenticated routes. It is created in the lifespan because a limiter belongs to one
+# event loop.
+HASH_LIMITER_STATE = "auth_hash_limiter"
 
 
 class AuthBusyError(RateLimitedError):
     """Every hashing slot stayed busy for the whole wait."""
 
 
-def identity_store(request: Request) -> IdentityStore:
+async def identity_store(request: Request) -> IdentityStore:
     store: IdentityStore = request.app.state.identity
     return store
 
@@ -77,7 +80,7 @@ def rate_limited(retry_after_seconds: int = LOGIN_FAILURE_WINDOW_SECONDS) -> JSO
     return JSONResponse(
         status_code=429,
         content={"detail": RATE_LIMIT_DETAIL},
-        headers={"Retry-After": str(retry_after_seconds)},
+        headers={"Retry-After": str(math.ceil(retry_after_seconds))},
     )
 
 
@@ -103,14 +106,23 @@ async def identity_error_response(request: Request, error: Exception) -> JSONRes
     raise error
 
 
-@contextmanager
-def hash_slot() -> Iterator[None]:
-    if not HASH_SLOTS.acquire(timeout=AUTH_HASH_WAIT_SECONDS):
-        raise AuthBusyError("Authentication is busy")
+@asynccontextmanager
+async def hash_slot(request: Request) -> AsyncIterator[None]:
+    """Hold one hashing slot, waiting at most AUTH_HASH_WAIT_SECONDS for it.
+
+    Waiters are suspended coroutines, not parked threads, so a burst of unauthenticated
+    requests cannot exhaust the shared thread pool that serves every other route.
+    """
+    limiter: anyio.CapacityLimiter = getattr(request.app.state, HASH_LIMITER_STATE)
+    try:
+        with anyio.fail_after(AUTH_HASH_WAIT_SECONDS):
+            await limiter.acquire()
+    except TimeoutError:
+        raise AuthBusyError("Authentication is busy") from None
     try:
         yield
     finally:
-        HASH_SLOTS.release()
+        limiter.release()
 
 
 def stored[Result](call: Callable[..., Result], *args: Any) -> Result:
@@ -308,19 +320,21 @@ Session = Annotated[Principal, Depends(require_session)]
 
 
 @auth_router.post("/login", response_model=SessionOut)
-def login(body: LoginRequest, identity: Identity, response: Response):
-    with hash_slot():
-        session = stored(identity.login, body.email, body.password)
+async def login(body: LoginRequest, request: Request, identity: Identity, response: Response):
+    async with hash_slot(request):
+        session = await anyio.to_thread.run_sync(stored, identity.login, body.email, body.password)
     response.headers.update(NO_STORE)
     return session
 
 
 @auth_router.post("/accept-invite", response_model=SessionOut, status_code=201)
-def accept_invite(body: AcceptInviteRequest, identity: Identity, response: Response):
-    with hash_slot():
-        user = stored(identity.accept_invite, body.token, body.password)
-        # The new account signs in with the password just chosen: one more hash, same slot.
-        session = identity.login(user["email"], body.password)
+async def accept_invite(
+    body: AcceptInviteRequest, request: Request, identity: Identity, response: Response
+):
+    async with hash_slot(request):
+        session = await anyio.to_thread.run_sync(
+            stored, identity.accept_invite, body.token, body.password
+        )
     response.headers.update(NO_STORE)
     return session
 
