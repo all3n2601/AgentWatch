@@ -6,6 +6,10 @@ import { z } from "zod";
 
 export const FIXTURE_API_PORT = 8199;
 export const WEB_PORT = 3199;
+// The sign-in and admin specs run their own fixture API and web server (web auth `required`),
+// so the specs above, which run with web auth off, share no state or port with them.
+export const AUTH_FIXTURE_API_PORT = 8198;
+export const AUTH_WEB_PORT = 3198;
 const CONTROL_URL = `http://127.0.0.1:${FIXTURE_API_PORT}/__control`;
 
 const savedRecord = z.looseObject({ sequence: z.number().int() });

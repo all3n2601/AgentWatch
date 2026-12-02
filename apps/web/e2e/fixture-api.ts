@@ -7,6 +7,7 @@ import {
   type RequestLogEntry,
   type SavedRun,
 } from "./fixture-control";
+import { createIdentityFixture } from "./fixture-identity";
 
 // A scripted stand-in for the B01 live read API and the saved run history (/v1/runs), used only
 // by the browser tests. Every run it serves is synthetic test data registered by a test through
@@ -31,6 +32,9 @@ const savedRuns = new Map<string, SavedRun>();
  * read happened in a window.
  */
 const requestLog: RequestLogEntry[] = [];
+/** Sign-in, admin and member-key routes for the web-auth browser tests (fixture-identity.ts). */
+const identity = createIdentityFixture();
+const IDENTITY_ROUTE_ROOTS = new Set(["v1/auth", "v1/admin", "v1/enterprise"]);
 /** While set, saved history answers 503, as the worker does without its database. */
 let savedHistoryDown = false;
 
@@ -46,11 +50,12 @@ async function bodyOf(req: http.IncomingMessage): Promise<unknown> {
   return text ? JSON.parse(text) : null;
 }
 
-function listRuns(url: URL) {
+function listRuns(url: URL, allows: (runId: string) => boolean) {
   const limit = Number(url.searchParams.get("limit") ?? 50);
   const before = url.searchParams.get("before");
   const ordered = [...runs.values()]
     .map((run) => run.summary)
+    .filter((summary) => allows(summary.run_id))
     .filter((summary) => before === null || summary.sequence < Number(before))
     .sort((a, b) => b.sequence - a.sequence);
   const page = ordered.slice(0, limit);
@@ -154,7 +159,19 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   const parts = url.pathname.split("/").filter(Boolean);
 
   if (parts[0] === "__control") {
+    if (parts[1] === "identity") {
+      const handled = identity.control(
+        req.method ?? "GET",
+        parts.slice(2),
+        req.method === "GET" ? null : await bodyOf(req),
+        (status, body) => send(res, status, body),
+      );
+      return handled
+        ? undefined
+        : send(res, 404, { detail: "Unknown identity control request" });
+    }
     if (req.method === "POST" && parts[1] === "reset") {
+      identity.reset();
       runs.clear();
       savedRuns.clear();
       requestLog.length = 0;
@@ -216,6 +233,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     atMs: Date.now(),
   });
 
+  if (IDENTITY_ROUTE_ROOTS.has(`${parts[0]}/${parts[1]}`)) {
+    identity.handle(
+      req.method ?? "GET",
+      url,
+      req.method === "GET" ? null : await bodyOf(req),
+      req.headers.authorization,
+      (status, body) => send(res, status, body),
+    );
+    return;
+  }
+
   if (
     parts.length === 5 &&
     parts[0] === "v1" &&
@@ -239,7 +267,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       ? send(res, 200, saved)
       : send(res, 404, { detail: "Run not found" });
   }
-  if (parts.join("/") === "v1/live/runs") return send(res, 200, listRuns(url));
+  if (parts.join("/") === "v1/live/runs") {
+    const scope = identity.liveScope(
+      req.headers.authorization,
+      url.searchParams.get("enterprise"),
+    );
+    return "status" in scope
+      ? send(res, scope.status, { detail: "Not allowed" })
+      : send(res, 200, listRuns(url, scope.allows));
+  }
   if (
     parts.length === 5 &&
     parts.slice(0, 3).join("/") === "v1/live/runs" &&
@@ -276,4 +312,8 @@ http
       send(res, 500, { detail: `Fixture error: ${String(error)}` }),
     );
   })
-  .listen(FIXTURE_API_PORT, "127.0.0.1");
+  // The web-auth browser tests start a second instance of this file on their own port.
+  .listen(
+    Number(process.env.FIXTURE_API_PORT ?? FIXTURE_API_PORT),
+    "127.0.0.1",
+  );
