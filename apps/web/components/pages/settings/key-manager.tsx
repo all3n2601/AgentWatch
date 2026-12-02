@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { Plus, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,8 @@ import { NewKeyNotice, type RevealedKey } from "./new-key-notice";
 
 /** The form state without a token: the token is held separately so it can be dismissed. */
 type FormState = Exclude<CreateKeyState, { status: "created" }>;
+/** A shown key plus its place in the order keys were created in this page visit. */
+type ShownKey = RevealedKey & { sequence: number };
 const IDLE: FormState = { status: "idle" };
 
 function Alert({ children, id }: { children: React.ReactNode; id?: string }) {
@@ -36,8 +39,10 @@ function Alert({ children, id }: { children: React.ReactNode; id?: string }) {
 
 function CreateKeyForm({
   onCreated,
+  nameRef,
 }: {
   onCreated: (key: RevealedKey) => void;
+  nameRef: React.Ref<HTMLInputElement>;
 }) {
   const [state, formAction, pending] = React.useActionState<
     FormState,
@@ -65,6 +70,7 @@ function CreateKeyForm({
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
+            ref={nameRef}
             id="key-name"
             name="name"
             required
@@ -108,16 +114,49 @@ function CreateKeyForm({
  * `keys` is read on the server; this component only holds the one-time token and dialogs.
  */
 export function KeyManager({ keys }: { keys: OwnKeysResult }) {
-  const [revealed, setRevealed] = React.useState<RevealedKey | null>(null);
+  const [revealed, setRevealed] = React.useState<ShownKey | null>(null);
+  const nameRef = React.useRef<HTMLInputElement>(null);
+  // Counts created keys. It is the notice's React key, so a second key shown while the first
+  // is still open gets a fresh notice: copy state resets and focus moves to it.
+  const shownCount = React.useRef(0);
+
+  // A one-time secret must not outlive the page. `pagehide` runs as the page enters the
+  // back-forward cache; `flushSync` clears the rendered token before the page is frozen.
+  // `pageshow` with `persisted` covers a restore from the cache that did not see `pagehide`.
+  React.useEffect(() => {
+    const forget = () => flushSync(() => setRevealed(null));
+    const forgetIfRestored = (event: PageTransitionEvent) => {
+      if (event.persisted) forget();
+    };
+    window.addEventListener("pagehide", forget);
+    window.addEventListener("pageshow", forgetIfRestored);
+    return () => {
+      window.removeEventListener("pagehide", forget);
+      window.removeEventListener("pageshow", forgetIfRestored);
+    };
+  }, []);
+
+  function show(key: RevealedKey) {
+    shownCount.current += 1;
+    setRevealed({ ...key, sequence: shownCount.current });
+  }
+
+  function dismiss() {
+    setRevealed(null);
+    // The notice held focus; hand it to the next thing a user does, creating another key.
+    nameRef.current?.focus();
+  }
+
   return (
     <div className="space-y-5">
       <div className="space-y-3">
         <h3 className="text-base font-semibold text-ink">Create a key</h3>
-        <CreateKeyForm onCreated={setRevealed} />
+        <CreateKeyForm onCreated={show} nameRef={nameRef} />
         {revealed && (
           <NewKeyNotice
+            key={revealed.sequence}
             revealed={revealed}
-            onDismiss={() => setRevealed(null)}
+            onDismiss={dismiss}
           />
         )}
       </div>

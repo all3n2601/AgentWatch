@@ -40,12 +40,15 @@ function RevokeSheet({
   open,
   onClose,
   onRevoked,
+  onCloseFocus,
 }: {
   /** Kept after `open` turns false so the title does not blank while the sheet slides out. */
   target: KeyRow | null;
   open: boolean;
   onClose: () => void;
   onRevoked: (name: string) => void;
+  /** Runs as the sheet returns focus; the caller may take over with `preventDefault`. */
+  onCloseFocus: (event: Event) => void;
 }) {
   const [pending, startRevoke] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
@@ -75,6 +78,7 @@ function RevokeSheet({
         side="bottom"
         showCloseButton={false}
         className="mx-auto max-w-lg rounded-t-2xl border-line"
+        onCloseAutoFocus={onCloseFocus}
         onEscapeKeyDown={(event) => pending && event.preventDefault()}
         onInteractOutside={(event) => pending && event.preventDefault()}
       >
@@ -143,6 +147,9 @@ export function KeyList({ keys }: { keys: readonly KeyRow[] }) {
   const [target, setTarget] = React.useState<KeyRow | null>(null);
   const [open, setOpen] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const statusRef = React.useRef<HTMLParagraphElement>(null);
+  const revokedJustNow = React.useRef(false);
+  const openerRef = React.useRef<HTMLButtonElement | null>(null);
 
   if (keys.length === 0)
     return (
@@ -157,9 +164,14 @@ export function KeyList({ keys }: { keys: readonly KeyRow[] }) {
   return (
     <div className="space-y-2">
       <p
+        ref={statusRef}
+        tabIndex={-1}
         role="status"
         aria-live="polite"
-        className={cn("min-h-5 text-sm text-ink", !notice && "sr-only")}
+        className={cn(
+          "min-h-5 text-sm text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
+          !notice && "sr-only",
+        )}
       >
         {notice}
       </p>
@@ -216,7 +228,8 @@ export function KeyList({ keys }: { keys: readonly KeyRow[] }) {
                         type="button"
                         variant="glass"
                         size="pill"
-                        onClick={() => {
+                        onClick={(event) => {
+                          openerRef.current = event.currentTarget;
                           setNotice(null);
                           setTarget(row);
                           setOpen(true);
@@ -237,7 +250,20 @@ export function KeyList({ keys }: { keys: readonly KeyRow[] }) {
         target={target}
         open={open}
         onClose={() => setOpen(false)}
-        onRevoked={(name) => setNotice(`Key “${name}” was revoked.`)}
+        onRevoked={(name) => {
+          revokedJustNow.current = true;
+          setNotice(`Key “${name}” was revoked.`);
+        }}
+        onCloseFocus={(event) => {
+          // The sheet has no trigger element, so Radix cannot return focus itself. After a
+          // revoke the row's button is gone, so the status line says what happened; after a
+          // cancel focus goes back to the button that opened the sheet.
+          event.preventDefault();
+          if (revokedJustNow.current) {
+            revokedJustNow.current = false;
+            statusRef.current?.focus();
+          } else openerRef.current?.focus();
+        }}
       />
     </div>
   );
