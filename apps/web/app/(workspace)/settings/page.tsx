@@ -8,6 +8,7 @@ import {
   displayServiceUrl,
   insightsStatus,
 } from "@/lib/settings-page";
+import { workerFetch } from "@/lib/worker-fetch";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -25,7 +26,7 @@ async function loadConnection(): Promise<SettingsConnection> {
   const shown = displayServiceUrl(configured);
   return {
     apiUrl: shown,
-    readiness: shown ? await checkApiReadiness(configured) : null,
+    readiness: shown ? await checkApiReadiness(configured, workerFetch) : null,
     checkedAt: new Date().toISOString(),
     insights: insightsStatus(insightConfig(process.env)),
   };

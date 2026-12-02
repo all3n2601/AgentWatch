@@ -1,6 +1,5 @@
-import { liveRunsUrl } from "@/lib/experiments";
+import { serverLiveApi } from "@/lib/experiments";
 import {
-  createLiveApi,
   failureStatus,
   isLiveRunId,
   parseAttributionQuery,
@@ -24,11 +23,9 @@ export async function GET(
       { error: "Invalid attribution cursor or page size" },
       { status: 400 },
     );
-  const result = await createLiveApi(liveRunsUrl()).attributions(
-    runId,
-    query.data.after,
-    { limit: query.data.limit },
-  );
+  const result = await serverLiveApi().attributions(runId, query.data.after, {
+    limit: query.data.limit,
+  });
   if (!result.ok)
     return Response.json(
       { error: result.message, kind: result.kind },

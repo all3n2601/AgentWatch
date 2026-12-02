@@ -1,9 +1,8 @@
 import "server-only";
 import type { AssistantSources, Loaded } from "./assistant-tools";
 import { loadDatasetSnapshot } from "./dataset-load";
-import { liveRunsUrl, loadExperiments } from "./experiments";
+import { loadExperiments, serverLiveApi } from "./experiments";
 import { loadImportMap } from "./import-map";
-import { createLiveApi } from "./live-api";
 import type { Ready } from "./overview-model";
 import { loadRunView } from "./run-load";
 import { fromLivePage, fromSaved, type UnifiedRun } from "./unified-runs";
@@ -27,7 +26,7 @@ export function requestSources(): AssistantSources {
   });
 
   const liveRuns = once(async (): Promise<Loaded<UnifiedRun[]>> => {
-    const page = await createLiveApi(liveRunsUrl()).runPage();
+    const page = await serverLiveApi().runPage();
     return page.ok
       ? { ok: true, value: fromLivePage(page.data) }
       : { ok: false, message: page.message };

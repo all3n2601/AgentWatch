@@ -13,8 +13,8 @@ dev: ## Start infrastructure and print app development commands
 	$(MAKE) infra-up
 	@echo "Run in separate terminals: make dev-web, make dev-api, make dev-worker"
 
-dev-web: ## Start the Next.js app
-	pnpm --filter @agentwatch/web dev
+dev-web: ## Start the Next.js app (web sign-in off: local development only)
+	AGENTWATCH_WEB_AUTH=off pnpm --filter @agentwatch/web dev
 
 dev-api: ## Start the Go control plane
 	go run ./apps/control-plane/cmd/server

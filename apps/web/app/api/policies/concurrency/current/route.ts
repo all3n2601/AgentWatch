@@ -1,5 +1,5 @@
-import { liveRunsUrl, policyUrl } from "@/lib/experiments";
-import { createPolicyApi, policyFailureResponse } from "@/lib/policy-api";
+import { serverPolicyApi } from "@/lib/experiments";
+import { policyFailureResponse } from "@/lib/policy-api";
 export const dynamic = "force-dynamic";
 
 /**
@@ -8,10 +8,7 @@ export const dynamic = "force-dynamic";
  * lets them check that both reads saw the same version (`controlsConsistent`).
  */
 export async function GET() {
-  const policy = createPolicyApi({
-    policy: policyUrl(),
-    liveRuns: liveRunsUrl(),
-  });
+  const policy = serverPolicyApi();
   const [active, history] = await Promise.all([
     policy.active(),
     policy.history(undefined, undefined, 1),

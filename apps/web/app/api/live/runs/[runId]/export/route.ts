@@ -1,5 +1,5 @@
-import { liveRunsUrl } from "@/lib/experiments";
-import { createLiveApi, failureStatus, isLiveRunId } from "@/lib/live-api";
+import { serverLiveApi } from "@/lib/experiments";
+import { failureStatus, isLiveRunId } from "@/lib/live-api";
 import { liveExportFilename, readLiveRecordsExport } from "@/lib/live-export";
 export const dynamic = "force-dynamic";
 
@@ -14,10 +14,7 @@ export async function GET(
   const { runId } = await context.params;
   if (!isLiveRunId(runId))
     return Response.json({ error: "Invalid live run ID" }, { status: 400 });
-  const result = await readLiveRecordsExport(
-    createLiveApi(liveRunsUrl()),
-    runId,
-  );
+  const result = await readLiveRecordsExport(serverLiveApi(), runId);
   if (!result.ok)
     return Response.json(
       { error: result.message, kind: result.kind },

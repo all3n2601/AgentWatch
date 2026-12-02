@@ -1,15 +1,10 @@
-import { liveRunsUrl, policyUrl } from "@/lib/experiments";
+import { serverPolicyApi } from "@/lib/experiments";
 import { parseListQuery } from "@/lib/live-api";
-import {
-  createPolicyApi,
-  MAX_POLICY_BODY_BYTES,
-  policyFailureResponse,
-} from "@/lib/policy-api";
+import { MAX_POLICY_BODY_BYTES, policyFailureResponse } from "@/lib/policy-api";
 import { policyChangeSchema } from "@/lib/policy-api-schema";
 export const dynamic = "force-dynamic";
 
-const api = () =>
-  createPolicyApi({ policy: policyUrl(), liveRuns: liveRunsUrl() });
+const api = serverPolicyApi;
 
 /** The active coding-agent policy and one page of its versions, newest first. */
 export async function GET(request: Request) {

@@ -6,6 +6,7 @@ import {
   isRunId,
   readLocalArtifact,
 } from "@/lib/experiments";
+import { workerFetch } from "@/lib/worker-fetch";
 export const dynamic = "force-dynamic";
 
 const contentType = (file: string) =>
@@ -37,7 +38,7 @@ export async function GET(
     if (!isRunId(runId))
       return Response.json({ error: "Invalid run ID" }, { status: 400 });
     try {
-      const response = await fetch(
+      const response = await workerFetch(
         `${apiUrl()}/v1/runs/${runId}/artifacts/${file}`,
         { cache: "no-store", signal: AbortSignal.timeout(5000) },
       );

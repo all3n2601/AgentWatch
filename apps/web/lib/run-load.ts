@@ -1,5 +1,9 @@
-import { liveRunsUrl, loadExperiments, loadRequestedRuns } from "./experiments";
-import { createLiveApi, isLiveRunId } from "./live-api";
+import {
+  loadExperiments,
+  loadRequestedRuns,
+  serverLiveApi,
+} from "./experiments";
+import { isLiveRunId } from "./live-api";
 import type { DashboardData } from "./experiment-schema";
 import type { RunView } from "./unified-runs";
 
@@ -11,7 +15,7 @@ export async function loadRunView(
   runId: string,
 ): Promise<{ view: RunView; data: DashboardData } | null> {
   if (!isLiveRunId(runId)) return null;
-  const live = await createLiveApi(liveRunsUrl()).runSnapshot(runId, 0, {
+  const live = await serverLiveApi().runSnapshot(runId, 0, {
     limit: 1,
   });
   // A live run needs no saved-run lookup, and a failed lookup would add a misleading warning.

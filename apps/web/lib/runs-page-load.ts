@@ -1,6 +1,5 @@
 import "server-only";
-import { liveRunsUrl, loadExperiments } from "./experiments";
-import { createLiveApi } from "./live-api";
+import { loadExperiments, serverLiveApi } from "./experiments";
 import { liveRunSummaries } from "./live-feed-data";
 import {
   liveRow,
@@ -13,9 +12,7 @@ import {
 async function loadLiveRows(query: RunsQuery): Promise<LiveRunsResult> {
   if (query.liveBeforeError)
     return { status: "unavailable", reason: query.liveBeforeError };
-  const result = await createLiveApi(liveRunsUrl()).runPage(
-    query.liveBefore ?? undefined,
-  );
+  const result = await serverLiveApi().runPage(query.liveBefore ?? undefined);
   return result.ok
     ? {
         status: "ready",

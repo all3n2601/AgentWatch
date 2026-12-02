@@ -1,10 +1,5 @@
-import { liveRunsUrl } from "@/lib/experiments";
-import {
-  createLiveApi,
-  failureStatus,
-  isLiveRunId,
-  parseSnapshotQuery,
-} from "@/lib/live-api";
+import { serverLiveApi } from "@/lib/experiments";
+import { failureStatus, isLiveRunId, parseSnapshotQuery } from "@/lib/live-api";
 export const dynamic = "force-dynamic";
 
 /**
@@ -24,11 +19,9 @@ export async function GET(
       { error: "Invalid record cursor or page size" },
       { status: 400 },
     );
-  const result = await createLiveApi(liveRunsUrl()).runSnapshot(
-    runId,
-    query.data.after,
-    { limit: query.data.limit },
-  );
+  const result = await serverLiveApi().runSnapshot(runId, query.data.after, {
+    limit: query.data.limit,
+  });
   if (!result.ok)
     return Response.json(
       { error: result.message, kind: result.kind },
