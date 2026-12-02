@@ -43,7 +43,9 @@ per-enterprise `request_id` rule are in
    run registered without it has no model recorded. Like the interval, an unset label is omitted
    from the stored registration, so retrying a registration created before the field existed
    stays an exact retry; reusing a `request_id` with a different (or newly declared) `model`
-   returns `409`. The label is the producer's claim, not a verified model identity. Registration
+   returns `409`. The label is the producer's claim, not a verified model identity. The web Home
+   groups an enterprise's runs by it and lists runs without one as "No model recorded" (see the
+   [operator runbook](enterprise-accounts.md#enterprise-home)). Registration
    bodies are strict, so a worker that predates the field answers `422` to a registration that
    carries it (the agent runner always sends its model name): upgrade the worker before its
    producers.
@@ -383,7 +385,8 @@ and populated-schema upgrades. Synthetic fixtures are test-only evidence. Authen
 enterprise scoping, the SDK-key and session store and the first-admin command are implemented in
 the worker (tests `test_auth.py`, `test_identity_*.py`, `test_tenancy_*.py`; migration `0007`;
 [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)); the web sign-in and admin pages that
-use it are described in the [operator runbook](enterprise-accounts.md). Not done: the SDK API-key header and `model` label, the enterprise Home, assigning existing runs to
-an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
+use it are described in the [operator runbook](enterprise-accounts.md). The SDK API-key header,
+the `model` label and the enterprise Home (grouped by that label) are done. Not done: assigning
+existing runs to an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
 infer the other enterprises' aggregate volume). Containerized deployment of the worker remains
 B04 work.

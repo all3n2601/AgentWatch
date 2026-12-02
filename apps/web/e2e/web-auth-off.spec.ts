@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { registerRun, resetFixtureApi } from "./fixture-control";
+import { fixtureRun, newRunId, snapshot, stepEvent } from "./live-runs";
 
 // Web auth `off` (the mode of these servers, as with `make dev-web`) has no account: the
 // worker's admin routes cannot be called, so the admin surface is hidden rather than left to
@@ -30,4 +32,61 @@ test("Settings explains that the admin pages need a sign-in", async ({
   await expect(
     page.getByText("Admin pages need a platform-admin sign-in."),
   ).toBeVisible();
+});
+
+test.describe("Home with a scope", () => {
+  const SCOPE = "00000000-0000-4000-8000-000200000001";
+
+  test.beforeEach(async ({ request }) => {
+    await resetFixtureApi(request);
+    const runId = newRunId();
+    await registerRun(
+      request,
+      fixtureRun(
+        runId,
+        [
+          snapshot(runId, {
+            state: "completed",
+            steps: [
+              stepEvent("step-0", 2, "completed", {
+                runId,
+                submitted: 0,
+                started: 1,
+                finished: 3,
+              }),
+            ],
+          }),
+        ],
+        { state: "completed", model: "off-mode-model" },
+      ),
+    );
+  });
+  test.afterEach(async ({ request }) => resetFixtureApi(request));
+
+  test("an admin's ?enterprise= opens the live Home, named by its id because no enterprise list is readable", async ({
+    page,
+  }) => {
+    await page.goto(`/?enterprise=${SCOPE}`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Home" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("live-home-scope")).toHaveText(
+      `Newest 1 recorded run in Enterprise ${SCOPE}; step figures cover the newest run of off-mode-model.`,
+    );
+    // The scripted API sends no scope filter without a credential, so this shows only that the
+    // page asked for and rendered a scope; tenancy itself is the worker's (required-mode specs).
+    await expect(page.getByLabel("Enterprise")).toHaveCount(0);
+  });
+
+  test("the unassigned scope and an unscoped Home", async ({ page }) => {
+    await page.goto("/?enterprise=unassigned");
+    await expect(page.getByTestId("live-home-scope")).toContainText(
+      "recorded before accounts (unassigned)",
+    );
+    // No scope or an unusable one: the dataset Home, not the live Home.
+    for (const path of ["/", "/?enterprise=garbage"]) {
+      await page.goto(path);
+      await expect(page.getByTestId("live-home-scope"), path).toHaveCount(0);
+    }
+  });
 });

@@ -2267,8 +2267,40 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   `Get-FileHash` commands, and a `401` after a redirect says the key was not forwarded.
   Final-run counts: `pnpm test` 542 passed, `pnpm test:e2e` 183 passed (`e2e/sdk.spec.ts` 6),
   `pnpm lint`, `typecheck` and `build` clean.
-- [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
-  with an audit event.
+- [x] Enterprise Home on live runs (PR 4, 2026-12-02): `/` shows a member's own recorded runs
+  grouped by the SDK's `model` label, with runs that sent none as "No model recorded"; a platform
+  admin without a scope still sees the dataset Home and, with the selector or `?enterprise=<id>`
+  (or `unassigned`), that scope's live Home. Counts come from the newest 50 runs; step figures
+  from the newest 20 runs of the selected model, and the page states both. A figure a live run
+  cannot supply (largest observed slowdown, task pass or fail, host telemetry or attribution
+  readings that were not read or not recorded, the learned model unless promoted) reads
+  "Unavailable" with its reason. Behaviour: [enterprise accounts](enterprise-accounts.md#enterprise-home).
+  Verified: unit tests (`live-overview`, `live-overview-load`, `live-home-view`, `home-audience`);
+  scripted-worker browser specs `e2e/home-live.spec.ts` (grouping, model switch, other
+  enterprise absent, unavailable rows, a truncated attribution page, forged `?model=` and
+  `?enterprise=`, empty state, list failure, admin scope), `e2e/web-auth-off.spec.ts` (an admin's
+  `?enterprise=` with web auth off) and `e2e/auth-layout.spec.ts` (390, 768, 1280 and 200% zoom,
+  axe serious or critical clean, no sideways scroll, targets of at least 44 px; this found and
+  fixed two layout faults, a long model label overflowing the header and a keyboard-unreachable
+  scrolling main column). Real stack (2026-12-02, a throwaway database, the worker in `required`
+  mode, the production web build, the SDK wheel installed offline into a fresh venv): member A's
+  Home grouped exactly its runs (two of `qwen3:1.7b`, one of `llama3:8b`, one with no model),
+  queue and execution totals matched the run pages, enterprise B's run with the same label was
+  absent and a forged `?enterprise=` changed nothing; a failed and a cancelled run counted apart;
+  the admin saw the dataset Home's unavailable state without a scope (no dataset configured) and
+  each enterprise's live Home through the selector. One run on one machine, not a repeatable
+  test. Final-run counts: `pnpm test` 600 passed, `pnpm test:e2e` 202 passed (`e2e/home-live.spec.ts`
+  9, the Home layout tests in `auth-layout.spec.ts` at four viewports), worker and `pipelines/data`
+  pytest 2218 passed and `services/agent/tests` 1369 passed against `agentwatch_test_web`,
+  `ruff`, `pnpm lint`, `typecheck` and `build` clean. Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
+  worker aggregate such as `GET /v1/live/runs/summary` with an expression index); no
+  self-refresh; a load makes up to 41 worker requests on short database connections and a
+  snapshot read takes the run's row lock (identical concurrent loads by one user share one set of
+  reads, nothing is cached); no pass or fail figure because live runs record no task result; the
+  3D campus scene is omitted from the live Home (it has no unavailable state); not run against
+  the real stack: web auth `off` with `?enterprise=`, a truncated attribution page, 200% zoom;
+  screen readers and browsers other than Chromium were not checked.
+- [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
   counting is not fully met (ADR 0016, gap 1).
@@ -2369,5 +2401,5 @@ reviewed or merged). Operator steps and what a member can see:
   members (their own live runs cannot be compared yet); the admin enterprise page shows 10 recent
   runs and reads the enterprise list twice; Server Actions behind a proxy need
   `serverActions.allowedOrigins`; per-source login rate limiting is not built.
-- [ ] Not in this PR: the SDK `api_key` argument, the SDK download button (PR 3), the enterprise
-  Home (PR 4).
+- [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
+  are built (see above).

@@ -140,7 +140,7 @@ function HomeFrame({
  * and the loaded page share it instead of nesting a second landmark.
  */
 export function LiveHomeLayout({ children }: { children: React.ReactNode }) {
-  return <WorkspacePage>{children}</WorkspacePage>;
+  return <WorkspacePage focusable>{children}</WorkspacePage>;
 }
 
 /** Shown while the runs are read; announces once. */

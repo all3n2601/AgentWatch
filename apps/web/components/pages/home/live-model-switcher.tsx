@@ -19,7 +19,7 @@ export function LiveModelSwitcher({
 }) {
   if (groups.length < 2) return null;
   return (
-    <nav aria-label="Model" className="flex flex-wrap gap-2">
+    <nav aria-label="Model" className="flex max-w-full min-w-0 flex-wrap gap-2">
       {groups.map((group) => {
         const current = group.key === selectedKey;
         const runs = formatQuantity(group.runs, "count");
@@ -34,7 +34,7 @@ export function LiveModelSwitcher({
             aria-current={current ? "page" : undefined}
             title={group.label ?? undefined}
             className={cn(
-              "glass-raised inline-flex min-h-11 max-w-full items-center rounded-2xl px-4 py-2 text-sm font-medium break-words text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
+              "glass-raised inline-flex min-h-11 max-w-full min-w-0 items-center rounded-2xl px-4 py-2 text-sm font-medium wrap-anywhere text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
               current &&
                 "border-success-line bg-brand-soft font-semibold shadow-glow ring-2 ring-brand/40",
             )}

@@ -5,7 +5,6 @@ import {
   TriangleAlert,
   Timer,
 } from "lucide-react";
-import { Chip } from "@/components/ui/chip";
 import {
   GlassPanel,
   InsetCard,
@@ -120,7 +119,7 @@ function CallTypes({ overview }: { overview: LiveOverview }) {
           </p>
         </>
       ) : (
-        <UnavailableRow label="Call types" reading={steps} />
+        <UnavailableRow reading={steps} />
       )}
     </div>
   );
@@ -169,7 +168,7 @@ function RuleBaseline({ overview }: { overview: LiveOverview }) {
           </p>
         </>
       ) : (
-        <UnavailableRow label="Rule baseline" reading={ruleBaseline} />
+        <UnavailableRow reading={ruleBaseline} />
       )}
     </div>
   );
@@ -226,9 +225,13 @@ export function LiveEvidencePanel({ overview }: { overview: LiveOverview }) {
         title="Recorded run evidence"
         description="Counts of recorded runs and the steps they reported; nothing here is simulated or taken from the research dataset."
         actions={
-          <Chip size="sm">
+          // Not a `Chip`, which truncates: a long label wraps here and is never cut off.
+          <span
+            title={selected.label ?? undefined}
+            className="glass-raised inline-flex max-w-full min-w-0 items-center rounded-2xl px-3 py-1 text-[13px] wrap-anywhere text-ink"
+          >
             {selected.displayName} · {plural(selected.runs, "run")}
-          </Chip>
+          </span>
         }
       />
       <InsetCard className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:gap-4 lg:divide-x lg:divide-line 2xl:gap-6">
@@ -272,7 +275,7 @@ function WaitingTime({ overview }: { overview: LiveOverview }) {
     return (
       <div className="min-w-0">
         <Heading3>Queue and execution time</Heading3>
-        <UnavailableRow label="Queue and execution time" reading={steps} />
+        <UnavailableRow reading={steps} />
       </div>
     );
   const { value } = steps;
@@ -326,7 +329,7 @@ function LearnedModel({ overview }: { overview: LiveOverview }) {
     return (
       <div className="min-w-0">
         <Heading3>Learned model</Heading3>
-        <UnavailableRow label="Learned model" reading={learnedModel} />
+        <UnavailableRow reading={learnedModel} />
       </div>
     );
   const { value } = learnedModel;

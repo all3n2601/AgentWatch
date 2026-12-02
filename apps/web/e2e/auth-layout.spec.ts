@@ -10,7 +10,13 @@ import {
   signInAsAdmin,
   signUpMember,
 } from "./auth-helpers";
-import { resetAuthFixture, SEEDED_ENTERPRISE } from "./identity-control";
+import {
+  registerHomeRun,
+  resetAuthFixture,
+  SEEDED_ENTERPRISE,
+  seedEnterprise,
+  takeAuthLiveListDown,
+} from "./identity-control";
 import { restoreSdkFixture, tamperSdkFixture } from "./sdk-fixture";
 
 // Layout and accessibility of the sign-in, member Settings and admin pages at 390, 768,
@@ -147,4 +153,112 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Audit log" }),
   ).toBeVisible();
   await expectFits(page, "admin audit");
+});
+
+/** Every link and button in the page's main landmark is at least 44 CSS pixels tall. */
+async function expectTargetsAtLeast44(page: Page, name: string) {
+  const small = await page.locator("main").evaluate((main) =>
+    [...main.querySelectorAll<HTMLElement>("a[href], button")]
+      .filter((element) => element.getClientRects().length > 0)
+      .map((element) => ({
+        label: (element.textContent ?? "").trim().slice(0, 40),
+        height: element.getBoundingClientRect().height,
+      }))
+      .filter(({ height }) => height < 43.5),
+  );
+  expect(small, `${name}: targets under 44 px`).toEqual([]);
+}
+
+test("the enterprise Home fits in every state and passes the accessibility scan", async ({
+  page,
+  request,
+}) => {
+  const longLabel =
+    "Mödel 模型 with spaces — a deliberately very long label that must wrap at every width";
+  const unbrokenLabel = "ünbröken".repeat(16);
+  for (const [model, sequence] of [
+    ["qwen3:1.7b", 1],
+    ["qwen3:1.7b", 2],
+    ["llama3:8b", 3],
+    ["none", 4],
+    [longLabel, 5],
+    [null, 6],
+    // The longest label the SDK accepts (128 characters), with nowhere to break.
+    [unbrokenLabel, 7],
+  ] as const)
+    await registerHomeRun(request, SEEDED_ENTERPRISE.enterpriseId, {
+      model,
+      sequence,
+      state: sequence === 2 ? "failed" : "completed",
+      steps: [
+        { type: "tool", queueSeconds: 1, executionSeconds: 2 },
+        { type: "model_call", queueSeconds: 0.25, executionSeconds: 3 },
+      ],
+      // A truncated attribution page on one run gives the page its coverage notes.
+      attributionRows: sequence === 1 ? 257 : sequence === 2 ? 3 : undefined,
+    });
+  await signUpMember(
+    page,
+    request,
+    "member-with-a-long-address@acme-research.test",
+  );
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Home" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Coverage notes" }),
+  ).toBeVisible();
+  await expectFits(page, "home with coverage notes");
+  await expectTargetsAtLeast44(page, "home");
+
+  // The unlabelled group and the long label are the switcher's widest links.
+  await page.goto("/?unlabelled=1");
+  await expect(page.getByTestId("live-home-scope")).toContainText(
+    "no model recorded",
+  );
+  await expectFits(page, "home, no model recorded");
+  await page.goto(`/?model=${encodeURIComponent(longLabel)}`);
+  await expect(page.getByTestId("live-home-scope")).toContainText(
+    "deliberately",
+  );
+  await expectFits(page, "home, long model label");
+  await expectTargetsAtLeast44(page, "home, long model label");
+  await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
+  await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
+  await expectFits(page, "home, unbroken 128-character label");
+
+  // Worker down: the unavailable page.
+  await takeAuthLiveListDown(request);
+  await page.goto("/");
+  await expect(
+    page.getByText("Your recorded runs could not be read"),
+  ).toBeVisible();
+  await expectFits(page, "home unavailable");
+});
+
+test("the empty enterprise Home and an admin's scoped Home fit", async ({
+  page,
+  request,
+}) => {
+  const other = await seedEnterprise(request, "Globex Labs", "globex-labs");
+  await registerHomeRun(request, other, {
+    model: "globex-model",
+    sequence: 1,
+    steps: [{ type: "tool" }],
+  });
+  await signUpMember(page, request, "member-with-a-long-address@acme.test");
+  await page.goto("/");
+  await expect(page.getByText("No runs recorded yet")).toBeVisible();
+  await expectFits(page, "home empty");
+  await expectTargetsAtLeast44(page, "home empty");
+
+  await page.context().clearCookies();
+  await signInAsAdmin(page);
+  await page.goto(`/?enterprise=${other}`);
+  await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  await expectFits(page, "admin scoped home");
+  await expectTargetsAtLeast44(page, "admin scoped home");
 });

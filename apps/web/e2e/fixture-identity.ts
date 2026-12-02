@@ -695,6 +695,16 @@ export function createIdentityFixture() {
       respond(200, issueInvite(email.toLowerCase(), enterpriseId));
       return true;
     }
+    if (method === "POST" && parts[0] === "enterprise") {
+      const name = text(body, "name");
+      const slug = text(body, "slug");
+      if (!name || !slug) {
+        respond(400, { detail: "name and slug are required" });
+        return true;
+      }
+      respond(200, { enterprise_id: addEnterprise(name, slug).enterprise_id });
+      return true;
+    }
     if (method === "POST" && parts[0] === "expire-sessions") {
       for (const session of sessions.values()) session.expired = true;
       respond(204);

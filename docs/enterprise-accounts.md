@@ -9,8 +9,8 @@ worker's HTTP behaviour in the [ingestion API](ingestion-api.md#authentication-a
 the status of each item in the [project checklist](project-checklist.md#enterprise-identity-and-tenant-isolation-in-the-worker--2026-12-02).
 
 Status (2026-12-02): the worker side (PR 1), the web sign-in and admin dashboard (PR 2) and the
-SDK key, `model` label and SDK download (PR 3) are implemented on branches that are not merged.
-The enterprise Home is a later PR. The run publisher and the dataset extractor's API source
+SDK key, `model` label and SDK download (PR 3) and the enterprise Home (PR 4) are implemented on
+branches that are not merged. The run publisher and the dataset extractor's API source
 still present no credential (see the known limits).
 
 ## What runs where
@@ -186,6 +186,53 @@ package. The wheel is reproducible only given the same toolchain (see above), so
 different machines can differ. Downloads are not audited: the worker's audit log has no event
 for them yet.
 
+## Enterprise Home
+
+A member's Home (`/`) shows their enterprise's own recorded live runs grouped by the `model` label
+the SDK sent with each registration. A run sent without a label is its own group, **No model
+recorded**; it is never merged into a model or guessed. One link per group (the model switcher,
+hidden when there is only one group) selects it with `?model=<label>` or, for the unlabelled
+group, `?unlabelled=1`; an unknown value falls back to the group with the most runs. A member's
+`?enterprise=` is ignored, and the worker pins every read to their enterprise, so another
+enterprise's runs and labels never reach the page.
+
+A platform admin without a scope still sees the project's research-dataset Home. With
+`?enterprise=<id>` (or `unassigned`, the runs recorded before accounts) the admin sees that
+scope's live Home; the Enterprise selector in the top bar, now also on Home, sets it. With web
+auth `off` an admin's `?enterprise=` is honoured the same way, and the scope is named by its id
+because the enterprise list is a worker admin route.
+
+What the page covers is stated on it and is bounded:
+
+- Run counts and run states come from the newest 50 runs of the scope (one list page); when more
+  exist the scope line says older runs are not counted.
+- Step-level figures (call types, queue and execution time, attributions) come from the newest 20
+  runs of the selected group only, read as one run snapshot and one attribution page each, at
+  most four reads at a time and none started after 20 s. The scope line says how many of those runs
+  actually contributed ("14 of the newest 20 runs"). A step or attribution page that could not be
+  read, or one that holds more rows than were read, is named in a Coverage notes panel and the
+  figure is shown as "at least"; it is never shown as zero.
+- Run states are completed, failed, cancelled and in progress, as recorded. A live run records
+  how it ended, not whether its task passed, so there is no pass or fail figure.
+- Unavailable, with the reason shown, never zero or borrowed from the dataset: the largest
+  observed slowdown (it needs a clean-replay baseline of the same workload), the task's pass or
+  fail result, host telemetry coverage, the rule baseline and the learned model while their
+  attribution pages cannot be read or hold no rows. The rule baseline is a rule verdict
+  (`rules-v1` can only name `cpu_sandbox`), not a measured stage count; the learned model is
+  shown only when the page reports it promoted, and as a classifier output rather than a
+  calibrated confidence.
+- Queue time and execution wall time are summed only over finished steps that measured them and
+  are kept apart from the attribution readings; execution wall time is when a step ran, not pure
+  useful work.
+
+The page is rendered on the server when it is opened and does not refresh itself; reload it to
+read again. Opening it makes up to 41 requests to the worker (one list, then a snapshot and an
+attribution page for each of up to 20 runs), each on its own short database connection, and a
+snapshot read takes the run's row lock; concurrent identical loads by the same user share one set
+of reads while they are in flight, and nothing is cached afterwards. The dataset Home's 3D campus
+scene, assistant and release wording are not shown on this page: the scene draws stage health from
+dataset counts and has no way to say "unavailable".
+
 ## Suspending, deactivating and revoking
 
 - **Suspend an enterprise** (enterprise page > Status): every member session and SDK key of that
@@ -257,8 +304,8 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 
 | | Member | Platform admin |
 |---|---|---|
-| Home | A static page naming the enterprise (a summary of their runs is the later enterprise Home PR) | The project overview |
-| Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Runs and Live filters to one enterprise or Unassigned |
+| Home | Their enterprise's recorded runs by model (see [Enterprise Home](#enterprise-home)) | The project overview; one enterprise's (or the unassigned) live Home with the selector or `?enterprise=` |
+| Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
 | Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
 | Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
 | Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403 | Available |
@@ -321,8 +368,12 @@ Read these before exposing the app to an enterprise.
   admin page load.
 - A member's run page shows the run's own concurrency policy (the linked versions and what the
   runner applied) but not the operator's current policy: that row reads "Not shown to
-  enterprise accounts" because its route is admin-only. A member-aware panel is planned for the
-  enterprise Home PR.
+  enterprise accounts" because its route is admin-only. The enterprise Home does not add a
+  member-aware panel, so this stays open.
+- The enterprise Home reads a bounded sample (the newest 50 runs, step figures from the newest
+  20 of one model), not every run; exact counts need a worker aggregate that does not exist. It
+  does not refresh itself, and a load costs up to 41 worker requests (see
+  [Enterprise Home](#enterprise-home)). It has no pass or fail figure and no 3D campus scene.
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

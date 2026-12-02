@@ -241,9 +241,11 @@ export function SdkPanel({
         <Snippet label="the run command" text={RUN_COMMAND} />
         <p className="text-sm text-ink-muted">
           The run appears under your enterprise on Runs and Live. The model
-          label is optional and is recorded with the run{"’"}s registration. If
-          the key is wrong or revoked, the script prints a message that names
-          the setting to check, never the key.
+          label is optional and is recorded with the run{"’"}s registration;
+          Home groups your runs by it, and a run without one is listed as
+          {"“"}No model recorded{"”"}. If the key is wrong or revoked, the
+          script prints a message that names the setting to check, never the
+          key.
         </p>
       </section>
     </div>

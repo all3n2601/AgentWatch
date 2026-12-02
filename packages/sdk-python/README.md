@@ -61,8 +61,11 @@ python packages/sdk-python/examples/record_run.py --model qwen3:1.7b
 
 `--model` (or `RunCreate(model=...)`) is an optional label of at most 128 characters without
 control characters. It is recorded as given with the run's registration (the run's record in the
-API holds it) and is never inferred; a run without one is registered with no model. Retrying a registration with the same `request_id` but a different
-`model` is a `409` conflict, like any other changed registration field.
+API holds it) and is never inferred; a run without one is registered with no model. The web
+Home groups an enterprise's runs by this label, listing runs without one as "No model recorded";
+the label is the producer's claim, not a verified model identity. Retrying a registration with
+the same `request_id` but a different `model` is a `409` conflict, like any other changed
+registration field.
 
 The client does not retry. After an uncertain outcome (a timeout, a dropped connection), resend
 the same registration, record or change with the identities you kept; the API treats exact

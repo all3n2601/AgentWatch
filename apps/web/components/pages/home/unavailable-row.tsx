@@ -12,7 +12,8 @@ export function UnavailableRow({
   reading,
   className,
 }: {
-  label: string;
+  /** Omitted when a heading directly above already names the figure. */
+  label?: string;
   reading: Unavailable;
   className?: string;
 }) {
@@ -25,7 +26,7 @@ export function UnavailableRow({
     >
       <Ban className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0">
-        <p className="font-medium text-ink">{label}</p>
+        {label && <p className="font-medium text-ink">{label}</p>}
         <p className="break-words">{unavailableText(reading)}</p>
       </div>
     </div>

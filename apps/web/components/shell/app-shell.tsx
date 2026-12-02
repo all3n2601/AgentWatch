@@ -82,10 +82,16 @@ export function WorkspacePage({
   rail,
   children,
   className,
+  focusable = false,
 }: {
   rail?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  /**
+   * Makes the main column reachable by keyboard. A page with no link or button in it can still
+   * overflow and scroll on `fit` screens, and a keyboard user could not then scroll it.
+   */
+  focusable?: boolean;
 }) {
   return (
     // Below xl the rail sits above the content as a collapsed bar, so it never
@@ -103,7 +109,12 @@ export function WorkspacePage({
       )}
       <main
         id="main"
-        className="min-w-0 xl:col-start-1 xl:row-start-1 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:overflow-y-auto"
+        tabIndex={focusable ? 0 : undefined}
+        className={cn(
+          "min-w-0 xl:col-start-1 xl:row-start-1 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:overflow-y-auto",
+          focusable &&
+            "outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
+        )}
       >
         {children}
       </main>
