@@ -18,11 +18,13 @@ from uuid import UUID
 
 import anyio
 import anyio.to_thread
+from agentwatch_sdk.live import ErrorResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from agentwatch_worker.auth import (
+    AUTH_ERRORS,
     Principal,
     bearer_token,
     forbidden,
@@ -46,6 +48,7 @@ from agentwatch_worker.identity_store import (
     NotFoundError,
     RateLimitedError,
 )
+from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, IDENTITY_MAX_BODY_BYTES
 
 NO_STORE = {"Cache-Control": "no-store"}
 MAX_NAME_LENGTH = 80
@@ -307,9 +310,45 @@ class AuditPageOut(BaseModel):
     next_cursor: int | None
 
 
-auth_router = APIRouter(prefix="/v1/auth")
-admin_router = APIRouter(prefix="/v1/admin", dependencies=[Depends(require_admin)])
-enterprise_router = APIRouter(prefix="/v1/enterprise", dependencies=[Depends(require_member)])
+SHARED_ERRORS = {
+    422: {"model": ErrorResponse, "description": "Invalid request"},
+    500: {"model": ErrorResponse, "description": "Unexpected internal storage failure"},
+    503: {"model": ErrorResponse, "description": "Database unavailable or statement/lock timeout"},
+}
+BODY_ERRORS = {
+    400: {"model": ErrorResponse, "description": "Unparseable body or invalid Content-Length"},
+    408: {
+        "model": ErrorResponse,
+        "description": f"Request body upload exceeds {BODY_TIMEOUT_SECONDS} seconds",
+    },
+    413: {
+        "model": ErrorResponse,
+        "description": f"Request body exceeds {IDENTITY_MAX_BODY_BYTES} bytes",
+    },
+}
+RATE_LIMITED = {
+    429: {
+        "model": ErrorResponse,
+        "description": "Too many failed attempts or hashing capacity busy; see Retry-After",
+    }
+}
+NOT_FOUND = {404: {"model": ErrorResponse, "description": "Record not found"}}
+CONFLICT = {409: {"model": ErrorResponse, "description": "Conflicts with existing state"}}
+
+# Sign-in routes are open to callers without credentials; each route lists its own 401/403.
+auth_router = APIRouter(prefix="/v1/auth", tags=["sign-in"], responses=SHARED_ERRORS)
+admin_router = APIRouter(
+    prefix="/v1/admin",
+    tags=["platform admin"],
+    dependencies=[Depends(require_admin)],
+    responses={**AUTH_ERRORS, **SHARED_ERRORS},
+)
+enterprise_router = APIRouter(
+    prefix="/v1/enterprise",
+    tags=["enterprise keys"],
+    dependencies=[Depends(require_member)],
+    responses={**AUTH_ERRORS, **SHARED_ERRORS},
+)
 
 Admin = Annotated[Principal, Depends(require_admin)]
 Member = Annotated[Principal, Depends(require_member)]
@@ -319,7 +358,15 @@ Session = Annotated[Principal, Depends(require_session)]
 # Sign-in. login and accept-invite are the only routes reachable without credentials.
 
 
-@auth_router.post("/login", response_model=SessionOut)
+@auth_router.post(
+    "/login",
+    response_model=SessionOut,
+    responses={
+        **BODY_ERRORS,
+        **RATE_LIMITED,
+        401: {"model": ErrorResponse, "description": "Invalid email or password"},
+    },
+)
 async def login(body: LoginRequest, request: Request, identity: Identity, response: Response):
     async with hash_slot(request):
         session = await anyio.to_thread.run_sync(stored, identity.login, body.email, body.password)
@@ -327,7 +374,21 @@ async def login(body: LoginRequest, request: Request, identity: Identity, respon
     return session
 
 
-@auth_router.post("/accept-invite", response_model=SessionOut, status_code=201)
+@auth_router.post(
+    "/accept-invite",
+    response_model=SessionOut,
+    status_code=201,
+    responses={
+        **BODY_ERRORS,
+        **RATE_LIMITED,
+        **CONFLICT,
+        400: {
+            "model": ErrorResponse,
+            "description": "Invite is invalid or expired, or the body is unparseable or has an "
+            "invalid Content-Length",
+        },
+    },
+)
 async def accept_invite(
     body: AcceptInviteRequest, request: Request, identity: Identity, response: Response
 ):
@@ -339,7 +400,9 @@ async def accept_invite(
     return session
 
 
-@auth_router.post("/logout", status_code=204, dependencies=[Depends(require_session)])
+@auth_router.post(
+    "/logout", status_code=204, dependencies=[Depends(require_session)], responses=AUTH_ERRORS
+)
 def logout(request: Request, identity: Identity) -> Response:
     token = bearer_token(request)
     if token is None:
@@ -348,7 +411,7 @@ def logout(request: Request, identity: Identity) -> Response:
     return Response(status_code=204)
 
 
-@auth_router.get("/me", response_model=MeOut)
+@auth_router.get("/me", response_model=MeOut, responses=AUTH_ERRORS)
 def me(identity: Identity, caller: Session):
     if caller.user_id is None:
         raise unauthenticated()
@@ -375,12 +438,21 @@ def list_enterprises(identity: Identity):
     return {"enterprises": identity.list_enterprises()}
 
 
-@admin_router.post("/enterprises", response_model=EnterpriseOut, status_code=201)
+@admin_router.post(
+    "/enterprises",
+    response_model=EnterpriseOut,
+    status_code=201,
+    responses={**BODY_ERRORS, **CONFLICT},
+)
 def create_enterprise(body: EnterpriseCreate, identity: Identity, caller: Admin):
     return stored(identity.create_enterprise, acting_user(caller), body.name, body.slug)
 
 
-@admin_router.patch("/enterprises/{enterprise_id}", response_model=EnterpriseOut)
+@admin_router.patch(
+    "/enterprises/{enterprise_id}",
+    response_model=EnterpriseOut,
+    responses={**BODY_ERRORS, **NOT_FOUND},
+)
 def set_enterprise_status(
     enterprise_id: UUID, body: EnterpriseStatusChange, identity: Identity, caller: Admin
 ):
@@ -392,7 +464,11 @@ def list_users(identity: Identity, enterprise: UUID | None = None):
     return {"users": identity.list_users(enterprise)}
 
 
-@admin_router.patch("/users/{user_id}", response_model=AdminUserOut)
+@admin_router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserOut,
+    responses={**BODY_ERRORS, **NOT_FOUND, **CONFLICT},
+)
 def set_user_status(user_id: UUID, body: UserStatusChange, identity: Identity, caller: Admin):
     actor = acting_user(caller)
     if body.status == "deactivated" and user_id == actor:
@@ -400,7 +476,12 @@ def set_user_status(user_id: UUID, body: UserStatusChange, identity: Identity, c
     return stored(identity.set_user_status, actor, user_id, body.status)
 
 
-@admin_router.post("/invites", response_model=InviteOut, status_code=201)
+@admin_router.post(
+    "/invites",
+    response_model=InviteOut,
+    status_code=201,
+    responses={**BODY_ERRORS, **NOT_FOUND, **CONFLICT},
+)
 def create_invite(body: InviteCreate, identity: Identity, caller: Admin, response: Response):
     invite = stored(
         identity.create_invite, acting_user(caller), body.email, body.role, body.enterprise_id
@@ -409,7 +490,7 @@ def create_invite(body: InviteCreate, identity: Identity, caller: Admin, respons
     return invite
 
 
-@admin_router.post("/keys/{key_id}/revoke", response_model=KeyOut)
+@admin_router.post("/keys/{key_id}/revoke", response_model=KeyOut, responses=NOT_FOUND)
 def revoke_any_key(key_id: UUID, identity: Identity, caller: Admin):
     return identity.revoke_key(acting_user(caller), key_id, None)
 
@@ -437,14 +518,19 @@ def list_own_keys(identity: Identity, caller: Member):
     return {"keys": identity.list_keys(own_enterprise(caller))}
 
 
-@enterprise_router.post("/keys", response_model=KeyCreatedOut, status_code=201)
+@enterprise_router.post(
+    "/keys",
+    response_model=KeyCreatedOut,
+    status_code=201,
+    responses={**BODY_ERRORS, **CONFLICT},
+)
 def create_own_key(body: KeyCreate, identity: Identity, caller: Member, response: Response):
     key = stored(identity.create_key, acting_user(caller), own_enterprise(caller), body.name)
     response.headers.update(NO_STORE)
     return key | {"name": body.name}
 
 
-@enterprise_router.post("/keys/{key_id}/revoke", response_model=KeyOut)
+@enterprise_router.post("/keys/{key_id}/revoke", response_model=KeyOut, responses=NOT_FOUND)
 def revoke_own_key(key_id: UUID, identity: Identity, caller: Member):
     # A key of another enterprise is a NotFoundError, indistinguishable from a missing key.
     return identity.revoke_key(acting_user(caller), key_id, own_enterprise(caller))

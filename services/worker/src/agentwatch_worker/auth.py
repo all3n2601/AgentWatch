@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
+from agentwatch_sdk.live import ErrorResponse
 from fastapi import Depends, HTTPException, Query, Request
 
 from agentwatch_worker.identity_store import API_KEY_PREFIX, SESSION_TOKEN_PREFIX
@@ -26,6 +27,19 @@ UNASSIGNED = "unassigned"
 BEARER_SCHEME = "bearer"
 
 PLATFORM_KINDS = ("platform_admin", "platform_service")
+
+# Documented on every guarded router so the published OpenAPI states the credential contract.
+AUTH_ERRORS = {
+    401: {
+        "model": ErrorResponse,
+        "description": "Credential absent, malformed, unknown, revoked or expired",
+    },
+    403: {
+        "model": ErrorResponse,
+        "description": "Principal not allowed on this route, or its enterprise or user is "
+        "suspended or deactivated",
+    },
+}
 
 
 @dataclass(frozen=True)

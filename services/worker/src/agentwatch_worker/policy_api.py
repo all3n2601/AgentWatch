@@ -4,7 +4,7 @@ from agentwatch_sdk.live import MAX_CURSOR, ErrorResponse
 from agentwatch_sdk.policy import PolicyChange, PolicyChangeResult, PolicyPage, PolicyVersion
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from agentwatch_worker.auth import require_platform
+from agentwatch_worker.auth import AUTH_ERRORS, require_platform
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.policy_store import (
     InvalidRestoreError,
@@ -36,6 +36,7 @@ router = APIRouter(
     # before body validation, so an unauthenticated request is a 401, never a 422.
     dependencies=[Depends(require_platform)],
     responses={
+        **AUTH_ERRORS,
         422: {
             "model": ErrorResponse,
             "description": "Invalid request, limits or restore source",

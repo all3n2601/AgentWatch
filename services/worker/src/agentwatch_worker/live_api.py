@@ -20,7 +20,7 @@ from agentwatch_sdk.policy import RunPolicy
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
 from agentwatch_worker.attribution_api import attribute_after_ingest
-from agentwatch_worker.auth import Caller, EnterpriseFilter, read_scope
+from agentwatch_worker.auth import AUTH_ERRORS, Caller, EnterpriseFilter, read_scope
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
@@ -44,6 +44,7 @@ router = APIRouter(
     prefix="/v1/live/runs",
     tags=["live lifecycle"],
     responses={
+        **AUTH_ERRORS,
         422: {
             "model": ErrorResponse,
             "description": "Invalid request or semantic validation failure",

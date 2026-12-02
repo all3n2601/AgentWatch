@@ -1,4 +1,4 @@
-"""Export the live, policy and attribution router OpenAPI and matching TypeScript contracts."""
+"""Export the live, policy, attribution and identity router OpenAPI and the TypeScript contracts."""
 
 import json
 import re
@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.openapi.utils import get_openapi
 
 from agentwatch_worker.attribution_api import router as attribution_router
+from agentwatch_worker.identity_api import admin_router, auth_router, enterprise_router
 from agentwatch_worker.live_api import router
 from agentwatch_worker.policy_api import router as policy_router
 
@@ -37,6 +38,17 @@ def attribution_openapi_document() -> dict:
         routes=attribution_router.routes,
         description="UUID-specific polling of stored step attributions and the serving model's "
         "status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules.",
+    )
+
+
+def identity_openapi_document() -> dict:
+    return get_openapi(
+        title="AgentWatch identity API",
+        version="live-contracts-v1",
+        routes=[*auth_router.routes, *admin_router.routes, *enterprise_router.routes],
+        description="Sign-in, invites, platform administration and enterprise SDK keys. "
+        "Credentials are `Authorization: Bearer` tokens; see docs/ingestion-api.md for "
+        "principals, modes and route access.",
     )
 
 
@@ -131,6 +143,9 @@ def main() -> None:
     )
     (root / "packages/sdk-typescript/src/attribution.ts").write_text(
         attribution_typescript_document(attribution_document, document)
+    )
+    (root / "api/openapi/identity.json").write_text(
+        json.dumps(identity_openapi_document(), indent=2) + "\n"
     )
 
 

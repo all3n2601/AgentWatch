@@ -17,7 +17,13 @@ from agentwatch_sdk.live import MAX_CURSOR, ErrorResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from agentwatch_worker.attribution_store import AttributionStore
-from agentwatch_worker.auth import Caller, EnterpriseFilter, read_scope, require_platform
+from agentwatch_worker.auth import (
+    AUTH_ERRORS,
+    Caller,
+    EnterpriseFilter,
+    read_scope,
+    require_platform,
+)
 from agentwatch_worker.live_store import MissingRunError
 
 MAX_PAGE_ROWS = 256
@@ -33,6 +39,7 @@ router = APIRouter(
     prefix="/v1/live",
     tags=["live attribution"],
     responses={
+        **AUTH_ERRORS,
         422: {
             "model": ErrorResponse,
             "description": "Invalid request or semantic validation failure",

@@ -8,7 +8,13 @@ import pytest
 from agentwatch_features.live import validate_interval
 from agentwatch_sdk.client import LiveClient
 from agentwatch_sdk.live import LiveBatch, ResourceSample, RunCreate, StepEvent
-from agentwatch_worker.export_live_contracts import openapi_document, typescript_document
+from agentwatch_worker.export_live_contracts import (
+    attribution_openapi_document,
+    identity_openapi_document,
+    openapi_document,
+    policy_openapi_document,
+    typescript_document,
+)
 from pydantic import ValidationError
 from test_live_api import event, sample
 
@@ -21,6 +27,43 @@ def test_published_live_contracts_match_router():
     assert (ROOT / "packages/sdk-typescript/src/live.ts").read_text() == typescript_document(
         document
     )
+
+
+def test_published_identity_contract_matches_router():
+    assert json.loads((ROOT / "api/openapi/identity.json").read_text()) == (
+        identity_openapi_document()
+    )
+
+
+# The sign-in routes are the only operations reachable without credentials.
+OPEN_IDENTITY_OPERATIONS = {("post", "/v1/auth/login"), ("post", "/v1/auth/accept-invite")}
+
+
+def test_every_guarded_operation_documents_credential_errors():
+    error = {"$ref": "#/components/schemas/ErrorResponse"}
+    for document in (
+        openapi_document(),
+        policy_openapi_document(),
+        attribution_openapi_document(),
+        identity_openapi_document(),
+    ):
+        for path, operations in document["paths"].items():
+            for method, operation in operations.items():
+                responses = operation["responses"]
+                if (method, path) in OPEN_IDENTITY_OPERATIONS:
+                    assert "403" not in responses, (method, path)
+                    continue
+                for status in ("401", "403"):
+                    assert responses[status]["content"]["application/json"]["schema"] == error, (
+                        method,
+                        path,
+                        status,
+                    )
+
+
+def test_login_documents_failed_sign_in_and_rate_limit():
+    login = identity_openapi_document()["paths"]["/v1/auth/login"]["post"]["responses"]
+    assert {"401", "429", "413"} <= set(login)
 
 
 def test_nonfinite_and_strict_producer_records():
