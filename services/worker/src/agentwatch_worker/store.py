@@ -14,7 +14,9 @@ DEFAULT_DATABASE_URL = "postgresql://agentwatch:agentwatch_dev@localhost:5432/ag
 
 def database_url(environ: Mapping[str, str]) -> str:
     """The one place the worker's PostgreSQL DSN and its local-development default are chosen."""
-    return environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+    # The default applies only when the variable is unset: an empty value must not silently
+    # select the development credentials.
+    return environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
 class ConflictError(Exception):

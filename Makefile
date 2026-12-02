@@ -22,9 +22,12 @@ dev-api: ## Start the Go control plane
 dev-worker: ## Start the ingestion API and initialize PostgreSQL schema
 	uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --reload --port 8090
 
+# EMAIL (a command-line or environment variable) reaches the recipe as an exported environment
+# value and is read as "$$EMAIL", so it is never interpolated into the command text. A
+# target-specific `export` is avoided because GNU Make 3.81 (macOS) does not support it.
 create-admin: ## Create the first platform admin (EMAIL=you@example.com; password from AGENTWATCH_ADMIN_PASSWORD or a prompt)
 	$(if $(EMAIL),,$(error Set EMAIL=you@example.com))
-	uv run --package agentwatch-worker python -m agentwatch_worker.identity_cli create-admin --email "$(EMAIL)"
+	uv run --package agentwatch-worker python -m agentwatch_worker.identity_cli create-admin --email "$$EMAIL"
 
 demo-cpu: ## Run the local CPU queue experiment and generate a report
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo

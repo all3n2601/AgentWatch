@@ -44,7 +44,10 @@ def fail(message: str) -> int:
 def main(argv: list[str], environ: Mapping[str, str], prompt: Callable[[str], str]) -> int:
     # Usage errors exit through argparse with status 2.
     args = build_parser().parse_args(argv)
-    password = read_password(environ, prompt)
+    try:
+        password = read_password(environ, prompt)
+    except (EOFError, KeyboardInterrupt):
+        return fail("Password input cancelled")
     if password is None:
         return fail("Passwords do not match")
     store = RunStore(database_url(environ))
@@ -57,6 +60,10 @@ def main(argv: list[str], environ: Mapping[str, str], prompt: Callable[[str], st
         return fail("A user with that email already exists")
     except psycopg.OperationalError:
         return fail("Database unavailable")
+    except psycopg.Error:
+        # Fixed text only: psycopg messages for a malformed DSN embed the connection string,
+        # including its password.
+        return fail("Invalid DATABASE_URL")
     print(f"Created platform admin {args.email}")
     return 0
 

@@ -121,13 +121,15 @@ def test_environment_password_never_prompts(dsn):
 
 
 def test_mismatched_prompts_exit_one_and_store_nothing(dsn, capsys):
-    RunStore(dsn).migrate()  # the mismatch is refused before the CLI touches the database
+    # An unreachable database proves the mismatch is refused before any connection attempt.
+    unreachable = "postgresql://u:p@127.0.0.1:1/x"
     first, second = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
-    assert run_create(dsn, None, prompt=scripted_prompt(first, second)) == 1
+    assert run_create(unreachable, None, prompt=scripted_prompt(first, second)) == 1
     captured = capsys.readouterr()
     assert captured.err.strip() == "Passwords do not match"
     assert first not in captured.out + captured.err
     assert second not in captured.out + captured.err
+    RunStore(dsn).migrate()
     assert counts(dsn) == (0, 0)
     with pytest.raises(AuthFailedError):
         IdentityStore(RunStore(dsn)).login(EMAIL, first)
@@ -163,5 +165,29 @@ def test_missing_email_is_an_argparse_usage_error():
 def test_database_url_defaults_and_honours_the_environment():
     assert database_url({"DATABASE_URL": "postgresql://example/db"}) == "postgresql://example/db"
     default = database_url({})
-    assert default == database_url({"DATABASE_URL": ""})
+    # Only an unset variable selects the default; an empty one stays empty.
+    assert database_url({"DATABASE_URL": ""}) == ""
     assert default.startswith("postgresql://") and default.endswith("/agentwatch")
+
+
+@pytest.mark.parametrize("malformed", ["postgresql://user:SECRETPW@[::1/x", "garbage"])
+def test_malformed_database_url_exits_one_without_leaking_the_connection_string(
+    malformed, capsys, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    assert run_create(malformed, secrets.token_urlsafe(18)) == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "Invalid DATABASE_URL"
+    haystack = captured.out + captured.err + caplog.text
+    for leaked in (malformed, "SECRETPW", "user:"):
+        assert leaked not in haystack
+
+
+@pytest.mark.parametrize("interruption", [EOFError, KeyboardInterrupt])
+def test_cancelled_password_input_exits_one_without_connecting(interruption, capsys):
+    def cancelled(label: str) -> str:
+        raise interruption
+
+    # A connection attempt would report "Database unavailable" instead.
+    assert run_create("postgresql://u:p@127.0.0.1:1/x", None, prompt=cancelled) == 1
+    assert capsys.readouterr().err.strip() == "Password input cancelled"
