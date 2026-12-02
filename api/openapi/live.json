@@ -395,7 +395,7 @@
           "live lifecycle"
         ],
         "summary": "Get Run Policy",
-        "description": "Concurrency policy versions active while this run was open (queued or running), oldest first. Links record configuration only and are not evidence of enforcement. `versions` is empty for runs that are not coding-agent runs or that were registered before policy tracking.",
+        "description": "Concurrency policy versions active while this run was open (queued or running), oldest first. Links record configuration only and are not evidence of enforcement. `versions` is empty for runs that are not coding-agent runs or that were registered before policy tracking. `operator`, `reason` and `request_id` are platform operator context: they are null for enterprise members and SDK keys and shown to platform principals.",
         "operationId": "get_run_policy_v1_live_runs__run_id__policy_get",
         "parameters": [
           {

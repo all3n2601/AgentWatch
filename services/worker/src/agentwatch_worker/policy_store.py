@@ -59,6 +59,16 @@ def baseline(target: str) -> dict[str, Any]:
     }
 
 
+# Who changed a policy, why, and the request that did it are platform operator context. The
+# run policy view shows them only to platform principals; enterprises see what was configured.
+OPERATOR_DETAIL_FIELDS = ("operator", "reason", "request_id")
+
+
+def without_operator_detail(version: dict[str, Any]) -> dict[str, Any]:
+    """A rendered version with the operator fields nulled (the response model allows null)."""
+    return version | dict.fromkeys(OPERATOR_DETAIL_FIELDS)
+
+
 def present(row: dict[str, Any]) -> dict[str, Any]:
     """Validate a stored or synthesized version and render it as JSON-compatible data."""
     version = PolicyVersion.model_validate(row)
@@ -247,8 +257,14 @@ class PolicyStore:
                 (run_id, target, version),
             )
 
-    def run_policy(self, run_id: UUID, scope: Scope) -> dict[str, Any]:
-        """The policy versions linked to a run; a run outside `scope` is reported as missing."""
+    def run_policy(
+        self, run_id: UUID, scope: Scope, *, include_operator_detail: bool = False
+    ) -> dict[str, Any]:
+        """The policy versions linked to a run; a run outside `scope` is reported as missing.
+
+        `operator`, `reason` and `request_id` are null unless `include_operator_detail`, which
+        callers set for platform principals only.
+        """
         LiveStore(self.store).require_in_scope(run_id, scope)
         # O02 has a single target; a run's applicability is decided by its registration.
         (target,) = SUPPORTED_TARGETS
@@ -277,7 +293,10 @@ class PolicyStore:
                         f"Data integrity error: run {run_id} is linked to a missing policy "
                         f"version {link['version']}"
                     )
-                versions.append(present(row))
+                rendered = present(row)
+                versions.append(
+                    rendered if include_operator_detail else without_operator_detail(rendered)
+                )
         return {
             "run_id": str(run_id),
             "target": target,

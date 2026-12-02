@@ -214,6 +214,46 @@ def test_member_cannot_widen_the_policy_scope_with_the_enterprise_filter(
     assert response.status_code == 404
 
 
+OPERATOR_DETAIL = ("operator", "reason", "request_id")
+
+
+def test_run_policy_withholds_platform_operator_detail_from_enterprises(
+    auth_client, tenants, registration
+):
+    runs = {
+        tenant: new_run(auth_client, tenant.member_token, registration_of(registration))
+        for tenant in (tenants.first, tenants.second)
+    }
+    change = policy_change(0) | {
+        "operator": "ops-" + uuid4().hex[:8],
+        "reason": "secret operator note " + uuid4().hex,
+    }
+    created = auth_client.post(
+        f"{POLICY}/versions", json=change, headers=bearer(tenants.admin_token)
+    )
+    assert created.status_code == 201, created.text
+    hidden = [change["operator"], change["reason"], change["request_id"]]
+
+    for tenant, run_id in runs.items():
+        for token in (tenant.member_token, tenant.key_token):
+            response = auth_client.get(f"{RUNS}/{run_id}/policy", headers=bearer(token))
+            assert response.status_code == 200
+            assert not [value for value in hidden if value in response.text]
+            versions = response.json()["versions"]
+            # What was configured, and when, stays visible; who changed it and why does not.
+            assert [(v["version"], v["action"]) for v in versions] == [(0, "baseline"), (1, "set")]
+            assert versions[1]["limits"] == {"test_jobs": 2}
+            assert versions[1]["created_at"] is not None
+            assert versions[1]["enforcement_scope"] == "runner_process"
+            assert [v[field] for v in versions for field in OPERATOR_DETAIL] == [None] * 6
+
+    for token in platform_tokens(tenants):
+        response = auth_client.get(f"{RUNS}/{runs[tenants.first]}/policy", headers=bearer(token))
+        assert response.status_code == 200
+        latest = response.json()["versions"][1]
+        assert [latest[field] for field in OPERATOR_DETAIL] == hidden
+
+
 # Stores directly.
 
 

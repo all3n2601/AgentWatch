@@ -20,7 +20,7 @@ from agentwatch_sdk.policy import RunPolicy
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
 from agentwatch_worker.attribution_api import attribute_after_ingest
-from agentwatch_worker.auth import AUTH_ERRORS, Caller, EnterpriseFilter, read_scope
+from agentwatch_worker.auth import AUTH_ERRORS, PLATFORM_KINDS, Caller, EnterpriseFilter, read_scope
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
@@ -110,14 +110,18 @@ def get_run(
     description="Concurrency policy versions active while this run was open (queued or "
     "running), oldest first. Links record configuration only and are not evidence of "
     "enforcement. `versions` is empty for runs that are not coding-agent runs or that were "
-    "registered before policy tracking.",
+    "registered before policy tracking. `operator`, `reason` and `request_id` are platform "
+    "operator context: they are null for enterprise members and SDK keys and shown to "
+    "platform principals.",
 )
 def get_run_policy(
     run_id: UUID, request: Request, caller: Caller, enterprise: EnterpriseFilter = None
 ):
     try:
         scope = read_scope(caller, enterprise)
-        return PolicyStore(request.app.state.store).run_policy(run_id, scope)
+        return PolicyStore(request.app.state.store).run_policy(
+            run_id, scope, include_operator_detail=caller.kind in PLATFORM_KINDS
+        )
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
 
