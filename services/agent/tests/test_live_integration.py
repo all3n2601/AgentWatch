@@ -36,6 +36,10 @@ def live_api(monkeypatch):
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("DATABASE_URL", make_conninfo(dsn, options=f"-csearch_path={schema}"))
+    # The agent's LiveClient sends no credential yet, so the worker runs in open mode (an absent
+    # header acts as the platform service) until a later PR adds the key header.
+    monkeypatch.setenv("AGENTWATCH_AUTH_MODE", "open")
+    monkeypatch.delenv("AGENTWATCH_SERVICE_TOKEN", raising=False)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
