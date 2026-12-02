@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch identity API",
-    "description": "Sign-in, invites, platform administration and enterprise SDK keys. Credentials are `Authorization: Bearer` tokens; see docs/ingestion-api.md for principals, modes and route access.",
+    "description": "Sign-in, invites, platform administration and enterprise SDK keys. `POST /v1/auth/login` and `POST /v1/auth/accept-invite` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` (a session token, or for `/v1/auth/logout` and `/v1/auth/me` a session only). See docs/ingestion-api.md for principals, modes and route access.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -55,7 +55,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -166,7 +166,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -260,7 +260,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -281,6 +281,36 @@
           },
           "403": {
             "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unparseable body or invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
             "content": {
               "application/json": {
                 "schema": {
@@ -331,7 +361,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -422,7 +452,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -501,7 +531,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -634,7 +664,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -764,7 +794,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -857,7 +887,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -988,7 +1018,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -1121,7 +1151,37 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unparseable body or invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
             "content": {
               "application/json": {
                 "schema": {
@@ -1234,7 +1294,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -1305,7 +1365,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -1384,7 +1444,7 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
             "content": {
               "application/json": {
                 "schema": {
@@ -1507,7 +1567,37 @@
             }
           },
           "503": {
-            "description": "Database unavailable or statement/lock timeout",
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unparseable body or invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
             "content": {
               "application/json": {
                 "schema": {

@@ -313,7 +313,7 @@ class AuditPageOut(BaseModel):
 SHARED_ERRORS = {
     422: {"model": ErrorResponse, "description": "Invalid request"},
     500: {"model": ErrorResponse, "description": "Unexpected internal storage failure"},
-    503: {"model": ErrorResponse, "description": "Database unavailable or statement/lock timeout"},
+    503: {"model": ErrorResponse, "description": "Database unavailable or statement timeout"},
 }
 BODY_ERRORS = {
     400: {"model": ErrorResponse, "description": "Unparseable body or invalid Content-Length"},
@@ -401,7 +401,10 @@ async def accept_invite(
 
 
 @auth_router.post(
-    "/logout", status_code=204, dependencies=[Depends(require_session)], responses=AUTH_ERRORS
+    "/logout",
+    status_code=204,
+    dependencies=[Depends(require_session)],
+    responses={**AUTH_ERRORS, **BODY_ERRORS},
 )
 def logout(request: Request, identity: Identity) -> Response:
     token = bearer_token(request)
@@ -490,7 +493,9 @@ def create_invite(body: InviteCreate, identity: Identity, caller: Admin, respons
     return invite
 
 
-@admin_router.post("/keys/{key_id}/revoke", response_model=KeyOut, responses=NOT_FOUND)
+@admin_router.post(
+    "/keys/{key_id}/revoke", response_model=KeyOut, responses={**BODY_ERRORS, **NOT_FOUND}
+)
 def revoke_any_key(key_id: UUID, identity: Identity, caller: Admin):
     return identity.revoke_key(acting_user(caller), key_id, None)
 
@@ -530,7 +535,9 @@ def create_own_key(body: KeyCreate, identity: Identity, caller: Member, response
     return key | {"name": body.name}
 
 
-@enterprise_router.post("/keys/{key_id}/revoke", response_model=KeyOut, responses=NOT_FOUND)
+@enterprise_router.post(
+    "/keys/{key_id}/revoke", response_model=KeyOut, responses={**BODY_ERRORS, **NOT_FOUND}
+)
 def revoke_own_key(key_id: UUID, identity: Identity, caller: Member):
     # A key of another enterprise is a NotFoundError, indistinguishable from a missing key.
     return identity.revoke_key(acting_user(caller), key_id, own_enterprise(caller))
