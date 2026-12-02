@@ -1,5 +1,8 @@
--- Additive enterprise identity and per-enterprise run identity. Existing runs keep
--- enterprise_id NULL (legacy, unscoped) and no history is rewritten or deleted.
+-- Adds the enterprise identity tables and tenant columns, and REPLACES the global request_id,
+-- record_id and change_id uniqueness with per-enterprise / per-run uniqueness (the old
+-- UNIQUE(request_id) and two primary keys are dropped and cannot be restored once enterprises
+-- share ids). Existing runs keep enterprise_id NULL (legacy, unscoped); no row is rewritten or
+-- deleted.
 CREATE TABLE enterprises (
     enterprise_id UUID PRIMARY KEY,
     name TEXT NOT NULL,

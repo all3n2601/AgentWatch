@@ -36,8 +36,8 @@ AUTH_ERRORS = {
     },
     403: {
         "model": ErrorResponse,
-        "description": "Principal not allowed on this route, or its enterprise or user is "
-        "suspended or deactivated",
+        "description": "Principal not allowed on this route, or its enterprise is suspended "
+        "(a deactivated user's sessions are revoked, so its tokens get 401)",
     },
 }
 

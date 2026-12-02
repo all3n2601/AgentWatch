@@ -2176,7 +2176,8 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   plus an operator CLI to reset a platform admin.
 - [ ] The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too)
   can be sustained indefinitely by anyone who can reach the worker, including against every
-  platform admin, which blocks `/v1/admin/*` administration. Follow-up: per-source limiting (the
+  platform admin. It blocks new sign-ins, so `/v1/admin/*` administration is blocked once
+  existing admin sessions expire (12 h idle, 7 d absolute); live sessions keep access. Follow-up: per-source limiting (the
   web server forwards the client address as a trusted service principal) and/or an operator-side
   unlock command. The limiter is unchanged in this PR.
 - [ ] No load or latency measurement of sign-in or of the added per-request principal lookup was

@@ -234,7 +234,8 @@ none is stacked on unmerged work.
   a platform admin.
 - The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too) can
   be sustained indefinitely by anyone who can reach the worker, including against every platform
-  admin, which blocks admin routes. Follow-up: per-source limiting (the web server forwards the
+  admin. It blocks new sign-ins, so admin routes are blocked once existing admin sessions expire
+  (12 h idle, 7 d absolute); admins with a live session keep access meanwhile. Follow-up: per-source limiting (the web server forwards the
   client address as a trusted service principal) and/or an operator-side unlock command.
 - Migration `0007` drops `UNIQUE(request_id)` and two primary keys and cannot be undone in place
   once two enterprises share ids. Rolling the application back removes all authentication and

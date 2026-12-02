@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch concurrency policy API",
-    "description": "Versioned manual concurrency policy with append-only audit history. Platform principals only. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access.",
+    "description": "Versioned manual concurrency policy with append-only audit history. In the default `required` mode every route needs `Authorization: Bearer <token>` of a platform principal: a platform-admin session token from `POST /v1/auth/login` or the platform service token. SDK keys and enterprise member sessions are refused with 403. See docs/ingestion-api.md for principals and route access.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -47,7 +47,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -170,7 +170,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -271,7 +271,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {

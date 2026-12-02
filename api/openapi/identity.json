@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch identity API",
-    "description": "Sign-in, invites, platform administration and enterprise SDK keys. `POST /v1/auth/login` and `POST /v1/auth/accept-invite` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` (a session token, or for `/v1/auth/logout` and `/v1/auth/me` a session only). See docs/ingestion-api.md for principals, modes and route access.",
+    "description": "Sign-in, invites, platform administration and enterprise SDK keys. `POST /v1/auth/login` and `POST /v1/auth/accept-invite` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` of a session: `/v1/admin/*` a platform-admin session, `/v1/enterprise/keys*` an enterprise member session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See docs/ingestion-api.md for principals, modes and route access.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -280,7 +280,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -381,7 +381,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -422,7 +422,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -501,7 +501,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -634,7 +634,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -764,7 +764,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -857,7 +857,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -988,7 +988,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1121,7 +1121,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1264,7 +1264,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1335,7 +1335,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1414,7 +1414,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1537,7 +1537,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {

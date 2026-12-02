@@ -331,18 +331,27 @@ still need explicit contract/version coordination.
 
 ## Migration, recovery and verification
 
+**After migration `0007` (enterprise identity), rolling the application back is not safe.** The
+pre-`0007` application has no authentication and no tenant isolation, so a rollback removes
+ALL of both, and its `request_id` lookup becomes ambiguous (it can return another enterprise's
+run) once enterprises share ids. Roll back the application alone only on a private
+single-operator network before any enterprise data exists; otherwise restore the backup taken
+before the upgrade. See [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md) and the
+Recovery paragraph of [ingestion API](ingestion-api.md#authentication-and-tenancy). The rest of
+this section describes the migrations before `0007`.
+
 Startup applies ordered `0002_live_lifecycle.sql` under existing migration locking and
 transactionality. It adds live tables/indexes without rewriting runs/spans/samples. Back up
-before deployment. For application rollback, retain added tables and migration records;
-the old application ignores them. Never drop history or rewrite an applied migration. A failed
+before deployment. For application rollback across migrations before `0007`, retain added
+tables and migration records; the old application ignores them. Never drop history or rewrite an applied migration. A failed
 migration transaction rolls back; repair its cause and restart. Operational backup/restore
 verification remains D04, distinct from B01's populated-schema upgrade regression.
 Live queries select explicit columns so additive future table columns do not leak into the
 wire response or break an application rollback. Audit migration `0003_remove_duplicate_live_step_index.sql`
 removes only the redundant step index; the unique constraint supplies the same index ordering.
 The populated-0002 upgrade preserves evidence and retry/conflict behavior. Existing migration
-files remain unchanged. An application rollback needs no index restoration because the unique
-index remains available to both application versions.
+files remain unchanged. For migrations before `0007`, an application rollback needs no index
+restoration because the unique index remains available to both application versions.
 
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,

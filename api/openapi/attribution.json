@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch live attribution API",
-    "description": "UUID-specific polling of stored step attributions and the serving model's status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access.",
+    "description": "UUID-specific polling of stored step attributions and the serving model's status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access. `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member sessions get 403 there.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -89,7 +89,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {
@@ -171,7 +171,7 @@
             }
           },
           "403": {
-            "description": "Principal not allowed on this route, or its enterprise or user is suspended or deactivated",
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
             "content": {
               "application/json": {
                 "schema": {

@@ -13,9 +13,15 @@ from agentwatch_worker.policy_api import router as policy_router
 
 # Credentials are plain bearer headers and the documents carry no securitySchemes, so each says so.
 BEARER_NOTE = (
-    "In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session "
-    "token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service "
-    "token. See docs/ingestion-api.md for principals and route access."
+    "In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key "
+    "(`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, "
+    "or the platform service token. See docs/ingestion-api.md for principals and route access."
+)
+PLATFORM_BEARER_NOTE = (
+    "In the default `required` mode every route needs `Authorization: Bearer <token>` of a "
+    "platform principal: a platform-admin session token from `POST /v1/auth/login` or the "
+    "platform service token. SDK keys and enterprise member sessions are refused with 403. See "
+    "docs/ingestion-api.md for principals and route access."
 )
 
 
@@ -36,7 +42,7 @@ def policy_openapi_document() -> dict:
         version="live-contracts-v1",
         routes=policy_router.routes,
         description="Versioned manual concurrency policy with append-only audit history. "
-        "Platform principals only. " + BEARER_NOTE,
+        + PLATFORM_BEARER_NOTE,
     )
 
 
@@ -47,7 +53,9 @@ def attribution_openapi_document() -> dict:
         routes=attribution_router.routes,
         description="UUID-specific polling of stored step attributions and the serving model's "
         "status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. "
-        + BEARER_NOTE,
+        + BEARER_NOTE
+        + " `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member "
+        "sessions get 403 there.",
     )
 
 
@@ -58,9 +66,10 @@ def identity_openapi_document() -> dict:
         routes=[*auth_router.routes, *admin_router.routes, *enterprise_router.routes],
         description="Sign-in, invites, platform administration and enterprise SDK keys. "
         "`POST /v1/auth/login` and `POST /v1/auth/accept-invite` need no credential and return a "
-        "session token; every other route needs `Authorization: Bearer <token>` (a session token, "
-        "or for `/v1/auth/logout` and `/v1/auth/me` a session only). See docs/ingestion-api.md "
-        "for principals, modes and route access.",
+        "session token; every other route needs `Authorization: Bearer <token>` of a session: "
+        "`/v1/admin/*` a platform-admin session, `/v1/enterprise/keys*` an enterprise member "
+        "session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See "
+        "docs/ingestion-api.md for principals, modes and route access.",
     )
 
 

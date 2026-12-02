@@ -89,7 +89,9 @@ These are stated so reviewers and operators do not assume more isolation than ex
 11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
     within 15 minutes rate limit that email, and failures are counted for unknown emails too.
     Anyone who can reach the worker can sustain the lockout indefinitely, including for every
-    platform admin, which blocks `/v1/admin/*` administration (it needs an admin session).
+    platform admin. This blocks new sign-ins, so `/v1/admin/*` administration (which needs an
+    admin session) is blocked once existing admin sessions expire (12 hours idle, 7 days
+    absolute); admins with a live session keep access meanwhile.
     Follow-up: per-source limiting (the web server forwards the client address as a trusted
     service principal) and/or an operator-side unlock command. The limiter is unchanged here.
 

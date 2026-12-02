@@ -125,7 +125,8 @@ Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policie
 at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
 `429`. The first 10 failed sign-ins for one email within 15 minutes return `401`; attempts after
 them return `429` until the window passes, whether or not the email exists. Anyone who can reach
-the worker can therefore keep an account, including a platform admin, locked out, and a user who
+the worker can therefore keep an account, including a platform admin, from signing in (admins
+with a live session keep access until it expires), and a user who
 forgets a password has no recovery route yet. The hashing limit is per process and the lockout is
 per database; see the known gaps in
 [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
