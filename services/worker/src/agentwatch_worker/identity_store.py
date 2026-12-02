@@ -218,6 +218,14 @@ class IdentityStore:
                 f"RETURNING {ENTERPRISE_COLUMNS}",
                 (status, enterprise_id),
             ).fetchone()
+            if status == "suspended":
+                # Pending links must not revive on reactivation: expire every unused invite and
+                # reset link of the enterprise, so an admin has to issue fresh ones.
+                conn.execute(
+                    "UPDATE invites SET expires_at=now() WHERE enterprise_id=%s "
+                    "AND accepted_at IS NULL AND expires_at > now()",
+                    (enterprise_id,),
+                )
             self.record(
                 conn,
                 "enterprise.status_changed",
@@ -533,6 +541,12 @@ class IdentityStore:
             if status == "deactivated":
                 conn.execute(
                     "UPDATE sessions SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL",
+                    (user_id,),
+                )
+                # A pending reset link must not revive when the account is reactivated.
+                conn.execute(
+                    "UPDATE invites SET expires_at=now() WHERE user_id=%s "
+                    "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now()",
                     (user_id,),
                 )
             self.record(

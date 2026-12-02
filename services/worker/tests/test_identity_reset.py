@@ -192,6 +192,44 @@ def test_token_issued_before_deactivation_stops_working(
     )
     identity.set_user_status(admin["user_id"], member["user_id"], "active")
     identity.login("a@x.com", member_password)
+    # Reactivation does not revive the link issued before the deactivation.
+    with pytest.raises(ResetInvalidError):
+        identity.reset_password(reset["token"], fresh_password())
+
+
+def test_reset_token_stays_dead_after_suspending_and_reactivating_the_enterprise(
+    client, identity, admin, enterprise, member, member_password
+):
+    reset = identity.create_password_reset(admin["user_id"], member["user_id"])
+    pending_invite = identity.create_invite(
+        admin["user_id"], "b@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "suspended")
+    identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "active")
+
+    with pytest.raises(ResetInvalidError):
+        identity.reset_password(reset["token"], fresh_password())
+    with pytest.raises(InviteInvalidError):
+        identity.accept_invite(pending_invite["token"], fresh_password())
+    identity.login("a@x.com", member_password)
+    # A link issued after reactivation works.
+    fresh = identity.create_password_reset(admin["user_id"], member["user_id"])
+    assert identity.reset_password(fresh["token"], fresh_password())["user"]["email"] == "a@x.com"
+
+
+def test_suspending_one_enterprise_leaves_other_enterprises_links_usable(
+    identity, admin, enterprise, member
+):
+    other = identity.create_enterprise(admin["user_id"], "Other Corp", "other")
+    invite = identity.create_invite(
+        admin["user_id"], "c@x.com", "enterprise_member", other["enterprise_id"]
+    )
+    other_user = identity.accept_invite(invite["token"], fresh_password())["user"]
+    reset = identity.create_password_reset(admin["user_id"], other_user["user_id"])
+
+    identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "suspended")
+
+    assert identity.reset_password(reset["token"], fresh_password())["user"]["email"] == "c@x.com"
 
 
 def test_reset_token_is_not_an_invite_token(identity, admin, enterprise, member):

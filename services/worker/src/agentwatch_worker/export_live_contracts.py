@@ -66,7 +66,8 @@ def identity_openapi_document() -> dict:
         routes=[*auth_router.routes, *admin_router.routes, *enterprise_router.routes],
         description="Sign-in, invites, password resets, platform administration and enterprise SDK "
         "keys. `POST /v1/auth/login`, `POST /v1/auth/accept-invite` and "
-        "`POST /v1/auth/reset-password` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` of a session: "
+        "`POST /v1/auth/reset-password` need no credential and return a session token; "
+        "every other route needs `Authorization: Bearer <token>` of a session: "
         "`/v1/admin/*` a platform-admin session, `/v1/enterprise/keys*` an enterprise member "
         "session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See "
         "docs/ingestion-api.md for principals, modes and route access.",
