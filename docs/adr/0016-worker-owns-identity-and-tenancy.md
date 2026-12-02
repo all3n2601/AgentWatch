@@ -48,9 +48,23 @@ its purpose. The question was where identity and tenant filtering live.
 **Consequences.** Isolation is enforced next to the data and tested per route; SSO later is
 another way to obtain a session mapped onto the same `users` table, so the tenancy code does not
 change. The costs are security-sensitive code in Python (hashing, sessions, rate limiting, audit)
-that the operator now owns, and no SSO, MFA or self-service password recovery (gap 10). This change covers the worker only. The web sign-in and admin pages, the Python SDK
-`api_key` argument and `model` label, the enterprise Home and run assignment to an enterprise are
-later PRs, and the in-repo clients do not send a credential yet.
+that the operator now owns, and no SSO, MFA or self-service password recovery (gap 10). This change covers the worker; the web sign-in and admin pages follow in PR 2 (below). The
+Python SDK `api_key` argument and `model` label, the enterprise Home and run assignment to an
+enterprise are later PRs, and the in-repo clients other than the web app do not send a credential
+yet.
+
+## Web layer (PR 2)
+
+The web sign-in and admin pages are a client of this decision and add no second source of
+truth. The web server keeps the worker's session token in an `HttpOnly` cookie and sends it as
+the bearer on every worker call; the Next.js proxy only checks that the cookie exists, and every
+page, route handler and Server Action re-checks the session with the worker and its role, so a
+missing check in one route cannot grant access that the worker would refuse. Invite and reset
+links are built from `AGENTWATCH_WEB_PUBLIC_URL`, never the request's `Host`. Enterprise members
+get only the live API (no saved research history or local artifact files). Server Actions rely on
+Next.js's `Origin` and `Host` comparison, so a deployment behind a proxy that does not forward
+the public host must list it in `serverActions.allowedOrigins`. Operator steps, what a member
+sees and the web-specific limits are in [enterprise accounts](../enterprise-accounts.md).
 
 ## Known gaps and limits
 

@@ -2180,7 +2180,9 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   full `services/worker/tests` 800 passed against a dedicated PostgreSQL test database, `ruff
   check .` clean. Open: an operator CLI to reset the last platform admin, and the web pages
   that call these routes.
-- [ ] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2).
+- [x] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2,
+  2026-12-02, branch `feature/enterprise-web-admin`, not yet reviewed or merged); see "Web sign-in
+  and the admin dashboard" below for what was verified and what was not.
 - [ ] Python SDK `api_key` argument and `AGENTWATCH_API_KEY`, the `model` label and the wheel
   download (PR 3); until then the publisher, the agent CLI, the dashboard's server fetches and
   the SDK send no `Authorization` header and get `401` from a worker in `required` mode. They
@@ -2202,10 +2204,11 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   `0007` cannot be rolled back in place once enterprises share ids, and rolling the application
   back removes all authentication and tenant scoping, so recovery is a backup restore (an
   application-only rollback only on a private single-operator network before any enterprise data).
-- [ ] No password recovery: no route sets a password after sign-up and an invite for an existing
-  email is refused (`409`), so a user who forgets their password stays locked out. Follow-up in
-  the admin dashboard PR: an admin "reset password" action issuing a single-use reset invite,
-  plus an operator CLI to reset a platform admin.
+- [ ] Password recovery is admin-issued only (2026-12-02): the worker routes are done (see above)
+  and the admin dashboard's "Reset password" and `/reset-password` page call them. Still open: an
+  operator CLI to reset the last platform admin when no admin session is left; the web reset flow
+  was not exercised against the real worker in the 2026-12-02 hand check (only the invite flow),
+  and it is covered only by unit tests of its actions.
 - [ ] The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too)
   can be sustained indefinitely by anyone who can reach the worker, including against every
   platform admin. It blocks new sign-ins, so `/v1/admin/*` administration is blocked once
@@ -2224,3 +2227,53 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   each request, unmeasured; the same record or change UUID in two runs of one enterprise is now
   accepted (it was `409`); all enterprises share advisory locks 730502 and 730503 and there are no
   per-enterprise quotas.
+
+### Web sign-in and the admin dashboard — 2026-12-02
+
+Branch `feature/enterprise-web-admin` (stacked on `feature/enterprise-identity-worker`; not yet
+reviewed or merged). Operator steps and what a member can see:
+[enterprise accounts](enterprise-accounts.md); decision and limits:
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md#web-layer-pr-2).
+
+- [x] Sign-in, invite acceptance, password reset and sign-out pages; session cookie
+  (`HttpOnly`, `SameSite=Lax`, `Secure` in a production build); proxy plus per-page, per-route and
+  per-action session checks; a safe `?next=`; a suspended-account notice; role-aware navigation
+  (members: Home, Runs, Compare, Live, Settings); admin-only pages answer 404 and admin-only API
+  routes 403 for members. Verified by `apps/web` unit tests (`pnpm test`: 505 pass, 0 fail,
+  including the guard-coverage test that fails when a page, route or action lacks its guard) and
+  by the browser specs `e2e/auth.spec.ts` and `e2e/admin.spec.ts` against a scripted worker
+  (`e2e/fixture-identity.ts`, web auth `required`, synthetic `aw_*_TEST_*` tokens).
+- [x] Member Settings: account details and an SDK key manager (a key's token is shown once, in
+  component state only; revoke asks for confirmation); admin dashboard: enterprises, users,
+  invites (link shown once), resets (link shown once), suspend and reactivate, key revoke and
+  audit log. Verified by the same specs (token and link absent after dismiss and after reload,
+  and absent from the audit page).
+- [x] Layout and accessibility: `e2e/auth-layout.spec.ts` checks `/login` (including its error and
+  suspended states, `/accept-invite`), member Settings (account, empty keys, new-key notice,
+  revoke sheet) and the admin enterprises, enterprise (with the invite-link notice) and audit
+  pages at 390, 768 and 1280 px and at 200% zoom (a 640 by 400 CSS pixel viewport at device scale
+  factor 2, the audit's `zoom-200`): no page-level horizontal scroll, wide content only inside
+  labelled regions, and no serious or critical axe-core finding (WCAG 2.x A/AA). The member and
+  admin pages were also measured at 390, 768 and 1280 px against the real worker (below).
+- [x] Real-stack hand check, 2026-12-02: a throwaway database (`agentwatch_web_demo`, dropped
+  afterwards, the development database untouched), the worker in `required` mode and the production web
+  build with `AGENTWATCH_WEB_AUTH=required`; the first admin from `identity_cli create-admin`.
+  Driven with a Playwright script (not committed): admin sign-in, two enterprises, two invite
+  links copied and accepted in separate browser contexts, one SDK key per member, one live run
+  registered with each SDK key over the worker's HTTP API, a member sees only its own run (a
+  forged `?enterprise=` and the other enterprise's run page give nothing and 404), the admin
+  sees both through the enterprise scope, suspend and reactivate, key revoke (the worker then
+  answers 401 to the key), audit events present with no token or password, sign-out, and no
+  horizontal scroll at 390, 768 and 1280 px: 50 of 50 checks passed. Screenshots are listed in the
+  PR description, not committed. This was one run on one machine, not a repeatable test.
+- [ ] Not verified: the web password-reset flow against the real worker; 200% zoom against the real
+  worker (zoom was checked only against the scripted worker); screen reader use; browsers other
+  than Chromium; any load or latency measurement; the Playwright specs in CI (they run in the
+  existing `javascript` job through `pnpm test:e2e` and must be confirmed on the PR).
+- [ ] Known web limits, listed in [enterprise accounts](enterprise-accounts.md#known-limits): a
+  member's run page shows the concurrency policy panel as unavailable; Compare is empty for
+  members (their own live runs cannot be compared yet); the admin enterprise page shows 10 recent
+  runs and reads the enterprise list twice; Server Actions behind a proxy need
+  `serverActions.allowedOrigins`; per-source login rate limiting is not built.
+- [ ] Not in this PR: the SDK `api_key` argument, the SDK download button (PR 3), the enterprise
+  Home (PR 4).

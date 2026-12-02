@@ -168,8 +168,9 @@ operator command yet to reset the last platform admin when no admin session is l
 `GET /v1/admin/enterprises/{enterprise_id}/keys` lists one enterprise's keys (`visible_prefix`,
 never a secret; revoked keys included; `404` for an unknown enterprise).
 
-Not part of this change, and not available yet: the web sign-in and admin pages, the Python
-SDK `api_key` argument and `model` label, the enterprise Home, and assigning existing runs to
+The web sign-in, invite, password-reset and admin pages that call these routes are described in
+the [enterprise accounts runbook](enterprise-accounts.md). Not part of the worker change, and not
+available yet: the Python SDK `api_key` argument and `model` label, the enterprise Home, and assigning existing runs to
 an enterprise. The in-repo clients (`publish`, the agent CLI, the dashboard's server fetches,
 the Python SDK) do not send an `Authorization` header yet, so against a worker in `required`
 mode they receive `401`; use `make dev-worker` (`open` mode) for local work until those

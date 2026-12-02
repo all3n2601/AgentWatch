@@ -364,8 +364,8 @@ rollback, cancellation, gaps, late evidence, availability, pagination, concurren
 and populated-schema upgrades. Synthetic fixtures are test-only evidence. Authentication,
 enterprise scoping, the SDK-key and session store and the first-admin command are implemented in
 the worker (tests `test_auth.py`, `test_identity_*.py`, `test_tenancy_*.py`; migration `0007`;
-[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)). Not done: the web sign-in and admin
-pages, the SDK API-key header and `model` label, the enterprise Home, assigning existing runs to
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)); the web sign-in and admin pages that
+use it are described in the [operator runbook](enterprise-accounts.md). Not done: the SDK API-key header and `model` label, the enterprise Home, assigning existing runs to
 an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
 infer the other enterprises' aggregate volume). Containerized deployment of the worker remains
 B04 work.
