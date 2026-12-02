@@ -38,14 +38,13 @@ export const SECTION_PATHS = {
 export type Section = keyof typeof SECTION_PATHS;
 
 /**
- * The platform admin area. The pages are built with the admin dashboard, so these are the
- * literal paths typed as `Route` until they exist for Next's typed-route check; they are
- * deliberately not in `SECTION_PATHS`, which holds single-segment workspace sections.
+ * The platform admin area (app/(workspace)/admin). Deliberately not in `SECTION_PATHS`, which
+ * holds single-segment workspace sections.
  */
 export const ADMIN_PATHS = {
-  admin: "/admin" as Route,
-  audit: "/admin/audit" as Route,
-} as const;
+  admin: "/admin",
+  audit: "/admin/audit",
+} as const satisfies Record<string, Route>;
 
 /** Pages that work without a session (proxy-core.ts `PUBLIC_PATHS`). */
 export const AUTH_PATHS = {
@@ -82,6 +81,11 @@ export const routes = {
     withQuery("/live", { liveRun, enterprise }),
   adminEnterprise: (enterpriseId: string) =>
     `/admin/enterprises/${encodeURIComponent(enterpriseId)}` as Route,
+  /** The audit log; `before` is the previous page's `next_cursor` (older events). */
+  adminAudit: (before?: number) =>
+    withQuery("/admin/audit", {
+      before: before === undefined ? undefined : String(before),
+    }),
   liveExport: (runId: string) =>
     `/api/live/runs/${encodeURIComponent(runId)}/export`,
 };

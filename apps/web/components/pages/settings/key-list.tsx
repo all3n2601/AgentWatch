@@ -16,7 +16,7 @@ import { revokeKeyAction } from "@/lib/key-actions";
 import { formatKeyTime, type KeyRow } from "@/lib/own-keys";
 import { cn } from "@/lib/utils";
 
-function KeyStatus({ row }: { row: KeyRow }) {
+export function KeyStatus({ row }: { row: KeyRow }) {
   return row.revoked ? (
     <span className="inline-flex flex-col gap-0.5">
       <StatusBadge label="Revoked" tone="danger" icon={Ban} />

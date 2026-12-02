@@ -41,6 +41,41 @@ test("the admin-only pages require a platform admin", () => {
     );
 });
 
+test("every admin page requires a platform admin first", () => {
+  const pages = files(path.join(APP, "(workspace)", "admin"), /^page\.tsx$/);
+  assert.equal(pages.length, 3, "admin, enterprise detail and audit pages");
+  for (const page of pages) {
+    const source = read(page);
+    assert.match(source, /\brequirePageAdmin\(/, relative(page));
+    // The guard runs before the page reads anything from the worker.
+    assert.ok(
+      source.indexOf("requirePageAdmin(") < source.indexOf("await load") ||
+        !source.includes("await load"),
+      `${relative(page)} loads data before its guard`,
+    );
+  }
+});
+
+test("every admin Server Action starts with the shared admin check", () => {
+  const actions = read(path.join(APP, "..", "lib", "admin-actions-core.ts"));
+  // Each action function awaits `refusal()` (the platform-admin session check) before any
+  // identity call; this fails if a new action is added without it.
+  const bodies = actions.split(/\n  async function /).slice(1);
+  assert.ok(bodies.length >= 6);
+  for (const body of bodies) {
+    const name = body.slice(0, body.indexOf("("));
+    if (name === "refusal") continue;
+    assert.ok(
+      body.indexOf("await refusal()") !== -1 &&
+        body.indexOf("await refusal()") < body.indexOf("identity."),
+      `${name} must check the admin session before any worker call`,
+    );
+  }
+  const entry = read(path.join(APP, "..", "lib", "admin-actions.ts"));
+  assert.match(entry, /^"use server";/);
+  assert.doesNotMatch(entry, /export (const|let|var|function [a-z]+\()/);
+});
+
 test("every API route handler is wrapped in the shared route guard", () => {
   const routes = files(path.join(APP, "api"), /^route\.ts$/);
   assert.ok(routes.length >= 12);

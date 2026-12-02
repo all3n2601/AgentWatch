@@ -38,6 +38,9 @@ test("admin and sign-in paths are kept apart from the single-segment workspace s
   assert.equal(AUTH_PATHS.login, "/login");
   assert.equal(routes.adminEnterprise("3f1c"), "/admin/enterprises/3f1c");
   assert.equal(routes.adminEnterprise("a/b"), "/admin/enterprises/a%2Fb");
+  assert.equal(ADMIN_PATHS.audit, "/admin/audit");
+  assert.equal(routes.adminAudit(), "/admin/audit");
+  assert.equal(routes.adminAudit(42), "/admin/audit?before=42");
 });
 
 test("legacy pages redirect, with a run id to that run's tab and without one to the replacement", async () => {
