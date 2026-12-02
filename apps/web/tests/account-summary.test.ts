@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeAccount } from "../lib/account-summary";
+import { accountDetails, summarizeAccount } from "../lib/account-summary";
 import { LOCAL_DEV_SESSION, type Session } from "../lib/session-core";
 
 const MEMBER: Session = {
@@ -32,4 +32,19 @@ test("a platform admin belongs to no enterprise and the local session cannot sig
   assert.equal(summary.scope, "All enterprises");
   assert.equal(summary.roleLabel, "Platform admin");
   assert.equal(summary.canSignOut, false);
+});
+
+test("the Settings account section lists email, role and the enterprise with its status", () => {
+  assert.deepEqual(accountDetails(MEMBER), {
+    email: "member@example.test",
+    roleLabel: "Member",
+    enterpriseName: "Acme",
+    enterpriseStatus: "active",
+  });
+  assert.deepEqual(accountDetails(LOCAL_DEV_SESSION), {
+    email: "local-development@agentwatch.invalid",
+    roleLabel: "Platform admin",
+    enterpriseName: null,
+    enterpriseStatus: null,
+  });
 });

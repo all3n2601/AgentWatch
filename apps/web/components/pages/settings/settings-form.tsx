@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
 import { Layers, RefreshCw, RotateCcw } from "lucide-react";
-import { TabbedView } from "@/components/shell/tabbed-view";
+import { TabbedView, type TabbedViewTab } from "@/components/shell/tabbed-view";
 import { Button } from "@/components/ui/button";
 import { FieldRow, FieldSection } from "@/components/ui/field-row";
 import { GlassPanel } from "@/components/ui/glass-panel";
@@ -29,7 +29,7 @@ import {
   useDisplayPreferences,
   useThemePreference,
 } from "./use-settings-storage";
-import { SETTINGS_TABS } from "./sections";
+import { SETTINGS_TABS, type ACCOUNT_TABS } from "./sections";
 
 const THEME_OPTIONS = [
   { value: "system", label: "System" },
@@ -151,7 +151,15 @@ function CheckConnectionButton() {
   );
 }
 
-type SettingsTab = (typeof SETTINGS_TABS)[number];
+type SettingsTab = {
+  readonly label: string;
+  readonly headingId: string;
+};
+
+/** A server-rendered tab placed ahead of the preference tabs (a member's account and keys). */
+export type AccountTab = (typeof ACCOUNT_TABS)[number] & {
+  content: ReactNode;
+};
 
 /** One tab's panel: a glass card holding that tab's labelled section. */
 function TabSection({
@@ -177,10 +185,17 @@ function TabSection({
  */
 export function SettingsForm({
   connection,
+  accountTabs = [],
   header,
   initialTab,
 }: {
-  connection: SettingsConnection;
+  /**
+   * The server and connection facts for the Data connection and Insights tabs. Null for a
+   * member: the API URL, readiness and model are platform infrastructure, so those tabs are
+   * left out and the auto-refresh choice moves to the Workspace tab.
+   */
+  connection: SettingsConnection | null;
+  accountTabs?: readonly AccountTab[];
   header: ReactNode;
   /** The `?view=` value from the URL; unknown values open the first tab. */
   initialTab?: string;
@@ -189,7 +204,30 @@ export function SettingsForm({
   const theme = useThemePreference();
   const [workspace, display, data, insights] = SETTINGS_TABS;
 
-  const tabs = [
+  const autoRefreshRow = (
+    <FieldRow
+      label="Auto refresh"
+      labelId="settings-refresh"
+      hint="Reloads the open page's server data at this interval while the browser tab is visible. Runs still executing are not streamed."
+    >
+      <SegmentedControl
+        labelledBy="settings-refresh"
+        value={String(preferences.refresh)}
+        onValueChange={(value) => {
+          const refresh = parseRefreshOption(value);
+          if (refresh !== null) save({ ...preferences, refresh });
+        }}
+        options={REFRESH_OPTIONS}
+      />
+    </FieldRow>
+  );
+
+  const tabs: TabbedViewTab[] = [
+    ...accountTabs.map((tab) => ({
+      id: tab.id,
+      label: tab.label,
+      content: <TabSection tab={tab}>{tab.content}</TabSection>,
+    })),
     {
       id: workspace.id,
       label: workspace.label,
@@ -220,6 +258,7 @@ export function SettingsForm({
               Reset display preferences
             </Button>
           </FieldRow>
+          {connection === null && autoRefreshRow}
         </TabSection>
       ),
     },
@@ -251,57 +290,50 @@ export function SettingsForm({
         </TabSection>
       ),
     },
-    {
-      id: data.id,
-      label: data.label,
-      content: (
-        <TabSection tab={data}>
-          <KeyValueList items={readinessItems(connection)} className="mb-3" />
-          <FieldRow
-            label="Auto refresh"
-            labelId="settings-refresh"
-            hint="Reloads the open page's server data at this interval while the browser tab is visible. Runs still executing are not streamed."
-          >
-            <SegmentedControl
-              labelledBy="settings-refresh"
-              value={String(preferences.refresh)}
-              onValueChange={(value) => {
-                const refresh = parseRefreshOption(value);
-                if (refresh !== null) save({ ...preferences, refresh });
-              }}
-              options={REFRESH_OPTIONS}
-            />
-          </FieldRow>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <CheckConnectionButton />
-            <Button asChild variant="glass" size="pill">
-              <Link href={SECTION_PATHS.quality}>
-                <Layers aria-hidden />
-                View data quality
-              </Link>
-            </Button>
-          </div>
-        </TabSection>
-      ),
-    },
-    {
-      id: insights.id,
-      label: insights.label,
-      content: (
-        <TabSection tab={insights}>
-          <KeyValueList items={insightItems(connection.insights)} />
-          <p className="mt-3 text-sm text-ink-muted">
-            Set <code className="break-all">{INSIGHTS_ENV.url}</code> and{" "}
-            <code className="break-all">{INSIGHTS_ENV.model}</code> on the
-            server to turn on run summaries and the assistant, plus{" "}
-            <code className="break-all">{INSIGHTS_ENV.apiKey}</code> if the
-            endpoint needs a key. Summaries send computed aggregates only; the
-            assistant also sends the run records it looks up, never prompts,
-            code or tool arguments.
-          </p>
-        </TabSection>
-      ),
-    },
+    ...(connection === null
+      ? []
+      : [
+          {
+            id: data.id,
+            label: data.label,
+            content: (
+              <TabSection tab={data}>
+                <KeyValueList
+                  items={readinessItems(connection)}
+                  className="mb-3"
+                />
+                {autoRefreshRow}
+                <div className="mt-3 flex flex-wrap gap-3">
+                  <CheckConnectionButton />
+                  <Button asChild variant="glass" size="pill">
+                    <Link href={SECTION_PATHS.quality}>
+                      <Layers aria-hidden />
+                      View data quality
+                    </Link>
+                  </Button>
+                </div>
+              </TabSection>
+            ),
+          },
+          {
+            id: insights.id,
+            label: insights.label,
+            content: (
+              <TabSection tab={insights}>
+                <KeyValueList items={insightItems(connection.insights)} />
+                <p className="mt-3 text-sm text-ink-muted">
+                  Set <code className="break-all">{INSIGHTS_ENV.url}</code> and{" "}
+                  <code className="break-all">{INSIGHTS_ENV.model}</code> on the
+                  server to turn on run summaries and the assistant, plus{" "}
+                  <code className="break-all">{INSIGHTS_ENV.apiKey}</code> if
+                  the endpoint needs a key. Summaries send computed aggregates
+                  only; the assistant also sends the run records it looks up,
+                  never prompts, code or tool arguments.
+                </p>
+              </TabSection>
+            ),
+          },
+        ]),
   ];
 
   return (

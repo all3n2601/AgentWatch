@@ -24,3 +24,23 @@ export function summarizeAccount(
     canSignOut,
   };
 }
+
+export type AccountDetails = {
+  email: string;
+  roleLabel: string;
+  /** Null for accounts that belong to no enterprise. */
+  enterpriseName: string | null;
+  /** The enterprise's status as the worker reports it; null with no enterprise. */
+  enterpriseStatus: "active" | "suspended" | null;
+};
+
+/** The facts the Settings Account section lists. */
+export function accountDetails(session: Session): AccountDetails {
+  return {
+    email: session.user.email,
+    roleLabel:
+      session.user.role === "platform_admin" ? "Platform admin" : "Member",
+    enterpriseName: session.enterprise?.name ?? null,
+    enterpriseStatus: session.enterprise?.status ?? null,
+  };
+}

@@ -1,9 +1,23 @@
 import type { Metadata } from "next";
-import type { SettingsConnection } from "@/components/pages/settings/settings-form";
+import { Suspense } from "react";
+import { AccountPanel } from "@/components/pages/settings/account-panel";
+import {
+  KeyManager,
+  KeyManagerSkeleton,
+} from "@/components/pages/settings/key-manager";
+import { ACCOUNT_TABS } from "@/components/pages/settings/sections";
+import type {
+  AccountTab,
+  SettingsConnection,
+} from "@/components/pages/settings/settings-form";
 import { SettingsPage } from "@/components/pages/settings/settings-page";
+import { accountDetails } from "@/lib/account-summary";
 import { apiUrl } from "@/lib/experiments";
+import { sessionIdentityApi } from "@/lib/identity-server";
 import { insightConfig } from "@/lib/insights";
+import { loadOwnKeysWith } from "@/lib/own-keys";
 import { requirePageSession } from "@/lib/page-guards";
+import type { Session } from "@/lib/session";
 import {
   checkApiReadiness,
   displayServiceUrl,
@@ -14,13 +28,13 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Settings",
-  description: "Display preferences and the data connection",
+  description: "Display preferences, your account and the data connection",
 };
 
 /**
  * Reads the connection and insights configuration on the server and passes
  * the browser only what is safe to show: the API URL without credentials, its
- * readiness, and whether insights are on with which model.
+ * readiness, and whether insights are on with which model. Platform admins only.
  */
 async function loadConnection(): Promise<SettingsConnection> {
   const configured = apiUrl();
@@ -33,17 +47,47 @@ async function loadConnection(): Promise<SettingsConnection> {
   };
 }
 
+/** Reads the enterprise's keys, so the page shell can render while they load. */
+async function OwnKeyManager() {
+  return <KeyManager keys={await loadOwnKeysWith(sessionIdentityApi())} />;
+}
+
+function memberTabs(session: Session): AccountTab[] {
+  const [account, keys] = ACCOUNT_TABS;
+  return [
+    { ...account, content: <AccountPanel account={accountDetails(session)} /> },
+    {
+      ...keys,
+      content: (
+        <Suspense fallback={<KeyManagerSkeleton />}>
+          <OwnKeyManager />
+        </Suspense>
+      ),
+    },
+  ];
+}
+
 export default async function Page({
   searchParams,
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const { view } = await searchParams;
+  const initialTab = typeof view === "string" ? view : undefined;
+  if (session.user.role === "platform_admin")
+    return (
+      <SettingsPage
+        connection={await loadConnection()}
+        initialTab={initialTab}
+      />
+    );
+  // A member sees no API URL, readiness or model: those describe platform infrastructure.
   return (
     <SettingsPage
-      connection={await loadConnection()}
-      initialTab={typeof view === "string" ? view : undefined}
+      connection={null}
+      accountTabs={memberTabs(session)}
+      initialTab={initialTab}
     />
   );
 }

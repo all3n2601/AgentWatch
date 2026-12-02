@@ -10,3 +10,9 @@ export const SETTINGS_TABS = [
 ] as const;
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
+
+/** The tabs a member sees ahead of the display ones; their content is rendered on the server. */
+export const ACCOUNT_TABS = [
+  { id: "account", label: "Account", headingId: "settings-account" },
+  { id: "keys", label: "SDK keys", headingId: "settings-keys" },
+] as const;
