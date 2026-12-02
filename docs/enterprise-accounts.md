@@ -154,16 +154,47 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 
 ## Known limits
 
-Carried from ADR 0016 and the checklist; read them before exposing the app to an enterprise.
+Read these before exposing the app to an enterprise.
 
-- Counts are not fully hidden: global `sequence` values let one enterprise infer the others'
-  aggregate volume until opaque per-scope cursors exist (gap 1).
-- A suspended enterprise's members cannot call sign-out; the web app still clears their cookie,
-  but the worker session lives until it is reactivated or expires (gap 3).
-- The sign-in lockout can be used to block any account, including every admin, and there is no
-  per-source rate limit or unlock command (gap 11).
-- Invites cannot be listed or revoked and last 7 days (gap 13); SDK keys outlive their creator
-  (gap 14); platform principals can read and ingest into any enterprise (gap 5).
+### Worker limits (ADR 0016, "Known gaps and limits", gaps 1 to 18)
+
+1. Counts are not fully hidden: global `sequence` values let one enterprise infer the others'
+   aggregate volume until opaque per-scope cursors exist.
+2. A member or SDK key can read the learned-model reading and `model` status object inside the
+   attribution pages of its own enterprise's runs; the model status route stays platform-only.
+3. A suspended enterprise's members cannot call sign-out; the web app still clears their cookie,
+   but the worker session lives until the enterprise is reactivated or the session expires.
+4. The hashing concurrency limit (4 slots) and its 2-second `429` wait are per worker process,
+   so more `workers` means more simultaneous argon2 work; login serialization is per email.
+5. Platform admins and the platform service can ingest into, change and read any enterprise's run.
+6. The audit log is append-only by convention only; no trigger or revoked privilege stops an
+   `UPDATE` or `DELETE` by a database role.
+7. `/docs`, `/redoc` and `/openapi.json` are public, and malformed JSON can get `422` before the
+   credential is checked; the body-size and timeout middleware runs before authentication.
+8. Ten failed sign-ins for an invitee's email before the invite is accepted leave that email rate
+   limited; the new user gets a session on accepting but cannot sign in again for 15 minutes.
+9. No in-repo client except the web app sends a credential yet (publisher, agent CLI, Python
+   SDK); against a `required` worker they get `401`.
+10. Password recovery is an admin-issued reset only; there is no operator command to reset the
+    last platform admin when no admin session is left.
+11. The sign-in lockout (10 failures per 15 minutes per email, unknown emails included) can be
+    sustained against any account, including every admin, and there is no per-source limit or
+    unlock command; admins with a live session keep access meanwhile.
+12. Every failed sign-in appends a `login.failed` audit row without a credential, so anyone who
+    can reach the worker can grow `audit_events` and push admin events off the first audit pages.
+13. Invites cannot be listed or revoked and last 7 days, including a platform admin invite.
+14. SDK keys outlive their creator: deactivating a user does not revoke the keys they made.
+15. `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters and its guesses are not throttled; use
+    32 random bytes and keep the worker off untrusted networks.
+16. The per-request cost of resolving a credential (an extra connection and a `last_seen_at`
+    write) has not been measured.
+17. Record and change ids are unique per run, not per enterprise, so the same UUID in two runs is
+    accepted as two records (it was `409` before migration `0007`).
+18. Tenants share global advisory locks (live run creation, policy changes) and have no quotas on
+    runs, records, keys or users, so one enterprise's burst can delay another's.
+
+### Web limits
+
 - Sessions end after 12 hours idle or 7 days. A page that has been open longer notices on its
   next navigation or refresh.
 - Admin pages show the first 10 recent runs of an enterprise and say so; the run page is not
@@ -171,6 +202,8 @@ Carried from ADR 0016 and the checklist; read them before exposing the app to an
   admin page load.
 - A member's run page shows the concurrency policy panel as unavailable (its route is
   admin-only); a member-aware panel is planned for the enterprise Home PR.
+- Per-source login rate limiting is not built (needs the web server to forward the client
+  address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the
-  checklist for the date and what was covered). No load or latency measurement of sign-in or of
-  the per-request session lookup exists.
+  checklist for the date and what was covered, and what was not). No load or latency
+  measurement of sign-in or of the per-request session lookup exists.

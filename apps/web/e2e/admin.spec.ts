@@ -72,7 +72,7 @@ test("an admin creates an enterprise and invites a member whose link is shown on
     page.getByRole("heading", { level: 1, name: "Globex Labs" }),
   ).toBeVisible();
 
-  // A duplicate email is refused by the worker and says so.
+  // The worker returns the invite token once; the page shows it as a link.
   await page.getByLabel("Invitee's email").fill("new.member@globex.test");
   await page.getByRole("button", { name: "Create invite" }).click();
   const notice = page.getByRole("region", {
@@ -177,6 +177,93 @@ test("suspending an enterprise turns its members away until it is reactivated", 
     member.page.getByRole("heading", { level: 1, name: "Home" }),
   ).toBeVisible();
   await member.context.close();
+});
+
+test("an admin issues a reset link shown once, and the user resets and is signed in", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  const NEW_PASSWORD = "new-member-password-TEST-2";
+  const member = await memberSession(browser, baseUrlOf(testInfo), request);
+  await signInAsAdmin(page);
+  await page.goto(ACME_PAGE);
+
+  await page
+    .getByRole("button", { name: `Issue a password reset for ${MEMBER_EMAIL}` })
+    .click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText("one-time link");
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("revealed-link")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: `Issue a password reset for ${MEMBER_EMAIL}` })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Issue reset link" })
+    .click();
+  const notice = page.getByRole("region", {
+    name: `Copy the password reset link for ${MEMBER_EMAIL} now`,
+  });
+  await expect(notice).toBeFocused();
+  await expect(notice).toContainText(
+    "This is the only time this link is shown",
+  );
+  const link = (await page.getByTestId("revealed-link").textContent()) ?? "";
+  expect(link).toMatch(
+    new RegExp(
+      `^${baseUrlOf(testInfo)}/reset-password\\?token=aw_reset_TEST_\\d{4}$`,
+    ),
+  );
+  await notice.getByRole("button", { name: "Copy link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+
+  // Shown once: dismissing or reloading loses it for good.
+  await notice.getByRole("button", { name: "I have copied the link" }).click();
+  await expect(page.getByTestId("revealed-link")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("body")).not.toContainText("aw_reset_TEST");
+
+  // The user opens the link in a fresh browser, sets a new password and is signed in.
+  const fresh = await newSignedOutPage(browser, baseUrlOf(testInfo));
+  await fresh.page.goto(link);
+  await fresh.page.locator("#password").fill(NEW_PASSWORD);
+  await fresh.page.locator("#confirm-password").fill(NEW_PASSWORD);
+  await fresh.page
+    .getByRole("button", { name: "Reset password and sign in" })
+    .click();
+  await expect(
+    fresh.page.getByRole("heading", { level: 1, name: "Home" }),
+  ).toBeVisible();
+
+  // The reset ended the old session, the old password no longer works, and the link is spent.
+  await member.page.goto("/runs");
+  await expect(member.page).toHaveURL(/\/login\?next=%2Fruns$/);
+  await submitSignIn(member.page, MEMBER_EMAIL, MEMBER_PASSWORD);
+  await expect(
+    member.page.getByText("The email or password is incorrect."),
+  ).toBeVisible();
+  await submitSignIn(member.page, MEMBER_EMAIL, NEW_PASSWORD);
+  // Sign-in returns to where the member was going.
+  await expect(member.page).toHaveURL(/\/runs$/);
+  await fresh.page.context().clearCookies();
+  await fresh.page.goto(link);
+  await fresh.page.locator("#password").fill(NEW_PASSWORD);
+  await fresh.page.locator("#confirm-password").fill(NEW_PASSWORD);
+  await fresh.page
+    .getByRole("button", { name: "Reset password and sign in" })
+    .click();
+  await expect(
+    fresh.page.getByText("Reset link is invalid or expired"),
+  ).toBeVisible();
+  await fresh.context.close();
+  await member.context.close();
+
+  expect(await auditActions(request)).toEqual(
+    expect.arrayContaining(["password.reset_requested", "password.reset"]),
+  );
 });
 
 test("an admin sees a member's key by prefix only and can revoke it", async ({

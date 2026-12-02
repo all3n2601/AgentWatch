@@ -3,7 +3,7 @@
 // shapes of api/openapi/identity.json, with the worker's status codes for the cases the pages
 // handle, and keeps all state in memory. Every account, password and token here is synthetic and
 // obviously fake (`aw_sess_TEST_*`, `aw_invite_TEST_*`, `aw_live_TEST_*`); none is a real
-// secret. Behaviour it does not script (password resets, rate limits) answers 404.
+// secret. Behaviour it does not script (rate limits) answers 404.
 
 type JsonObject = Record<string, unknown>;
 type Respond = (status: number, body?: unknown) => void;
@@ -31,6 +31,7 @@ type Invite = {
   expires_at: string;
   used: boolean;
 };
+type Reset = { user_id: string; expires_at: string; used: boolean };
 type Key = {
   key_id: string;
   enterprise_id: string;
@@ -88,10 +89,18 @@ export function createIdentityFixture() {
   let enterprises = new Map<string, Enterprise>();
   let sessions = new Map<string, Session>();
   let invites = new Map<string, Invite>();
+  let resets = new Map<string, Reset>();
   let keys = new Map<string, Key>();
   let audit: AuditEvent[] = [];
   let runEnterprise = new Map<string, string>();
-  let counters = { user: 0, enterprise: 0, key: 0, session: 0, invite: 0 };
+  let counters = {
+    user: 0,
+    enterprise: 0,
+    key: 0,
+    session: 0,
+    invite: 0,
+    reset: 0,
+  };
 
   function record(
     actor: User | null,
@@ -159,10 +168,18 @@ export function createIdentityFixture() {
     enterprises = new Map();
     sessions = new Map();
     invites = new Map();
+    resets = new Map();
     keys = new Map();
     audit = [];
     runEnterprise = new Map();
-    counters = { user: 0, enterprise: 0, key: 0, session: 0, invite: 0 };
+    counters = {
+      user: 0,
+      enterprise: 0,
+      key: 0,
+      session: 0,
+      invite: 0,
+      reset: 0,
+    };
     addUser(SEEDED_ADMIN.email, SEEDED_ADMIN.password, "platform_admin", null);
     addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
   }
@@ -299,6 +316,34 @@ export function createIdentityFixture() {
       });
       return respond(200, newSession(user));
     }
+    if (method === "POST" && action === "reset-password") {
+      const reset = resets.get(text(body, "token") ?? "");
+      const target = reset ? users.get(reset.user_id) : undefined;
+      if (
+        !reset ||
+        !target ||
+        reset.used ||
+        Date.parse(reset.expires_at) <= Date.now()
+      )
+        return respond(400, { detail: "Reset link is invalid or expired" });
+      const password = text(body, "password") ?? "";
+      if (password.length < 12)
+        return respond(422, {
+          detail: [
+            {
+              loc: ["body", "password"],
+              msg: "String should have at least 12 characters",
+            },
+          ],
+        });
+      reset.used = true;
+      target.password = password;
+      // A reset ends every session the user had, as the worker does.
+      for (const [token, session] of sessions)
+        if (session.user_id === target.user_id) sessions.delete(token);
+      record(target, "password.reset", { enterpriseId: target.enterprise_id });
+      return respond(201, newSession(target));
+    }
     if (method === "POST" && action === "logout") {
       const token = bearerOf(authorization);
       if (!token || !sessions.has(token))
@@ -408,6 +453,35 @@ export function createIdentityFixture() {
         detail: { status },
       });
       return respond(200, adminUserView(target));
+    }
+    if (
+      resource === "users" &&
+      id &&
+      sub === "password-reset" &&
+      method === "POST"
+    ) {
+      const target = users.get(id);
+      if (!target) return respond(404, { detail: "Not found" });
+      if (!mayAct(target))
+        return respond(409, {
+          detail: "The user is deactivated or their enterprise is suspended",
+        });
+      // A newer reset supersedes an unused older one.
+      for (const reset of resets.values())
+        if (reset.user_id === id) reset.used = true;
+      counters.reset += 1;
+      const token = `aw_reset_TEST_${String(counters.reset).padStart(4, "0")}`;
+      const expiresAt = new Date(Date.now() + INVITE_LIFETIME_MS).toISOString();
+      resets.set(token, { user_id: id, expires_at: expiresAt, used: false });
+      record(actor, "password.reset_requested", {
+        enterpriseId: target.enterprise_id,
+        target: target.user_id,
+      });
+      return respond(201, {
+        token,
+        email: target.email,
+        expires_at: expiresAt,
+      });
     }
     if (resource === "invites" && method === "POST") {
       const email = text(body, "email")?.trim().toLowerCase() ?? "";

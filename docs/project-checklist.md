@@ -2207,8 +2207,8 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
 - [ ] Password recovery is admin-issued only (2026-12-02): the worker routes are done (see above)
   and the admin dashboard's "Reset password" and `/reset-password` page call them. Still open: an
   operator CLI to reset the last platform admin when no admin session is left; the web reset flow
-  was not exercised against the real worker in the 2026-12-02 hand check (only the invite flow),
-  and it is covered only by unit tests of its actions.
+  was not exercised against the real worker in the 2026-12-02 hand check (only the invite flow);
+  it has the scripted-worker browser spec named above and unit tests of its actions.
 - [ ] The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too)
   can be sustained indefinitely by anyone who can reach the worker, including against every
   platform admin. It blocks new sign-ins, so `/v1/admin/*` administration is blocked once
@@ -2242,7 +2242,13 @@ reviewed or merged). Operator steps and what a member can see:
   routes 403 for members. Verified by `apps/web` unit tests (`pnpm test`: 505 pass, 0 fail,
   including the guard-coverage test that fails when a page, route or action lacks its guard) and
   by the browser specs `e2e/auth.spec.ts` and `e2e/admin.spec.ts` against a scripted worker
-  (`e2e/fixture-identity.ts`, web auth `required`, synthetic `aw_*_TEST_*` tokens).
+  (`e2e/fixture-identity.ts`, web auth `required`, synthetic `aw_*_TEST_*` tokens). The password
+  reset is covered in the browser only against that scripted worker, by the `admin.spec.ts` test
+  "an admin issues a reset link shown once, and the user resets and is signed in" (confirm sheet,
+  link shown once and gone after dismiss and reload, the user sets a new password on
+  `/reset-password` and is signed in, the old session and old password stop working, the link is
+  single use, audit events); the worker side is covered by `test_identity_reset.py`. It was not
+  run against the real worker.
 - [x] Member Settings: account details and an SDK key manager (a key's token is shown once, in
   component state only; revoke asks for confirmation); admin dashboard: enterprises, users,
   invites (link shown once), resets (link shown once), suspend and reactivate, key revoke and

@@ -371,6 +371,10 @@ test.describe("member SDK keys", () => {
   test("an admin has no key manager in Settings", async ({ page }) => {
     await signInAsAdmin(page);
     await page.goto("/settings?view=keys");
+    // The page rendered (this is not an error or sign-in page) and offers no key manager.
+    await expect(
+      page.getByRole("heading", { level: 1, name: /settings/i }),
+    ).toBeVisible();
     await expect(page.getByLabel("Key name")).toHaveCount(0);
   });
 });
