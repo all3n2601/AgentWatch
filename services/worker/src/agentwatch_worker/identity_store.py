@@ -15,15 +15,28 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from agentwatch_worker.credentials import (
+    DUMMY_PASSWORD_HASH,
     hash_password,
     hash_token,
     mint_token,
     validate_password,
+    verify_password,
+    visible_prefix,
 )
-from agentwatch_worker.identity_limits import INVITE_SECONDS
+from agentwatch_worker.identity_limits import (
+    INVITE_SECONDS,
+    KEY_USED_UPDATE_SECONDS,
+    LOGIN_FAILURE_LIMIT,
+    LOGIN_FAILURE_WINDOW_SECONDS,
+    SESSION_ABSOLUTE_SECONDS,
+    SESSION_IDLE_SECONDS,
+)
 from agentwatch_worker.store import RunStore
 
 INVITE_TOKEN_PREFIX = "aw_inv_"
+SESSION_TOKEN_PREFIX = "aw_sess_"
+API_KEY_PREFIX = "aw_live_"
+LOGIN_FAILED_MESSAGE = "Invalid email or password"
 ROLES = ("platform_admin", "enterprise_member")
 ENTERPRISE_STATUSES = ("active", "suspended")
 USER_STATUSES = ("active", "deactivated")
@@ -36,6 +49,10 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}$")
 ENTERPRISE_COLUMNS = "enterprise_id, name, slug, status, created_at"
 # password_hash is deliberately absent: it must never leave the store through these dicts.
 USER_COLUMNS = "user_id, email, role, enterprise_id, status, created_at"
+# key_hash is deliberately absent: it must never leave the store through these dicts.
+KEY_COLUMNS = (
+    "key_id, enterprise_id, name, visible_prefix, created_by, created_at, last_used_at, revoked_at"
+)
 AUDIT_COLUMNS = "event_id, at, actor_user_id, enterprise_id, action, target, detail"
 
 
@@ -55,6 +72,14 @@ class InviteInvalidError(IdentityError):
     """The invite token is unknown, expired, already used or no longer usable (400)."""
 
 
+class AuthFailedError(IdentityError):
+    """Login failed; one generic message covers every cause (401)."""
+
+
+class RateLimitedError(IdentityError):
+    """Too many recent failed logins for this email (429)."""
+
+
 def validate_email(email: str) -> str:
     if (
         not email
@@ -70,6 +95,16 @@ def validate_email(email: str) -> str:
 
 def audit_target(value: str) -> str:
     return value[:MAX_AUDIT_TARGET_LENGTH]
+
+
+def login_key(email: str) -> str:
+    """Normalize a presented email for the failure count and audit target.
+
+    Unencodable characters and NUL (which PostgreSQL text rejects) become "?" so a
+    hostile login attempt is recorded as an ordinary failure instead of an error.
+    """
+    safe = email.lower().encode("utf-8", "replace").decode("utf-8").replace("\x00", "?")
+    return audit_target(safe)
 
 
 class IdentityStore:
@@ -361,3 +396,230 @@ class IdentityStore:
             "events": page,
             "next_cursor": page[-1]["event_id"] if len(rows) > limit else None,
         }
+
+    def login(self, email: str, password: str) -> dict[str, Any]:
+        """Verify credentials and open a session; every failure raises one generic error.
+
+        Unknown, deactivated and suspended-enterprise accounts each cost exactly one
+        argon2 verification (against a dummy hash) so timing does not reveal which
+        accounts exist. The failure rate limit counts audit rows for the email, whether
+        or not the account exists, and applies before the password is verified.
+        """
+        key = login_key(email)
+        with self.store.connect() as conn:
+            failures = conn.execute(
+                "SELECT count(*) AS n FROM audit_events WHERE action='login.failed' "
+                "AND target=%s AND at > now() - %s",
+                (key, timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)),
+            ).fetchone()
+            assert failures is not None
+            if failures["n"] >= LOGIN_FAILURE_LIMIT:
+                raise RateLimitedError("Too many failed logins; try again later")
+            user = (
+                conn.execute(
+                    "SELECT u.user_id, u.email, u.role, u.enterprise_id, u.status, u.created_at, "
+                    "u.password_hash, e.status AS enterprise_status FROM users u "
+                    "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id "
+                    "WHERE lower(u.email) = lower(%s)",
+                    (key,),
+                ).fetchone()
+                # An over-long email cannot match a stored one, and key is truncated.
+                if len(email) <= MAX_EMAIL_LENGTH
+                else None
+            )
+        usable = (
+            user is not None
+            and user["status"] == "active"
+            and user["enterprise_status"] in (None, "active")
+        )
+        stored_hash = user["password_hash"] if usable and user is not None else DUMMY_PASSWORD_HASH
+        verified = verify_password(password, stored_hash)
+        if usable and verified and user is not None:
+            session = self._open_session(key, user["user_id"])
+            if session is not None:
+                return session
+        self._record_failed_login(key, user)
+        raise AuthFailedError(LOGIN_FAILED_MESSAGE)
+
+    def _record_failed_login(self, key: str, user: dict[str, Any] | None) -> None:
+        # Own transaction, committed before login raises, so the failure is counted.
+        with self.store.connect() as conn:
+            self.record(
+                conn,
+                "login.failed",
+                actor=None if user is None else user["user_id"],
+                enterprise_id=None if user is None else user["enterprise_id"],
+                target=key,
+            )
+
+    def _open_session(self, key: str, user_id: UUID) -> dict[str, Any] | None:
+        """Create a session if the user is still active; None if it changed meanwhile."""
+        token = mint_token(SESSION_TOKEN_PREFIX)
+        with self.store.connect() as conn:
+            # FOR SHARE blocks a concurrent deactivation until this session row exists,
+            # so set_user_status's session revocation then covers it.
+            user = conn.execute(
+                f"SELECT {USER_COLUMNS}, "
+                "(SELECT status FROM enterprises e WHERE e.enterprise_id = users.enterprise_id) "
+                "AS enterprise_status FROM users WHERE user_id=%s FOR SHARE",
+                (user_id,),
+            ).fetchone()
+            if (
+                user is None
+                or user["status"] != "active"
+                or user.pop("enterprise_status") not in (None, "active")
+            ):
+                return None
+            expires = conn.execute(
+                "INSERT INTO sessions(token_hash, user_id, expires_at) "
+                "VALUES (%s,%s, now() + %s) RETURNING expires_at",
+                (hash_token(token), user_id, timedelta(seconds=SESSION_ABSOLUTE_SECONDS)),
+            ).fetchone()
+            assert expires is not None
+            self.record(
+                conn,
+                "login.succeeded",
+                actor=user_id,
+                enterprise_id=user["enterprise_id"],
+                target=key,
+            )
+        return {"session_token": token, "expires_at": expires["expires_at"], "user": user}
+
+    def logout(self, session_token: str) -> None:
+        """Revoke a session; an unknown, unencodable or already revoked token is a no-op."""
+        try:
+            token_hash = hash_token(session_token)
+        except ValueError:
+            return
+        with self.store.connect() as conn:
+            row = conn.execute(
+                "UPDATE sessions s SET revoked_at=now() FROM users u "
+                "WHERE s.token_hash=%s AND s.revoked_at IS NULL AND u.user_id = s.user_id "
+                "RETURNING u.user_id, u.enterprise_id",
+                (token_hash,),
+            ).fetchone()
+            if row is not None:
+                self.record(
+                    conn,
+                    "logout",
+                    actor=row["user_id"],
+                    enterprise_id=row["enterprise_id"],
+                    target=str(row["user_id"]),
+                )
+
+    def resolve_session(self, token: str) -> dict[str, Any] | None:
+        """Return the session's user and enterprise status, or None if it is not live.
+
+        Deactivated users and suspended enterprises are returned with their statuses so
+        the API layer can answer 403 rather than 401. A live session's last_seen_at is
+        refreshed; an expired, idle or revoked one is left untouched.
+        """
+        try:
+            token_hash = hash_token(token)
+        except ValueError:
+            return None
+        with self.store.connect() as conn:
+            return conn.execute(
+                "WITH touched AS (UPDATE sessions SET last_seen_at=now() "
+                "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now() "
+                "AND last_seen_at > now() - %s RETURNING user_id) "
+                "SELECT u.user_id, u.email, u.role, u.enterprise_id, u.status AS user_status, "
+                "e.status AS enterprise_status FROM touched t "
+                "JOIN users u ON u.user_id = t.user_id "
+                "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id",
+                (token_hash, timedelta(seconds=SESSION_IDLE_SECONDS)),
+            ).fetchone()
+
+    def create_key(self, actor: UUID, enterprise_id: UUID, name: str) -> dict[str, Any]:
+        """Create an SDK key and return its token once; only the token hash is stored."""
+        if not name.strip() or len(name) > MAX_NAME_LENGTH:
+            raise ValueError("key name must be 1 to 200 characters")
+        token = mint_token(API_KEY_PREFIX)
+        key_id = uuid4()
+        prefix = visible_prefix(token)
+        with self.store.connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE user_id=%s", (actor,)).fetchone() is None:
+                raise NotFoundError("Creating user not found")
+            enterprise = conn.execute(
+                "SELECT status FROM enterprises WHERE enterprise_id=%s FOR SHARE",
+                (enterprise_id,),
+            ).fetchone()
+            if enterprise is None:
+                raise NotFoundError("Enterprise not found")
+            if enterprise["status"] != "active":
+                raise ConflictIdentityError("Enterprise is suspended")
+            conn.execute(
+                "INSERT INTO api_keys(key_id, enterprise_id, name, visible_prefix, key_hash, "
+                "created_by) VALUES (%s,%s,%s,%s,%s,%s)",
+                (key_id, enterprise_id, name, prefix, hash_token(token), actor),
+            )
+            self.record(
+                conn,
+                "key.created",
+                actor=actor,
+                enterprise_id=enterprise_id,
+                target=str(key_id),
+                detail={"name": name, "visible_prefix": prefix},
+            )
+        return {"key_id": key_id, "token": token, "visible_prefix": prefix}
+
+    def list_keys(self, enterprise_id: UUID) -> list[dict[str, Any]]:
+        with self.store.connect() as conn:
+            return conn.execute(
+                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE enterprise_id=%s "
+                "ORDER BY created_at, key_id",
+                (enterprise_id,),
+            ).fetchall()
+
+    def revoke_key(self, actor: UUID, key_id: UUID, enterprise_id: UUID | None) -> dict[str, Any]:
+        """Revoke a key. With `enterprise_id` the key must belong to it, else NotFoundError.
+
+        Revoking an already revoked key returns it unchanged and writes no audit event.
+        """
+        with self.store.connect() as conn:
+            row = conn.execute(
+                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE key_id=%s FOR UPDATE", (key_id,)
+            ).fetchone()
+            if row is None or (enterprise_id is not None and row["enterprise_id"] != enterprise_id):
+                raise NotFoundError("Key not found")
+            if row["revoked_at"] is not None:
+                return row
+            row = conn.execute(
+                f"UPDATE api_keys SET revoked_at=now() WHERE key_id=%s RETURNING {KEY_COLUMNS}",
+                (key_id,),
+            ).fetchone()
+            assert row is not None
+            self.record(
+                conn,
+                "key.revoked",
+                actor=actor,
+                enterprise_id=row["enterprise_id"],
+                target=str(key_id),
+                detail={"name": row["name"]},
+            )
+        return row
+
+    def resolve_key(self, token: str) -> dict[str, Any] | None:
+        """Return the live key with its enterprise status, or None if unknown or revoked.
+
+        A key of a suspended enterprise is returned so the caller can answer 403.
+        `last_used_at` is refreshed at most once per KEY_USED_UPDATE_SECONDS.
+        """
+        try:
+            token_hash = hash_token(token)
+        except ValueError:
+            return None
+        with self.store.connect() as conn:
+            row = conn.execute(
+                "SELECT k.key_id, k.enterprise_id, k.name, e.status AS enterprise_status "
+                "FROM api_keys k JOIN enterprises e ON e.enterprise_id = k.enterprise_id "
+                "WHERE k.key_hash=%s AND k.revoked_at IS NULL",
+                (token_hash,),
+            ).fetchone()
+            if row is not None:
+                conn.execute(
+                    "UPDATE api_keys SET last_used_at=now() WHERE key_id=%s "
+                    "AND (last_used_at IS NULL OR last_used_at < now() - %s)",
+                    (row["key_id"], timedelta(seconds=KEY_USED_UPDATE_SECONDS)),
+                )
+            return row
