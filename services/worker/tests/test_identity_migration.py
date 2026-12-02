@@ -59,8 +59,42 @@ def test_upgrade_from_0006_keeps_existing_runs():
                 "INSERT INTO runs(run_id, kind, result) VALUES (%s,'cpu',%s::jsonb)",
                 (run_id, json.dumps({"legacy": True})),
             )
+            record_id, change_id = uuid4(), uuid4()
+            conn.execute(
+                "INSERT INTO live_records(record_id, run_id, record_type, payload, disposition) "
+                "VALUES (%s,%s,'step_event',%s::jsonb,'applied')",
+                (record_id, live_run_id, json.dumps({"legacy": "record"})),
+            )
+            conn.execute(
+                "INSERT INTO live_run_changes(change_id, run_id, payload, revision) "
+                "VALUES (%s,%s,%s::jsonb,1)",
+                (change_id, live_run_id, json.dumps({"legacy": "change"})),
+            )
 
             conn.execute(migration_text("0007"), prepare=False)
+
+            record = conn.execute(
+                "SELECT run_id, record_type, payload, disposition FROM live_records "
+                "WHERE record_id=%s",
+                (record_id,),
+            ).fetchall()
+            change = conn.execute(
+                "SELECT run_id, payload, revision FROM live_run_changes WHERE change_id=%s",
+                (change_id,),
+            ).fetchall()
+            assert record == [(live_run_id, "step_event", {"legacy": "record"}, "applied")]
+            assert change == [(live_run_id, {"legacy": "change"}, 1)]
+            keys = dict(
+                conn.execute(
+                    "SELECT conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE contype='p' AND conrelid IN "
+                    "('live_records'::regclass, 'live_run_changes'::regclass)"
+                ).fetchall()
+            )
+            assert keys == {
+                "live_records": "PRIMARY KEY (run_id, record_id)",
+                "live_run_changes": "PRIMARY KEY (run_id, change_id)",
+            }
 
             live = conn.execute(
                 "SELECT request_id, enterprise_id FROM live_runs WHERE run_id=%s", (live_run_id,)

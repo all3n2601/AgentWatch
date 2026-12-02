@@ -448,6 +448,35 @@ def test_legacy_body_limit_rejects_on_content_length_without_reading_the_body():
     assert sent[0]["status"] == 413
 
 
+@pytest.mark.parametrize("path", ["/v1/runs", f"/v1/runs/{uuid4()}/telemetry"])
+def test_legacy_body_limit_rejects_a_chunked_body_without_content_length(path):
+    # Three chunks: the second crosses the cap, so the third must never be requested.
+    chunk = b" " * (LEGACY_MAX_BODY_BYTES // 2 + 1)
+    chunks = [
+        {"type": "http.request", "body": chunk, "more_body": True},
+        {"type": "http.request", "body": chunk, "more_body": True},
+        {"type": "http.request", "body": b"]", "more_body": False},
+    ]
+    sent = []
+
+    async def downstream(scope, receive, send):
+        raise AssertionError("An oversized request must not reach the application")
+
+    async def receive():
+        return chunks.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": path, "headers": []}
+    asyncio.run(LiveBodyLimit(downstream)(scope, receive, send))
+
+    assert len(chunks) == 1
+    assert sent[0]["status"] == 413
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert body == f'{{"detail":"Request exceeds {LEGACY_MAX_BODY_BYTES} bytes"}}'.encode()
+
+
 def test_body_limit_leaves_other_paths_and_methods_alone():
     assert body_cap("/v1/runs")[0] == LEGACY_MAX_BODY_BYTES
     assert body_cap(f"/v1/runs/{uuid4()}/telemetry")[0] == LEGACY_MAX_BODY_BYTES
