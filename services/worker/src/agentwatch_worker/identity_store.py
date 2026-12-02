@@ -404,9 +404,15 @@ class IdentityStore:
         argon2 verification (against a dummy hash) so timing does not reveal which
         accounts exist. The failure rate limit counts audit rows for the email, whether
         or not the account exists, and applies before the password is verified.
+
+        Attempts for one login key are serialized by an advisory lock held across the
+        count, the verification and the failure or session write, so parallel requests
+        cannot all pass the count. Other keys are not blocked.
         """
         key = login_key(email)
         with self.store.connect() as conn:
+            # Own lock id space (hashed key); the migration locks use fixed ids.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
             failures = conn.execute(
                 "SELECT count(*) AS n FROM audit_events WHERE action='login.failed' "
                 "AND target=%s AND at > now() - %s",
@@ -415,6 +421,9 @@ class IdentityStore:
             assert failures is not None
             if failures["n"] >= LOGIN_FAILURE_LIMIT:
                 raise RateLimitedError("Too many failed logins; try again later")
+            # Look up only when the sanitised key is the presented email itself: a
+            # hostile "a\ud800@x.com" must not match the real account "a?@x.com", and an
+            # over-long email (key is truncated) cannot match a stored one.
             user = (
                 conn.execute(
                     "SELECT u.user_id, u.email, u.role, u.enterprise_id, u.status, u.created_at, "
@@ -423,27 +432,22 @@ class IdentityStore:
                     "WHERE lower(u.email) = lower(%s)",
                     (key,),
                 ).fetchone()
-                # An over-long email cannot match a stored one, and key is truncated.
-                if len(email) <= MAX_EMAIL_LENGTH
+                if key == email.lower() and len(email) <= MAX_EMAIL_LENGTH
                 else None
             )
-        usable = (
-            user is not None
-            and user["status"] == "active"
-            and user["enterprise_status"] in (None, "active")
-        )
-        stored_hash = user["password_hash"] if usable and user is not None else DUMMY_PASSWORD_HASH
-        verified = verify_password(password, stored_hash)
-        if usable and verified and user is not None:
-            session = self._open_session(key, user["user_id"])
-            if session is not None:
-                return session
-        self._record_failed_login(key, user)
-        raise AuthFailedError(LOGIN_FAILED_MESSAGE)
-
-    def _record_failed_login(self, key: str, user: dict[str, Any] | None) -> None:
-        # Own transaction, committed before login raises, so the failure is counted.
-        with self.store.connect() as conn:
+            usable = (
+                user is not None
+                and user["status"] == "active"
+                and user["enterprise_status"] in (None, "active")
+            )
+            stored_hash = (
+                user["password_hash"] if usable and user is not None else DUMMY_PASSWORD_HASH
+            )
+            verified = verify_password(password, stored_hash)
+            if usable and verified and user is not None:
+                session = self._open_session(conn, key, user["user_id"])
+                if session is not None:
+                    return session
             self.record(
                 conn,
                 "login.failed",
@@ -451,38 +455,38 @@ class IdentityStore:
                 enterprise_id=None if user is None else user["enterprise_id"],
                 target=key,
             )
+        # Raised after the with block commits, so the failure is counted.
+        raise AuthFailedError(LOGIN_FAILED_MESSAGE)
 
-    def _open_session(self, key: str, user_id: UUID) -> dict[str, Any] | None:
+    def _open_session(self, conn: Connection, key: str, user_id: UUID) -> dict[str, Any] | None:
         """Create a session if the user is still active; None if it changed meanwhile."""
         token = mint_token(SESSION_TOKEN_PREFIX)
-        with self.store.connect() as conn:
-            # FOR SHARE blocks a concurrent deactivation until this session row exists,
-            # so set_user_status's session revocation then covers it.
-            user = conn.execute(
-                f"SELECT {USER_COLUMNS}, "
-                "(SELECT status FROM enterprises e WHERE e.enterprise_id = users.enterprise_id) "
-                "AS enterprise_status FROM users WHERE user_id=%s FOR SHARE",
-                (user_id,),
-            ).fetchone()
-            if (
-                user is None
-                or user["status"] != "active"
-                or user.pop("enterprise_status") not in (None, "active")
-            ):
-                return None
-            expires = conn.execute(
-                "INSERT INTO sessions(token_hash, user_id, expires_at) "
-                "VALUES (%s,%s, now() + %s) RETURNING expires_at",
-                (hash_token(token), user_id, timedelta(seconds=SESSION_ABSOLUTE_SECONDS)),
-            ).fetchone()
-            assert expires is not None
-            self.record(
-                conn,
-                "login.succeeded",
-                actor=user_id,
-                enterprise_id=user["enterprise_id"],
-                target=key,
-            )
+        # FOR SHARE blocks a concurrent deactivation until this session row exists,
+        # so set_user_status's session revocation then covers it.
+        user = conn.execute(
+            f"SELECT {USER_COLUMNS}, "
+            "(SELECT status FROM enterprises e WHERE e.enterprise_id = users.enterprise_id) "
+            "AS enterprise_status FROM users WHERE user_id=%s FOR SHARE",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            return None
+        enterprise_status = user.pop("enterprise_status")
+        if user["status"] != "active" or enterprise_status not in (None, "active"):
+            return None
+        expires = conn.execute(
+            "INSERT INTO sessions(token_hash, user_id, expires_at) "
+            "VALUES (%s,%s, now() + %s) RETURNING expires_at",
+            (hash_token(token), user_id, timedelta(seconds=SESSION_ABSOLUTE_SECONDS)),
+        ).fetchone()
+        assert expires is not None
+        self.record(
+            conn,
+            "login.succeeded",
+            actor=user_id,
+            enterprise_id=user["enterprise_id"],
+            target=key,
+        )
         return {"session_token": token, "expires_at": expires["expires_at"], "user": user}
 
     def logout(self, session_token: str) -> None:
@@ -619,7 +623,7 @@ class IdentityStore:
             if row is not None:
                 conn.execute(
                     "UPDATE api_keys SET last_used_at=now() WHERE key_id=%s "
-                    "AND (last_used_at IS NULL OR last_used_at < now() - %s)",
+                    "AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at < now() - %s)",
                     (row["key_id"], timedelta(seconds=KEY_USED_UPDATE_SECONDS)),
                 )
             return row

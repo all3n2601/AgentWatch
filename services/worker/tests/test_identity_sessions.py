@@ -128,6 +128,50 @@ def test_login_rate_limit(client, identity, member, admin):
     assert len(audit_rows(client, "login.failed")) == 2 * LOGIN_FAILURE_LIMIT
 
 
+def test_hostile_email_does_not_match_a_sanitised_account(identity, admin, enterprise):
+    invite = identity.create_invite(
+        admin["user_id"], "a?@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    identity.accept_invite(invite["token"], MEMBER_PASSWORD)
+    assert identity.login("a?@x.com", MEMBER_PASSWORD)["session_token"]
+    with pytest.raises(AuthFailedError):
+        identity.login("a\ud800@x.com", MEMBER_PASSWORD)
+
+
+def test_parallel_failed_logins_cannot_exceed_the_rate_limit(client, identity, member, monkeypatch):
+    attempts = 3 * LOGIN_FAILURE_LIMIT
+    verifications = []
+    real = credentials.verify_password
+
+    def counting(password, stored_hash):
+        verifications.append(stored_hash)  # list.append is atomic under the GIL
+        return real(password, stored_hash)
+
+    monkeypatch.setattr("agentwatch_worker.identity_store.verify_password", counting)
+    barrier = threading.Barrier(attempts, timeout=30)
+    outcomes = []
+
+    def attempt():
+        try:
+            barrier.wait()
+            identity.login("a@x.com", "wrong-password-xx")
+        except (AuthFailedError, RateLimitedError, threading.BrokenBarrierError) as exc:
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=attempt) for _ in range(attempts)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+    assert not any(thread.is_alive() for thread in threads)
+    assert len(outcomes) == attempts
+    assert not any(isinstance(o, threading.BrokenBarrierError) for o in outcomes)
+    assert len(verifications) <= LOGIN_FAILURE_LIMIT
+    assert sum(isinstance(o, AuthFailedError) for o in outcomes) == len(verifications)
+    assert sum(isinstance(o, RateLimitedError) for o in outcomes) == attempts - len(verifications)
+    assert len(audit_rows(client, "login.failed")) == len(verifications)
+
+
 def test_login_failures_older_than_the_window_are_ignored(client, identity, member):
     for _ in range(LOGIN_FAILURE_LIMIT):
         with pytest.raises(AuthFailedError):

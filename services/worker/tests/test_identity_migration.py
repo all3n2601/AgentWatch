@@ -119,3 +119,16 @@ def test_user_role_enterprise_check(client):
         insert_user(conn, email, "enterprise_member", enterprise_id)
     with store.connect() as conn, pytest.raises(UniqueViolation):
         insert_user(conn, email.lower(), "enterprise_member", enterprise_id)
+
+
+def test_supporting_indexes_exist(client):
+    with client.app.state.store.connect() as conn:
+        rows = conn.execute(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema()"
+        ).fetchall()
+    definitions = {row["indexname"]: row["indexdef"] for row in rows}
+    failures = definitions["audit_events_login_failures"]
+    assert "(target, at)" in failures
+    assert "login.failed" in failures
+    for name in ("sessions_user", "users_enterprise", "api_keys_enterprise", "runs_enterprise"):
+        assert name in definitions

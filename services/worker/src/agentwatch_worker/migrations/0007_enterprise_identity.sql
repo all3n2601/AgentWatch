@@ -69,3 +69,11 @@ CREATE UNIQUE INDEX live_runs_request_per_enterprise ON live_runs (
     COALESCE(enterprise_id, '00000000-0000-0000-0000-000000000000'::uuid), request_id
 );
 CREATE INDEX live_runs_enterprise_sequence ON live_runs (enterprise_id, sequence DESC);
+
+-- Supporting indexes: the partial index serves the login failure count; the rest cover
+-- the foreign-key lookups used by session revocation, user and key listing and run scoping.
+CREATE INDEX audit_events_login_failures ON audit_events (target, at) WHERE action = 'login.failed';
+CREATE INDEX sessions_user ON sessions (user_id);
+CREATE INDEX users_enterprise ON users (enterprise_id);
+CREATE INDEX api_keys_enterprise ON api_keys (enterprise_id);
+CREATE INDEX runs_enterprise ON runs (enterprise_id);
