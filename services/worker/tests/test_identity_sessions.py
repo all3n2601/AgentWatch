@@ -416,6 +416,31 @@ def test_revoke_key_other_enterprise_is_not_found(identity, admin, enterprise):
     assert identity.resolve_key(created["token"]) is not None
 
 
+def test_revoking_another_enterprises_key_does_not_wait_on_its_row_lock(
+    client, identity, admin, enterprise
+):
+    other = identity.create_enterprise(admin["user_id"], "Other", "other")
+    foreign = identity.create_key(admin["user_id"], other["enterprise_id"], "ci")
+    outcome = []
+
+    def attempt():
+        try:
+            identity.revoke_key(admin["user_id"], foreign["key_id"], enterprise["enterprise_id"])
+        except NotFoundError as exc:
+            outcome.append(exc)
+
+    with client.app.state.store.connect() as holder:
+        holder.execute("SELECT 1 FROM api_keys WHERE key_id=%s FOR UPDATE", (foreign["key_id"],))
+        thread = threading.Thread(target=attempt)
+        thread.start()
+        thread.join(timeout=2)
+        finished = not thread.is_alive()
+    thread.join(timeout=20)
+    assert finished, "a foreign enterprise's revoke waited on the key's row lock"
+    assert [type(o) for o in outcome] == [NotFoundError]
+    assert identity.resolve_key(foreign["token"]) is not None
+
+
 def test_suspended_enterprise_key_is_returned_with_status(identity, admin, enterprise):
     created = identity.create_key(admin["user_id"], enterprise["enterprise_id"], "ci")
     identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "suspended")

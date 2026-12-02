@@ -642,10 +642,14 @@ class IdentityStore:
         Revoking an already revoked key returns it unchanged and writes no audit event.
         """
         with self.store.connect() as conn:
+            # The enterprise predicate is in the WHERE clause, so a member never takes (or waits
+            # on) the row lock of another enterprise's key; a foreign key is simply not found.
             row = conn.execute(
-                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE key_id=%s FOR UPDATE", (key_id,)
+                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE key_id=%s "
+                "AND (%s::uuid IS NULL OR enterprise_id = %s::uuid) FOR UPDATE",
+                (key_id, enterprise_id, enterprise_id),
             ).fetchone()
-            if row is None or (enterprise_id is not None and row["enterprise_id"] != enterprise_id):
+            if row is None:
                 raise NotFoundError("Key not found")
             if row["revoked_at"] is not None:
                 return row
