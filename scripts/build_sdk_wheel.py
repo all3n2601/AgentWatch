@@ -5,10 +5,13 @@ Writes `<output>/agentwatch_sdk-<version>-py3-none-any.whl` and `<output>/manife
 app serves that directory (AGENTWATCH_SDK_DIR) and re-hashes the wheel against the manifest on
 every download.
 
-The build is reproducible: SOURCE_DATE_EPOCH fixes every timestamp inside the wheel. It defaults to
-the commit time of HEAD (`git log -1 --format=%ct`), so rebuilding the same commit gives the same
-SHA-256; set the variable to override it. The wheel is built in a scratch directory beside the
-output and moved into place, the manifest last, so a half-written wheel is never served.
+The build is reproducible given the same toolchain: SOURCE_DATE_EPOCH fixes every timestamp
+inside the wheel. It defaults to the commit time of HEAD (`git log -1 --format=%ct`); set it to
+override. The same commit, the same SOURCE_DATE_EPOCH, the same uv and the pinned hatchling (the
+SDK's `[build-system] requires`) give the same SHA-256. The manifest records the commit, not the
+toolchain, so the script prints the uv and hatchling versions it used. The wheel is built in a
+scratch directory beside the output and moved into place, the manifest last, so a half-written
+wheel is never served.
 
 Only the standard library is used so the script runs before any project environment exists.
 """
@@ -90,6 +93,31 @@ def wheel_facts(wheel: Path) -> tuple[str, str]:
     return metadata["Version"], metadata["Requires-Python"]
 
 
+def toolchain(wheel: Path) -> str:
+    """The uv version and the build backend recorded in the wheel, for the build log."""
+    try:
+        uv_version = subprocess.run(
+            ["uv", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        uv_version = "uv (version unknown)"
+    with zipfile.ZipFile(wheel) as archive:
+        name = next(n for n in archive.namelist() if n.endswith(".dist-info/WHEEL"))
+        generator = next(
+            (
+                line
+                for line in archive.read(name).decode("utf-8").splitlines()
+                if line.startswith("Generator:")
+            ),
+            "Generator: unknown",
+        )
+    return f"{uv_version}; {generator.removeprefix('Generator: ')}"
+
+
 def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -161,11 +189,13 @@ def main() -> int:
                 "requires_python": requires_python,
                 "built_from_commit": built_from_commit(),
             }
+            used_toolchain = toolchain(wheel)
             publish(output, wheel, manifest)
     except BuildError as error:
         print(f"build_sdk_wheel: {error}", file=sys.stderr)
         return 1
     print(f"{manifest['filename']}  sha256={manifest['sha256']}")
+    print(f"toolchain: {used_toolchain} (SOURCE_DATE_EPOCH={epoch})")
     return 0
 
 

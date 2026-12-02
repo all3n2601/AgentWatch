@@ -136,6 +136,17 @@ def test_version_has_one_source(built_once):
     assert manifest["version"] == __version__
 
 
+def test_build_backend_is_pinned_to_the_version_recorded_in_the_wheel(built_once):
+    wheel, _ = built_once
+    requires = tomllib.loads(SDK_PYPROJECT.read_text(encoding="utf-8"))["build-system"]["requires"]
+    pins = [item for item in requires if item.startswith("hatchling")]
+    assert len(pins) == 1 and re.fullmatch(r"hatchling==[0-9][0-9A-Za-z.]*", pins[0]), requires
+    with zipfile.ZipFile(wheel) as archive:
+        name = next(n for n in archive.namelist() if n.endswith(".dist-info/WHEEL"))
+        wheel_file = archive.read(name).decode("utf-8")
+    assert f"Generator: hatchling {pins[0].removeprefix('hatchling==')}\n" in wheel_file
+
+
 def test_wheel_contains_only_the_sdk_package(built_once):
     wheel, _ = built_once
     with zipfile.ZipFile(wheel) as archive:
@@ -183,28 +194,48 @@ def test_without_a_clock_or_git_checkout_the_build_refuses(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
-def test_wheel_installs_and_imports_in_a_clean_venv(built_once, tmp_path):
+def run_uv(*arguments: str, environment: dict[str, str] | None = None):
     assert UV is not None
+    return subprocess.run(
+        [UV, *arguments],
+        capture_output=True,
+        text=True,
+        timeout=INSTALL_TIMEOUT_SECONDS,
+        env=environment,
+        cwd=REPO,
+        check=False,
+    )
+
+
+def test_wheel_installs_and_imports_in_a_clean_venv(built_once, tmp_path):
     wheel, manifest = built_once
     venv = tmp_path / "venv"
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    subprocess.run(
-        [UV, "venv", "--python", sys.executable, str(venv)],
-        capture_output=True,
-        text=True,
-        timeout=INSTALL_TIMEOUT_SECONDS,
-        check=True,
+    # The wheel's own dependencies come from the lockfile, installed from uv's URL-keyed wheel
+    # cache (`uv sync --frozen` fills it; unlike `uv pip install` it needs no cached index pages,
+    # so this works after CI's `uv sync --frozen` with a cold cache and no network).
+    environment = os.environ.copy()
+    environment["UV_PROJECT_ENVIRONMENT"] = str(venv)
+    dependencies = run_uv(
+        "sync",
+        "--frozen",
+        "--offline",
+        "--package",
+        "agentwatch-sdk",
+        "--no-install-project",
+        "--no-dev",
+        "--python",
+        sys.executable,
+        environment=environment,
     )
-    # --offline resolves the wheel's own dependencies (pydantic) from the local uv cache, so the
-    # test installs the real dependency set and never reaches the network.
-    install = subprocess.run(
-        [UV, "pip", "install", "--offline", "--python", str(python), str(wheel)],
-        capture_output=True,
-        text=True,
-        timeout=INSTALL_TIMEOUT_SECONDS,
-        check=False,
+    assert dependencies.returncode == 0, dependencies.stderr
+    install = run_uv(
+        "pip", "install", "--offline", "--no-deps", "--python", str(python), str(wheel)
     )
     assert install.returncode == 0, install.stderr
+    # `pip check` proves the wheel's Requires-Dist (pydantic) is satisfied by what was installed.
+    check = run_uv("pip", "check", "--python", str(python))
+    assert check.returncode == 0, check.stdout + check.stderr
 
     probe = (
         "import json, agentwatch_sdk;"
@@ -227,3 +258,4 @@ def test_wheel_installs_and_imports_in_a_clean_venv(built_once, tmp_path):
     assert version == manifest["version"]
     assert has_client and has_run_create
     assert str(venv) in location
+    assert "site-packages" in location

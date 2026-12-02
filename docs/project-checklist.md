@@ -2211,16 +2211,20 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   `manifest.json` (`filename`, `version`, `sha256`, `size_bytes`, `requires_python`,
   `built_from_commit`) into the gitignored `dist/sdk/`; `SOURCE_DATE_EPOCH` defaults to the HEAD
   commit time; the wheel is built in a scratch directory and moved into place, manifest last.
-  The version has one source (`agentwatch_sdk.__version__`, read by hatch). Verified by
-  `services/worker/tests/test_sdk_wheel.py` (two builds in different directories give the same
-  SHA-256, a different clock changes it, manifest equals the wheel's own metadata, wheel holds only
-  the SDK package, a missing `uv` or clock fails with a message, and the wheel installs with its
-  `pydantic` dependency from the local uv cache into a clean `uv venv` and imports). The
-  clean-venv test runs `uv pip install --offline`, so it needs pydantic in the uv cache; on a
-  machine with a cold cache it fails rather than skips. Still open: reproducibility was checked
-  on one machine and one platform (macOS arm64, uv 0.13.1), not across machines or CI; the web
-  download route, Settings SDK tab and real-wheel check (PR 3 task 3); wheel signing and
-  publication to a package index (the SHA-256 in the manifest is an integrity check against
+  The version has one source (`agentwatch_sdk.__version__`, read by hatch) and the build backend
+  is pinned (`hatchling==1.33.0`). The same commit, `SOURCE_DATE_EPOCH`, uv and hatchling give the
+  same SHA-256; the manifest records the commit, not the toolchain, so the build prints the uv and
+  hatchling versions. Verified by `services/worker/tests/test_sdk_wheel.py` (two builds in
+  different directories give the same SHA-256, a different clock changes it, manifest equals the
+  wheel's own metadata, the pin matches the wheel's `Generator`, wheel holds only the SDK package,
+  a missing `uv` or clock fails with a message, and the wheel installs into a clean venv with
+  its locked `pydantic` from uv's wheel cache and imports: `uv sync --frozen --offline
+  --no-install-project`, `uv pip install --offline --no-deps`, `uv pip check`). That test needs
+  the wheels `uv sync --frozen` caches, as CI's step does; it was run after a fresh-cache,
+  fresh-venv `uv sync --all-packages --frozen`, but not in CI itself. Still open: reproducibility
+  was checked on one machine and one platform (macOS arm64, uv 0.13.1), not across machines or
+  CI; the web download route, Settings SDK tab and real-wheel check (PR 3 task 3); wheel signing
+  and publication to a package index (the SHA-256 in the manifest is an integrity check against
   corruption on the server, not a signature).
 - [ ] Enterprise Home on live runs (PR 4); assigning existing unassigned runs to an enterprise
   with an audit event.

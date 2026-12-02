@@ -127,13 +127,19 @@ This writes two files to `dist/sdk/` (gitignored; no wheel is ever committed), o
   `built_from_commit`. The commit ends in `-dirty` when `packages/sdk-python` has uncommitted
   changes, so a wheel built from a modified tree is never labelled as the clean commit.
 
-The build is reproducible: every timestamp in the wheel comes from `SOURCE_DATE_EPOCH`, which
-defaults to the commit time of `HEAD`, so rebuilding the same commit gives the same SHA-256.
-Set `SOURCE_DATE_EPOCH` yourself to build outside a git checkout (the script refuses to guess a
-clock). The wheel is built in a scratch directory and moved into place before the manifest, so a
-failed or interrupted build never leaves a half-written wheel; a wheel from an older version is
-removed after the new manifest is written. The version is declared once, in
-`packages/sdk-python/src/agentwatch_sdk/__init__.py`.
+The build is reproducible given the same toolchain: every timestamp in the wheel comes from
+`SOURCE_DATE_EPOCH`, which defaults to the commit time of `HEAD`. The same commit, the same
+`SOURCE_DATE_EPOCH`, the same uv and the pinned build backend (`hatchling==1.33.0` in the SDK's
+`[build-system]`, recorded in the wheel as `Generator`) give the same SHA-256; a different uv or
+hatchling can change the bytes. The manifest records the commit, not the toolchain, so
+`make sdk-wheel` prints the uv and hatchling versions it used (kept in the build log, for
+example `uv 0.13.1; hatchling 1.33.0`). Set `SOURCE_DATE_EPOCH` yourself to build outside a git
+checkout (the script refuses to guess a clock). The wheel is built in a scratch directory and
+moved into place before the manifest, so a failed or interrupted build never leaves a
+half-written wheel; a wheel from an older version is removed after the new manifest is written.
+The version is declared once, in `packages/sdk-python/src/agentwatch_sdk/__init__.py`.
+Treat `built_from_commit` as an opaque label: it can be `unknown` (the build could not ask git)
+or end in `-dirty` (the SDK sources had uncommitted changes), so do not parse it as a bare commit.
 
 Give the web server the directory through `AGENTWATCH_SDK_DIR` (mount or copy `dist/sdk` next to
 it; the default `../../dist/sdk` resolves from `apps/web`). The web app serves the wheel to

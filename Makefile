@@ -237,7 +237,7 @@ requirements: ## Export pinned requirements.txt files from the uv lockfiles, for
 	cd pipelines/versioning && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 	cd pipelines/orchestration && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 
-sdk-wheel: ## Build the Python SDK wheel and manifest.json into dist/sdk (AGENTWATCH_SDK_DIR for the web app; SOURCE_DATE_EPOCH defaults to the HEAD commit time, so the same commit gives the same SHA-256; SDK_WHEEL_DIR=<dir> optional)
+sdk-wheel: ## Build the Python SDK wheel and manifest.json into dist/sdk (SDK_WHEEL_DIR=<dir> optional; see docs/enterprise-accounts.md)
 	@command -v uv >/dev/null || { echo "uv is required to build the SDK wheel: https://docs.astral.sh/uv/" >&2; exit 1; }
 	uv run --no-project python scripts/build_sdk_wheel.py $(if $(SDK_WHEEL_DIR),--output "$(SDK_WHEEL_DIR)")
 
