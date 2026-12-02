@@ -30,16 +30,12 @@ from agentwatch_worker.identity_store import IdentityError, IdentityStore
 from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
-from agentwatch_worker.store import ConflictError, RunStore
+from agentwatch_worker.store import ConflictError, RunStore, database_url
 
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.store = RunStore(
-        os.environ.get(
-            "DATABASE_URL", "postgresql://agentwatch:agentwatch_dev@localhost:5432/agentwatch"
-        )
-    )
+    app.state.store = RunStore(database_url(os.environ))
     app.state.store.migrate()
     app.state.identity = IdentityStore(app.state.store)
     app.state.auth_hash_limiter = anyio.CapacityLimiter(AUTH_HASH_CONCURRENCY)
