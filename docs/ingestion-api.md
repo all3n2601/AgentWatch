@@ -54,11 +54,91 @@ Linux pressure/cgroup measurements or explicit unavailable values with nanosecon
 
 New runs return 201. Repeated identical imports return 200 and counts of newly added telemetry.
 Conflicting identities return 409, invalid contracts return 422, and missing runs return 404.
-A `POST` body over 16 MiB (`LEGACY_MAX_BODY_BYTES`, about twice the largest contract-valid run) returns 413 before
-authentication and before the body is buffered.
+A `POST` body over 16 MiB (`LEGACY_MAX_BODY_BYTES`, about twice the largest contract-valid run)
+returns 413, and a body not received within 10 seconds returns 408 (`400` for an invalid
+`Content-Length`). These bounds run before authentication, so an unauthenticated caller can
+receive them. A declared `Content-Length` over the cap is refused before the body is requested;
+a chunked body without one is read only until it exceeds the cap, so at most the cap plus one
+chunk is held in memory. Every response in this document except those of `/healthz`, `/readyz`
+and the documentation routes assumes a credential; see the next section.
 Database failures return 503 without exposing connection details. Empty optional telemetry batches
 are permitted; list requests accept 1–100 runs. The dashboard initially loads 100 and offers
 older-page loading when a cursor is available.
+
+## Authentication and tenancy
+
+The worker resolves every request to one principal from an `Authorization: Bearer <token>`
+header. `AGENTWATCH_AUTH_MODE` selects what an absent header means:
+
+| Mode | Absent `Authorization` header | Use |
+|---|---|---|
+| `required` (default) | `401` | Any shared or production deployment |
+| `open` | The platform service principal | Local development only; `make dev-worker` sets it for that command alone |
+
+A malformed value of `AGENTWATCH_AUTH_MODE`, or an `AGENTWATCH_SERVICE_TOKEN` shorter than 16
+characters, stops the worker at startup. A presented token is always checked, even in `open`
+mode: an unknown, revoked or expired token is `401` there too. Tokens are random, opaque and
+stored only as hashes. Passwords use argon2id (12 to 256 characters). A credential is never
+echoed in a response or a log.
+
+| Principal | Credential | Resolved from |
+|---|---|---|
+| Enterprise member | `aw_sess_...` session token from `POST /v1/auth/login` or `accept-invite` | `sessions`, 7 days absolute and 12 hours idle |
+| SDK key | `aw_live_...` key from `POST /v1/enterprise/keys` | `api_keys`, until revoked |
+| Platform admin | `aw_sess_...` session of a user with role `platform_admin` | `sessions` |
+| Platform service | `AGENTWATCH_SERVICE_TOKEN` (or no header in `open` mode) | The environment; its runs belong to no enterprise |
+
+| Route | Member | SDK key | Platform admin | Platform service |
+|---|---|---|---|---|
+| `GET /healthz`, `GET /readyz`, `/docs`, `/redoc`, `/openapi.json` | public | public | public | public |
+| `POST /v1/auth/login`, `POST /v1/auth/accept-invite` | public | public | public | public |
+| `POST /v1/auth/logout`, `GET /v1/auth/me` | yes | no | yes | no |
+| `/v1/admin/*` (enterprises, users, invites, key revoke, audit) | no | no | yes | no |
+| `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
+| `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
+| `/v1/policies/concurrency/*`, `GET /v1/live/attribution/model` | no | no | yes | yes |
+| `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
+
+`?enterprise=` accepts an enterprise UUID or `unassigned` and is honoured only for platform
+principals; members and keys are pinned to their own enterprise and the value is ignored.
+Runs recorded before accounts existed, and runs posted by a platform principal, have no
+enterprise ("unassigned") and are visible only to platform principals.
+
+Failures: `401` for an absent (in `required` mode), malformed, unknown, revoked or expired
+credential, with `WWW-Authenticate: Bearer` and one message for every cause; `403` for an
+authenticated principal the route does not allow, or one whose enterprise is suspended or whose
+user is deactivated (checked on every request, so suspension and revocation take effect on the
+next call); `404` for a run outside the caller's enterprise, identical to a run that does not
+exist; `429` with `Retry-After` for sign-in. Dependencies run before body validation, so an
+unauthenticated well-formed request is `401`, but malformed JSON can receive `422` before the
+credential is checked, and the body-size bounds above run first.
+
+A live run's `request_id` is unique per enterprise (unassigned runs form one more scope), so
+two enterprises may register the same `request_id` and receive different runs. Records and
+changes are keyed by `(run_id, record_id)` and `(run_id, change_id)`, so retried journals
+replay in each enterprise without conflict. Run history recorded before migration `0007` is
+not rewritten.
+
+Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policies/`, 16 KiB for
+`/v1/auth/`, `/v1/admin/` and `/v1/enterprise/`, and 16 MiB for legacy `/v1/runs`; each has a
+10-second receive timeout (`408`). `login` and `accept-invite` cost one argon2 operation each:
+at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
+`429`, and 10 failed sign-ins for one email within 15 minutes also return `429`. Both limits are
+per process or per database as noted in [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
+
+Bootstrap, with no default account: run `make create-admin EMAIL=you@example.com` once
+(password from `AGENTWATCH_ADMIN_PASSWORD` or a prompt). The admin signs in, creates an
+enterprise, and creates an invite; the response carries the invite token once, to be copied
+to the invitee (no email is sent). The invitee accepts it with a password, signs in, and creates
+SDK keys; a key is shown once at creation.
+
+Not part of this change, and not available yet: the web sign-in and admin pages, the Python
+SDK `api_key` argument and `model` label, the enterprise Home, and assigning existing runs to
+an enterprise. The in-repo clients (`publish`, the agent CLI, the dashboard's server fetches,
+the Python SDK) do not send an `Authorization` header yet, so against a worker in `required`
+mode they receive `401`; use `make dev-worker` (`open` mode) for local work until those
+changes land. Every route and field is described in [identity OpenAPI](../api/openapi/identity.json)
+and the live, policy and attribution documents.
 
 ## Dashboard behavior
 
@@ -80,7 +160,7 @@ AGENTWATCH_TEST_DATABASE_URL=postgresql://agentwatch:agentwatch_dev@localhost:54
 Each database test creates and removes its own uniquely named schema; it does not clear run history.
 CI supplies a dedicated PostgreSQL service and runs these checks automatically.
 
-This is a local development API for completed CPU/coding experiments, without authentication or
-live run state. Generalized agent intake, running/completed lifecycle, automatic updates, and model
-evaluation will be added next. The current UI still distinguishes observed queue delays from
-hardware saturation and does not claim calibrated ML confidence.
+This API stores completed CPU/coding experiments and live run state. Access is authenticated and
+scoped to an enterprise as described above; local development runs the worker in `open` mode, in
+which an absent header is the platform service. The current UI still distinguishes observed queue
+delays from hardware saturation and does not claim calibrated ML confidence.

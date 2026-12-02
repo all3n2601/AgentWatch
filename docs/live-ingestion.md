@@ -9,6 +9,14 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 
 ## Transport and producer flow
 
+Every route below needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`) or a member
+session records and reads the runs of its own enterprise, and a platform principal reads all
+runs or one enterprise's. A run of another enterprise is `404`, exactly like an unknown UUID.
+An absent credential is `401` in the default `required` mode and the platform service in `open`
+mode (local development only). Principals, modes, the route access table and the
+per-enterprise `request_id` rule are in
+[ingestion-api](ingestion-api.md#authentication-and-tenancy).
+
 1. `POST /v1/live/runs` with a retained `request_id`, `task_id`, lowercase SHA-256
    `configuration_digest`, unique `clock_ids` and resource/service registrations. The digest
    identifies configuration; the service cannot verify the underlying inputs. Resources are
@@ -89,10 +97,15 @@ start ticks are checked even on pending evidence. Completed steps cannot receive
 exact retries remain valid. Completed runs cannot receive new step events; registered late
 samples are permitted.
 
-Errors: `400` unparseable body/invalid Content-Length, `413` body size, `408` body timeout,
-`422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
+Errors: `401` absent, malformed, unknown, revoked or expired credential, `403` a principal the
+route does not allow or one whose enterprise is suspended, `404` unknown run or one outside the
+caller's enterprise, `400` unparseable body/invalid Content-Length, `413` body size, `408` body
+timeout, `422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
 `503` database unavailable or lock/statement timeout, and `500` unexpected internal storage
-failures. Oversized declared lengths are rejected before requesting a body/100 Continue.
+failures. Oversized declared lengths are rejected before requesting a body/100 Continue; a chunked body
+without a length is read only until it exceeds the cap, then refused with `413`. The body bounds
+run before authentication, so an unauthenticated caller can receive `400`, `408` or `413`, and
+malformed JSON can receive `422` before the credential is checked.
 Compressed bodies are not decompressed. Large integer/deep nesting parser limits can produce
 `400`; data parsed successfully but incompatible with the request envelope produces `422`.
 NUL/unpaired-surrogate text and timestamps outside the UTC datetime range are rejected as
@@ -194,7 +207,11 @@ states and the latency measurement are in [attribution serving](attribution-serv
   is set only when more rows exist: drain with it, then keep polling with the largest
   `sequence` received. Out-of-range values return `422`. A run's rows commit in `sequence`
   order (its inserts are serialized), so that cursor never skips a row.
-- `GET /v1/live/attribution/model` returns the same `model` object on its own.
+- `GET /v1/live/attribution/model` returns the same `model` object on its own; it is platform-only.
+- Attribution pages follow run scope: a member or key reads the attributions of its own
+  enterprise's runs and a foreign UUID is `404`, with no attribution work done for it. The
+  per-run `model` object and learned-model readings in those pages are visible to the run's own
+  enterprise; the model status route (and any future promotion or audit route) is platform-only.
 
 An unknown UUID returns `404` (`Live run not found`); the service never substitutes another
 run. A run that exists but has no terminal step returns `200` with an empty `attributions`
@@ -330,5 +347,11 @@ index remains available to both application versions.
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,
 rollback, cancellation, gaps, late evidence, availability, pagination, concurrent creation
-and populated-schema upgrades. Synthetic fixtures are test-only evidence. This API inherits
-the current local ingestion deployment boundary; authenticated shared deployment is B04 work.
+and populated-schema upgrades. Synthetic fixtures are test-only evidence. Authentication,
+enterprise scoping, the SDK-key and session store and the first-admin command are implemented in
+the worker (tests `test_auth.py`, `test_identity_*.py`, `test_tenancy_*.py`; migration `0007`;
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)). Not done: the web sign-in and admin
+pages, the SDK API-key header and `model` label, the enterprise Home, assigning existing runs to
+an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
+infer the other enterprises' aggregate volume). Containerized deployment of the worker remains
+B04 work.

@@ -1,6 +1,8 @@
 # Enterprise accounts, admin dashboard and SDK download: design
 
-Date: 2026-12-02. Status: draft for the owner's review. Nothing is built.
+Date: 2026-12-02. Status: PR 1 (the worker) is implemented on `feature/enterprise-identity-worker`
+and recorded in [ADR 0016](../../adr/0016-worker-owns-identity-and-tenancy.md); PRs 2 to 4 (web,
+SDK, enterprise Home) are not built.
 
 ## Intent
 
@@ -151,9 +153,11 @@ Route rules that follow from this:
   enterprise session or key is refused. An enterprise may see the policy link on its own
   run's detail, nothing else about policy.
 - **Attribution:** an enterprise member gets attribution for its own runs, computed by
-  the same rule baseline the project uses and labelled with method and version. Learned
-  models, the evidence audit and promotion evidence stay project-level and
-  platform-admin only.
+  the same rule baseline the project uses and labelled with method and version. The
+  per-run learned-model reading and `model` status object inside the attribution pages of
+  its own runs stay visible to that enterprise (a refinement of the earlier "admin-only"
+  line, ruling R9). The model status, promotion and evidence-audit routes stay
+  project-level and platform-admin only.
 - **Legacy `/v1/runs`** (the non-live path used by demos): platform admin and platform
   service only. SDK keys never write there, so the live idempotency fix is the only
   uniqueness change needed; the builder verifies `runs` has no cross-tenant collision.
@@ -215,6 +219,19 @@ built on demand) is left to the builder; it must be reproducible and versioned.
 PR 1 is a prerequisite for the others. Each PR branches from the latest `origin/main`;
 none is stacked on unmerged work.
 
+## Known limits (PR 1)
+
+- Global `sequence` values and the cursors built on them let one enterprise infer the other
+  enterprises' aggregate registration and telemetry volume. The anti-goal that no enterprise
+  can count or infer others' runs is therefore not fully met. Follow-up: opaque per-scope
+  cursors, an API and web cursor contract change.
+- A suspended enterprise's member cannot log out (`403`); the session works again on
+  reactivation.
+- Platform admins and the platform service may ingest into and change any enterprise's run.
+- `audit_events` is append-only by convention, not by a trigger.
+- Migration `0007` cannot be undone in place once two enterprises share ids; rollback means
+  restoring a backup. See ADR 0016 for the full list.
+
 ## Verification
 
 - Python: Ruff and pytest, including PostgreSQL integration tests in an isolated schema
@@ -245,5 +262,7 @@ packaging mechanism, and how the live-run overview adapter is shaped.
 - A "platform service" principal exists so the agent CLI, demos, CI and the Overview keep
   working; its runs are unassigned. Production refuses unauthenticated access by default.
 - Suspension and revocation stop writes at once and leave partial runs shown as unfinished.
-- Enterprises get rule-baseline attribution for their own runs; learned-model evidence is admin-only.
+- Enterprises get attribution for their own runs, including the per-run learned-model reading
+  carried in the attribution page (R9, refined from "learned-model evidence is admin-only");
+  the model status, promotion and audit routes remain platform-only.
 - Policy writes and legacy `/v1/runs` are platform-only.

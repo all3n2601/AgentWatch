@@ -1,0 +1,103 @@
+# 0016: The worker owns identity and tenant isolation
+
+Date: December 2, 2026. Status: proposed in the `feature/enterprise-identity-worker` PR. The
+design is in [enterprise accounts](../superpowers/specs/2026-12-02-enterprise-accounts-design.md);
+the HTTP behaviour is in [ingestion API](../ingestion-api.md#authentication-and-tenancy).
+
+AgentWatch was a single-operator tool: the worker API and the web app had no sign-in, and no run
+had an owner. Enterprises are to record runs from their own clusters and see only their own
+evidence, and the operator needs to create, suspend and audit them. The product sells correctly
+attributed evidence, so one enterprise reading, counting or inferring another's runs would defeat
+its purpose. The question was where identity and tenant filtering live.
+
+**Approaches.**
+
+| | Where identity and tenancy live | Trade-off |
+|---|---|---|
+| A (chosen) | The worker, in the same PostgreSQL database as the runs | Isolation sits in the store that holds the evidence and covers every client (web, SDK, agent CLI, attribution, future ML). One migration chain. |
+| B | Next.js with an auth library; the worker trusts a shared secret and a tenant header | Less sign-in code, but two sources of truth, and isolation depends on every web route sending the right header. SDK keys still need a worker-side check, so the worker would grow tenancy anyway. |
+| C | The Go control plane | It is a small stub and Compose does not run the worker. A third service to operate for no gain. |
+
+**Decision.** The worker owns identity and tenancy.
+
+- Migration `0007_enterprise_identity.sql` adds `enterprises`, `users`, `invites`, `sessions`,
+  `api_keys` and `audit_events`, and a nullable `enterprise_id` on `live_runs` and `runs`. Existing
+  rows keep `NULL` ("unassigned"); no history is rewritten or deleted.
+- `live_runs.request_id` is unique per `(enterprise_id, request_id)`, and live record and change
+  ids are unique per run (`(run_id, record_id)`, `(run_id, change_id)`). Otherwise a retried
+  registration or journal replay by one enterprise would resolve to, or conflict with, another's.
+- Four principals are resolved on every request from `Authorization: Bearer`: enterprise member
+  (session), SDK key, platform admin (session) and platform service (`AGENTWATCH_SERVICE_TOKEN`).
+  Store queries take a `Scope` and filter in SQL, so a route that forgets a filter cannot widen
+  access; a run outside the scope is `404`. A route-inventory test fails when a new route is not
+  classified as public, sign-in or guarded.
+- Passwords use argon2id (`argon2-cffi`); sessions, invite tokens and SDK keys are random, shown
+  once and stored as hashes. Sign-in is rate limited and the hashing work is bounded.
+- `AGENTWATCH_AUTH_MODE` is `required` by default. `open` keeps an absent header meaning the
+  platform service, for local development; `make dev-worker` sets it for its own command only.
+- The first platform admin comes from `make create-admin` (`identity_cli`); there is no default
+  account.
+
+**Consequences.** Isolation is enforced next to the data and tested per route; SSO later is
+another way to obtain a session mapped onto the same `users` table, so the tenancy code does not
+change. The costs are security-sensitive code in Python (hashing, sessions, rate limiting, audit)
+that the operator now owns, and no SSO, MFA or password-reset email: the admin issues a new
+invite. This change covers the worker only. The web sign-in and admin pages, the Python SDK
+`api_key` argument and `model` label, the enterprise Home and run assignment to an enterprise are
+later PRs, and the in-repo clients do not send a credential yet.
+
+## Known gaps and limits
+
+These are stated so reviewers and operators do not assume more isolation than exists.
+
+1. **Counts are not fully hidden.** `live_runs.sequence` and record `sequence` values come from
+   global sequences, and pages and cursors expose them. An enterprise can therefore infer the
+   other enterprises' aggregate registration and telemetry volume from the gaps in its own
+   values. The spec's anti-goal that no enterprise can "count or infer" others is not fully met.
+   Follow-up: opaque per-scope cursors (an API and web cursor contract change, out of scope
+   here). Run contents, ids and idempotency keys are not exposed.
+2. **Learned-model readings.** The spec limited learned-model evidence to the platform admin.
+   This implementation lets a member or SDK key read the per-run learned-model reading and
+   `model` status object inside the attribution pages of its own enterprise's runs. The model
+   status route (`/v1/live/attribution/model`) and any promotion or audit route stay
+   platform-only.
+3. **Suspension and logout.** A member of a suspended enterprise is refused `403` on every
+   route, including `POST /v1/auth/logout`, so it cannot revoke its own session. The session
+   works again when the enterprise is reactivated, until its normal expiry.
+4. **Limits are per process.** The hashing concurrency limiter (4 slots) lives in each uvicorn
+   process, so `workers` multiplies the number of simultaneous argon2 operations; the 2-second
+   wait that returns `429` is likewise per process. Login serialization is a PostgreSQL advisory
+   lock per email (3-second wait), shared by all processes, but the connection stays open through
+   one argon2 verification, so each process can hold up to 4 such connections.
+5. **Platform principals cross tenants.** A platform admin or the platform service may ingest
+   into, change and read any enterprise's run. Platform-posted runs belong to no enterprise.
+6. **The audit log is append-only by convention.** Application code only inserts; there is no
+   trigger or revoked privilege preventing an `UPDATE` or `DELETE` by a database role.
+7. **Public and pre-authentication surface.** `/docs`, `/redoc` and `/openapi.json` stay public.
+   Malformed JSON can receive `422` before the credential is checked, and the body-size and
+   timeout middleware (`400`, `408`, `413`) runs before authentication, so unauthenticated
+   callers can reach it.
+8. **Poisoned sign-in after an invite.** A caller who sent 10 failed sign-ins for an invitee's
+   email before the invite was accepted leaves that email rate limited. Accepting the invite
+   still returns a session, but the new user cannot sign in again until the 15-minute failure
+   window passes.
+9. **Not yet exercised by clients.** No in-repo client (publisher, agent CLI, dashboard server
+   fetches, Python SDK) sends a credential yet. Against a `required` worker they receive `401`.
+
+**Migration 0007, upgrade and recovery.** The migration is additive and transactional, but it
+drops the old `UNIQUE(request_id)` on `live_runs` and the global primary keys of `live_records` and
+`live_run_changes`. Once two enterprises share a `request_id` or a record id, those constraints
+cannot be restored, so a rollback of the schema means restoring a backup taken before upgrading;
+an application rollback alone needs no schema change. Upgrade in this order:
+
+1. Back up the database (`pg_dump`) and keep the backup until the upgrade is accepted.
+2. Deploy the new worker. Startup applies `0007` under the migration lock and refuses a malformed
+   `AGENTWATCH_AUTH_MODE` or an `AGENTWATCH_SERVICE_TOKEN` shorter than 16 characters.
+3. Run `AGENTWATCH_ADMIN_PASSWORD=<value from your secret store> make create-admin EMAIL=<address>`
+   once (or omit the variable to be prompted).
+4. Set `AGENTWATCH_SERVICE_TOKEN` on the worker and give the same value to the agent, CLI and web
+   server once they send it (they do not in this PR; until then keep their workers in `open` mode
+   or on a private network).
+
+`make dev-worker` runs in `AGENTWATCH_AUTH_MODE=open` and is for local development only; any shared
+or production deployment must leave the default `required`.

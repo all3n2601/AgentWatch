@@ -19,8 +19,8 @@ dev-web: ## Start the Next.js app
 dev-api: ## Start the Go control plane
 	go run ./apps/control-plane/cmd/server
 
-dev-worker: ## Start the ingestion API and initialize PostgreSQL schema
-	uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --reload --port 8090
+dev-worker: ## Start the ingestion API (auth mode open: local development only) and initialize PostgreSQL schema
+	AGENTWATCH_AUTH_MODE=open uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --reload --port 8090
 
 # EMAIL (a command-line or environment variable) reaches the recipe as an exported environment
 # value and is read as "$$EMAIL", so it is never interpolated into the command text. A
