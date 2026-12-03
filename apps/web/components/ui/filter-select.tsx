@@ -29,6 +29,7 @@ function FilterSelect({
   onValueChange,
   options,
   placeholder,
+  onClosed,
   className,
 }: {
   label: string;
@@ -38,6 +39,11 @@ function FilterSelect({
   onValueChange: (value: string) => void;
   options: readonly FilterOption[];
   placeholder?: string;
+  /**
+   * Called once the option list has closed and left the page (after its exit animation), for
+   * work that must not start while the list is still on screen.
+   */
+  onClosed?: () => void;
   className?: string;
 }) {
   return (
@@ -62,7 +68,10 @@ function FilterSelect({
           <SelectValue placeholder={placeholder ?? label} />
         )}
       </SelectTrigger>
-      <SelectContent className="rounded-xl border-line bg-glass-strong backdrop-blur-xl">
+      <SelectContent
+        className="rounded-xl border-line bg-glass-strong backdrop-blur-xl"
+        onCloseAutoFocus={onClosed}
+      >
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}

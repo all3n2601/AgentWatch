@@ -3,7 +3,7 @@
 import type { Route } from "next";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Building2 } from "lucide-react";
-import { useTransition } from "react";
+import { useRef, useTransition } from "react";
 import { FilterSelect } from "@/components/ui/filter-select";
 import {
   ALL_ENTERPRISES,
@@ -45,12 +45,18 @@ export function EnterpriseSelector({
   const router = useRouter();
   const search = useSearchParams();
   const [pending, startTransition] = useTransition();
+  // The choice waits here until the option list has left the page: navigating at once let the
+  // new page's render hold the closing list on screen until it finished loading.
+  const chosen = useRef<string | null>(null);
   if (!SCOPED_PATHS.includes(pathname)) return null;
 
   const selected = parseEnterpriseScope(search.get(ENTERPRISE_PARAM));
   const options = enterpriseScopeOptions(enterprises, selected);
 
-  function choose(value: string) {
+  function navigateToChoice() {
+    const value = chosen.current;
+    chosen.current = null;
+    if (value === null) return;
     const next = new URLSearchParams(search.toString());
     if (value === ALL_ENTERPRISES) next.delete(ENTERPRISE_PARAM);
     else next.set(ENTERPRISE_PARAM, value);
@@ -68,7 +74,10 @@ export function EnterpriseSelector({
         label="Enterprise"
         icon={Building2}
         value={selected ?? ALL_ENTERPRISES}
-        onValueChange={choose}
+        onValueChange={(value) => {
+          chosen.current = value;
+        }}
+        onClosed={navigateToChoice}
         options={options}
         className="h-11! max-w-56"
       />
