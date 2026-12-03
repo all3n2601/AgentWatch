@@ -509,6 +509,10 @@ test.describe("an admin's Home", () => {
     await signInAsAdmin(page);
     await page.goto("/?enterprise=unassigned");
     await expect(homeHeading(page)).toBeVisible();
+    // The loading state names the scope with the same sentence. Until React reveals the
+    // streamed page, both copies are in the DOM (the streamed one hidden), so wait for the
+    // loaded scope lines before looking for the sentence.
+    await expect(scopeLine(page)).toBeVisible();
     await expect(
       page.getByText(
         "Unassigned runs, recorded before accounts or by the platform",
