@@ -17,6 +17,32 @@ const plural = (count: number, noun: string, suffix = "s") =>
   `${count} ${noun}${count === 1 ? "" : suffix}`;
 
 /**
+ * Which runs the step figures come from: the newest runs of the selected model that were
+ * sampled, and how many of them had their steps read ("3 of the newest 20 runs of Qwen3").
+ * Shared by the scope line and the campus cards so both say the same thing.
+ */
+export function stepCoverageText(
+  scope: Pick<LiveOverview["scope"], "stepRunsSampled" | "stepRunsCovered">,
+  /** The selected model's display name; null is the group with no model recorded. */
+  modelLabel: string | null,
+): string {
+  // Fewer step readings than sampled runs: say how many, never the full sample.
+  const sampled =
+    scope.stepRunsCovered < scope.stepRunsSampled
+      ? `${count(scope.stepRunsCovered)} of the ${
+          scope.stepRunsSampled === 1
+            ? "1 newest run"
+            : `newest ${count(scope.stepRunsSampled)} runs`
+        }`
+      : scope.stepRunsSampled === 1
+        ? "the newest run"
+        : `the newest ${count(scope.stepRunsSampled)} runs`;
+  return modelLabel === null
+    ? `${sampled} with no model recorded`
+    : `${sampled} of ${modelLabel}`;
+}
+
+/**
  * What the page's figures cover. The run counts come from the newest listed runs and the
  * step figures from the selected model's newest runs; the sentence says so and never claims
  * to cover every run.
@@ -43,21 +69,7 @@ export function liveScopeLine({
     ? `Newest ${plural(scope.runsListed, "run")} recorded before accounts (unassigned)`
     : `Newest ${plural(scope.runsListed, "recorded run")} in ${scopeName}`;
   const older = listTruncated ? " (older runs are not counted)" : "";
-  // Fewer step readings than sampled runs: say how many, never the full sample.
-  const sampled =
-    scope.stepRunsCovered < scope.stepRunsSampled
-      ? `${count(scope.stepRunsCovered)} of the ${
-          scope.stepRunsSampled === 1
-            ? "1 newest run"
-            : `newest ${count(scope.stepRunsSampled)} runs`
-        }`
-      : scope.stepRunsSampled === 1
-        ? "the newest run"
-        : `the newest ${count(scope.stepRunsSampled)} runs`;
-  const target =
-    modelLabel === null
-      ? `${sampled} with no model recorded`
-      : `${sampled} of ${modelLabel}`;
+  const target = stepCoverageText(scope, modelLabel);
   return `${listed}${older}; step figures cover ${target}.`;
 }
 

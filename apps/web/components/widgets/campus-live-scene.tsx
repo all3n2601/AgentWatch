@@ -277,6 +277,7 @@ export function CampusLiveScene({
   labels,
   caption,
   legendItems = DATASET_LEGEND_ITEMS,
+  legendClassName,
   overlay,
   header,
   className,
@@ -289,6 +290,11 @@ export function CampusLiveScene({
   caption: string;
   /** Bead colours the traffic can show; defaults to the dataset Overview's. */
   legendItems?: readonly LegendItem[];
+  /**
+   * Extra classes for the legend block, which floats over the scene's left in the one-screen
+   * layout: a page with a long caption narrows it so the text wraps clear of the stage chips.
+   */
+  legendClassName?: string;
   overlay?: ReactNode;
   /** Page title block; in the one-screen layout it floats over the scene. */
   header?: ReactNode;
@@ -512,7 +518,6 @@ export function CampusLiveScene({
                   className={cn(
                     "glass-raised pointer-events-auto inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-semibold whitespace-nowrap text-ink transition-shadow outline-none @4xl:min-h-9 @4xl:gap-2 @4xl:px-3 @4xl:text-sm",
                     HIT_AREA,
-                    HIT_AREA,
                     "focus-visible:ring-[3px] focus-visible:ring-brand/40",
                     shown === id && "shadow-glow",
                   )}
@@ -601,6 +606,7 @@ export function CampusLiveScene({
           "order-5 fit:order-2",
           CAMPUS_ONLY,
           live && selected !== null && STEPPED_ASIDE,
+          legendClassName,
         )}
         items={legendItems}
         caption={caption}

@@ -235,14 +235,19 @@ unavailable), fed by `lib/live-campus-status.ts` from the figures above and not 
 `lib/campus-status.ts`. What each building says:
 
 - **Agent gateway:** "N runs listed", the newest-N sample (never "all runs"), the runs in the
-  selected model group and, when step details were read, the steps counted.
+  selected model group and, when step details were read, "Steps recorded" (every step the read
+  runs reported, including untimed and unfinished ones) with "Step figures from: M of the newest
+  N runs of <model>", the scope line's own wording.
 - **Model runtime, Retrieval, CPU tool:** the number of model, retrieval and tool calls the
-  sampled runs recorded (a lower bound, "at least", while steps wait for a missing revision), or
-  "Unavailable" when step details could not be read; a call type with no calls is a measured
-  zero. These buildings carry no colour and read "Not judged": excess wait is measured against a
-  clean-replay baseline, a live run is recorded once and has none, so "Excess wait" is
-  "Unavailable" and the roads between the buildings carry plain beads. The rule baseline's
-  verdict is not used here (it names only `cpu_sandbox` and is not per stage).
+  sampled runs recorded, stated with the runs it covers ("12 model calls recorded across 5 of 20
+  sampled runs") and as "at least" when a sampled run's steps could not be read or steps wait for
+  a missing revision, or "Unavailable" when step details could not be read at all; a call type
+  with no calls is a measured zero. The building chip's accessible name carries the same text,
+  so it is never read as a count over the group's listed runs. These buildings carry no colour and
+  read "Not judged": excess wait is measured against a clean-replay baseline, a live run is
+  recorded once and has none, so "Excess wait" is "Unavailable" and the roads between the
+  buildings carry plain beads. The rule baseline's verdict is not used here (it names only
+  `cpu_sandbox` and is not per stage).
 - **Complete:** the run states as recorded (completed, failed, cancelled, in progress) and the
   share of completed or failed runs that failed (cancelled and in-progress runs are listed and
   left out of the share). It is coloured with the dataset campus's failure-share thresholds
@@ -251,6 +256,18 @@ unavailable), fed by `lib/live-campus-status.ts` from the figures above and not 
 
 The caption under the scene reads "Recorded runs, not live traffic; excess wait is not measured
 for live runs." Selecting a building opens its card on the page; it links nowhere.
+
+Shared interfaces this changed, for reviewers: `CampusLiveScene` (`components/widgets/campus-live-scene.tsx`)
+takes a required `caption: string` in place of `releaseName` (`components/model-overview.tsx`, the
+dataset Home, is the only other caller and passes `Recorded in <release>, not live traffic`, the
+text it showed before), plus optional `legendItems` (default `DATASET_LEGEND_ITEMS`, the four
+dataset items) and `legendClassName`; `StageStatus` (`lib/campus-status.ts`) gains the optional
+`statusWord`, shown on a stage card's badge instead of "No data" when set (no dataset stage sets
+it, and `campusStages` and `campusTraffic` behave as before); the scene's stage chips and its
+pause and back buttons gain an invisible 44 px hit area (classes only); `KeyValueList` values
+may wrap long unbroken text. The page-level scope sentence sits in a panel under the scene (not
+in the floating title block) so a long model label cannot run under a building chip, and
+`liveScopeLine` and the campus cards share `stepCoverageText` (`lib/live-home-view.ts`).
 
 ### What a Home view costs and how it is limited
 

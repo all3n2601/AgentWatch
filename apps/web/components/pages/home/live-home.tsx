@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { Info } from "lucide-react";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
+import { GlassPanel } from "@/components/ui/glass-panel";
 import { CampusLiveScene } from "@/components/widgets/campus-live-scene";
 import {
   EmptyState,
@@ -108,37 +110,34 @@ export function LiveHome({
           evidence panel below it (the panels scroll inside the page's own main column). */}
       <div className="fit:h-[calc(100%-4rem)] fit:shrink-0">
         <CampusLiveScene
-          header={
-            <PageHeader
-              title="Home"
-              description={scopeName}
-              scope={
-                <span
-                  data-testid="live-home-scope"
-                  className="block max-w-[40rem] min-w-0 text-sm wrap-anywhere sm:text-base"
-                >
-                  {liveScopeLine({
-                    scopeName,
-                    unassigned: enterprise === UNASSIGNED_SCOPE,
-                    scope: overview.scope,
-                    modelLabel:
-                      selected.label === null ? null : selected.displayName,
-                    listTruncated: load.listTruncated,
-                  })}
-                </span>
-              }
-            />
-          }
+          header={<PageHeader title="Home" description={scopeName} />}
           stages={liveCampusStages(overview)}
           traffic={liveCampusTraffic(overview)}
           labels={liveCampusLabels(overview)}
           caption={LIVE_CAMPUS_CAPTION}
           legendItems={LIVE_LEGEND_ITEMS}
+          legendClassName="fit:max-w-[22rem]"
         />
       </div>
       <div className="mt-4 space-y-4">
-        {/* Below the scene, not floating over it: any number of model groups wrap here without
-            covering the scene's building chips. */}
+        {/* Below the scene, not floating over it: a long scope sentence (a 128-character model
+            label) and any number of model groups wrap here without covering the scene's
+            building chips. */}
+        <GlassPanel padding="sm" className="rounded-2xl">
+          <p className="flex items-start gap-2 text-sm text-ink-muted">
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span data-testid="live-home-scope" className="min-w-0 break-words">
+              {liveScopeLine({
+                scopeName,
+                unassigned: enterprise === UNASSIGNED_SCOPE,
+                scope: overview.scope,
+                modelLabel:
+                  selected.label === null ? null : selected.displayName,
+                listTruncated: load.listTruncated,
+              })}
+            </span>
+          </p>
+        </GlassPanel>
         <LiveModelSwitcher
           groups={overview.groups}
           selectedKey={selected.key}

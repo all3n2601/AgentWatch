@@ -158,7 +158,9 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
 /**
  * Every link and button in the page's main landmark is at least 44 CSS pixels tall. A control
  * that is drawn smaller (the 3D campus's stage chips) counts when its `::after` hit area is
- * absolutely positioned and at least 44 pixels tall.
+ * absolutely positioned and at least 44 pixels tall. That reads only the pseudo-element's
+ * computed height and position: a hit area that an ancestor clips (as `overflow-x-clip` clips
+ * the "Agent gateway" chip at 390 px) would still pass, so this is not a visibility check.
  */
 async function expectTargetsAtLeast44(page: Page, name: string) {
   const small = await page.locator("main").evaluate((main) =>
@@ -176,6 +178,44 @@ async function expectTargetsAtLeast44(page: Page, name: string) {
       .filter(({ height }) => height < 43.5),
   );
   expect(small, `${name}: targets under 44 px`).toEqual([]);
+}
+
+/**
+ * No text of the page title block overlaps a stage chip of the campus: in the one-screen layout
+ * the block floats over the scene, so a long title would otherwise run under the chips.
+ */
+async function expectHeaderClearOfStageChips(page: Page, name: string) {
+  const overlaps = await page.evaluate(() => {
+    const block = document.querySelector("main h1")?.parentElement;
+    const legend = document.querySelector(
+      'ul[aria-label="Traffic legend"]',
+    )?.parentElement;
+    if (!block || !legend) return ["no title block or legend"];
+    const boxes = [...block.children, ...legend.children].map((child) =>
+      child.getBoundingClientRect(),
+    );
+    return [
+      ...document.querySelectorAll<HTMLElement>(
+        'ul[aria-label="Pipeline stages"] button',
+      ),
+    ]
+      .filter((chip) => {
+        const chipBox = chip.getBoundingClientRect();
+        return boxes.some(
+          (box) =>
+            box.width > 0 &&
+            box.left < chipBox.right &&
+            box.right > chipBox.left &&
+            box.top < chipBox.bottom &&
+            box.bottom > chipBox.top,
+        );
+      })
+      .map((chip) => chip.getAttribute("aria-label") ?? "");
+  });
+  expect(
+    overlaps,
+    `${name}: the title block or legend runs under stage chips`,
+  ).toEqual([]);
 }
 
 test("the enterprise Home fits in every state and passes the accessibility scan", async ({
@@ -228,6 +268,7 @@ test("the enterprise Home fits in every state and passes the accessibility scan"
     page.getByRole("region", { name: "Coverage notes" }),
   ).toBeVisible();
   await expectFits(page, "home with coverage notes");
+  await expectHeaderClearOfStageChips(page, "home");
   await expectTargetsAtLeast44(page, "home");
 
   // The unlabelled group and the long label are the switcher's widest links.
@@ -241,10 +282,15 @@ test("the enterprise Home fits in every state and passes the accessibility scan"
     "deliberately",
   );
   await expectFits(page, "home, long model label");
+  await expectHeaderClearOfStageChips(page, "home, long model label");
   await expectTargetsAtLeast44(page, "home, long model label");
   await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
   await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
   await expectFits(page, "home, unbroken 128-character label");
+  await expectHeaderClearOfStageChips(
+    page,
+    "home, unbroken 128-character label",
+  );
 
   // Worker down: the unavailable page.
   await takeAuthLiveListDown(request);

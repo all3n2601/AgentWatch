@@ -300,17 +300,17 @@ test.describe("the 3D campus on a member's Home", () => {
     ).toBeVisible();
     await expect(
       stages.getByRole("button", {
-        name: `Qwen3 1.7B · 2 runs: 1 model call recorded; ${unjudged}`,
+        name: `Qwen3 1.7B · 2 runs: 1 model call recorded across 2 sampled runs; ${unjudged}`,
       }),
     ).toBeVisible();
     await expect(
       stages.getByRole("button", {
-        name: `Retrieval: 0 retrieval calls recorded; ${unjudged}`,
+        name: `Retrieval: 0 retrieval calls recorded across 2 sampled runs; ${unjudged}`,
       }),
     ).toBeVisible();
     await expect(
       stages.getByRole("button", {
-        name: `CPU tool: 2 tool calls recorded; ${unjudged}`,
+        name: `CPU tool: 2 tool calls recorded across 2 sampled runs; ${unjudged}`,
       }),
     ).toBeVisible();
     await expect(
@@ -337,6 +337,9 @@ test.describe("the 3D campus on a member's Home", () => {
       page.getByText(text, { exact: true }).locator("visible=true");
     await expect(card("Not judged")).toBeVisible();
     await expect(card("Excess wait")).toBeVisible();
+    // The card says which runs its count covers, in the scope line's words.
+    await expect(card("Step figures from")).toBeVisible();
+    await expect(card("the newest 2 runs of Qwen3 1.7B")).toBeVisible();
     await expect(card("Unavailable")).toBeVisible();
 
     // None of the dataset campus's wording appears.

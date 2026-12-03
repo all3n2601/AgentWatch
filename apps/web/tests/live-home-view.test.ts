@@ -4,6 +4,7 @@ import {
   attributionLowerBound,
   coverageNotes,
   liveScopeLine,
+  stepCoverageText,
   stepsLowerBound,
   stepTimingNote,
   telemetryRatioText,
@@ -227,4 +228,29 @@ test("the unassigned scope reads as runs recorded before accounts, not 'in Unass
     "Newest 4 runs recorded before accounts (unassigned); step figures cover the newest 4 runs of alpha.",
   );
   assert.doesNotMatch(line, /in Unassigned runs/);
+});
+
+test("step coverage names how many sampled runs were read, singular-safe, and matches the scope line", () => {
+  const cover = (covered: number, sampled: number, label: string | null) =>
+    stepCoverageText(
+      { stepRunsCovered: covered, stepRunsSampled: sampled },
+      label,
+    );
+  assert.equal(
+    cover(5, 20, "Llama3 8B"),
+    "5 of the newest 20 runs of Llama3 8B",
+  );
+  assert.equal(cover(20, 20, "Llama3 8B"), "the newest 20 runs of Llama3 8B");
+  assert.equal(cover(1, 1, "Llama3 8B"), "the newest run of Llama3 8B");
+  assert.equal(
+    cover(0, 1, null),
+    "0 of the 1 newest run with no model recorded",
+  );
+  const line = liveScopeLine({
+    scopeName: "Acme",
+    scope: scope({ stepRunsCovered: 5, stepRunsSampled: 20 }),
+    modelLabel: "Llama3 8B",
+    listTruncated: false,
+  });
+  assert.ok(line.endsWith(`step figures cover ${cover(5, 20, "Llama3 8B")}.`));
 });

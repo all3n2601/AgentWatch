@@ -45,6 +45,7 @@ function overview(
     states?: Partial<States>;
     steps?: LiveOverview["steps"];
     runsListed?: number;
+    scope?: Partial<LiveOverview["scope"]>;
     selected?: Partial<LiveOverview["selected"]>;
   } = {},
 ): LiveOverview {
@@ -65,6 +66,7 @@ function overview(
       stepRunsSampled: 4,
       stepRunLimit: 20,
       newestRecordedAt: null,
+      ...patch.scope,
     },
     groups: [],
     selected: {
@@ -110,7 +112,12 @@ test("the gateway counts listed runs as a newest-N sample, never all runs", () =
   assert.equal(gateway.summary, "12 runs listed");
   assert.equal(fact(gateway, "Runs listed"), "12");
   assert.equal(fact(gateway, "Runs in the selected group"), "10");
-  assert.equal(fact(gateway, "Measured steps"), "6");
+  assert.equal(fact(gateway, "Steps recorded"), "6");
+  assert.equal(
+    fact(gateway, "Step figures from"),
+    "the newest 4 runs of Qwen3 1.7B",
+  );
+  assert.doesNotMatch(text(gateway), /Measured steps/);
   assert.doesNotMatch(text(gateway), /all runs/i);
   assert.equal(
     liveCampusStages(overview({ runsListed: 1 })).gateway.summary,
@@ -120,7 +127,7 @@ test("the gateway counts listed runs as a newest-N sample, never all runs", () =
 
 test("the gateway omits measured steps when step details are unavailable", () => {
   const { gateway } = liveCampusStages(overview({ steps: unavailableSteps }));
-  assert.equal(fact(gateway, "Measured steps"), undefined);
+  assert.equal(fact(gateway, "Steps recorded"), undefined);
   assert.deepEqual(
     gateway.facts.map((item) => item.label),
     ["Runs listed", "Runs in the selected group"],
@@ -130,12 +137,18 @@ test("the gateway omits measured steps when step details are unavailable", () =>
 test("model, retrieval and tool stages show recorded call counts and are never judged", () => {
   const stages = liveCampusStages(overview());
   const unjudged = "; excess wait is not measured for live runs";
-  assert.equal(stages.model.summary, `2 model calls recorded${unjudged}`);
+  assert.equal(
+    stages.model.summary,
+    `2 model calls recorded across 4 sampled runs${unjudged}`,
+  );
   assert.equal(
     stages.retrieval.summary,
-    `1 retrieval call recorded${unjudged}`,
+    `1 retrieval call recorded across 4 sampled runs${unjudged}`,
   );
-  assert.equal(stages.cpuTool.summary, `3 tool calls recorded${unjudged}`);
+  assert.equal(
+    stages.cpuTool.summary,
+    `3 tool calls recorded across 4 sampled runs${unjudged}`,
+  );
   for (const id of ["model", "retrieval", "cpuTool"] as const) {
     const stage = stages[id];
     // No clean-replay baseline exists for a live run, so no stage can be judged.
@@ -174,6 +187,91 @@ test("call counts are lower bounds while steps wait for a missing revision", () 
   );
   assert.equal(fact(stages.model, "Model calls"), "at least 2");
   assert.match(stages.model.summary, /^at least 2 model calls recorded/);
+});
+
+test("call counts name the runs they cover and are lower bounds when some sampled runs were not read", () => {
+  // A group of 30 runs: 20 sampled, only 5 of whose snapshots loaded.
+  const partial = liveCampusStages(
+    overview({
+      scope: { stepRunsCovered: 5, stepRunsSampled: 20 },
+      selected: { displayName: "Llama3 8B", label: "llama3:8b", runs: 30 },
+    }),
+  );
+  for (const id of ["model", "retrieval", "cpuTool"] as const) {
+    const stage = partial[id];
+    assert.match(
+      stage.summary,
+      /^at least \d+ .* recorded across 5 of 20 sampled runs;/,
+      id,
+    );
+    assert.equal(
+      fact(stage, "Step figures from"),
+      "5 of the newest 20 runs of Llama3 8B",
+      id,
+    );
+  }
+  assert.equal(fact(partial.model, "Model calls"), "at least 2");
+  assert.equal(fact(partial.gateway, "Steps recorded"), "at least 6");
+  assert.equal(
+    fact(partial.gateway, "Step figures from"),
+    "5 of the newest 20 runs of Llama3 8B",
+  );
+
+  // Every sampled run read: exact, no "at least", and the sample is still named.
+  const full = liveCampusStages(
+    overview({ scope: { stepRunsCovered: 20, stepRunsSampled: 20 } }),
+  );
+  assert.equal(fact(full.model, "Model calls"), "2");
+  assert.match(
+    full.model.summary,
+    /^2 model calls recorded across 20 sampled runs;/,
+  );
+  assert.equal(fact(full.gateway, "Steps recorded"), "6");
+  assert.equal(
+    fact(full.model, "Step figures from"),
+    "the newest 20 runs of Qwen3 1.7B",
+  );
+  assert.doesNotMatch(text(full.model), /at least/);
+
+  // A single sampled run is singular; the unlabelled group says so.
+  const single = liveCampusStages(
+    overview({
+      scope: { stepRunsCovered: 1, stepRunsSampled: 1 },
+      selected: { label: null, displayName: "No model recorded", runs: 1 },
+    }),
+  );
+  assert.match(single.model.summary, /across 1 sampled run;/);
+  assert.equal(
+    fact(single.model, "Step figures from"),
+    "the newest run with no model recorded",
+  );
+});
+
+test("no run read at all leaves every step figure Unavailable, with no coverage claim", () => {
+  const none = liveCampusStages(
+    overview({
+      steps: unavailableSteps,
+      scope: { stepRunsCovered: 0, stepRunsSampled: 20 },
+    }),
+  );
+  for (const id of ["model", "retrieval", "cpuTool"] as const) {
+    assert.equal(fact(none[id], "Step figures from"), undefined, id);
+    assert.doesNotMatch(none[id].summary, /sampled runs/, id);
+  }
+  assert.equal(fact(none.gateway, "Steps recorded"), undefined);
+  assert.equal(fact(none.gateway, "Step figures from"), undefined);
+});
+
+test("the chip names carry the coverage, so a chip read alone is not mistaken for the group's runs", () => {
+  const input = overview({
+    scope: { stepRunsCovered: 5, stepRunsSampled: 20 },
+    selected: { displayName: "Llama3 8B", label: "llama3:8b", runs: 30 },
+  });
+  const name = `${liveCampusLabels(input).model}: ${liveCampusStages(input).model.summary}`;
+  assert.equal(
+    name,
+    "Llama3 8B · 30 runs: at least 2 model calls recorded across 5 of 20 sampled runs; excess wait is not measured for live runs",
+  );
 });
 
 test("unavailable steps make every call-count stage say Unavailable, never zero", () => {

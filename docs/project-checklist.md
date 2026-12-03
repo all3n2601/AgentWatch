@@ -2318,22 +2318,44 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   request's session (same user id, within the 20 s read deadline plus the 5 s reuse); no pass or
   fail figure because live runs record no task result.
   2026-12-02, the 3D campus on the enterprise Home: the live Home now draws the dataset Home's
-  campus scene, fed by `lib/live-campus-status.ts` (dataset `campus-status.ts` unchanged). Excess
-  wait is intentionally unmeasured for live runs (no clean-replay baseline), so the model,
-  retrieval and CPU-tool buildings show recorded call counts with no colour and read "Not judged"
-  or "Unavailable"; the Complete building judges only the failed share of completed or failed
-  runs (never "passed"); the middle roads carry plain beads and the exit road flags failed
-  runs. Verified: `tests/live-campus-status.test.ts` (wording, null tones, unavailable steps,
-  state counts, shares, no NaN or Infinity), `pnpm test` 632 passed, `pnpm lint`, `pnpm typecheck` and `pnpm build` clean, full
-  `pnpm test:e2e` 204 passed (including the known expected failure in `keyboard.spec.ts`), with
-  `home-live.spec.ts`
-  (scene status text, legend, caption, no scene when the list is down, admin scope) and the Home
-  layout spec at 390, 768, 1280 and 200% zoom; by hand with the real stack (member and admin) in
-  Chromium at 1280, 768, 390 and 640 px wide, with WebGL and with it disabled (static picture).
+  campus scene, fed by `lib/live-campus-status.ts`; `lib/campus-status.ts` behaviour is unchanged
+  (an optional `statusWord` field was added to `StageStatus`). Excess wait is intentionally
+  unmeasured for live runs (no clean-replay baseline), so the model, retrieval and CPU-tool
+  buildings show recorded call counts with no colour and read "Not judged" or "Unavailable"; the
+  Complete building judges only the failed share of completed or failed runs (never "passed");
+  the middle roads carry plain beads and the exit road flags failed runs. Every step-derived
+  count (chip names, cards, gateway "Steps recorded") names the runs it covers ("across 5 of 20
+  sampled runs", "Step figures from: 5 of the newest 20 runs of <model>") and reads "at least"
+  when some sampled run's steps were not read or steps wait for a revision.
+  Shared interfaces changed by this (see `docs/enterprise-accounts.md`): `CampusLiveScene` takes
+  a required `caption` instead of `releaseName` plus optional `legendItems` and `legendClassName`
+  (the only other caller, `components/model-overview.tsx`, passes the same text as before);
+  `StageStatus.statusWord`; `KeyValueList` values may wrap; the scene's stage chips and its
+  pause and back buttons gained a 44 px invisible hit area (classes only); the 44 px gate in
+  `auth-layout.spec.ts` also accepts a 44 px `::after` and now fails when page title or legend
+  text runs under a stage chip.
+  Verified by automated checks: `tests/live-campus-status.test.ts` (wording, null tones,
+  unavailable steps, covered < sampled, covered = sampled, no run read, state counts, shares, no
+  NaN or Infinity), `pnpm test` 636 passed, `pnpm lint`, `pnpm typecheck` and `pnpm build` clean,
+  full `pnpm test:e2e` 204 passed (including the known expected failure in `keyboard.spec.ts`),
+  with `home-live.spec.ts` (scene status text, coverage in chip names, legend, caption, no scene
+  when the list is down, admin scope) and the Home layout spec at 390, 768, 1280 and 200% zoom
+  (no sideways scroll, axe, 44 px, no title or legend over a chip, including a 128-character
+  model label).
+  Checked by eye on the final layout (Chromium, real stack, member `member@acme-labs.test`,
+  2026-12-02): 1280x800 with WebGL (also with a 128-character model label, and a model card
+  opened), 768 wide and 390 wide full-page with WebGL, and 1280x800 with WebGL disabled (static
+  picture with the same chips, legend and caption). The admin view and 640 px (200% zoom) were
+  checked only by spec and by scroll-width, not by eye, on the final layout. No browser test
+  renders the dataset Home's ready-state scene (no dataset is configured on the dev stack or in
+  CI), so the dataset defaults (`DATASET_LEGEND_ITEMS`, the caption text, `statusWord` absent)
+  are verified by code reading and unit tests only.
   Not verified: a real screen reader, 360 and 1440 px, browsers other than Chromium, WebGL on a
   low-end GPU. Open: the static fallback picture and the 3D buildings carry green accent
-  panels that are art, not status; the gateway chip is partly cut at the left edge at 390 px (the
-  scene component is shared; the dataset Home was not checked at 390 px).
+  panels that are art, not status. Closed: the "Agent gateway" chip is cut at the left edge at
+  390 px on the dataset Home as well (same anchor, centring and `overflow-x-clip` in the shared
+  scene; the live Home adds nothing to it). Not done: beads still move on roads whose stage has
+  0 recorded calls.
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on

@@ -1,10 +1,11 @@
 import {
   failureTone,
   type RoadTraffic,
+  type StageFact,
   type StageId,
   type StageStatus,
 } from "./campus-status";
-import { stepsLowerBound } from "./live-home-view";
+import { stepCoverageText, stepsLowerBound } from "./live-home-view";
 import type { LiveOverview } from "./live-overview";
 import { formatQuantity } from "./measurement-format";
 
@@ -46,14 +47,48 @@ const callStages = {
   cpuTool: { name: "CPU tool", type: "tool", noun: "tool call" },
 } as const;
 
-/** "at least" is added to a count that steps still waiting for a revision may raise. */
+/** "at least" is added to a count that unread runs or steps may still raise. */
 const bounded = (value: string, lowerBound: boolean) =>
   lowerBound ? `at least ${value}` : value;
 
+/**
+ * Step figures count only the sampled runs whose steps were read. They are a lower bound when
+ * some sampled run was not read, or when steps wait for a revision that has not arrived.
+ */
+function stepFiguresAreLowerBound(overview: LiveOverview): boolean {
+  const { steps, scope } = overview;
+  return (
+    steps.available &&
+    (stepsLowerBound(steps.value) ||
+      scope.stepRunsCovered < scope.stepRunsSampled)
+  );
+}
+
+/** "5 of 20 sampled runs" when some were not read, else "20 sampled runs". */
+function sampledRunsText(scope: LiveOverview["scope"]): string {
+  const sampled = `${count(scope.stepRunsSampled)} sampled ${plural(scope.stepRunsSampled, "run")}`;
+  return scope.stepRunsCovered < scope.stepRunsSampled
+    ? `${count(scope.stepRunsCovered)} of ${sampled}`
+    : sampled;
+}
+
+/** The fact that names which runs a step figure covers, in the scope line's own words. */
+function stepFiguresFrom(overview: LiveOverview): StageFact {
+  const { selected, scope } = overview;
+  return {
+    label: "Step figures from",
+    value: stepCoverageText(
+      scope,
+      selected.label === null ? null : cutLabel(selected.displayName),
+    ),
+  };
+}
+
 function callStage(
   id: keyof typeof callStages,
-  steps: LiveOverview["steps"],
+  overview: LiveOverview,
 ): StageStatus {
+  const { steps } = overview;
   const { name, type, noun } = callStages[id];
   const callsLabel = `${noun[0].toUpperCase()}${noun.slice(1)}s`;
   if (!steps.available)
@@ -69,7 +104,7 @@ function callStage(
       ],
     };
   const calls = steps.value.byType.find((entry) => entry.id === type)?.value;
-  const lowerBound = stepsLowerBound(steps.value);
+  const lowerBound = stepFiguresAreLowerBound(overview);
   // A call type the snapshot never listed is not a measured zero.
   if (calls === undefined)
     return {
@@ -89,9 +124,10 @@ function callStage(
     name,
     tone: null,
     statusWord: NOT_JUDGED,
-    summary: `${shown} ${plural(calls, noun)} recorded; ${EXCESS_WAIT_UNMEASURED}`,
+    summary: `${shown} ${plural(calls, noun)} recorded across ${sampledRunsText(overview.scope)}; ${EXCESS_WAIT_UNMEASURED}`,
     facts: [
       { label: callsLabel, value: shown },
+      stepFiguresFrom(overview),
       { label: "Excess wait", value: UNAVAILABLE },
     ],
   };
@@ -149,13 +185,16 @@ function gatewayStage(overview: LiveOverview): StageStatus {
     },
   ];
   if (overview.steps.available)
-    facts.push({
-      label: "Measured steps",
-      value: bounded(
-        count(overview.steps.value.total),
-        stepsLowerBound(overview.steps.value),
-      ),
-    });
+    facts.push(
+      {
+        label: "Steps recorded",
+        value: bounded(
+          count(overview.steps.value.total),
+          stepFiguresAreLowerBound(overview),
+        ),
+      },
+      stepFiguresFrom(overview),
+    );
   return {
     id: "gateway",
     name: "Agent gateway",
@@ -172,9 +211,9 @@ export function liveCampusStages(
 ): Record<StageId, StageStatus> {
   return {
     gateway: gatewayStage(overview),
-    model: callStage("model", overview.steps),
-    retrieval: callStage("retrieval", overview.steps),
-    cpuTool: callStage("cpuTool", overview.steps),
+    model: callStage("model", overview),
+    retrieval: callStage("retrieval", overview),
+    cpuTool: callStage("cpuTool", overview),
     complete: completeStage(overview.states),
   };
 }
