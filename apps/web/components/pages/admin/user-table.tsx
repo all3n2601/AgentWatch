@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import type { UserRow } from "@/lib/admin-data";
 import {
   createPasswordResetAction,
+  revokeUserSessionsAction,
   setUserStatusAction,
 } from "@/lib/admin-actions";
 import { formatKeyTime } from "@/lib/own-keys";
@@ -31,14 +32,19 @@ const ROLE_LABEL: Record<UserRow["role"], string> = {
 };
 
 /**
- * The enterprise's users. Deactivating and issuing a password reset ask for confirmation;
- * reactivating is one click. A reset link is shown once in a notice below the table.
+ * The enterprise's users. Deactivating (optionally revoking the SDK keys the user created) and
+ * the reset dialog (issue a reset link, or sign the user out everywhere now) ask for
+ * confirmation; reactivating is one click. A reset link is shown once in a notice below the
+ * table.
  */
 export function UserTable({ users }: { users: readonly UserRow[] }) {
   const flow = useConfirmFlow<Pending>();
   const links = useRevealedLink();
   const [busy, startReactivate] = React.useTransition();
   const [failure, setFailure] = React.useState<string | null>(null);
+  // Ticked by default: a deactivated user's keys are usually meant to stop working too.
+  const [revokeKeys, setRevokeKeys] = React.useState(true);
+  const revokeHintId = React.useId();
 
   if (users.length === 0)
     return (
@@ -70,10 +76,11 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
       <TableRegion label="Users table" caption="Users of this enterprise">
         <thead>
           <tr>
-            <th scope="col">Email and actions</th>
+            <th scope="col">Email</th>
             <th scope="col">Status</th>
             <th scope="col">Role</th>
             <th scope="col">Created</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -83,7 +90,26 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
               <tr key={user.userId} data-status={user.status}>
                 <RowHeader className={active ? undefined : "text-ink-muted"}>
                   {user.email}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                </RowHeader>
+                <td className={CELL_CLASS}>
+                  {active ? (
+                    <StatusBadge
+                      label="Active"
+                      tone="success"
+                      icon={CircleCheck}
+                    />
+                  ) : (
+                    <StatusBadge label="Deactivated" tone="danger" icon={Ban} />
+                  )}
+                </td>
+                <td className={CELL_CLASS}>{ROLE_LABEL[user.role]}</td>
+                <td className={WRAP_CELL_CLASS}>
+                  <time dateTime={user.createdAt}>
+                    {formatKeyTime(user.createdAt)}
+                  </time>
+                </td>
+                <td className={CELL_CLASS}>
+                  <div className="flex items-center gap-2">
                     {active ? (
                       <>
                         <Button
@@ -91,12 +117,14 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
                           variant="glass"
                           size="pill"
                           aria-label={`Deactivate ${user.email}`}
-                          onClick={(event) =>
+                          onClick={(event) => {
+                            // Each deactivation starts with the option ticked.
+                            setRevokeKeys(true);
                             flow.ask(
                               { user, action: "deactivate" },
                               event.currentTarget,
-                            )
-                          }
+                            );
+                          }}
                         >
                           Deactivate
                         </Button>
@@ -104,7 +132,7 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
                           type="button"
                           variant="glass"
                           size="pill"
-                          aria-label={`Issue a password reset for ${user.email}`}
+                          aria-label={`Reset password for ${user.email}`}
                           onClick={(event) =>
                             flow.ask(
                               { user, action: "reset" },
@@ -129,23 +157,6 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
                       </Button>
                     )}
                   </div>
-                </RowHeader>
-                <td className={CELL_CLASS}>
-                  {active ? (
-                    <StatusBadge
-                      label="Active"
-                      tone="success"
-                      icon={CircleCheck}
-                    />
-                  ) : (
-                    <StatusBadge label="Deactivated" tone="danger" icon={Ban} />
-                  )}
-                </td>
-                <td className={CELL_CLASS}>{ROLE_LABEL[user.role]}</td>
-                <td className={WRAP_CELL_CLASS}>
-                  <time dateTime={user.createdAt}>
-                    {formatKeyTime(user.createdAt)}
-                  </time>
                 </td>
               </tr>
             );
@@ -167,22 +178,23 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
         destructive={!resetting}
         title={
           resetting
-            ? `Issue a password reset for “${target?.user.email}”?`
+            ? `Reset password for “${target?.user.email}”?`
             : `Deactivate “${target?.user.email}”?`
         }
         description={
           resetting ? (
             <>
-              This creates a one-time link that lets the user set a new
-              password. It is shown to you once and is not emailed. Any earlier
-              unused reset for this user stops working, and when the user uses
-              it all of their existing sessions end.
+              Issue reset link creates a one-time link that lets the user set a
+              new password. It is shown to you once and is not emailed. Any
+              earlier unused reset for this user stops working. Until the user
+              uses the link, their sessions and current password keep working.
+              Sign out everywhere now ends all of their sessions immediately;
+              their current password still signs in until a reset link is used.
             </>
           ) : (
             <>
               The user is signed out everywhere and cannot sign in until you
-              reactivate them. Their SDK keys keep working; revoke those
-              separately if needed. You cannot deactivate your own account.
+              reactivate them. You cannot deactivate your own account.
             </>
           )
         }
@@ -192,8 +204,24 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
           if (!target) throw new Error("No user is selected.");
           return target.action === "reset"
             ? createPasswordResetAction(target.user.userId)
-            : setUserStatusAction(target.user.userId, "deactivated");
+            : setUserStatusAction(
+                target.user.userId,
+                "deactivated",
+                revokeKeys,
+              );
         }}
+        alternate={
+          resetting
+            ? {
+                label: "Sign out everywhere now",
+                pendingLabel: "Signing out",
+                run: async () => {
+                  if (!target) throw new Error("No user is selected.");
+                  return revokeUserSessionsAction(target.user.userId);
+                },
+              }
+            : undefined
+        }
         onSuccess={(result) => {
           if ("link" in result) {
             // The reset notice takes focus itself when it mounts.
@@ -212,7 +240,31 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
         }}
         onClose={flow.close}
         onCloseFocus={flow.onCloseFocus}
-      />
+      >
+        {!resetting && (
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl py-2.5 text-sm font-medium text-ink has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-brand/40">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-5 shrink-0 accent-brand-strong outline-none"
+              checked={revokeKeys}
+              onChange={(event) => setRevokeKeys(event.target.checked)}
+              aria-describedby={revokeHintId}
+            />
+            <span className="min-w-0">
+              Also revoke their keys
+              <span
+                id={revokeHintId}
+                className="mt-1 block text-xs font-normal text-ink-muted"
+              >
+                Revokes every active SDK key this user created, and they stay
+                revoked if you reactivate the user. Keys belong to the
+                enterprise, so keys other members created keep working.
+                Unticked, the keys this user created keep working.
+              </span>
+            </span>
+          </label>
+        )}
+      </ConfirmSheet>
     </div>
   );
 }

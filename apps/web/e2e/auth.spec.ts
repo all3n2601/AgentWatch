@@ -449,3 +449,53 @@ test("a second browser signs up independently of the first", async ({
   ).toBeVisible();
   await context.close();
 });
+
+test("a member changes their password in Settings and their other browser is signed out", async ({
+  page,
+  request,
+  browser,
+}, testInfo) => {
+  const NEW_PASSWORD = "changed-member-password-TEST-3";
+  await signUpMember(page, request, MEMBER_EMAIL);
+  const other = await newSignedOutPage(
+    browser,
+    String(testInfo.project.use.baseURL),
+  );
+  await other.page.goto("/login");
+  await submitSignIn(other.page, MEMBER_EMAIL, MEMBER_PASSWORD);
+  await expect(
+    other.page.getByRole("heading", { level: 1, name: "Home" }),
+  ).toBeVisible();
+
+  await page.goto("/settings?view=account");
+  const section = page.getByRole("region", { name: "Change password" });
+  await section.getByLabel("Current password").fill("not-my-password-TEST");
+  await section.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await section.getByLabel("Confirm new password").fill(NEW_PASSWORD);
+  await section.getByRole("button", { name: "Change password" }).click();
+  await expect(section).toContainText("Your current password is incorrect.");
+  await expect(section.getByLabel("Current password")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+
+  await section.getByLabel("Current password").fill(MEMBER_PASSWORD);
+  await section.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await section.getByLabel("Confirm new password").fill(NEW_PASSWORD);
+  await section.getByRole("button", { name: "Change password" }).click();
+  await expect(section).toContainText(
+    "Your password was changed. 1 other session was signed out; you stay signed in here.",
+  );
+
+  // This browser stays signed in; the other one is sent to sign-in, where only the new
+  // password works.
+  await page.goto("/runs");
+  await expect(page).toHaveURL(/\/runs$/);
+  await other.page.goto("/runs");
+  await expect(other.page).toHaveURL(/\/login\?next=%2Fruns$/);
+  await submitSignIn(other.page, MEMBER_EMAIL, MEMBER_PASSWORD);
+  await expect(wrongCredentials(other.page)).toBeVisible();
+  await submitSignIn(other.page, MEMBER_EMAIL, NEW_PASSWORD);
+  await expect(other.page).toHaveURL(/\/runs$/);
+  await other.context.close();
+});

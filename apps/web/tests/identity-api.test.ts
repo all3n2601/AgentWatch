@@ -258,7 +258,7 @@ test("admin and enterprise routes use the openapi paths, methods and bodies", as
     [`GET /v1/admin/enterprises/${enterpriseId}/keys`]: { keys: [key] },
     [`GET /v1/admin/users?enterprise=${enterpriseId}`]: { users: [adminUser] },
     "GET /v1/admin/users": { users: [adminUser] },
-    [`PATCH /v1/admin/users/${userId}`]: adminUser,
+    [`PATCH /v1/admin/users/${userId}`]: { ...adminUser, keys_revoked: 0 },
     [`POST /v1/admin/users/${userId}/password-reset`]: invite,
     "POST /v1/admin/invites": invite,
     [`POST /v1/admin/keys/${keyId}/revoke`]: key,
@@ -346,4 +346,72 @@ test("a trailing slash on the base URL does not double up", async () => {
   });
   await api.me("t");
   assert.equal(calls[0], `${BASE}/v1/auth/me`);
+});
+
+test("deactivating with revokeKeys sends revoke_keys and parses the revoked count", async () => {
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const changed = {
+    ...USER,
+    status: "deactivated",
+    enterprise_id: null,
+    created_at: "2026-12-02T10:00:00Z",
+    keys_revoked: 2,
+  };
+  const { api, calls } = clientReturning(() => json(changed));
+  const result = await api.setUserStatus(userId, "deactivated", {
+    revokeKeys: true,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.data.keys_revoked, 2);
+  assert.equal(calls[0]?.url, `${BASE}/v1/admin/users/${userId}`);
+  assert.equal(calls[0]?.init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
+    status: "deactivated",
+    revoke_keys: true,
+  });
+});
+
+test("signing a user out everywhere posts to the sessions route without a body", async () => {
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const { api, calls } = clientReturning(() =>
+    json({
+      ...USER,
+      enterprise_id: null,
+      created_at: "2026-12-02T10:00:00Z",
+      sessions_revoked: 3,
+    }),
+  );
+  const result = await api.revokeUserSessions(userId);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.data.sessions_revoked, 3);
+  assert.equal(
+    calls[0]?.url,
+    `${BASE}/v1/admin/users/${userId}/sessions/revoke`,
+  );
+  assert.equal(calls[0]?.init.method, "POST");
+  assert.equal(calls[0]?.init.body, undefined);
+});
+
+test("change password sends both passwords and keeps a wrong current password a 400", async () => {
+  const { api, calls } = clientReturning((call) =>
+    JSON.parse(String(call.init.body)).current_password === "right"
+      ? json({ other_sessions_revoked: 1 })
+      : json({ detail: "Current password is incorrect" }, 400),
+  );
+  const changed = await api.changePassword("right", NEW_PASSWORD);
+  assert.deepEqual(changed, { ok: true, data: { other_sessions_revoked: 1 } });
+  assert.equal(calls[0]?.url, `${BASE}/v1/auth/change-password`);
+  assert.equal(calls[0]?.init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
+    current_password: "right",
+    new_password: NEW_PASSWORD,
+  });
+  const wrong = await api.changePassword("wrong", NEW_PASSWORD);
+  assert.deepEqual(wrong, {
+    ok: false,
+    kind: "invalid_request",
+    message: "Current password is incorrect",
+  });
 });
