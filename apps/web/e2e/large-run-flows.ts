@@ -127,7 +127,12 @@ export async function liveViewFlow(
     budget: "firstTabVisible",
     action: () => page.goto(`/live?liveRun=${runId}`),
     ready: shown(
-      page.getByText(`${LARGE_LIVE_RECORDS} records received`).first(),
+      page
+        .getByText(
+          `${LARGE_LIVE_RECORDS.toLocaleString("en-US")} records received`,
+          { exact: true },
+        )
+        .first(),
     ),
   });
   for (const [tab, ready] of [

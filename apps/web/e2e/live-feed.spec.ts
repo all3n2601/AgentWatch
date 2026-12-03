@@ -67,7 +67,7 @@ test("a run moves from active to terminal and polling stops once it closes", asy
   await page.clock.runFor(POLL_MS);
   await expect(page.getByText("Final step totals")).toBeVisible();
   await expect(connection(page)).toContainText("Polling stopped");
-  await expect(page.getByText("3 records received for run")).toBeVisible();
+  await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
 
   const readsWhenClosed = (await runReads(request, runId)).length;
   await page.clock.runFor(10 * POLL_MS);
@@ -157,9 +157,12 @@ test("a dropped connection retries with backoff, keeps the last data and recover
   await expect(connection(page)).toContainText("Reconnecting (attempt 1)");
   await expect(connection(page)).toContainText("HTTP 503");
   // The last valid data and the selection stay on screen while retrying.
-  await expect(page.getByText("2 records received for run")).toContainText(
-    runId,
-  );
+  await expect(
+    page.getByText("2 records received", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${runId}` }),
+  ).toBeVisible();
   await expect(
     page.getByText("1 active · 0 failed or cancelled"),
   ).toBeVisible();
@@ -170,7 +173,7 @@ test("a dropped connection retries with backoff, keeps the last data and recover
   await advanceRun(request, runId);
   await page.getByRole("button", { name: "Retry now" }).click();
   await expect(connection(page)).toContainText("Connected");
-  await expect(page.getByText("3 records received for run")).toBeVisible();
+  await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
   // Every read after the first continued from the last record received.
   const reads = await runReads(request, runId);
   expect(reads[0]).toBe(0);
@@ -223,7 +226,7 @@ test("an unknown run is reported as not found and no other run is shown", async 
     .filter({ hasText: "Live run not found" });
   await expect(notFound).toContainText(missing);
   await expect(connection(page)).toContainText("Stopped");
-  await expect(page.getByText("records received for run")).toHaveCount(0);
+  await expect(page.getByText(/^[\d,]+ records? received$/)).toHaveCount(0);
 });
 
 test("a value that is not a UUID is rejected without reading any run", async ({
@@ -251,7 +254,7 @@ test("an off-contract response is retried and never rendered", async ({
   await expect(connection(page)).toContainText(
     "does not match live-contracts-v1",
   );
-  await expect(page.getByText("records received for run")).toHaveCount(0);
+  await expect(page.getByText(/^[\d,]+ records? received$/)).toHaveCount(0);
 });
 
 test("unavailable samples are shown as gaps with their state, never as zero", async ({
@@ -363,9 +366,12 @@ test("exports contain the selected UUID only, even after switching runs mid-requ
 
   await page.clock.install();
   await page.goto(`/live?liveRun=${first}`);
-  await expect(page.getByText("2 records received for run")).toContainText(
-    first,
-  );
+  await expect(
+    page.getByText("2 records received", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${first}` }),
+  ).toBeVisible();
 
   // Start a slow read of the first run, then switch to the second while it is in flight.
   await advanceRun(request, first);
@@ -375,16 +381,19 @@ test("exports contain the selected UUID only, even after switching runs mid-requ
     .getByRole("link", { name: new RegExp(second.slice(0, 8)) })
     .click();
   await expect(page).toHaveURL(new RegExp(`liveRun=${second}`));
-  await expect(page.getByText("302 records received for run")).toContainText(
-    second,
-  );
+  await expect(
+    page.getByText("302 records received", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${second}` }),
+  ).toBeVisible();
   await expect
     .poll(async () => (await runReads(request, first)).length)
     .toBe(2);
   // The delayed response for the first run was delivered but never applied.
-  await expect(page.getByText("records received for run")).toContainText(
-    second,
-  );
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${second}` }),
+  ).toBeVisible();
   await expect(page.getByText(first)).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Evidence" }).click();
@@ -488,7 +497,7 @@ for (const skewMs of [-60_000, 60_000])
     // A new record arrives: its age is anchored again on this browser's clock.
     await advanceRun(request, runId);
     await page.clock.runFor(POLL_MS);
-    await expect(page.getByText("3 records received for run")).toBeVisible();
+    await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
     await expect(feedTile(page)).toContainText("Receiving");
     await expect(tile(page, "Last record received")).toContainText("Just now");
   });
@@ -533,11 +542,11 @@ test.describe("checking a completed run for late evidence", () => {
     );
 
     await expect(lateCheck(page)).toHaveText(
-      /^Checked at .+: no new evidence\.$/,
+      /^Checked .+ · no new records$/,
     );
     await expect(checkButton(page)).toHaveText("Check for late evidence");
     await expect(checkButton(page)).toBeEnabled();
-    await expect(page.getByText("3 records received for run")).toBeVisible();
+    await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
   });
 
   test("reports how many new records the check found", async ({
@@ -560,9 +569,9 @@ test.describe("checking a completed run for late evidence", () => {
     await advanceRun(request, runId);
     await checkButton(page).click();
     await expect(lateCheck(page)).toHaveText(
-      /^Checked at .+: 1 new record received\.$/,
+      /^Checked .+ · 1 new record$/,
     );
-    await expect(page.getByText("4 records received for run")).toBeVisible();
+    await expect(page.getByText("4 records received", { exact: true })).toBeVisible();
   });
 
   test("shows the error when the check fails", async ({ page, request }) => {
@@ -584,7 +593,7 @@ test.describe("checking a completed run for late evidence", () => {
     await advanceRun(request, runId);
     await checkButton(page).click();
     await expect(lateCheck(page)).toHaveText(
-      /^Check failed at .+: The live API responded with HTTP 503\.$/,
+      /^Check failed .+ · The live API responded with HTTP 503\.$/,
     );
     // The run's last valid data stays shown.
     await expect(page.getByText("Final step totals")).toBeVisible();
