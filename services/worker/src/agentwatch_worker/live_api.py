@@ -1,9 +1,11 @@
 """Live transport: bounded JSON batches and cursor-based polling, separate from imports."""
 
+from typing import Annotated, get_args
 from uuid import UUID
 
 from agentwatch_sdk.live import (
     MAX_CURSOR,
+    MAX_RUN_SEARCH_LENGTH,
     TERMINAL_STATES,
     BatchResult,
     ChangeResult,
@@ -14,6 +16,7 @@ from agentwatch_sdk.live import (
     RunCreate,
     RunPage,
     RunSnapshot,
+    State,
     StepEvent,
 )
 from agentwatch_sdk.policy import RunPolicy
@@ -22,6 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, R
 from agentwatch_worker.attribution_api import attribute_after_ingest
 from agentwatch_worker.auth import AUTH_ERRORS, PLATFORM_KINDS, Caller, EnterpriseFilter, read_scope
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
+from agentwatch_worker.live_run_filter import RunFilter, normalized_search
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
 from agentwatch_worker.store import ConflictError
@@ -38,6 +42,8 @@ WRITE_ERRORS = {
         "description": f"Live body upload exceeds {BODY_TIMEOUT_SECONDS} seconds",
     },
 }
+# A state filter names each recorded state at most once.
+RUN_STATE_COUNT = len(get_args(State))
 MISSING_RUN = {404: {"model": ErrorResponse, "description": "Selected live run does not exist"}}
 
 router = APIRouter(
@@ -77,15 +83,35 @@ def create_run(registration: RunCreate, request: Request, response: Response, ca
     return result
 
 
-@router.get("", response_model=RunPage)
+@router.get(
+    "",
+    response_model=RunPage,
+    description="Runs in the caller's scope, newest first, optionally filtered. `q` matches a "
+    "run id by prefix (a full id included) or the registered task id or model label by "
+    "case-insensitive substring; surrounding whitespace is ignored and `%`/`_` match "
+    "themselves. Repeat `state` to keep any of several recorded states. Continue with "
+    "`before=<next_cursor>` and the same filters. `include_counts=true` adds `counts`: every "
+    "run in the scope (`total`) and the runs matching the filters across all pages "
+    "(`matched`), read in the same snapshot as the page.",
+)
 def list_runs(
     request: Request,
     caller: Caller,
     enterprise: EnterpriseFilter = None,
     before: int | None = Query(None, gt=0, le=MAX_CURSOR),
     limit: int = Query(50, ge=1, le=100),
+    q: str | None = Query(None, max_length=MAX_RUN_SEARCH_LENGTH),
+    state: Annotated[list[State] | None, Query(max_length=RUN_STATE_COUNT)] = None,
+    include_counts: bool = Query(False),
 ):
-    return store(request).list_runs(before, limit, scope=read_scope(caller, enterprise))
+    scope = read_scope(caller, enterprise)
+    try:
+        run_filter = RunFilter(search=normalized_search(q), states=frozenset(state or ()))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return store(request).list_runs(
+        before, limit, scope=scope, run_filter=run_filter, include_counts=include_counts
+    )
 
 
 @router.get("/{run_id}", response_model=RunSnapshot, responses=MISSING_RUN)

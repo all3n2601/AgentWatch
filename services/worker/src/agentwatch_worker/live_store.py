@@ -20,6 +20,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_run_filter import NO_FILTER, RunFilter
 from agentwatch_worker.store import ConflictError, RunStore
 
 MAX_RECORDS = 100_000
@@ -422,17 +423,47 @@ class LiveStore:
                 "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
             }
 
-    def list_runs(self, before: int | None, limit: int, *, scope: Scope) -> dict:
+    def list_runs(
+        self,
+        before: int | None,
+        limit: int,
+        *,
+        scope: Scope,
+        run_filter: RunFilter = NO_FILTER,
+        include_counts: bool = False,
+    ) -> dict:
+        """One page of runs in `scope` matching `run_filter`, newest first by `sequence`.
+
+        `before` is the previous page's `next_cursor`; because `sequence` never changes, paging
+        with the same filter neither repeats nor skips a run, except one whose state changed
+        between pages (it is listed by its state at the time each page is read). With
+        `include_counts`, `counts` gives the scope's total and the filter's matches across the
+        whole history, read in the same snapshot as the page.
+        """
         # The scope is in the SQL, so next_cursor is taken only from rows the caller may see.
         predicate, params = scope.predicate("enterprise_id")
+        matching, filter_params = run_filter.predicate()
         with self.connect() as conn:
+            if include_counts:
+                # One snapshot for the page and its counts, so they never disagree.
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             rows = conn.execute(
                 "SELECT run_id,registration,state,revision,cleanup_requested,created_at,updated_at,"
-                f"sequence FROM live_runs WHERE {predicate} AND (%s::bigint IS NULL OR sequence<%s) "
-                "ORDER BY sequence DESC LIMIT %s",
-                (*params, before, before, limit + 1),
+                f"sequence FROM live_runs WHERE {predicate} AND {matching} "
+                "AND (%s::bigint IS NULL OR sequence<%s) ORDER BY sequence DESC LIMIT %s",
+                (*params, *filter_params, before, before, limit + 1),
             ).fetchall()
+            counts = (
+                conn.execute(
+                    f"SELECT count(*) AS total, count(*) FILTER (WHERE {matching}) AS matched "
+                    f"FROM live_runs WHERE {predicate}",
+                    (*filter_params, *params),
+                ).fetchone()
+                if include_counts
+                else None
+            )
         return {
             "runs": rows[:limit],
             "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
+            "counts": counts,
         }

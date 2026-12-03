@@ -11,7 +11,8 @@ import {
   resetFixtureApi,
   takeSavedHistoryDown,
 } from "./fixture-control";
-import { fixtureRun, newRunId, snapshot } from "./live-runs";
+import { at, runSummary } from "../tests/live-fixtures";
+import { newRunId, snapshot } from "./live-runs";
 import { newSavedRunId, savedRun } from "./saved-runs";
 
 // F04: the Runs page filters, paging, preview and comparison ticks, and that all of them
@@ -34,15 +35,37 @@ async function savedRuns(request: APIRequestContext, count: number) {
   return ids.reverse();
 }
 
-async function liveRuns(request: APIRequestContext, count: number) {
+/**
+ * Live runs with sequences 1..count, newest first in the result. `describe` gives a run's
+ * state and task id by sequence; the default is a running run of the shared fixture task.
+ */
+async function liveRuns(
+  request: APIRequestContext,
+  count: number,
+  describe: (sequence: number) => {
+    state?: string;
+    taskId?: string;
+  } = () => ({}),
+) {
   const ids: string[] = [];
   for (let sequence = 1; sequence <= count; sequence += 1) {
     const id = newRunId();
     ids.push(id);
-    await registerRun(
-      request,
-      fixtureRun(id, [snapshot(id, {})], { sequence }),
-    );
+    const { state = "running", taskId } = describe(sequence);
+    // Registration times follow the sequence, so the list order is the sequence order.
+    const summary = runSummary(id, sequence, state, {
+      createdAt: at(sequence),
+    });
+    await registerRun(request, {
+      summary:
+        taskId === undefined
+          ? summary
+          : {
+              ...summary,
+              registration: { ...summary.registration, task_id: taskId },
+            },
+      states: [snapshot(id, { state })],
+    });
   }
   return ids.reverse();
 }
@@ -60,10 +83,10 @@ const pager = (page: Page) =>
   page.getByRole("navigation", { name: "Run list pages" });
 const compareBox = (page: Page, id: string) =>
   page.getByRole("checkbox", { name: new RegExp(id.slice(0, 8)) });
-/** The "N of M match" figure in the summary strip. */
+/** The "N of M loaded match" figure in the summary strip. */
 const matchCount = (page: Page) =>
   page
-    .getByRole("region", { name: "Runs matching the filters" })
+    .getByRole("region", { name: "Loaded runs matching the filters" })
     .getByRole("listitem")
     .first();
 const matches = (count: number) => new RegExp(`^\\s*${count}\\s*of `);
@@ -117,7 +140,7 @@ test("search and Clear filters update the list, its count and the address", asyn
 }) => {
   const saved = await savedRuns(request, 3);
   await page.goto("/runs");
-  const search = page.getByRole("searchbox", { name: /Search loaded runs/ });
+  const search = page.getByRole("searchbox", { name: /Search runs by ID/ });
   await search.fill(saved[1]);
   await expect(page).toHaveURL(new RegExp(`q=${saved[1]}`));
   await expect(runRowButton(page, saved[1])).toBeVisible();
@@ -189,8 +212,6 @@ test("the older and newest live-run links keep the filters and ticked runs", asy
   await page.goto("/runs");
   for (const id of saved) await compareBox(page, id).check();
   await choose(page, "Source", "Live");
-  // Fixture live runs share one registration time, so their order within a page is by id;
-  // counts, not positions, show which live page is loaded.
   await expect(matchCount(page)).toHaveText(matches(50));
 
   await page.getByRole("link", { name: "Older live runs" }).click();
@@ -254,4 +275,110 @@ test("a filter that only older history matches is kept until those runs load", a
   await expect(runRowButton(page, cpu)).toBeVisible();
   await expect(filter(page, "Kind")).not.toContainText("not in loaded runs");
   await expect(page).toHaveURL(/kind=cpu/);
+});
+
+const searchBox = (page: Page) =>
+  page.getByRole("searchbox", { name: /Search runs by ID/ });
+
+test("search finds a live run beyond the loaded page and counts matches across the history", async ({
+  page,
+  request,
+}) => {
+  // The oldest of 60 live runs is not on the newest page of 50.
+  const live = await liveRuns(request, 60, (sequence) =>
+    sequence === 1 ? { taskId: "needle-task-r1" } : {},
+  );
+  const oldest = live[59];
+  await page.goto("/runs");
+  await expect(runRowButton(page, oldest)).toHaveCount(0);
+  await expect(page.getByText("60 live runs · 50 on this page")).toBeVisible();
+
+  await searchBox(page).fill("NEEDLE-task");
+  await expect(
+    page.getByText("1 of 60 live runs match across the whole history"),
+  ).toBeVisible();
+  await expect(runRowButton(page, oldest)).toBeVisible();
+  await expect(page).toHaveURL(/q=NEEDLE-task/);
+
+  // A run id prefix finds the run too, and a reload keeps the search.
+  await searchBox(page).fill(live[58].slice(0, 8));
+  await expect(runRowButton(page, live[58])).toBeVisible();
+  await page.reload();
+  await expect(searchBox(page)).toHaveValue(live[58].slice(0, 8));
+  await expect(runRowButton(page, live[58])).toBeVisible();
+
+  await searchBox(page).fill("no-run-has-this-text");
+  await expect(page.getByText("No runs match these filters")).toBeVisible();
+  await expect(
+    page.getByText("No live run matches across the whole history."),
+  ).toBeVisible();
+});
+
+test("State filters live runs across the history and pages under the filter", async ({
+  page,
+  request,
+}) => {
+  // 120 live runs, every second one failed: 60 need attention, more than one live page.
+  const live = await liveRuns(request, 120, (sequence) => ({
+    state: sequence % 2 === 0 ? "failed" : "completed",
+  }));
+  const failed = live.filter((_, index) => index % 2 === 0);
+  await page.goto("/runs");
+  await choose(page, "State", "Needs attention");
+  await expect(page).toHaveURL(/state=needs_attention/);
+  await expect(
+    page.getByText(
+      "60 of 120 live runs match across the whole history · 50 on this page",
+    ),
+  ).toBeVisible();
+  await expect(matchCount(page)).toHaveText(matches(50));
+  await expect(pager(page)).toContainText("Page 1 of 2");
+  await expect(runRowButton(page, failed[0])).toBeVisible();
+
+  await pager(page).getByRole("button", { name: "Next" }).click();
+  await expect(pager(page)).toContainText("Page 2 of 2");
+  await expect(runRowButton(page, failed[25])).toBeVisible();
+  await pager(page).getByRole("button", { name: "Previous" }).click();
+  await expect(pager(page)).toContainText("Page 1 of 2");
+
+  await page.getByRole("link", { name: "Older live runs" }).click();
+  await expect(page).toHaveURL(/liveBefore=/);
+  await expect(page).toHaveURL(/state=needs_attention/);
+  await expect(filter(page, "State")).toContainText("Needs attention");
+  await expect(matchCount(page)).toHaveText(matches(10));
+  await expect(runRowButton(page, failed[59])).toBeVisible();
+  await expect(page.getByRole("link", { name: "Older live runs" })).toHaveCount(
+    0,
+  );
+
+  // A new filter on an older page reads the newest page under that filter.
+  await choose(page, "State", "Done");
+  await expect(page).not.toHaveURL(/liveBefore=/);
+  await expect(
+    page.getByText(
+      "60 of 120 live runs match across the whole history · 50 on this page",
+    ),
+  ).toBeVisible();
+  await expect(runRowButton(page, live[1])).toBeVisible();
+});
+
+test("Kind and Top resource say how they treat live runs instead of counting them", async ({
+  page,
+  request,
+}) => {
+  await liveRuns(request, 3);
+  await registerSavedRun(request, savedRun(newSavedRunId(), { sequence: 1 }));
+  await page.goto("/runs?kind=coding");
+  await expect(
+    page.getByText(
+      "No live runs match Kind “Coding tool”: all 3 live runs are agent runs.",
+    ),
+  ).toBeVisible();
+  await page.goto("/runs?resource=cpu_sandbox");
+  await expect(
+    page.getByText(/live runs are left out by Top resource/i),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/saved-run filters apply to loaded runs only/),
+  ).toBeVisible();
 });
