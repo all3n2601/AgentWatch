@@ -9,9 +9,9 @@ import {
   type DisplayPreferences,
 } from "@/lib/settings-page";
 import {
+  applyThemePreference,
   DEFAULT_THEME_PREFERENCE,
   parseThemePreference,
-  resolveTheme,
   THEME_CHANGE_EVENT,
   THEME_STORAGE_KEY,
   type ThemePreference,
@@ -63,8 +63,6 @@ export function useDisplayPreferences() {
   return { preferences, save, saveError };
 }
 
-const DARK_QUERY = "(prefers-color-scheme: dark)";
-
 /**
  * The colour theme, through the same storage key, change event and `html`
  * classes as components/theme-toggle.tsx, which does not export its setter.
@@ -83,12 +81,7 @@ export function useThemePreference() {
       // Storage can be blocked; the theme then lasts until the next reload,
       // as with the top bar's toggle.
     }
-    const dark =
-      resolveTheme(next, window.matchMedia(DARK_QUERY).matches) === "dark";
-    const root = document.documentElement;
-    root.classList.toggle("dark", dark);
-    root.classList.toggle("light", !dark);
-    root.style.colorScheme = dark ? "dark" : "light";
+    applyThemePreference(next);
     window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   }, []);
   return { preference, select };
