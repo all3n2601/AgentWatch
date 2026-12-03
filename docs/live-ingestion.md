@@ -68,6 +68,8 @@ per-enterprise `request_id` rule are in
    to disposition. Always consume the full `steps` and `gaps` snapshot: older pending records
    can become applied/expired without a new arrival. Reconnect with the selected UUID/cursor.
 5. `GET /v1/live/runs?limit=50&before=...` lists live registrations and current run states.
+   Optional `q`, repeated `state` and `include_counts=true` search and count the whole history
+   in the caller's scope; see [ingestion API](ingestion-api.md#searching-the-live-run-list).
    History cursors decrease; record cursors increase. A missing selected live UUID is `404`.
    Both cursor parameters are bounded by PostgreSQL's signed bigint maximum (`2**63 - 1`);
    out-of-range cursors return `422` and the SDK rejects them before sending a request.

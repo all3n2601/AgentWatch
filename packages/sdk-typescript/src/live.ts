@@ -127,6 +127,11 @@ export interface RunChangeSnapshot {
   reason: string | null;
 }
 
+export interface RunCounts {
+  total: number;
+  matched: number;
+}
+
 export interface RunCreate {
   contract_version: "live-contracts-v1";
   request_id: string;
@@ -141,6 +146,7 @@ export interface RunCreate {
 export interface RunPage {
   runs: Array<RunSummary>;
   next_cursor: number | null;
+  counts?: RunCounts | null;
 }
 
 export interface RunPolicy {

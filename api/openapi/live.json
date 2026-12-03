@@ -232,6 +232,7 @@
           "live lifecycle"
         ],
         "summary": "List Runs",
+        "description": "Runs in the caller's scope, newest first, optionally filtered. `q` matches a run id by prefix (a full id included) or the registered task id or model label by case-insensitive substring; surrounding whitespace is ignored and `%`/`_` match themselves. Repeat `state` to keep any of several recorded states. Continue with `before=<next_cursor>` and the same filters. `include_counts=true` adds `counts`: every run in the scope (`total`) and the runs matching the filters across all pages (`matched`), read in the same snapshot as the page.",
         "operationId": "list_runs_v1_live_runs_get",
         "parameters": [
           {
@@ -279,6 +280,60 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "running",
+                      "completed",
+                      "failed",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 5
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "include_counts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Counts"
             }
           }
         ],
@@ -1672,6 +1727,25 @@
         ],
         "title": "RunChangeSnapshot"
       },
+      "RunCounts": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "matched": {
+            "type": "integer",
+            "title": "Matched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "matched"
+        ],
+        "title": "RunCounts",
+        "description": "Whole-history counts for a filtered list, read in the same snapshot as its page."
+      },
       "RunCreate": {
         "properties": {
           "contract_version": {
@@ -1774,6 +1848,16 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

@@ -15,14 +15,16 @@ import type {
 // describe the wire format only, so every response is parsed here before use. Objects are
 // loose: the service may add fields compatibly, and a JSON export must keep them as received.
 
-const states = [
+/** The run states the worker records, in lifecycle order. */
+export const LIVE_RUN_STATES = [
   "queued",
   "running",
   "completed",
   "failed",
   "cancelled",
 ] as const;
-const runState = z.enum(states);
+export type LiveRunState = (typeof LIVE_RUN_STATES)[number];
+const runState = z.enum(LIVE_RUN_STATES);
 const timestamp = z.iso.datetime({ offset: true });
 /** Cursors and sequences are PostgreSQL bigints; JavaScript reads them exactly only up to this. */
 export const MAX_LIVE_CURSOR = Number.MAX_SAFE_INTEGER;
@@ -146,9 +148,17 @@ export const runSummarySchema = z.looseObject(
   runSummaryFields,
 ) satisfies z.ZodType<RunSummary>;
 
+const count = z.number().int().nonnegative();
+
 export const runPageSchema = z.looseObject({
   runs: z.array(runSummarySchema),
   next_cursor: sequence.nullable(),
+  /** Present when the request asked for counts: whole-history figures for the scope. */
+  counts: z
+    .looseObject({ total: count, matched: count })
+    .refine((counts) => counts.matched <= counts.total)
+    .nullable()
+    .optional(),
 }) satisfies z.ZodType<RunPage>;
 
 export const runSnapshotSchema = z.looseObject({

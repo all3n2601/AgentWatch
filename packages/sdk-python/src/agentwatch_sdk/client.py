@@ -3,14 +3,17 @@
 import math
 import os
 import re
+from collections.abc import Iterable
 from email.message import Message
+from typing import get_args
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
 from agentwatch_sdk.live import (
     MAX_CURSOR,
+    MAX_RUN_SEARCH_LENGTH,
     BatchResult,
     ChangeResult,
     CreateResult,
@@ -22,6 +25,7 @@ from agentwatch_sdk.live import (
     RunPage,
     RunSnapshot,
     RunStateCounts,
+    State,
 )
 from agentwatch_sdk.policy import (
     PolicyChange,
@@ -32,6 +36,7 @@ from agentwatch_sdk.policy import (
 )
 
 MAX_RESPONSE_BYTES = 8_388_608
+RUN_STATES = frozenset(get_args(State))
 API_KEY_VARIABLE = "AGENTWATCH_API_KEY"
 # Visible ASCII only: a space, control character or non-ASCII byte in a header value is either
 # rejected by the HTTP stack or lets a pasted newline smuggle in a second header.
@@ -204,15 +209,40 @@ class LiveClient:
             f"/v1/live/runs/{UUID(str(run_id))}?after={after}&limit={limit}", RunSnapshot
         )
 
-    def list_runs(self, before: int | None = None, limit: int = 50) -> RunPage:
+    def list_runs(
+        self,
+        before: int | None = None,
+        limit: int = 50,
+        *,
+        search: str | None = None,
+        states: Iterable[str] = (),
+        include_counts: bool = False,
+    ) -> RunPage:
+        """One page of runs, newest first. `search` matches a run id prefix or the task id or
+        model label; `states` keeps only those recorded states. Pass the previous page's
+        `next_cursor` as `before`, with the same filters, to continue."""
         if (
             type(limit) is not int
             or not 1 <= limit <= 100
             or (before is not None and (type(before) is not int or not 1 <= before <= MAX_CURSOR))
         ):
             raise ValueError("Invalid live history cursor/page size")
-        query = f"?limit={limit}" + (f"&before={before}" if before is not None else "")
-        return self._request("/v1/live/runs" + query, RunPage)
+        if search is not None and (type(search) is not str or len(search) > MAX_RUN_SEARCH_LENGTH):
+            raise ValueError(f"Search text must be a string of at most {MAX_RUN_SEARCH_LENGTH}")
+        if isinstance(states, str):
+            raise TypeError("Pass states as a collection of state names")
+        wanted = sorted(set(states))
+        if any(state not in RUN_STATES for state in wanted):
+            raise ValueError("Unknown live run state")
+        params: list[tuple[str, str]] = [("limit", str(limit))]
+        if before is not None:
+            params.append(("before", str(before)))
+        if search is not None:
+            params.append(("q", search))
+        params += [("state", state) for state in wanted]
+        if include_counts:
+            params.append(("include_counts", "true"))
+        return self._request("/v1/live/runs?" + urlencode(params), RunPage)
 
     def get_policy(self, target: str = "coding-agent") -> PolicyVersion:
         return self._request(_policy_path(target), PolicyVersion)

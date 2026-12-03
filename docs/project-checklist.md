@@ -2552,3 +2552,59 @@ and 14. No migration: keys already record `created_by`.
   `test_gpu_probe_script.py` (13 tests that run a POSIX shell script) deselected. The root
   `uv run pytest` cannot collect on Windows (`import resource` in the sandbox and agent
   packages); CI on Linux is the full Python run.
+
+### Runs search and filters across the live history — 2026-12-02
+
+Branch `feature/live-runs-server-search` (from `feature/enterprise-home-live-runs`; not yet
+reviewed or merged). Review item B2: Runs search and State covered only the loaded page of live
+runs, so a search that found nothing looked as if the run did not exist.
+
+- [x] `GET /v1/live/runs` takes `q` (run id prefix, task id or model label; at most 200
+  characters, control characters refused), repeated `state` and `include_counts=true`
+  (`counts: {total, matched}` for the caller's whole scope, read in the page's snapshot). The
+  filter is SQL with bound parameters inside the existing tenancy predicate and pages with the
+  existing `sequence` cursor; no migration or index ([ingestion API](ingestion-api.md#searching-the-live-run-list)).
+  OpenAPI, the Python SDK (`list_runs(search=, states=, include_counts=)`) and the TypeScript
+  types are regenerated. Verified by `services/worker/tests/test_live_run_search.py` against
+  PostgreSQL (isolated schema): prefix, full id, task and model search, state mapping, cursor
+  paging under a filter with counts unchanged across pages, isolation between two enterprises
+  (including a member's forged `?enterprise=`), admin enterprise and Unassigned scopes, `%`,
+  `_`, `\` and quote input matched literally, empty results, `422` for overlong, control
+  character, unknown-state and over-repeated input, and the SDK's request and checks.
+- [x] `/runs` asks the worker for each new search or State (typing waits 300 ms; a newer request
+  aborts an older one), keeps `?q=` and `?state=` in the address, drops `?liveBefore=` when a
+  new filter reads the newest page, and says how many live runs match across the whole history.
+  Kind and Top resource stay page-local and say why (every live run is an agent run; the live
+  list records no attribution); saved-run filters say they apply to loaded saved runs. The
+  State labels and groups are unchanged. Verified by `apps/web` unit tests
+  (`tests/runs-live-list.test.ts`, `live-api.test.ts`, `runs-page.test.ts`,
+  `role-loaders.test.ts`) and the browser specs in `e2e/runs-filters.spec.ts` against the
+  scripted worker (search beyond the loaded page, State with Next/Previous and Older live runs,
+  the Kind and Top resource labels).
+- [x] Checks on 2026-12-02 after the final code change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` pass; `pnpm test` 643 of 646 pass, the 3 failures being Windows-only path and
+  symlink assumptions in `sdk-snippets.test.ts` and `sdk-wheel.test.ts`, untouched here;
+  `pnpm test:e2e` 206 passed and 1 failed (`sdk.spec.ts` first-run commands, the same Windows
+  line difference); `uv run ruff check .` clean; `uv run pytest` in a Linux container
+  (`python:3.13-bookworm`, PostgreSQL test database, no database test skipped) 4,560 passed,
+  38 skipped (container isolation without `AGENTWATCH_TEST_DOCKER`, root permissions, DVC
+  data) and 2 failed because `git` cannot read this worktree from the container
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, which passes on Windows, and
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, which fails the
+  same way in WSL). CI must confirm the Linux results.
+- [x] Real-stack check on a copy of the review database (5,929 live runs, 1,835,229 live
+  records; the copy dropped afterwards), worker in `required` mode and `next dev` with web auth
+  `required`, driven with a Playwright script (not committed): the oldest run (21 October, not
+  in the newest 100) found by id prefix and full id; 681 `fix-mean` runs, 178 needing
+  attention, 5,751 done and 0 in progress, each matching SQL counts; Next and Previous and
+  four Older live pages under Needs attention (50 + 50 + 50 + 28, ending with the one cancelled
+  run); the Unassigned scope (178 of 5,928); a Review Co member sees only its own run, also with
+  a forged `?enterprise=unassigned`; no page-level horizontal scroll at 390 px: 35 of 35 checks
+  passed. Timings are in the ingestion API document.
+- [ ] Not verified: the browser checks at 768 px and 200% zoom on the real stack (the scripted
+  specs `responsive.spec.ts` and `a11y.spec.ts` cover all audit viewports); behaviour with far
+  more runs in one scope than the 5,929 measured; screen reader announcement of the match line.
+- [ ] Known limits: Kind and Top resource are applied in the browser (a kind other than agent
+  excludes every live run, and Top resource leaves live runs out); saved-run search and filters still cover loaded saved runs only; a run whose
+  state changes while it is paged can be missed or repeated under a State filter; live search
+  does not match the workload or a substring inside a run id.

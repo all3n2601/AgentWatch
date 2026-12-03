@@ -1,36 +1,28 @@
 import type { DashboardData } from "./experiment-schema";
 import type { Role } from "./identity-api";
-import type { LiveApiResult } from "./live-api";
-import type { LiveRunPage } from "./live-api-schema";
-import { liveRunSummaries } from "./live-feed-data";
+import type { LiveApi } from "./live-api";
 import { canReadSavedHistory } from "./saved-history-access";
+import { savedRow, type RunsPageData, type RunsQuery } from "./runs-page";
 import {
-  liveRow,
-  savedRow,
+  liveListFilter,
+  readLivePage,
   type LiveRunsResult,
-  type RunsPageData,
-  type RunsQuery,
-} from "./runs-page";
+} from "./runs-live-list";
 
 export type RunsPageDeps = {
-  runPage: (before?: number) => Promise<LiveApiResult<LiveRunPage>>;
+  runPage: LiveApi["runPage"];
   loadExperiments: () => Promise<DashboardData>;
 };
 
+/** The live page the URL names, searched and state-filtered by the worker. */
 async function loadLiveRows(
   deps: RunsPageDeps,
   query: RunsQuery,
 ): Promise<LiveRunsResult> {
+  const filter = liveListFilter(query);
   if (query.liveBeforeError)
-    return { status: "unavailable", reason: query.liveBeforeError };
-  const result = await deps.runPage(query.liveBefore ?? undefined);
-  return result.ok
-    ? {
-        status: "ready",
-        rows: liveRunSummaries(result.data).map(liveRow),
-        nextCursor: result.data.next_cursor,
-      }
-    : { status: "unavailable", reason: result.message };
+    return { status: "unavailable", reason: query.liveBeforeError, filter };
+  return readLivePage(deps.runPage, filter, query.liveBefore ?? undefined);
 }
 
 /**
