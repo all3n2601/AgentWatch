@@ -15,7 +15,7 @@ export function noSavedHistory(): DashboardData {
     experiments: [],
     source: "restricted",
     warnings: [
-      "Saved research runs are not available to enterprise accounts. Your recorded runs appear on the Runs and Live pages.",
+      "Saved research runs are not available to enterprise accounts. Your recorded runs appear on Home and on the Runs and Live pages.",
     ],
     loadedAt: new Date().toISOString(),
   };

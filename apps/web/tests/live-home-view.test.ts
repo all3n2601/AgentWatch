@@ -6,6 +6,7 @@ import {
   liveScopeLine,
   stepsLowerBound,
   stepTimingNote,
+  telemetryRatioText,
   UNAVAILABLE_PREFIX,
   unavailableText,
 } from "../lib/live-home-view";
@@ -22,9 +23,31 @@ const steps = (patch: Partial<Steps> = {}): Steps => ({
   queueMeasuredSteps: 10,
   executionMeasuredSteps: 10,
   timingFinal: true,
+  timingCaveats: {
+    openRuns: 0,
+    runsWithoutSteps: 0,
+    runsWithUnfinishedSteps: 0,
+    runsWithUntimedSteps: 0,
+  },
   stepsWithGaps: 0,
   ...patch,
 });
+
+const caveated = (
+  patch: Partial<Steps["timingCaveats"]>,
+  rest: Partial<Steps> = {},
+) =>
+  steps({
+    timingFinal: false,
+    timingCaveats: {
+      openRuns: 0,
+      runsWithoutSteps: 0,
+      runsWithUnfinishedSteps: 0,
+      runsWithUntimedSteps: 0,
+      ...patch,
+    },
+    ...rest,
+  });
 
 const coverage = (
   patch: Partial<LiveOverview["attributionCoverage"]> = {},
@@ -107,28 +130,50 @@ test("coverage notes name each reason a figure is partial", () => {
   assert.match(notes, /4 rows from another served model version/);
 });
 
-test("timing wording separates 'no steps' from 'not final'", () => {
+test("timing wording names only the cause that applies", () => {
   assert.equal(stepTimingNote(steps()), null);
-  assert.match(
-    stepTimingNote(
-      steps({
-        total: 0,
-        queueSeconds: null,
-        executionSeconds: null,
-        timingFinal: false,
-      }),
-    ) ?? "",
-    /no steps have been reported/i,
+  // Every closed run reported no steps: nothing to total, and nothing "still open".
+  const none = stepTimingNote(
+    caveated(
+      { runsWithoutSteps: 2 },
+      { total: 0, queueSeconds: null, executionSeconds: null },
+    ),
   );
-  const partial = stepTimingNote(steps({ timingFinal: false })) ?? "";
-  assert.match(partial, /may still change/i);
-  assert.doesNotMatch(partial, /incomplete/i);
-  // Gaps are not "no steps" even when no step is counted.
-  assert.match(
-    stepTimingNote(steps({ total: 0, stepsWithGaps: 1, timingFinal: false })) ??
-      "",
-    /may still change/i,
+  assert.match(none ?? "", /no steps have been reported/i);
+  assert.doesNotMatch(none ?? "", /still open|may still change/i);
+  // Some runs without steps among runs with steps.
+  assert.equal(
+    stepTimingNote(caveated({ runsWithoutSteps: 1 })),
+    "1 run reported no steps.",
   );
+  // Open runs are the only cause that says the totals are still moving.
+  const open = stepTimingNote(caveated({ openRuns: 2 })) ?? "";
+  assert.match(open, /2 runs are still open, so these totals may still change/);
+  assert.doesNotMatch(open, /incomplete/i);
+  assert.match(
+    stepTimingNote(caveated({ runsWithUnfinishedSteps: 1 })) ?? "",
+    /1 run has steps that are unfinished or missing a revision.*may still change/,
+  );
+  // A closed run with an untimed step is a partial sum, not a moving one.
+  const untimed = stepTimingNote(caveated({ runsWithUntimedSteps: 3 })) ?? "";
+  assert.match(untimed, /3 runs have finished steps that reported no timing/);
+  assert.doesNotMatch(untimed, /still open|may still change/i);
+  // Causes combine without repeating one another.
+  const both =
+    stepTimingNote(caveated({ openRuns: 1, runsWithUntimedSteps: 1 })) ?? "";
+  assert.match(both, /still open/);
+  assert.match(both, /reported no timing/);
+});
+
+test("the telemetry ratio is a share of the rows read on a truncated page, never a lower bound", () => {
+  assert.equal(telemetryRatioText(3, 10, false), "3 of 10 attributed steps");
+  assert.equal(telemetryRatioText(1, 1, false), "1 of 1 attributed step");
+  const truncated = telemetryRatioText(3, 10, true);
+  assert.equal(
+    truncated,
+    "3 of the first 10 attributed steps read (more exist)",
+  );
+  assert.doesNotMatch(truncated, /at least/i);
 });
 
 test("unavailable text always carries its reason and the em-dash prefix", () => {

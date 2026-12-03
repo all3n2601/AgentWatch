@@ -46,7 +46,7 @@ export function liveScopeLine({
   // Fewer step readings than sampled runs: say how many, never the full sample.
   const sampled =
     scope.stepRunsCovered < scope.stepRunsSampled
-      ? `${scope.stepRunsCovered} of the ${
+      ? `${count(scope.stepRunsCovered)} of the ${
           scope.stepRunsSampled === 1
             ? "1 newest run"
             : `newest ${count(scope.stepRunsSampled)} runs`
@@ -69,6 +69,21 @@ export const stepsLowerBound = (steps: Pick<Steps, "stepsWithGaps">) =>
 export const attributionLowerBound = (
   coverage: Pick<LiveOverview["attributionCoverage"], "runsTruncated">,
 ) => coverage.runsTruncated > 0;
+
+/**
+ * The host-telemetry ratio. On a truncated page the denominator is only the rows read, so the
+ * ratio is stated as a share of those rows rather than as a lower bound of the whole.
+ */
+export function telemetryRatioText(
+  present: number,
+  of: number,
+  truncated: boolean,
+): string {
+  const noun = of === 1 ? "step" : "steps";
+  return truncated
+    ? `${count(present)} of the first ${count(of)} attributed ${noun} read (more exist)`
+    : `${count(present)} of ${count(of)} attributed ${noun}`;
+}
 
 /** Visible reasons a figure is partial; each says whether the count is a lower bound. */
 export function coverageNotes(
@@ -96,14 +111,38 @@ export function coverageNotes(
 }
 
 /**
- * Caveat for the queue and execution totals, or null when they are final. A run with no steps
- * is not "incomplete": it simply has none, and the note says that.
+ * Caveat for the queue and execution totals, or null when they are final. It names each
+ * cause that applies and only that cause: "may still change" is said only of runs that are
+ * open or have unfinished steps, a closed run with a step that reported no timing is a
+ * partial sum, not a moving one, and a run with no steps simply has none.
  */
 export function stepTimingNote(
-  steps: Pick<Steps, "total" | "stepsWithGaps" | "timingFinal">,
+  steps: Pick<
+    Steps,
+    "total" | "stepsWithGaps" | "timingFinal" | "timingCaveats"
+  >,
 ): string | null {
   if (steps.timingFinal) return null;
-  if (steps.total === 0 && steps.stepsWithGaps === 0)
-    return "No steps have been reported for these runs, so there is no time to total.";
-  return "Some of these runs are still open, or have steps that are unfinished or missing a revision, so these totals may still change.";
+  const caveats = steps.timingCaveats;
+  const parts: string[] = [];
+  const have = (runs: number) => (runs === 1 ? "has" : "have");
+  if (caveats.openRuns > 0)
+    parts.push(
+      `${plural(caveats.openRuns, "run")} ${caveats.openRuns === 1 ? "is" : "are"} still open, so these totals may still change.`,
+    );
+  if (caveats.runsWithUnfinishedSteps > 0)
+    parts.push(
+      `${plural(caveats.runsWithUnfinishedSteps, "run")} ${have(caveats.runsWithUnfinishedSteps)} steps that are unfinished or missing a revision, so these totals may still change.`,
+    );
+  if (caveats.runsWithoutSteps > 0)
+    parts.push(
+      steps.total === 0 && steps.stepsWithGaps === 0
+        ? "No steps have been reported for these runs, so there is no time to total."
+        : `${plural(caveats.runsWithoutSteps, "run")} reported no steps.`,
+    );
+  if (caveats.runsWithUntimedSteps > 0)
+    parts.push(
+      `${plural(caveats.runsWithUntimedSteps, "run")} ${have(caveats.runsWithUntimedSteps)} finished steps that reported no timing, so the sums cover only the steps that did.`,
+    );
+  return parts.join(" ");
 }

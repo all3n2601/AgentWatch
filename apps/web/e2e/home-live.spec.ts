@@ -196,8 +196,9 @@ test.describe("a member's Home", () => {
     await page.goto("/");
     await expect(homeHeading(page)).toBeVisible();
     await expect(
-      page.getByText(/at least 260 of 260 attributed steps/),
+      page.getByText("260 of the first 260 attributed steps read (more exist)"),
     ).toBeVisible();
+    await expect(page.getByText(/at least 260 of 260/)).toHaveCount(0);
     await expect(
       page.getByRole("region", { name: "Coverage notes" }),
     ).toContainText("1 attribution page holds more rows than were read");
@@ -289,6 +290,15 @@ test.describe("an admin's Home", () => {
     // No scope: the project dataset Home (here the dataset is not configured, so its own
     // unavailable state), never the live Home.
     await page.goto("/");
+    // The dataset Home's own heading is there (its title, or "Overview" when the dataset is
+    // unavailable or has no models), and the live Home's is not.
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: /^(Overview|.+ performance across all runs)$/,
+      }),
+    ).toBeVisible();
+    await expect(homeHeading(page)).toHaveCount(0);
     await expect(page.getByTestId("live-home-scope")).toHaveCount(0);
     await expect(switcher(page)).toHaveCount(0);
 

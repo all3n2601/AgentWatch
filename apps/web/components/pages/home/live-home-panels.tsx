@@ -19,6 +19,7 @@ import {
   coverageNotes,
   stepsLowerBound,
   stepTimingNote,
+  telemetryRatioText,
   UNAVAILABLE_PREFIX,
 } from "@/lib/live-home-view";
 import type { LiveOverview } from "@/lib/live-overview";
@@ -64,7 +65,11 @@ export function LiveCallouts({ overview }: { overview: LiveOverview }) {
           icon={Database}
           tone="info"
           label="Host telemetry"
-          value={`${bounded(`${count(telemetry.value.present)} of ${count(telemetry.value.of)}`, attributionLowerBound(attributionCoverage))} attributed ${telemetry.value.of === 1 ? "step" : "steps"}`}
+          value={telemetryRatioText(
+            telemetry.value.present,
+            telemetry.value.of,
+            attributionLowerBound(attributionCoverage),
+          )}
           detail="Steps whose host telemetry was present, over steps with a recorded attribution"
         />
       ) : (
@@ -315,8 +320,10 @@ function WaitingTime({ overview }: { overview: LiveOverview }) {
         </Definition>
       </dl>
       <p className="mt-2 text-xs text-ink-muted">
-        Summed over the finished steps that reported the timing. Execution wall
-        time is when a step ran, not only useful work.
+        Summed over the finished steps that reported the timing. A parent
+        step&apos;s window contains its children&apos;s, so these sums cover
+        leaf steps only, while Call types counts every step. Execution wall time
+        is when a step ran, not only useful work.
         {note && <> {note}</>}
       </p>
     </div>
