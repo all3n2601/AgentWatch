@@ -2671,9 +2671,10 @@ reviewed or merged).
   were reproduced only when the script clicked during hydration (a Radix dialog's
   `aria-hidden` on a not-yet-hydrated sibling, and a Radix radio bubble input's style); not seen
   on an idle load. Pre-existing component behaviour, not changed by these branches.
-- [ ] Open question, not changed: a password change keeps a pending admin-issued reset link
-  valid (as sign out everywhere does by design); expiring it would stop a leaked link but also
-  lets someone holding the current password void the link given to the real user.
+- [x] Decided 2026-12-03 (owner): a password change keeps a pending admin-issued reset link
+  valid, as sign out everywhere does. Expiring it would stop a leaked link, but it would also let
+  someone holding the current password void the link given to the real user, who then could
+  not recover the account; an admin who suspects a leaked link deactivates the user instead.
 - [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
   `pnpm build` clean; `pnpm test` 669 of 672 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
   failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line

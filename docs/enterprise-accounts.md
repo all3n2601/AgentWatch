@@ -376,7 +376,9 @@ A signed-in member changes their password under Settings > Account > Change pass
 password, new password (12 to 256 characters, the same rule as an invite or reset) and
 confirmation. The worker verifies the current password, replaces the hash, keeps the session
 that made the change and ends every other session of that user, and records
-`password.changed` (with the number of other sessions ended). SDK keys are not affected. A
+`password.changed` (with the number of other sessions ended). SDK keys are not affected, and a
+pending admin-issued reset link stays valid, so someone who knows the current password cannot
+void the link given to the real user (deactivate the user to stop a leaked link). A
 wrong current password is recorded as a `login.failed` row (detail `via: change_password`) and
 counts toward the same lockout as failed sign-ins (10 per 15 minutes per email); past the limit
 both the form and sign-in answer "Too many attempts" until the window passes. The form is a
