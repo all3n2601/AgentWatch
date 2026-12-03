@@ -135,6 +135,9 @@ export default defineConfig({
         // The service token is ignored in required mode; blank it so a developer's shell
         // value cannot reach this server.
         AGENTWATCH_SERVICE_TOKEN: "",
+        // The specs change the scripted runs and reload within seconds, so the Home's short
+        // reuse of a load (default 5 s) is off here; its unit tests cover the reuse itself.
+        AGENTWATCH_HOME_COOLDOWN_SECONDS: "0",
         AGENTWATCH_DATA_DIR: E2E_DATA_DIR,
         AGENTWATCH_SDK_DIR: SDK_FIXTURE_DIR,
         // The address the SDK tab puts in the first-run commands (specs read it back).

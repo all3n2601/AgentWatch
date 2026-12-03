@@ -7,6 +7,7 @@ import {
   buildLiveOverview,
   LIVE_STEP_RUN_LIMIT,
   NO_MODEL_LABEL,
+  resolveGroupKey,
   selectLiveGroup,
   stepSampleRunIds,
   type LiveOverview,
@@ -33,6 +34,8 @@ import {
   runIdFor,
   runSnapshot,
   runSummary,
+  stepEvent,
+  stepView,
 } from "./live-fixtures";
 
 // Synthetic fixtures only: these tests exercise the view-model, not recorded evidence.
@@ -404,6 +407,83 @@ test("unmeasured step timing stays null rather than zero, and partial totals are
   assert.equal(overview.steps.value.timingFinal, false);
 });
 
+test("any model value that names no group resolves to the same group as no model", () => {
+  const { runs: list } = runs([
+    { model: "alpha", createdSecond: 1 },
+    { model: "alpha", createdSecond: 2 },
+    { model: "beta", createdSecond: 3 },
+  ]);
+  const keys = selectLiveGroup(list, {})!.groups.map((group) => group.key);
+  assert.deepEqual(keys, ["model:alpha", "model:beta"]);
+  for (const junk of ["a1", "a2", "", "model:alpha ", "unlabelled", "BETA"])
+    assert.equal(resolveGroupKey(keys, { model: junk }), "model:alpha", junk);
+  assert.equal(resolveGroupKey(keys, { model: "beta" }), "model:beta");
+  // `unlabelled` without such a group also falls back to the largest.
+  assert.equal(resolveGroupKey(keys, { unlabelled: true }), "model:alpha");
+  assert.equal(resolveGroupKey([], { model: "beta" }), null);
+});
+
+test("timing caveats name why totals are not final: open run, no steps, or steps without a timing", () => {
+  const caveatsOf = (
+    state: string,
+    snapshot: (runId: string) => LiveRunView,
+  ) => {
+    const { runs: list, ids } = runs([{ model: "alpha", state }]);
+    const overview = overviewOf(list, {
+      snapshots: new Map([[ids[0], snapshot(ids[0])]]),
+    });
+    assert.ok(overview.steps.available);
+    return overview.steps.value;
+  };
+  const closedWithSteps = caveatsOf("completed", (id) =>
+    view(id, [{ queue: 1, execution: 2 }]),
+  );
+  assert.equal(closedWithSteps.timingFinal, true);
+  assert.deepEqual(closedWithSteps.timingCaveats, {
+    openRuns: 0,
+    runsWithoutSteps: 0,
+    runsWithUnfinishedSteps: 0,
+    runsWithUntimedSteps: 0,
+  });
+  const open = caveatsOf("running", (id) => view(id, [{}]));
+  assert.equal(open.timingCaveats.openRuns, 1);
+  // A closed run with no steps is "no steps", not "still open".
+  const empty = caveatsOf("completed", (id) => view(id, []));
+  assert.equal(empty.timingFinal, false);
+  assert.deepEqual(empty.timingCaveats, {
+    openRuns: 0,
+    runsWithoutSteps: 1,
+    runsWithUnfinishedSteps: 0,
+    runsWithUntimedSteps: 0,
+  });
+  // A finished step that never reported when it started has no queue time to sum.
+  const untimed = caveatsOf("completed", (id) =>
+    readRunSnapshot(
+      runSnapshotSchema.parse(
+        runSnapshot(
+          {
+            state: "completed",
+            steps: [
+              stepView(
+                stepEvent("step-0", 2, "completed", {
+                  runId: id,
+                  submitted: 0,
+                  finished: 1,
+                }),
+              ),
+            ],
+          },
+          id,
+        ),
+      ),
+      [],
+    ),
+  );
+  assert.equal(untimed.timingCaveats.openRuns, 0);
+  assert.equal(untimed.timingCaveats.runsWithUntimedSteps, 1);
+  assert.equal(untimed.timingFinal, false);
+});
+
 test("slowdown and outcomes are always Unavailable with a reason", () => {
   const { runs: list } = runs([{ model: "alpha", state: "completed" }]);
   const overview = overviewOf(list);
@@ -542,6 +622,59 @@ test("rows written under another serving key, malformed rows and a truncated pag
   assert.equal(overview.attributionCoverage.otherServingKeyRows, 1);
   assert.equal(overview.attributionCoverage.malformedRows, 1);
   assert.equal(overview.attributionCoverage.runsTruncated, 1);
+});
+
+test("the reason no attribution counts says whether none were recorded, are waiting, or more exist", () => {
+  const { runs: list, ids } = runs([{ model: "alpha" }]);
+  const reasonFor = (items: ReturnType<typeof row>[], nextCursor?: number) => {
+    const overview = overviewOf(list, {
+      attributions: new Map([
+        [
+          ids[0],
+          pageFor(
+            ids[0],
+            items,
+            nextCursor === undefined ? {} : { nextCursor },
+          ),
+        ],
+      ]),
+    });
+    assert.equal(overview.telemetry.available, false);
+    return overview.telemetry.available ? "" : overview.telemetry.reason;
+  };
+  // Nothing at all: the one case that says none have been recorded.
+  assert.match(reasonFor([]), /No step attributions have been recorded yet/);
+  // Only rows from an earlier served configuration: recorded, waiting to be re-scored.
+  const earlier = reasonFor([
+    row(ids[0], "step-0", 1, { servingKey: EARLIER_KEY }),
+    row(ids[0], "step-1", 2, { servingKey: EARLIER_KEY }),
+  ]);
+  assert.match(earlier, /2 attribution rows .* were recorded under an earlier/);
+  assert.match(earlier, /waiting to be re-scored/);
+  assert.doesNotMatch(earlier, /No step attributions have been recorded/);
+  // A truncated first page of other-configuration rows must not claim none exist.
+  const truncated = reasonFor(
+    [
+      row(ids[0], "step-0", 1, { servingKey: EARLIER_KEY }),
+      row(ids[0], "step-1", 2, { servingKey: EARLIER_KEY }),
+    ],
+    2,
+  );
+  assert.match(
+    truncated,
+    /None of the first 2 attribution rows read were usable for the current configuration, and more rows exist/,
+  );
+  assert.doesNotMatch(truncated, /No step attributions have been recorded/);
+  // Malformed rows only.
+  const malformed = reasonFor([
+    {
+      sequence: 1,
+      serving_key: "c".repeat(64),
+      record: { step_id: "x" },
+    } as unknown as ReturnType<typeof row>,
+  ]);
+  assert.match(malformed, /1 malformed row could not be used/);
+  assert.doesNotMatch(malformed, /No step attributions have been recorded/);
 });
 
 test("rule baseline reports version and cpu_sandbox vs none and carries the rules coverage note", () => {

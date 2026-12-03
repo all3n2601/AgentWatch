@@ -34,6 +34,7 @@ belongs to, so a forged or expired cookie never grants access.
 | `AGENTWATCH_API_URL` | web server, SDK example, agent CLI | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
 | `AGENTWATCH_SDK_DIR` | web server | Directory with the SDK wheel and `manifest.json` built by `make sdk-wheel`; default `../../dist/sdk` from `apps/web`. Not a secret. See [Building the SDK wheel](#building-the-sdk-wheel). |
 | `AGENTWATCH_SDK_API_URL` | web server | Optional. The address SDK users can reach the worker on (it need not equal `AGENTWATCH_API_URL`, which is where the web server reaches it). The SDK tab puts it in the first-run `export AGENTWATCH_API_URL=...` command; unset, the tab shows the placeholder `https://<worker-address-from-your-administrator>`. Plain `http` or `https` address only: no username, password, query or fragment, at most 200 characters. An invalid value is ignored with one warning in the web server log (the value is not logged) and the placeholder is shown. Not a secret. |
+| `AGENTWATCH_HOME_COOLDOWN_SECONDS` | web server | Optional. Seconds the enterprise Home reuses a successful load for the same signed-in user, scope and model group (default 5; `0` turns the reuse off; a value outside 0 to 60 is ignored). Per web-server process; see [Enterprise Home](#what-a-home-view-costs-and-how-it-is-limited). Not a secret. |
 | `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
 | `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
 | `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
@@ -192,7 +193,8 @@ A member's Home (`/`) shows their enterprise's own recorded live runs grouped by
 the SDK sent with each registration. A run sent without a label is its own group, **No model
 recorded**; it is never merged into a model or guessed. One link per group (the model switcher,
 hidden when there is only one group) selects it with `?model=<label>` or, for the unlabelled
-group, `?unlabelled=1`; an unknown value falls back to the group with the most runs. A member's
+group, `?unlabelled=1`; an unknown `?model=` value falls back to the group with the most runs (ties: the
+group with the newest run). A member's
 `?enterprise=` is ignored, and the worker pins every read to their enterprise, so another
 enterprise's runs and labels never reach the page.
 
@@ -226,12 +228,41 @@ What the page covers is stated on it and is bounded:
   useful work.
 
 The page is rendered on the server when it is opened and does not refresh itself; reload it to
-read again. Opening it makes up to 41 requests to the worker (one list, then a snapshot and an
-attribution page for each of up to 20 runs), each on its own short database connection, and a
-snapshot read takes the run's row lock; concurrent identical loads by the same user share one set
-of reads while they are in flight, and nothing is cached afterwards. The dataset Home's 3D campus
-scene, assistant and release wording are not shown on this page: the scene draws stage health from
-dataset counts and has no way to say "unavailable".
+read again. The dataset Home's 3D campus scene, assistant and release wording are not shown on
+this page: the scene draws stage health from dataset counts and has no way to say "unavailable".
+
+### What a Home view costs and how it is limited
+
+An uncached view makes up to 1 list + 20 snapshot + 20 attribution reads (41 requests) to the
+worker. Each request opens its own database connections (the worker has no connection pool), a
+snapshot read locks the run's row, and an attribution read may compute and write rows. The worker
+has no rate limit of its own, so the web server limits what one signed-in user can start. These
+limits are per web-server process: a deployment with several web servers multiplies them, and
+there is no worker-side limit behind them. No load test has been run, so no latency or connection
+count is claimed.
+
+- **One load per user.** While a user's load is running, any other Home request by the same user
+  (another model, another scope, anything that does not resolve to the same group) makes no worker
+  read and shows "Your Home is still loading from another request. Reload in a few seconds." It is
+  a status page, not an error, an empty Home or zeros. Requests are compared by the group they
+  resolve to, not by their `?model=` text, so any number of junk `?model=` values are the same
+  request as no model and share the running load and its result. Telling groups apart needs the
+  run list, so a request that arrives while the list is being read waits for that one read.
+- **A short reuse of a settled load.** A successful result with no read notes is reused for 5
+  seconds for the same user, scope and resolved group (`AGENTWATCH_HOME_COOLDOWN_SECONDS`, default
+  5, `0` turns it off, at most 64 entries per process, oldest dropped first). This is a deliberate
+  exception to "nothing is cached": figures can be up to the cooldown old, and a failure, an empty
+  Home or a result with read notes is never kept, so an error is not served again. The entry is
+  never shared across users, scopes or groups. Every request first goes through the page's session
+  check (`requirePageSession`, which asks the worker who the session belongs to on each request),
+  so a revoked or suspended session is refused before the reuse is consulted.
+- **First-requester caveat.** A request that joins a running load, or is served from the reuse
+  window, shows reads made with the first request's session. It is always the same user id, and
+  the reads were started within the 20 s read deadline of the first request, and a reused result
+  is at most the 5 s reuse window older than that.
+- The loads of different users are independent: one user's load never blocks, or is shared with,
+  another's.
+
 
 ## Suspending, deactivating and revoking
 
@@ -372,8 +403,10 @@ Read these before exposing the app to an enterprise.
   member-aware panel, so this stays open.
 - The enterprise Home reads a bounded sample (the newest 50 runs, step figures from the newest
   20 of one model), not every run; exact counts need a worker aggregate that does not exist. It
-  does not refresh itself, and a load costs up to 41 worker requests (see
-  [Enterprise Home](#enterprise-home)). It has no pass or fail figure and no 3D campus scene.
+  does not refresh itself, and an uncached load costs up to 41 worker requests (see
+  [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
+  process, there is no worker-side rate limit, and no load test has been run. It has no pass or
+  fail figure and no 3D campus scene.
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

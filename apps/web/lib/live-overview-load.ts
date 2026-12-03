@@ -1,45 +1,41 @@
 import "server-only";
 import { serverLiveApi } from "./experiments";
 import {
-  liveLoadKey,
-  loadLiveOverviewWith,
-  shareInFlightLoad,
-  type InFlightLoads,
+  createLiveHomeGate,
+  homeCooldownMs,
   type LiveOverviewLoad,
   type LiveOverviewRequest,
 } from "./live-overview-load-core";
 
-/** Per server process; entries live only while their load is running. */
-const inFlightLoads: InFlightLoads = new Map();
+/**
+ * Per server process. `AGENTWATCH_HOME_COOLDOWN_SECONDS` sets how long a successful load is
+ * reused for the same user, scope and group (default 5; 0 turns the reuse off).
+ */
+const gate = createLiveHomeGate({
+  nowMs: () => performance.now(),
+  cooldownMs: homeCooldownMs(process.env.AGENTWATCH_HOME_COOLDOWN_SECONDS),
+});
 
 /**
  * The enterprise Home's data. `enterprise` is the scope `homeAudience` validated (a platform
  * admin's choice; undefined for a member, whom the worker pins to their own enterprise). The
  * session is forwarded on every call, so the worker enforces tenancy. `userId` is the verified
- * session's user: concurrent identical requests by the same user for the same scope and group
- * share one load, and no load is ever shared across users or scopes.
+ * session's user: the page has already re-checked the session (`requirePageSession`) before
+ * calling this, so a revoked session never reaches the short reuse window. A user runs one
+ * load at a time; a request that cannot share it comes back `busy` without any worker read.
  */
 export function loadLiveOverview(
   userId: string,
   enterprise: string | undefined,
   request: LiveOverviewRequest,
 ): Promise<LiveOverviewLoad> {
-  const key = liveLoadKey({
-    userId,
-    enterprise,
-    model: request.model,
-    unlabelled: request.unlabelled ?? false,
-  });
-  return shareInFlightLoad(inFlightLoads, key, () => {
+  return gate.load({ userId, enterprise }, request, () => {
     const api = serverLiveApi(enterprise);
-    return loadLiveOverviewWith(
-      {
-        runPage: () => api.runPage(),
-        // The snapshot's steps and gaps come from the service, so one record is enough.
-        snapshot: (runId) => api.runSnapshot(runId, 0, { limit: 1 }),
-        attributions: (runId) => api.attributions(runId),
-      },
-      request,
-    );
+    return {
+      runPage: () => api.runPage(),
+      // The snapshot's steps and gaps come from the service, so one record is enough.
+      snapshot: (runId) => api.runSnapshot(runId, 0, { limit: 1 }),
+      attributions: (runId) => api.attributions(runId),
+    };
   });
 }

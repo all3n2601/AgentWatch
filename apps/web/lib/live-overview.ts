@@ -79,8 +79,19 @@ export type LiveOverview = {
     executionSeconds: number | null;
     queueMeasuredSteps: number;
     executionMeasuredSteps: number;
-    /** False while any covered run is open, has unfinished steps or missing revisions. */
+    /** False while any covered run has a reason its totals may change or are partial. */
     timingFinal: boolean;
+    /** Why the totals are not final, by number of covered runs; all zero when they are. */
+    timingCaveats: {
+      /** Runs still queued or running (or whose state was not reported). */
+      openRuns: number;
+      /** Closed runs with no reported step and no missing revision. */
+      runsWithoutSteps: number;
+      /** Closed runs with a step still queued or running, or a missing revision. */
+      runsWithUnfinishedSteps: number;
+      /** Runs with a finished step that reported no queue or execution timing. */
+      runsWithUntimedSteps: number;
+    };
     /** Steps waiting for a missing revision: not in `total`, so the total is a lower bound. */
     stepsWithGaps: number;
   }>;
@@ -218,10 +229,34 @@ function buildGroups(runs: readonly LiveRunListItem[]): LiveModelGroup[] {
   }));
 }
 
+/** The group key a request names, or undefined when it names none. */
+export function requestedGroupKey(requested: {
+  model?: string;
+  unlabelled?: boolean;
+}): string | undefined {
+  if (requested.unlabelled) return UNLABELLED_KEY;
+  return requested.model === undefined ? undefined : keyOf(requested.model);
+}
+
 /**
- * Picks the requested group, else the largest. A request naming a group that does not exist
- * (or a forged parameter) falls back to the largest rather than failing. `unlabelled` is its
- * own flag so no label value is reserved: "none" and "No model recorded" are ordinary labels.
+ * The key a request resolves to among `groupKeys` (largest group first): the one it names,
+ * else the first. A forged or stale `model` therefore resolves to the same group as no model
+ * at all, which is what lets callers key work by the resolved group instead of the raw text.
+ */
+export function resolveGroupKey(
+  groupKeys: readonly string[],
+  requested: { model?: string; unlabelled?: boolean },
+): string | null {
+  if (groupKeys.length === 0) return null;
+  const requestedKey = requestedGroupKey(requested);
+  return groupKeys.find((key) => key === requestedKey) ?? groupKeys[0];
+}
+
+/**
+ * Picks the requested group, else the largest (ties: the group with the newest run). A request
+ * naming a group that does not exist (or a forged parameter) falls back to the largest rather
+ * than failing. `unlabelled` is its own flag so no label value is reserved: "none" and "No
+ * model recorded" are ordinary labels.
  */
 export function selectLiveGroup(
   runs: readonly LiveRunListItem[],
@@ -229,14 +264,12 @@ export function selectLiveGroup(
 ): { groups: LiveModelGroup[]; selected: LiveModelGroup } | null {
   if (runs.length === 0) return null;
   const groups = buildGroups(runs);
-  const requestedKey = requested.unlabelled
-    ? UNLABELLED_KEY
-    : requested.model === undefined
-      ? undefined
-      : keyOf(requested.model);
-  const selected =
-    groups.find((group) => group.key === requestedKey) ?? groups[0];
-  return { groups, selected };
+  const selectedKey = resolveGroupKey(
+    groups.map((group) => group.key),
+    requested,
+  );
+  const selected = groups.find((group) => group.key === selectedKey);
+  return selected === undefined ? null : { groups, selected };
 }
 
 /**
@@ -306,7 +339,12 @@ function stepFigures(
   let gaps = 0;
   let queue = { seconds: 0, measured: 0 };
   let execution = { seconds: 0, measured: 0 };
-  let final = true;
+  const caveats = {
+    openRuns: 0,
+    runsWithoutSteps: 0,
+    runsWithUnfinishedSteps: 0,
+    runsWithUntimedSteps: 0,
+  };
   for (const run of sample) {
     const snapshot = snapshots.get(run.run_id);
     // A snapshot of another run is never substituted for this one.
@@ -328,11 +366,16 @@ function stepFigures(
       seconds: execution.seconds + totals.execution.seconds,
       measured: execution.measured + totals.execution.measuredSteps,
     };
-    final =
-      final &&
-      totals.final &&
-      totals.queue.unmeasuredSteps === 0 &&
-      totals.execution.unmeasuredSteps === 0;
+    const outcome = runOutcome({ state: run.state, reason: null });
+    if (outcome === "active" || outcome === "unknown") caveats.openRuns += 1;
+    else if (snapshot.steps.length === 0 && snapshot.gaps.length === 0)
+      caveats.runsWithoutSteps += 1;
+    else if (!totals.final) caveats.runsWithUnfinishedSteps += 1;
+    if (
+      totals.queue.unmeasuredSteps > 0 ||
+      totals.execution.unmeasuredSteps > 0
+    )
+      caveats.runsWithUntimedSteps += 1;
   }
   if (covered === 0)
     return {
@@ -362,7 +405,8 @@ function stepFigures(
         executionSeconds: execution.measured > 0 ? execution.seconds : null,
         queueMeasuredSteps: queue.measured,
         executionMeasuredSteps: execution.measured,
-        timingFinal: final,
+        timingFinal: Object.values(caveats).every((runs) => runs === 0),
+        timingCaveats: caveats,
         stepsWithGaps: gaps,
       },
     },
@@ -393,6 +437,33 @@ function validCurrentRows(
   return rows;
 }
 
+/**
+ * Why no current row could be counted although attribution pages were read. Each case reads
+ * differently: nothing recorded yet, rows recorded under an earlier served configuration,
+ * rows that could not be parsed, or a first page that was all of those with more behind it.
+ */
+function noRowsReason(
+  sampledRuns: number,
+  coverage: LiveOverview["attributionCoverage"],
+  rowsRead: number,
+): string {
+  const malformed =
+    coverage.malformedRows > 0
+      ? ` ${plural(coverage.malformedRows, "malformed row")} could not be used.`
+      : "";
+  if (coverage.runsTruncated > 0)
+    return `None of the first ${plural(rowsRead, "attribution row")} read were usable for the current configuration, and more rows exist that were not read.${
+      coverage.otherServingKeyRows > 0
+        ? ` ${plural(coverage.otherServingKeyRows, "row")} were recorded under an earlier served model configuration.`
+        : ""
+    }${malformed}`;
+  if (coverage.otherServingKeyRows > 0)
+    return `${plural(coverage.otherServingKeyRows, "attribution row")} for the ${plural(sampledRuns, "sampled run")} ${coverage.otherServingKeyRows === 1 ? "was" : "were"} recorded under an earlier served model configuration and ${coverage.otherServingKeyRows === 1 ? "is" : "are"} waiting to be re-scored; none exist yet for the current one.${malformed}`;
+  if (coverage.malformedRows > 0)
+    return `No usable step attributions exist for the ${plural(sampledRuns, "sampled run")}.${malformed}`;
+  return `No step attributions have been recorded yet for the ${plural(sampledRuns, "sampled run")}; they are written after steps finish.`;
+}
+
 function attributionFigures(
   sample: readonly LiveRunListItem[],
   attributions: Attributions,
@@ -408,6 +479,7 @@ function attributionFigures(
     malformedRows: 0,
     otherServingKeyRows: 0,
   };
+  let rowsRead = 0;
   const rows: CurrentRow[] = [];
   const promotedRows: CurrentRow[] = [];
   const modelStates = new Set<ModelState>();
@@ -419,6 +491,7 @@ function attributionFigures(
       continue;
     }
     coverage.runsRead += 1;
+    rowsRead += page.attributions.length;
     if (page.next_cursor !== null) coverage.runsTruncated += 1;
     modelStates.add(page.model.state);
     const pageRows = validCurrentRows(run.run_id, page, coverage);
@@ -430,11 +503,7 @@ function attributionFigures(
   }
 
   const noPages = `Attributions could not be read for any of the ${plural(sample.length, "sampled run")}.`;
-  const noRows = `No step attributions have been recorded yet for the ${plural(sample.length, "sampled run")}; they are written after steps finish.${
-    coverage.malformedRows > 0
-      ? ` ${plural(coverage.malformedRows, "malformed row")} could not be used.`
-      : ""
-  }`;
+  const noRows = noRowsReason(sample.length, coverage, rowsRead);
   const unavailable = (reason: string): Unavailable => ({
     available: false,
     reason,

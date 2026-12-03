@@ -12,9 +12,13 @@ import {
   type LiveRunSnapshot,
 } from "../lib/live-api-schema";
 import {
-  liveLoadKey,
+  createLiveHomeGate,
+  homeCooldownMs,
+  LIVE_HOME_BUSY_MESSAGE,
+  LIVE_HOME_CACHE_LIMIT,
+  LIVE_HOME_COOLDOWN_MS,
   loadLiveOverviewWith,
-  shareInFlightLoad,
+  type LiveOverviewDeps,
   type LiveOverviewLoad,
 } from "../lib/live-overview-load-core";
 import { LIVE_STEP_RUN_LIMIT } from "../lib/live-overview";
@@ -204,9 +208,11 @@ test("concurrency never exceeds 4, even when a larger value is requested", async
   }));
   for (const requested of [undefined, 4, 99]) {
     const run = scripted(ok(runPage(specs)), { delayMs: 3 });
-    const load = await loadLiveOverviewWith(run.deps, {
-      concurrency: requested,
-    });
+    const load = await loadLiveOverviewWith(
+      run.deps,
+      {},
+      { concurrency: requested },
+    );
     assert.equal(load.kind, "ready");
     assert.ok(run.peak() <= 4, `peak ${run.peak()} for ${requested}`);
     assert.ok(run.peak() >= 2, "reads actually overlap");
@@ -220,10 +226,11 @@ test("limits at or below zero never reach the sampler and fall back to the defau
   }));
   for (const bad of [0, -3, Number.NaN, 2.5]) {
     const run = scripted(ok(runPage(specs)));
-    const load = await loadLiveOverviewWith(run.deps, {
-      stepRunLimit: bad,
-      concurrency: bad,
-    });
+    const load = await loadLiveOverviewWith(
+      run.deps,
+      {},
+      { stepRunLimit: bad, concurrency: bad },
+    );
     assert.equal(load.kind, "ready");
     assert.equal(
       run.log.filter((entry) => entry.startsWith("snapshot:")).length,
@@ -339,6 +346,7 @@ test("reads stop at the deadline and the skipped reads are noted, not counted as
         return ok(snapshotOf(id));
       },
     },
+    {},
     { concurrency: 1, deadlineMs: 20_000 },
   );
   assert.equal(load.kind, "ready");
@@ -392,122 +400,382 @@ test("the concurrency cap holds when reads reject or fail", async () => {
   if (load.kind === "ready") assert.equal(load.overview.steps.available, false);
 });
 
-test("the in-flight key separates users, scopes, groups and unlabelled, whatever the label holds", () => {
-  const base = {
-    userId: "u1",
-    enterprise: undefined,
-    model: "a",
-    unlabelled: false,
-  };
-  const keys = [
-    liveLoadKey(base),
-    liveLoadKey({ ...base, userId: "u2" }),
-    liveLoadKey({ ...base, enterprise: "unassigned" }),
-    liveLoadKey({
-      ...base,
-      enterprise: "3b0c7a3e-0000-4000-8000-000000000001",
-    }),
-    liveLoadKey({ ...base, model: "b" }),
-    liveLoadKey({ ...base, model: undefined }),
-    liveLoadKey({ ...base, model: undefined, unlabelled: true }),
-    // A delimiter inside a label cannot make two different requests collide.
-    liveLoadKey({ ...base, userId: "u1|a", model: undefined }),
-    liveLoadKey({ ...base, userId: "u1", model: "|a" }),
-  ];
-  assert.equal(new Set(keys).size, keys.length);
-  assert.equal(liveLoadKey(base), liveLoadKey({ ...base }));
-});
+// ---------------------------------------------------------------------------------------
+// Admission: one load per user, the resolved group as the key, and a short cooldown. The
+// clock is injected and every worker read is counted, so there are no sleeps and no workers.
 
-function countingStart(result: LiveOverviewLoad = { kind: "empty" }) {
-  let starts = 0;
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+/**
+ * Deps whose reads count themselves; the list read waits for `releaseList()` and the other
+ * reads for `releaseReads()`, so a test can hold a load open and issue more requests.
+ */
+function gated(specs: RunSpec[], overrides: { listFails?: boolean } = {}) {
+  const calls = { list: 0, snapshot: 0, attributions: 0 };
+  const open = () => {
+    let release: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  };
+  const listGate = open();
+  const readGate = open();
+  const deps: LiveOverviewDeps = {
+    runPage: async () => {
+      calls.list += 1;
+      await listGate.promise;
+      return overrides.listFails
+        ? failure("The live API could not be reached.")
+        : ok(runPage(specs));
+    },
+    snapshot: async (id) => {
+      calls.snapshot += 1;
+      await readGate.promise;
+      return ok(snapshotOf(id));
+    },
+    attributions: async (id) => {
+      calls.attributions += 1;
+      await readGate.promise;
+      return ok(attributionsOf(id));
+    },
+  };
   return {
-    starts: () => starts,
-    release: () => release(),
-    start: async (): Promise<LiveOverviewLoad> => {
-      starts += 1;
-      await gate;
-      return result;
+    calls,
+    deps,
+    total: () => calls.list + calls.snapshot + calls.attributions,
+    releaseList: () => listGate.release(),
+    releaseReads: () => readGate.release(),
+    releaseAll: () => {
+      listGate.release();
+      readGate.release();
     },
   };
 }
 
-test("concurrent identical loads share one set of worker calls", async () => {
-  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
-  const counting = countingStart();
-  const key = liveLoadKey({
-    userId: "u1",
-    enterprise: undefined,
-    model: "alpha",
-    unlabelled: false,
+/** Lets queued promise continuations run; no timers are involved. */
+const flush = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+};
+
+const GROUPS: RunSpec[] = [
+  { model: "alpha", second: 1 },
+  { model: "alpha", second: 2 },
+  { model: "beta", second: 3 },
+  { model: null, second: 4 },
+];
+
+function newGate(options: { cooldownMs?: number; maxCached?: number } = {}) {
+  const clock = { now: 0 };
+  const gate = createLiveHomeGate({
+    nowMs: () => clock.now,
+    cooldownMs: options.cooldownMs ?? LIVE_HOME_COOLDOWN_MS,
+    maxCached: options.maxCached,
   });
-  const pending = Array.from({ length: 5 }, () =>
-    shareInFlightLoad(inFlight, key, counting.start),
+  return { gate, clock };
+}
+
+const me = { userId: "user-1", enterprise: undefined };
+
+const selectedLabel = (load: LiveOverviewLoad) =>
+  load.kind === "ready" ? load.overview.selected.label : load.kind;
+
+test("N concurrent requests with N junk models from one user make one set of worker reads", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  const requests = Array.from({ length: 12 }, (_, n) =>
+    gate.load(me, { model: `junk-${n}` }, () => run.deps),
   );
-  assert.equal(counting.starts(), 1);
-  assert.equal(inFlight.size, 1);
-  counting.release();
-  const results = await Promise.all(pending);
-  assert.ok(results.every((result) => result === results[0]));
-  // Settled: nothing is retained, so the next request reads again (this is not a cache).
-  assert.equal(inFlight.size, 0);
-  let restarted = 0;
-  await shareInFlightLoad(inFlight, key, async () => {
-    restarted += 1;
-    return { kind: "empty" };
-  });
-  assert.equal(restarted, 1);
+  run.releaseAll();
+  const loads = await Promise.all(requests);
+  // Every junk model resolves to the largest group, so all share one load and one result.
+  assert.ok(loads.every((load) => load === loads[0]));
+  assert.equal(selectedLabel(loads[0]), "alpha");
+  // 1 list + 2 runs of the resolved group x (snapshot + attributions), not 12 times that.
+  assert.deepEqual(run.calls, { list: 1, snapshot: 2, attributions: 2 });
 });
 
-test("a different user, scope, group or unlabelled flag never shares a load", async () => {
-  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
-  const counting = countingStart();
-  const base = {
-    userId: "u1",
-    enterprise: undefined,
-    model: "a",
-    unlabelled: false,
-  };
-  const variants = [
-    base,
-    { ...base, userId: "u2" },
-    { ...base, enterprise: "unassigned" },
-    { ...base, model: "b" },
-    { ...base, model: undefined, unlabelled: true },
-  ];
-  const pending = variants.flatMap((variant) => [
-    shareInFlightLoad(inFlight, liveLoadKey(variant), counting.start),
-    shareInFlightLoad(inFlight, liveLoadKey(variant), counting.start),
+test("a request for another group by the same user is busy and starts no worker read", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  const first = gate.load(me, {}, () => run.deps);
+  let built = 0;
+  const other = gate.load(me, { model: "beta" }, () => {
+    built += 1;
+    return run.deps;
+  });
+  const unlabelled = gate.load(me, { unlabelled: true }, () => {
+    built += 1;
+    return run.deps;
+  });
+  run.releaseAll();
+  const [shared, busyBeta, busyUnlabelled] = await Promise.all([
+    first,
+    other,
+    unlabelled,
   ]);
-  assert.equal(counting.starts(), variants.length);
-  counting.release();
-  await Promise.all(pending);
-  assert.equal(inFlight.size, 0);
+  assert.equal(shared.kind, "ready");
+  for (const load of [busyBeta, busyUnlabelled])
+    assert.deepEqual(load, { kind: "busy", message: LIVE_HOME_BUSY_MESSAGE });
+  assert.equal(built, 0, "a busy request builds no API client");
+  assert.deepEqual(run.calls, { list: 1, snapshot: 2, attributions: 2 });
 });
 
-test("a failed or throwing load is not retained and the next request starts again", async () => {
-  const inFlight = new Map<string, Promise<LiveOverviewLoad>>();
-  await assert.rejects(
-    shareInFlightLoad(inFlight, "k", async () => {
-      throw new Error("boom");
-    }),
-    /boom/,
+test("a different scope by the same user is busy while a load runs", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  const first = gate.load(me, {}, () => run.deps);
+  const scoped = await gate.load(
+    { userId: me.userId, enterprise: "unassigned" },
+    {},
+    () => run.deps,
   );
-  assert.equal(inFlight.size, 0);
-  await assert.rejects(
-    shareInFlightLoad(inFlight, "k", () => {
-      throw new Error("sync boom");
-    }),
-    /sync boom/,
+  assert.equal(scoped.kind, "busy");
+  run.releaseAll();
+  await first;
+  assert.equal(run.calls.list, 1);
+});
+
+test("the busy state is not an error, an empty Home or zeros, and the user can load again once it settles", async () => {
+  const { gate } = newGate({ cooldownMs: 0 });
+  const run = gated(GROUPS);
+  const first = gate.load(me, {}, () => run.deps);
+  // Telling a different group from the running one takes the shared list, not more reads.
+  run.releaseList();
+  const busy = await gate.load(me, { model: "beta" }, () => run.deps);
+  assert.equal(busy.kind, "busy");
+  assert.match(
+    busy.kind === "busy" ? busy.message : "",
+    /still loading from another request\. Reload in a few seconds\./,
   );
-  assert.equal(inFlight.size, 0);
-  const later = await shareInFlightLoad(inFlight, "k", async () => ({
-    kind: "unavailable",
-    message: "down",
+  run.releaseAll();
+  await first;
+  const second = gated(GROUPS);
+  second.releaseAll();
+  const later = await gate.load(me, { model: "beta" }, () => second.deps);
+  assert.equal(selectedLabel(later), "beta");
+  assert.equal(second.calls.list, 1);
+});
+
+test("another user is never blocked and never shares a load", async () => {
+  const { gate } = newGate();
+  const mine = gated(GROUPS);
+  const theirs = gated(GROUPS);
+  const first = gate.load(me, {}, () => mine.deps);
+  const second = gate.load(
+    { userId: "user-2", enterprise: undefined },
+    {},
+    () => theirs.deps,
+  );
+  mine.releaseAll();
+  theirs.releaseAll();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.kind, "ready");
+  assert.equal(b.kind, "ready");
+  assert.notEqual(a, b);
+  assert.equal(mine.calls.list, 1);
+  assert.equal(theirs.calls.list, 1);
+});
+
+test("a joining request waits for the shared list and gets the same failure", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS, { listFails: true });
+  const first = gate.load(me, {}, () => run.deps);
+  const second = gate.load(me, { model: "beta" }, () => run.deps);
+  await flush();
+  assert.equal(run.calls.list, 1);
+  run.releaseAll();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.kind, "unavailable");
+  assert.equal(b, a);
+});
+
+test("the cooldown serves a repeat inside 5 s without a worker call and reads again after", async () => {
+  const { gate, clock } = newGate();
+  const first = gated(GROUPS);
+  first.releaseAll();
+  const loaded = await gate.load(me, {}, () => first.deps);
+  assert.equal(loaded.kind, "ready");
+  const readsAfterFirst = first.total();
+
+  clock.now = 4_999;
+  let built = 0;
+  const repeat = await gate.load(me, {}, () => {
+    built += 1;
+    return first.deps;
+  });
+  assert.equal(repeat, loaded);
+  // A junk model resolves to the same group, so it is served from the same entry.
+  assert.equal(
+    await gate.load(me, { model: "forged" }, () => first.deps),
+    loaded,
+  );
+  assert.equal(built, 0);
+  assert.equal(first.total(), readsAfterFirst);
+
+  clock.now = 5_000;
+  const second = gated(GROUPS);
+  second.releaseAll();
+  const refreshed = await gate.load(me, {}, () => second.deps);
+  assert.notEqual(refreshed, loaded);
+  assert.equal(second.calls.list, 1);
+});
+
+test("the cooldown is keyed by user, scope and resolved group and never crosses them", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  run.releaseAll();
+  const alpha = await gate.load(me, {}, () => run.deps);
+  assert.equal(selectedLabel(alpha), "alpha");
+
+  const reads = async (
+    identity: { userId: string; enterprise: string | undefined },
+    request: { model?: string; unlabelled?: boolean },
+  ) => {
+    const next = gated(GROUPS);
+    next.releaseAll();
+    const load = await gate.load(identity, request, () => next.deps);
+    return { load, listReads: next.calls.list };
+  };
+  // Another user, another scope and another real group each read the worker.
+  const otherUser = await reads(
+    { userId: "user-2", enterprise: undefined },
+    {},
+  );
+  assert.equal(otherUser.listReads, 1);
+  assert.notEqual(otherUser.load, alpha);
+  const otherScope = await reads(
+    { userId: "user-1", enterprise: "unassigned" },
+    {},
+  );
+  assert.equal(otherScope.listReads, 1);
+  const beta = await reads(me, { model: "beta" });
+  assert.equal(beta.listReads, 1);
+  assert.equal(selectedLabel(beta.load), "beta");
+  // The first entries are still there for their own key.
+  assert.equal((await reads(me, {})).listReads, 0);
+  assert.equal((await reads(me, { model: "beta" })).listReads, 0);
+});
+
+test("a failed load and a load with read notes are not kept", async () => {
+  const { gate } = newGate();
+  const down = gated(GROUPS, { listFails: true });
+  down.releaseAll();
+  assert.equal((await gate.load(me, {}, () => down.deps)).kind, "unavailable");
+  const afterFailure = gated(GROUPS);
+  afterFailure.releaseAll();
+  assert.equal(
+    (await gate.load(me, {}, () => afterFailure.deps)).kind,
+    "ready",
+  );
+  assert.equal(afterFailure.calls.list, 1, "the failure was not served again");
+
+  const partial = newGate();
+  const flaky = gated(GROUPS);
+  flaky.releaseAll();
+  const withNotes = await partial.gate.load(me, {}, () => ({
+    ...flaky.deps,
+    snapshot: async () => failure("The live API did not respond within 8 s."),
   }));
-  assert.deepEqual(later, { kind: "unavailable", message: "down" });
-  assert.equal(inFlight.size, 0);
+  assert.equal(withNotes.kind, "ready");
+  assert.ok(withNotes.kind === "ready" && withNotes.notes.length > 0);
+  const retry = gated(GROUPS);
+  retry.releaseAll();
+  await partial.gate.load(me, {}, () => retry.deps);
+  assert.equal(retry.calls.list, 1, "a partial result was not served again");
+});
+
+test("an empty Home is not kept, so a first run shows up on the next request", async () => {
+  const { gate } = newGate();
+  const none = gated([]);
+  none.releaseAll();
+  assert.deepEqual(await gate.load(me, {}, () => none.deps), { kind: "empty" });
+  const next = gated(GROUPS);
+  next.releaseAll();
+  assert.equal((await gate.load(me, {}, () => next.deps)).kind, "ready");
+  assert.equal(next.calls.list, 1);
+});
+
+test("a cooldown of zero turns the reuse off but a user still runs one load at a time", async () => {
+  const { gate } = newGate({ cooldownMs: 0 });
+  const first = gated(GROUPS);
+  first.releaseAll();
+  await gate.load(me, {}, () => first.deps);
+  const second = gated(GROUPS);
+  second.releaseAll();
+  await gate.load(me, {}, () => second.deps);
+  assert.equal(second.calls.list, 1);
+  const held = gated(GROUPS);
+  const running = gate.load(me, {}, () => held.deps);
+  held.releaseList();
+  assert.equal(
+    (await gate.load(me, { model: "beta" }, () => held.deps)).kind,
+    "busy",
+  );
+  held.releaseAll();
+  await running;
+});
+
+test("the cooldown cache is bounded and drops the oldest entry first", async () => {
+  const { gate, clock } = newGate({ maxCached: 3 });
+  const users = ["u1", "u2", "u3", "u4", "u5"];
+  for (const userId of users) {
+    const run = gated(GROUPS);
+    run.releaseAll();
+    await gate.load({ userId, enterprise: undefined }, {}, () => run.deps);
+    clock.now += 1;
+  }
+  const listReads = async (userId: string) => {
+    const run = gated(GROUPS);
+    run.releaseAll();
+    await gate.load({ userId, enterprise: undefined }, {}, () => run.deps);
+    return run.calls.list;
+  };
+  // The newest three are served from the cache (checked first, as reading adds entries).
+  assert.equal(await listReads("u5"), 0);
+  assert.equal(await listReads("u4"), 0);
+  assert.equal(await listReads("u3"), 0);
+  // The two oldest were evicted.
+  assert.equal(await listReads("u1"), 1);
+  assert.ok(LIVE_HOME_CACHE_LIMIT >= 1);
+});
+
+test("an entry expires when the clock moves backwards, never serving a negative age", async () => {
+  const { gate, clock } = newGate();
+  clock.now = 10_000;
+  const first = gated(GROUPS);
+  first.releaseAll();
+  await gate.load(me, {}, () => first.deps);
+  clock.now = 9_000;
+  const again = gated(GROUPS);
+  again.releaseAll();
+  await gate.load(me, {}, () => again.deps);
+  assert.equal(again.calls.list, 1);
+});
+
+test("the cooldown comes from AGENTWATCH_HOME_COOLDOWN_SECONDS: default 5, 0 off, junk the default", () => {
+  assert.equal(LIVE_HOME_COOLDOWN_MS, 5_000);
+  assert.equal(homeCooldownMs(undefined), 5_000);
+  assert.equal(homeCooldownMs(""), 5_000);
+  assert.equal(homeCooldownMs("0"), 0);
+  assert.equal(homeCooldownMs("2.5"), 2_500);
+  for (const bad of ["abc", "-1", "61", "NaN", "Infinity"])
+    assert.equal(homeCooldownMs(bad), 5_000, bad);
+});
+
+test("a rejecting load releases the user's slot so the next request can start", async () => {
+  const { gate } = newGate();
+  const broken: LiveOverviewDeps = {
+    runPage: async () => ok(runPage(GROUPS)),
+    snapshot: async () => {
+      throw new Error("boom");
+    },
+    attributions: async () => {
+      throw new Error("boom");
+    },
+  };
+  const degraded = await gate.load(me, {}, () => broken);
+  assert.equal(degraded.kind, "ready");
+  const next = gated(GROUPS);
+  next.releaseAll();
+  await gate.load(me, {}, () => next.deps);
+  assert.equal(next.calls.list, 1);
 });

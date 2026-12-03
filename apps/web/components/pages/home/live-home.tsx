@@ -56,6 +56,15 @@ export function LiveHome({
         />
       </HomeFrame>
     );
+  if (load.kind === "busy")
+    return (
+      <HomeFrame scopeName={scopeName}>
+        <UnavailableState
+          title="Your Home is still loading"
+          reason={load.message}
+        />
+      </HomeFrame>
+    );
   if (load.kind === "empty")
     return (
       <HomeFrame scopeName={scopeName}>
