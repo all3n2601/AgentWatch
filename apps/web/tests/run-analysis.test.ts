@@ -66,7 +66,7 @@ test("the lead names how many runs were slow and the largest share of their extr
   assert.equal(summary.kind, "slow");
   assert.equal(
     summary.lead,
-    "2 runs were unusually slow; 91% of their 13.2 seconds of extra time was the model working longer.",
+    "2 runs were unusually slow; 89% of the 13.5 seconds of extra time the slower parts added was the model working longer.",
   );
   if (summary.kind !== "slow") return;
   assert.deepEqual(
@@ -78,10 +78,40 @@ test("the lead names how many runs were slow and the largest share of their extr
   );
   assert.match(
     summary.barDescription,
-    /^Where the 13.2 seconds of extra time went: /,
+    /^Where the 13\.5 seconds of extra time the slower parts added went: waiting for a runner slot 1\.5 seconds \(11%\), model working 12\.0 seconds \(89%\)\.$/,
   );
   // Tools were quicker in total, so they are said in words instead of dropped.
   assert.equal(summary.quicker, "tools was 0.30 seconds quicker than typical");
+});
+
+test("a part quicker than typical never pushes a drawn share past 100%", () => {
+  // Net extra 4 s: the model added 10 s and tools saved 6 s. Dividing by the net would say
+  // "250% of their 4.0 seconds"; every share is of the 10 s the slower part added instead.
+  const report = slowRunReport({
+    extra_seconds: 4,
+    extra_by_part: [
+      { part: "queue", extra_seconds: 0 },
+      { part: "model", extra_seconds: 10 },
+      { part: "tools", extra_seconds: -6 },
+      { part: "retrieval", extra_seconds: 0 },
+      { part: "other", extra_seconds: 0 },
+    ],
+  });
+  const summary = slowRunsSummary(report);
+  assert.equal(
+    summary.lead,
+    "2 runs were unusually slow; 100% of the 10.0 seconds of extra time the slower parts added was the model working longer.",
+  );
+  if (summary.kind !== "slow") return;
+  assert.equal(summary.quicker, "tools was 6.0 seconds quicker than typical");
+  assert.deepEqual(
+    extraPartRows(report).map((row) => [row.id, row.share]),
+    [["model", 1]],
+  );
+  assert.equal(
+    slowRunsDigest(report).detail,
+    "100% of the 10.0 seconds of extra time the slower parts added was the model working longer.",
+  );
 });
 
 test("no runs, too few runs and no slow run each lead with their own sentence", () => {
@@ -414,8 +444,12 @@ test("the extra time chart is largest first, shares the lead's denominator and h
       ["queue", 1.5, false],
     ],
   );
-  // 12 of the 13.2 net extra seconds: the same 91% as the lead sentence, not 12 of 13.5.
-  assert.equal(percentText(rows[0].share ?? 0), "91%");
+  // 12 of the 13.5 seconds the drawn parts added: the same 89% as the lead sentence and the
+  // chart's accessible name. Not 12 of the 13.2 net seconds, which the 0.3 seconds tools saved
+  // reduce: that would give the drawn parts 102% between them.
+  assert.equal(percentText(rows[0].share), "89%");
+  assert.equal(percentText(rows[1].share), "11%");
+  assert.equal(rows[0].share + rows[1].share, 1);
   assert.equal(rows[0].length, 1);
   assert.equal(rows[1].length, 1.5 / 12);
   // With no net extra time there is no share to give, never a made-up 0%.
@@ -477,7 +511,7 @@ test("the page summary answers each analysis with its real numbers or says why i
   assert.deepEqual(slowRunsDigest(slowRunReport()), {
     headline: "2 of 65 runs judged were unusually slow",
     detail:
-      "Most of their 13.2 seconds of extra time, 91%, was the model working longer.",
+      "89% of the 13.5 seconds of extra time the slower parts added was the model working longer.",
     charted: true,
   });
   const empty = slowRunsDigest(

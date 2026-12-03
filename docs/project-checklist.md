@@ -2722,7 +2722,8 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
   section; a summary and its section share one worker read per view (React `cache`). Each chart
   leads with a sentence holding the real number and a "How to read this" line; "Where the extra
   time went" is one directly labelled bar per part, largest first and highlighted, with its share
-  on the lead sentence's denominator; run bars are labelled on the bar where wide enough (a
+  of the time the drawn parts added (the lead sentence's and the chart name's denominator, so the
+  drawn shares add up to 100%); run bars are labelled on the bar where wide enough (a
   container query) and named in a line of words; colours keep one meaning across the page (amber
   waiting, green working, grey outside the steps, red a failed step, orange a step one path
   skipped). Task and model server chips became `FilterSelect` menus whose values are the page

@@ -343,15 +343,18 @@ use the task id exactly as registered, so `fix-window-count-r1` and `fix-window-
 tasks. When no limit setting was linked to a run, its group says "limit setting not recorded"
 and groups by task and model server alone.
 
-- One sentence leads with the real numbers ("292 runs were unusually slow; 93% of their 3,337
-  seconds of extra time was the model working longer."), then the rule in words.
+- One sentence leads with the real numbers ("292 runs were unusually slow; 93% of the 3,337
+  seconds of extra time the slower parts added was the model working longer."), then the rule
+  in words.
 - **Where the extra time went** draws one labelled bar per part that added time, largest first:
   **waiting for a runner slot** (the steps' submitted-to-started time), **model working**,
   **tools**, **retrieval** and **outside the steps** (run time outside those steps), each with
-  its seconds in words and its share of all the slow runs' extra time, the same denominator as
-  the lead sentence. The largest part is drawn at full strength and in bold; the rest are lighter
-  in their own colours. A part that was quicker than typical is said in a line, not drawn as a
-  negative.
+  its seconds in words and its share of the extra time the drawn parts added, the same
+  denominator as the lead sentence and the chart's accessible name, so the drawn shares add up
+  to 100%. A part that was quicker than typical makes the net extra time smaller than that sum;
+  it is not used as the denominator, which would give the drawn parts more than 100%. The
+  largest part is drawn at full strength and in bold; the rest are lighter in their own
+  colours. A part that was quicker than typical is said in a line, not drawn as a negative.
 - **The slowest runs** follow, most extra time first: five shown and the rest of the worker's
   list (at most 50) behind "Show N more slow runs", separated by thin dividers. Each row has
   the rank and task as its title, one muted line of model server, limit setting, state and date,

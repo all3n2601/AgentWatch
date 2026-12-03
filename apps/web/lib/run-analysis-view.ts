@@ -120,6 +120,12 @@ function positiveSegments(
   }));
 }
 
+/** "13.5 seconds of extra time the slower parts added": the denominator of every drawn share. */
+function addedText(segments: readonly BarSegment[]): string {
+  const added = segments.reduce((sum, segment) => sum + segment.seconds, 0);
+  return `${secondsInWords(added)} of extra time the slower parts added`;
+}
+
 /**
  * Parts that were quicker than typical, in words, so they are not silently dropped. The page
  * summary says "typical"; a slow-run row says "normal", the word its bar is labelled with.
@@ -171,21 +177,16 @@ export function slowRunsSummary(report: SlowRunReportData): SlowRunsSummary {
       lead: `None of the ${plural(report.judged_runs, "run")} judged was unusually slow for its task.`,
     };
   const segments = positiveSegments(report.extra_by_part, report.extra_seconds);
-  const largest = [...report.extra_by_part].sort(
-    (a, b) => b.extra_seconds - a.extra_seconds,
-  )[0];
-  const share =
-    report.extra_seconds > 0 ? largest.extra_seconds / report.extra_seconds : 0;
+  const [largest] = extraPartRows(report);
   const runs = `${plural(report.slow_run_count, "run was", "runs were")} unusually slow`;
-  const lead =
-    share > 0
-      ? `${runs}; ${percentText(share)} of their ${secondsInWords(report.extra_seconds)} of extra time was ${PART_WORDS[largest.part].reason}.`
-      : `${runs}.`;
+  const lead = largest
+    ? `${runs}; ${percentText(largest.share)} of the ${addedText(segments)} was ${PART_WORDS[largest.id].reason}.`
+    : `${runs}.`;
   return {
     kind: "slow",
     lead,
     segments,
-    barDescription: `Where the ${secondsInWords(report.extra_seconds)} of extra time went: ${segments
+    barDescription: `Where the ${addedText(segments)} went: ${segments
       .map(
         (segment) =>
           `${segment.label.toLowerCase()} ${secondsInWords(segment.seconds)} (${percentText(segment.share)})`,
@@ -200,10 +201,12 @@ export type ExtraPartRow = {
   label: string;
   seconds: number;
   /**
-   * Share of all the slow runs' extra time, the lead sentence's denominator, so the chart and
-   * the sentence agree; null when there was no net extra time to divide.
+   * Share of the extra time the drawn parts added (their sum), so the drawn shares add up to
+   * 100% and the chart, its accessible name and the lead sentence agree. Not a share of the
+   * net extra time: a part that was quicker than typical offsets it, and dividing by it would
+   * give the drawn parts more than 100% between them.
    */
-  share: number | null;
+  share: number;
   /** The bar's length relative to the largest part, 0 to 1. */
   length: number;
   /** The part that added the most time: the one the chart highlights. */
@@ -222,8 +225,7 @@ export function extraPartRows(report: SlowRunReportData): ExtraPartRow[] {
     id: segment.id as TimePart,
     label: segment.label,
     seconds: segment.seconds,
-    share:
-      report.extra_seconds > 0 ? segment.seconds / report.extra_seconds : null,
+    share: segment.share,
     length: longest > 0 ? segment.seconds / longest : 0,
     largest: index === 0,
   }));
@@ -259,10 +261,9 @@ export function slowRunsDigest(report: SlowRunReportData): AnalysisDigest {
   const [largest] = extraPartRows(report);
   return {
     headline: `${formatCount(report.slow_run_count)} of ${plural(report.judged_runs, "run")} judged ${report.slow_run_count === 1 ? "was" : "were"} unusually slow`,
-    detail:
-      largest && largest.share !== null
-        ? `Most of their ${secondsInWords(report.extra_seconds)} of extra time, ${percentText(largest.share)}, was ${PART_WORDS[largest.id].reason}.`
-        : `Together they took ${secondsInWords(report.extra_seconds)} longer than typical.`,
+    detail: largest
+      ? `${capitalise(percentText(largest.share))} of the ${addedText(summary.segments)} was ${PART_WORDS[largest.id].reason}.`
+      : `Together they took ${secondsInWords(report.extra_seconds)} longer than typical.`,
     charted: true,
   };
 }

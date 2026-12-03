@@ -146,7 +146,7 @@ test.describe("the Analysis page for a member", () => {
     const slow = page.getByTestId("slow-runs-digest");
     await expect(slow).toContainText("2 of 65 runs judged were unusually slow");
     await expect(slow).toContainText(
-      "Most of their 13.2 seconds of extra time, 91%, was the model working longer.",
+      "89% of the 13.5 seconds of extra time the slower parts added was the model working longer.",
     );
     await expect(
       slow.getByRole("link", { name: "See where the extra time went" }),
@@ -172,7 +172,7 @@ test.describe("the Analysis page for a member", () => {
       section.getByRole("heading", { name: "Unusually slow runs" }),
     ).toBeVisible();
     await expect(section.getByTestId("slow-runs-lead")).toHaveText(
-      "2 runs were unusually slow; 91% of their 13.2 seconds of extra time was the model working longer.",
+      "2 runs were unusually slow; 89% of the 13.5 seconds of extra time the slower parts added was the model working longer.",
     );
     // The rule is said in words, from the worker's constants.
     await expect(section).toContainText(
@@ -182,11 +182,11 @@ test.describe("the Analysis page for a member", () => {
     await expect(section.getByText("How to read this:")).toHaveCount(2);
     // Each part's bar carries its own name and seconds in words: no legend to look up.
     const chart = section.getByRole("list", {
-      name: /^Where the 13\.2 seconds of extra time went: /,
+      name: /^Where the 13\.5 seconds of extra time the slower parts added went: .*\(89%\).*$/,
     });
     await expect(chart.getByRole("listitem")).toHaveCount(2);
     await expect(chart.getByRole("listitem").first()).toHaveText(
-      "Model working12.0 seconds (91%)",
+      "Model working12.0 seconds (89%)",
     );
     await expect(chart.getByRole("listitem").nth(1)).toHaveText(
       "Waiting for a runner slot1.5 seconds (11%)",

@@ -381,7 +381,7 @@ export function ExtraPartChart({
             )}
           >
             {secondsInWords(row.seconds)}
-            {row.share !== null && ` (${percentText(row.share)})`}
+            {` (${percentText(row.share)})`}
           </span>
         </li>
       ))}
