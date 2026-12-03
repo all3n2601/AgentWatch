@@ -43,10 +43,10 @@ export function SettingsPage({
                 ? "Your account, your enterprise's SDK keys, the SDK download and how AgentWatch looks"
                 : "Configure how AgentWatch looks, refreshes and connects to evidence"
             }
-            scope={
+            info={
               isMember
-                ? "Display preferences are saved in this browser · SDK keys belong to your enterprise"
-                : "Display preferences are saved in this browser · connection checked when the page loads"
+                ? "Display preferences are saved in this browser. SDK keys belong to your enterprise."
+                : "Display preferences are saved in this browser. The connection is checked when the page loads."
             }
             actions={
               isMember ? undefined : adminAreaAvailable ? (
