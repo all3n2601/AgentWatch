@@ -561,8 +561,9 @@ with no session is not known.
 - *Senders and bursts*: each company's share of reports and payload size (Unassigned is the
   platform's producers), and the 6 busiest minutes with the runs and tasks that caused them,
   against a typical busy minute (the median minute that had any reports).
-- *Storage*: the weight of a typical finished run per declared sampling interval, each sender's
-  share of payload bytes, payload stored (all time) and the records table on disk, and a
+- *Storage*: the weight of a typical finished run per declared sampling interval (every record
+  of each run that sent any in the period, so a run that began before it is not cut), each
+  sender's share of payload bytes, payload stored (all time) and the records table on disk, and a
   stored-payload chart whose dotted fan is an estimate: it repeats the quietest, average and
   busiest of the last complete weeks (up to 4) for 4 weeks, and is not drawn without a complete
   week. Payload sizes are `pg_column_size` sums, an approximation of disk use.

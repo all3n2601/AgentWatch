@@ -413,6 +413,52 @@ def test_storage_projection_repeats_complete_weeks_only(auth_client, admin):
     assert storage["payload_bytes"] == 450
 
 
+def test_run_weight_counts_a_run_whole_when_it_began_before_the_window(auth_client, admin):
+    seed = admin
+    (run_id,) = seed.runs(None, 2 * DAY)
+    # 30 samples the minute before today's window and 10 inside it: the run stored 40.
+    seed.run(
+        "INSERT INTO live_record_minutes(run_id, minute, enterprise_id, step_events, "
+        "resource_samples, step_payload_bytes, sample_payload_bytes, batches) "
+        "SELECT %s, date_trunc('day', now(), 'UTC') + m * interval '1 minute', NULL, 1, s, 100, "
+        "s * 10, 1 FROM (VALUES (-1, 30), (0, 10)) v(m, s)",
+        (run_id,),
+    )
+    load = auth_client.get(LOAD, params={"days": 1}).json()
+    # The window itself still counts only what arrived in it.
+    assert load["totals"]["resource_samples"] == 10
+    [group] = load["weight"]
+    assert group["runs"] == 1
+    assert (group["median_step_events"], group["median_resource_samples"]) == (2.0, 40.0)
+    assert group["median_sample_payload_bytes"] == 400.0
+
+
+def test_window_starts_at_midnight_utc_in_a_daylight_saving_session(auth_client, admin):
+    from datetime import UTC, datetime
+
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    store = auth_client.app.state.store
+    options = conninfo_to_dict(store.dsn).get("options", "")
+    store.dsn = make_conninfo(store.dsn, options=f"{options} -cTimeZone=America/New_York")
+    with store.connect() as conn:
+        # The shortest window whose first day lies across a New York daylight-saving change, so
+        # `days - 1` calendar days in that zone is not a whole number of UTC days.
+        days = conn.execute(
+            "SELECT min(d) AS days FROM generate_series(1, 366) d WHERE "
+            "extract(hour FROM (date_trunc('day', now(), 'UTC') - (d - 1) * interval '1 day') "
+            "AT TIME ZONE 'UTC') <> 0"
+        ).fetchone()["days"]
+        today = conn.execute("SELECT date_trunc('day', now(), 'UTC') AS t").fetchone()["t"]
+    assert days is not None
+    load = auth_client.get(LOAD, params={"days": days}).json()
+    start = datetime.fromisoformat(load["window"]["start"])
+    # Exact UTC arithmetic: Python adds timedeltas to an aware datetime in its own zone.
+    assert start == today.astimezone(UTC) - timedelta(days=days - 1)
+    assert (start.astimezone(UTC).hour, start.utcoffset()) == (0, timedelta(0))
+    assert datetime.fromisoformat(load["as_of"]).utcoffset() == timedelta(0)
+
+
 def test_customer_health_answers_503_when_the_database_times_out(auth_client, admin, monkeypatch):
     import psycopg
     from agentwatch_worker.admin_analysis_store import AdminAnalysisStore

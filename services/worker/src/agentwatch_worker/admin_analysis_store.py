@@ -242,15 +242,21 @@ LEFT JOIN registered g ON g.enterprise_id IS NOT DISTINCT FROM o.enterprise_id
 ORDER BY records DESC, o.name NULLS FIRST
 """
 # Weight per finished run (terminal state), grouped by the sampling interval its registration
-# declared; NULL when it declared none. Medians over runs with records in the window.
+# declared; NULL when it declared none. Medians over runs with records in the window, each
+# weighed whole: a run that began before the window counts every record it stored, not only
+# the part inside the window, which would make it look lighter than it was.
 LOAD_WEIGHT_SQL = """
-WITH per_run AS (
+WITH in_window AS (
+    SELECT DISTINCT run_id FROM live_record_minutes WHERE minute >= %(start)s
+), per_run AS (
     SELECT m.run_id, r.registration->>'sampling_interval_seconds' AS interval_seconds,
            sum(m.step_events) AS step_events, sum(m.resource_samples) AS resource_samples,
            sum(m.step_payload_bytes) AS step_payload_bytes,
            sum(m.sample_payload_bytes) AS sample_payload_bytes
-    FROM live_record_minutes m JOIN live_runs r USING (run_id)
-    WHERE m.minute >= %(start)s AND r.state IN ('completed', 'failed', 'cancelled')
+    FROM in_window w
+    JOIN live_record_minutes m USING (run_id)
+    JOIN live_runs r USING (run_id)
+    WHERE r.state IN ('completed', 'failed', 'cancelled')
     GROUP BY 1, 2
 )
 SELECT interval_seconds, count(*) AS runs,
@@ -296,9 +302,15 @@ class AdminAnalysisStore:
 
     @contextmanager
     def snapshot(self) -> Iterator[Connection]:
-        """A bounded, read-only, single-snapshot transaction."""
+        """A bounded, read-only, single-snapshot transaction, on UTC.
+
+        The session time zone is UTC so that `now() - interval '7 days'` and the window start
+        are whole UTC days (in a zone with daylight saving a calendar day across a change is
+        23 or 25 hours) and every timestamp is returned with a +00:00 offset.
+        """
         with self.store.connect() as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            conn.execute("SET LOCAL TimeZone = 'UTC'")
             LiveStore.bound_waits(conn)
             yield conn
 

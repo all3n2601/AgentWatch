@@ -226,9 +226,12 @@ people, invites, keys, run activity and the status the worker's rules decided
 unassigned runs. Server load returns counts and payload sizes from the per-minute roll-up
 (`live_record_minutes`, see [live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009)):
 per day, per day and UTC hour, the 6 busiest minutes with their top 3 tasks, per enterprise, the
-typical weight of a finished run per declared `sampling_interval_seconds` (at most 8 groups),
+typical weight of a finished run per declared `sampling_interval_seconds` (at most 8 groups;
+the runs with records in the window, each weighed with every record it stored),
 weekly stored payload (at most 52 weeks, earlier weeks summed) and an estimate that repeats the
-last 4 complete weeks' pace for 4 weeks. Times are the server's `received_at` in UTC; nothing in
+last 4 complete weeks' pace for 4 weeks. Times are the server's `received_at` in UTC (the
+snapshot sets its session time zone to UTC, so windows are whole UTC days whatever the
+database's `TimeZone`); nothing in
 either answer names the person or key that sent a run. Payload sizes are `pg_column_size` sums,
 an approximation of disk use.
 `POST /v1/auth/change-password` takes `{current_password, new_password}` (new: 12 to 256
