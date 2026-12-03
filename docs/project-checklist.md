@@ -2769,10 +2769,40 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
   390 px, light and dark, with no sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build`
   clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); `e2e/analysis.spec.ts` and
   `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.
+- [x] The worker reuses each report until the runs it reads change (2026-12-03,
+  `run_analysis_cache.py`, [ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md)):
+  one report per endpoint, resolved read scope and query parameters, at most 128 per process,
+  least recently used dropped first. Every request reads the scope's change marker (count, newest
+  sequence and a `(run_id, xmin)` hash sum of its ended runs, and their policy links) and gets
+  the kept report only when it equals the marker read in that report's own snapshot. Reports gain
+  an optional `computed_at` (OpenAPI, both SDKs). Tested against PostgreSQL in
+  `test_run_analysis_cache.py` (15 tests): a repeat read with no change is not recalculated;
+  a new ended run, a state change to an ended state, late records for an ended run, an
+  enterprise reassignment (written in SQL; no API does it yet) and a policy link added to an
+  ended run each recalculate; registering, running and recording a run that has not ended, and
+  a retried batch that adds nothing, do not; members, keys, an admin per enterprise, every
+  enterprise and unassigned each get their own report; a failed calculation is not kept, a
+  failed marker read answers 503 instead of the kept report, identical concurrent misses share
+  one calculation, and the entry bound holds. Breaking the marker (no `xmin`, or no policy link
+  count) fails the late-record, reassignment and policy-link tests.
+- [x] Measured on `agentwatch_enterprise_review`, 2026-12-03, read-only: `EXPLAIN ANALYZE` of the
+  marker, six runs each, 3.0 to 5.0 ms for every enterprise's runs, 4.1 to 6.1 ms for the
+  unassigned scope (5,928 runs; a hash join of the links and two bitmap scans of
+  `live_runs_enterprise_sequence`) and 0.4 to 0.5 ms for the one-run enterprise. Through a worker
+  on that database with the platform service token, first and then five repeat requests: the
+  unassigned slow-run report 0.95 s, then 21 to 45 ms; every enterprise's 0.97 s, then 21 to 45
+  ms; one task's paths 0.23 s, then 19 to 43 ms; the task list 48 ms, then 29 to 43 ms. The
+  repeats are mostly the request's new database connection and authentication.
+- [x] Checks on Windows, 2026-12-03, for the reuse: `uv run ruff check .` clean; worker `pytest`
+  998 passed against PostgreSQL (`test_gpu_probe_script.py` deselected); `pnpm lint` and
+  `pnpm typecheck` clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); Playwright
+  `e2e/analysis.spec.ts` 11 of 11 (no web code changed).
 - [ ] Not verified: CI; behaviour under load, and the cost at larger histories (the step and
-  counter statements scan `live_records` and grow with it); screen readers and browsers other
-  than Chromium.
-- [ ] Still open: the analyses are read on every Analysis view, outside the per-user load limit
-  and the 5 s reuse; "passed" is a run that ended `completed`, not a recorded task result; tool names
+  counter statements scan `live_records` and grow with it, and the change marker reads every
+  ended run of the scope); screen readers and browsers other than Chromium; reuse across
+  several worker processes (each keeps its own reports).
+- [ ] Still open: the web still asks the worker on every Analysis view, outside the per-user load
+  limit and the 5 s reuse (the worker now answers from its kept report while the runs are
+  unchanged); "passed" is a run that ended `completed`, not a recorded task result; tool names
   come only from the `tool-<n>-<name>` step id convention and tool arguments are not recorded;
   the vLLM queue estimate is server-wide; Ollama reports no queue time.

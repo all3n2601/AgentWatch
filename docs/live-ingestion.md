@@ -326,11 +326,24 @@ like `GET /v1/live/runs` (members and SDK keys their own enterprise, whatever `?
 says; platform principals everything, or one enterprise or `unassigned`). Contract:
 `api/openapi/analysis.json` (TypeScript `packages/sdk-typescript/src/analysis.ts`, Python
 `agentwatch_sdk.analysis`; `AgentWatchClient.slow_runs()` and `run_paths(task, model_server)`).
-Implementation: `run_analysis.py` (calculations), `run_analysis_store.py` (statements) and
-`run_analysis_api.py` (routes) in `services/worker/src/agentwatch_worker/`. Each report is read
-in one repeatable-read transaction under the worker's 5 s statement timeout; no rows are locked
-or written, and no index or migration was added (the statements are measured in the
-[project checklist](project-checklist.md)).
+Implementation: `run_analysis.py` (calculations), `run_analysis_store.py` (statements),
+`run_analysis_cache.py` (reuse) and `run_analysis_api.py` (routes) in
+`services/worker/src/agentwatch_worker/`. Each report is read in one repeatable-read transaction
+under the worker's 5 s statement timeout; no rows are locked or written, and no index or
+migration was added (the statements are measured in the [project checklist](project-checklist.md)).
+
+**Reuse** ([ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md), 2026-12-03). The
+worker keeps the newest report per endpoint, resolved read scope and query parameters, at most
+128 per process (least recently used dropped first). Every request first reads the scope's
+change marker (one statement over the scope's ended runs, a few milliseconds) and gets the kept
+report only when the marker equals the one read with it; otherwise the report is recalculated.
+The marker changes with a new ended run, a state change, records added to an ended run, a run
+moved to or from the scope and a policy link added to an ended run; runs that have not ended
+and step attributions are not read, so they change nothing. A failed marker read fails the
+request (503) instead of serving the kept report, and a failed calculation is never kept.
+Reports are kept per worker process, so each process and each restart calculates its own.
+`computed_at` (optional, absent from older workers) is the database time a report's data was
+read; a reused report keeps it.
 
 `GET /v1/live/analysis/slow-runs` groups the newest ended (`completed`, `failed`, `cancelled`)
 runs by registered `task_id` (exactly as registered), model server and limit setting:
