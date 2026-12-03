@@ -190,8 +190,10 @@ for them yet.
 ## Enterprise Home
 
 A member's Home (`/`) shows their enterprise's own recorded live runs grouped by the `model` label
-the SDK sent with each registration. A run sent without a label is its own group, **No model
-recorded**; it is never merged into a model or guessed. One link per group (the model switcher,
+the SDK sent with each registration, shown exactly as recorded (`review-model:1b`, never the
+research dataset's friendly "Review-model 1B"; `qwen3:1.7b` and `Qwen3:1.7B` are two groups with
+two names). A run sent without a label is its own group, **No model recorded**; it is never
+merged into a model or guessed. A label spelled `No model recorded` is shown quoted. One link per group (the model switcher,
 hidden when there is only one group) selects it with `?model=<label>` or, for the unlabelled
 group, `?unlabelled=1`; an unknown `?model=` value falls back to the group with the most runs (ties: the
 group with the newest run). A member's
@@ -204,10 +206,26 @@ scope's live Home; the Enterprise selector in the top bar, now also on Home, set
 auth `off` an admin's `?enterprise=` is honoured the same way, and the scope is named by its id
 because the enterprise list is a worker admin route.
 
-What the page covers is stated on it and is bounded:
+What the page covers is stated under the "Home" title, in three lines (2026-12-02):
 
-- Run counts and run states come from the newest 50 runs of the scope (one list page); when more
-  exist the scope line says older runs are not counted.
+- **Run figures:** the listed page and when its runs were recorded, in UTC ("Newest 50 runs ·
+  Nov 26, 2026, 22:38–22:48 UTC; older runs are not in these figures", or "All 4 runs · …" when
+  the page holds every run). The Run states donut repeats its own window beside its counts ("23 of
+  the newest 50 runs · …" when another model shares the page).
+- **All time:** every run in the scope by state, from one worker count
+  (`GET /v1/live/runs/counts`, scoped exactly like the run list: a member's own enterprise, an
+  admin's chosen enterprise or Unassigned): total, completed, failed, cancelled, in progress when
+  any, and the first and last recorded day ("5,928 runs · 5,750 completed · 177 failed · 1
+  cancelled · Oct 21, 2026 – Nov 26, 2026"). It is the whole scope, not the selected model. If the
+  count cannot be read the line says "Unavailable — All-time totals could not be read: <reason>"
+  and never shows zero or the page's counts; such a load is not kept for the 5 s reuse. The list
+  and the count are separate statements, so a run recorded between them can be in one only.
+- **Step figures:** which runs the step-level figures come from ("the newest 20 runs of
+  qwen3:1.7b", or "14 of the newest 20 runs …").
+
+The figures themselves are bounded:
+
+- Run states come from the newest 50 runs of the scope (one list page).
 - Step-level figures (call types, queue and execution time, attributions) come from the newest 20
   runs of the selected group only, read as one run snapshot and one attribution page each, at
   most four reads at a time and none started after 20 s. The scope line says how many of those runs
@@ -216,10 +234,14 @@ What the page covers is stated on it and is bounded:
   figure is shown as "at least"; it is never shown as zero.
 - Run states are completed, failed, cancelled and in progress, as recorded. A live run records
   how it ended, not whether its task passed, so there is no pass or fail figure.
-- Unavailable, with the reason shown, never zero or borrowed from the dataset: the largest
-  observed slowdown (it needs a clean-replay baseline of the same workload), the task's pass or
-  fail result, host telemetry coverage, the rule baseline and the learned model while their
-  attribution pages cannot be read or hold no rows. The rule baseline is a rule verdict
+- Not measured for live runs, in one line under the queue and execution panel ("Not measured
+  for live runs: Largest observed slowdown · Task pass or fail · Learned model readings"), whose
+  "Why" disclosure gives each reason: the largest observed slowdown (it needs a clean-replay
+  baseline of the same workload), the task's pass or fail result, and the learned model's
+  readings while it has none to show (its section appears instead once a promoted model has
+  scored rows). Host telemetry and the rule baseline stay in their own sections and read
+  "Unavailable — <reason>" while their attribution pages cannot be read or hold no rows. None
+  is ever shown as zero or borrowed from the dataset. The rule baseline is a rule verdict
   (`rules-v1` can only name `cpu_sandbox`), not a measured stage count; the learned model is
   shown only when the page reports it promoted, and as a classifier output rather than a
   calibrated confidence.
@@ -254,25 +276,31 @@ unavailable), fed by `lib/live-campus-status.ts` from the figures above and not 
   (display emphasis, not a quality gate) only once a run has completed or failed. The exit road
   flags that failed share; nothing is called "passed".
 
-The caption under the scene reads "Recorded runs, not live traffic; excess wait is not measured
-for live runs." Selecting a building opens its card on the page; it links nowhere.
+The scene's legend and caption are 14 px. The caption is one sentence: "Recorded runs, not live
+traffic, with excess wait not measured for live runs; select a building to see its counts." (the
+selection clause only once the 3D scene is interactive). Selecting a building opens its card on
+the page; it links nowhere.
 
 Shared interfaces this changed, for reviewers: `CampusLiveScene` (`components/widgets/campus-live-scene.tsx`)
 takes a required `caption: string` in place of `releaseName` (`components/model-overview.tsx`, the
 dataset Home, is the only other caller and passes `Recorded in <release>, not live traffic`, the
 text it showed before), plus optional `legendItems` (default `DATASET_LEGEND_ITEMS`, the four
-dataset items) and `legendClassName`; `StageStatus` (`lib/campus-status.ts`) gains the optional
+dataset items), `legendClassName`, and (2026-12-02) `interactiveCaption` (the caption once
+buildings can be selected, used instead of appending " · select a building to open it") and
+`legendSize` (`compact`, the default and the dataset Home's 12 px, or `readable`, 14 px);
+`StageStatus` (`lib/campus-status.ts`) gains the optional
 `statusWord`, shown on a stage card's badge instead of "No data" when set (no dataset stage sets
 it, and `campusStages` and `campusTraffic` behave as before); the scene's stage chips and its
 pause and back buttons gain an invisible 44 px hit area (classes only); `KeyValueList` values
-may wrap long unbroken text. The page-level scope sentence sits in a panel under the scene (not
-in the floating title block) so a long model label cannot run under a building chip, and
-`liveScopeLine` and the campus cards share `stepCoverageText` (`lib/live-home-view.ts`).
+may wrap long unbroken text. The scope lines sit under the title in normal flow above the scene
+(not floating over it), so a long model label cannot run under a building chip; the scene takes
+the remaining height of the first screen. The scope lines and the campus cards share
+`stepCoverageText` (`lib/live-home-view.ts`).
 
 ### What a Home view costs and how it is limited
 
-An uncached view makes up to 1 list + 20 snapshot + 20 attribution reads (41 requests) to the
-worker. Each request opens its own database connections (the worker has no connection pool), a
+An uncached view makes up to 1 list + 1 count + 20 snapshot + 20 attribution reads (42
+requests) to the worker; the list and the count are read in parallel. Each request opens its own database connections (the worker has no connection pool), a
 snapshot read locks the run's row, and an attribution read may compute and write rows. The worker
 has no rate limit of its own, so the web server limits what one signed-in user can start. These
 limits are per web-server process: a deployment with several web servers multiplies them, and
@@ -290,7 +318,8 @@ count is claimed.
   seconds for the same user, scope and resolved group (`AGENTWATCH_HOME_COOLDOWN_SECONDS`, default
   5, `0` turns it off, at most 64 entries per process, oldest dropped first). This is a deliberate
   exception to "nothing is cached": figures can be up to the cooldown old, and a failure, an empty
-  Home or a result with read notes is never kept, so an error is not served again. The entry is
+  Home, a result with read notes or one whose all-time count could not be read is never kept, so
+  an error is not served again. The entry is
   never shared across users, scopes or groups. Every request first goes through the page's session
   check (`requirePageSession`, which asks the worker who the session belongs to on each request),
   so a revoked or suspended session is refused before the reuse is consulted.
@@ -439,9 +468,11 @@ Read these before exposing the app to an enterprise.
   runner applied) but not the operator's current policy: that row reads "Not shown to
   enterprise accounts" because its route is admin-only. The enterprise Home does not add a
   member-aware panel, so this stays open.
-- The enterprise Home reads a bounded sample (the newest 50 runs, step figures from the newest
-  20 of one model), not every run; exact counts need a worker aggregate that does not exist. It
-  does not refresh itself, and an uncached load costs up to 41 worker requests (see
+- The enterprise Home's figures come from a bounded sample (the newest 50 runs, step figures from
+  the newest 20 of one model); only its all-time line counts every run in the scope, by state and
+  not per model (`GET /v1/live/runs/counts`, one unindexed-by-state aggregate over the scope's
+  runs, bounded by the worker's 5 s statement timeout; its cost at large histories is not
+  measured). It does not refresh itself, and an uncached load costs up to 42 worker requests (see
   [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
   process, there is no worker-side rate limit, and no load test has been run. It has no pass or
   fail figure, and its 3D campus does not judge excess wait (not measured for live runs).

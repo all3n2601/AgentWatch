@@ -2309,7 +2309,8 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   only); behaviour under load (no load test was run, so no latency or connection count is
   claimed); screen readers and browsers other than Chromium.
   Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
-  worker aggregate such as `GET /v1/live/runs/summary` with an expression index); no
+  worker aggregate such as `GET /v1/live/runs/summary` with an expression index; since
+  2026-12-02 `GET /v1/live/runs/counts` gives all-time state totals per scope, not per model); no
   self-refresh; an uncached load makes up to 1 list + 20 snapshot + 20 attribution reads (41
   requests), each request opens its own database connections (the worker has no pool) and
   snapshot reads lock the run row; the per-user limit and the 5 s reuse are per web-server
@@ -2356,6 +2357,41 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   390 px on the dataset Home as well (same anchor, centring and `overflow-x-clip` in the shared
   scene; the live Home adds nothing to it). Not done: beads still move on roads whose stage has
   0 recorded calls.
+  2026-12-02, Home review fixes (branch `fix/enterprise-home-labels-and-window`): model labels
+  are shown exactly as the SDK recorded them (the dataset's `modelDisplayName` is no longer
+  applied, so `review-model:1b` stays `review-model:1b` and `qwen3:1.7b` and `Qwen3:1.7B` stay
+  apart); under the title the Home states the listed window with its UTC dates ("Newest 50 runs ·
+  Nov 26, 2026, 22:38–22:48 UTC"), an all-time line from the new worker route
+  `GET /v1/live/runs/counts` (one aggregate statement in the list's exact scope: member's own
+  enterprise, admin's chosen enterprise or Unassigned; "Unavailable" with the reason when it cannot
+  be read, never zero) and the step-figure sample; the Run states donut repeats its window; the
+  duplicate Run states callout and the Unavailable cards for the slowdown, the learned model and
+  task pass or fail are one "Not measured for live runs" line with a "Why" disclosure; the scope
+  lines are in normal flow above the scene, and the legend and one-sentence caption are 14 px.
+  Shared interfaces: the new route and `RunStateCounts` (Python SDK model and
+  `LiveClient.run_state_counts`, regenerated `api/openapi/live.json` and
+  `packages/sdk-typescript/src/live.ts`), `CampusLiveScene`'s optional `interactiveCaption` and
+  `legendSize` (the dataset Overview keeps its defaults), and the Home loader's required
+  `runCounts` dependency. Verified: `services/worker/tests/test_live_counts.py` (7, PostgreSQL
+  isolated schemas: every state, more runs than one page, empty scope, member and key pinning,
+  platform filters, refused filters and credentials, route order) and the SDK counts test;
+  `tests/live-run-counts.test.ts`, `live-overview` (label regression), `live-home-view`,
+  `live-overview-load` (counts read once per load and shared, failure unavailable and not
+  reused) and `live-campus-status`; `pnpm test` 645 passed with 3 failures that also fail at the
+  branch's base on this Windows machine (`sdk-snippets`, `sdk-wheel`); `pnpm lint`,
+  `pnpm typecheck` and `pnpm build` clean; e2e `home-live.spec.ts` 12 passed, and
+  `web-auth-off.spec.ts` and `auth-layout.spec.ts` passed in the same run (41 tests, the 2
+  `home-live` failures there fixed in the spec and rerun); `uv run ruff check .` clean;
+  `services/worker/tests` 896 passed, 13 failed, all in `test_gpu_probe_script.py` (a shell probe
+  run on Windows; untouched here). Checked by eye in Chromium against a copy of the review
+  database: admin Unassigned (newest 50 from Nov 26; all time 5,928 runs, 5,750 completed, 177
+  failed, 1 cancelled, matching SQL on `live_runs`), admin Review Co and member, at 1366x800 and
+  390 px, plus 1280x800 and 1920x1080 for Unassigned; no sideways scroll. Not verified: CI; the
+  full root `uv run pytest` (on Windows `services/agent`, `tests/contract` and
+  `packages/attribution` fail to import or abort for platform reasons); the count's cost on a
+  large history (no index covers state, so it scans the scope's rows within the 5 s statement
+  timeout); 768 px and 200% zoom by eye (spec only); the scene is shorter in the one-screen
+  layout because the title block no longer floats over it.
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
