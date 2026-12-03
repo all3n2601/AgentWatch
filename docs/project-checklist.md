@@ -2608,3 +2608,34 @@ runs, so a search that found nothing looked as if the run did not exist.
   excludes every live run, and Top resource leaves live runs out); saved-run search and filters still cover loaded saved runs only; a run whose
   state changes while it is paged can be missed or repeated under a State filter; live search
   does not match the workload or a substring inside a run id.
+
+### Workspace UI cleanup — 2026-12-02
+
+Branch `fix/workspace-ui-cleanup` (from `feature/enterprise-home-live-runs`; not yet reviewed or
+merged). Review items U1, U2, U6–U9, S3, S4 and S5 (404 script).
+
+- [x] Top bar stays on one row from 1024 px with the enterprise selector shown: the search
+  shrinks and the workspace name and buttons do not wrap (`components/shell/top-bar.tsx`).
+- [x] Admin, Audit log, Live and Settings headers have one subtitle line; the how-it-works
+  sentence moved into an info tooltip (`components/ui/info-tip.tsx`, `PageHeader`'s `info`),
+  opened by hover, focus or tap and closed by Escape or an outside tap.
+- [x] Members whose server has no SDK package built see only "Ask your administrator"; the
+  operator hint travels only in a platform admin's `/api/sdk/wheel` 503 body (`operatorHint`).
+- [x] Below 768 px the navigation is a labelled grid with every page in view (two rows for a
+  platform admin, one for a member); the Collapsed preference applies from 768 px.
+- [x] Settings has one subtitle line and a full-width member Account card.
+- [x] The live run header reads "N records received" with the full ID kept in the copy chip.
+- [x] "Check for late evidence" shows when it checked and what the response reported (no new
+  records, N new records, or the failure).
+- [x] The enterprise selector's list closes before navigation starts (checked with the CPU
+  throttled 6×).
+- [x] The 404 theme script no longer warns when `notFound()` re-renders the root layout on the
+  client, and the stored theme is re-applied, so a light-theme user stays light on 404 pages
+  (`components/theme-script.tsx`, `lib/theme.ts`).
+- [ ] Not reproduced, so not fixed: the hydration mismatches reported on the enterprise page
+  after Suspend and on admin Settings (tried suspend and reactivate, de-DE with Asia/Tokyo,
+  non-default saved preferences).
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 634 of 637 pass, the 3 failures being the Windows-only `sdk-snippets` and
+  `sdk-wheel` path, symlink and line-ending assumptions, which also fail at the branch base;
+  Playwright `live-feed`, `live-smoke`, `a11y` and `responsive` 31 of 31 passed.
