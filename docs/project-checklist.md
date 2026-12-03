@@ -2879,3 +2879,29 @@ into `feature/run-slowdown-and-path-analysis` (local commits, not pushed or revi
   from line endings.
 - [ ] Still open: a run moved to another enterprise by hand in SQL (no API does it) keeps its old
   enterprise in the roll-up until `ingest_rollup rebuild`; CI.
+
+### Review fixes on the combined analyses branch — 2026-12-03
+
+Branch `feature/live-and-platform-analysis` (local commits, not pushed or reviewed).
+
+- [x] Slow-run part shares use one denominator, the seconds the drawn parts added: the chart,
+  its accessible name, the lead and the page summary agree and add up to 100% (before: 91% and
+  11% drawn, 89% in the chart name, and "250%" with a large quicker part). Tests:
+  `tests/run-analysis.test.ts` ("a part quicker than typical never pushes a drawn share past
+  100%"), `e2e/analysis.spec.ts`.
+- [x] Server load storage figures keep a readable unit (4 MB no longer reads "0.00 gigabytes"),
+  declared sampling intervals are named as declared (1.5 s no longer reads "2 second"), and the
+  daily chart's last day is the UTC day. Tests: `tests/server-load-view.test.ts`.
+- [x] The admin analyses run with the session time zone set to UTC, so windows are whole UTC
+  days in a daylight-saving database zone, and each finished run's weight counts every record
+  it stored, not only the part inside the window. Tests: `test_admin_analysis_api.py`
+  (`test_window_starts_at_midnight_utc_in_a_daylight_saving_session`,
+  `test_run_weight_counts_a_run_whole_when_it_began_before_the_window`).
+- [x] Checks on Windows, 2026-12-03, after these fixes: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 731 of 734 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures); Playwright 252 of 253 (the Windows-only `sdk.spec.ts:68`); `uv run ruff check .`
+  clean; worker `pytest` 1045 passed against PostgreSQL (`test_gpu_probe_script.py`
+  deselected). The exported contracts are unchanged apart from line endings.
+- [ ] Still open from the review: a slow run's "normal" time is the sum of its group's per-part
+  medians, which can differ from the group median the rule uses, so "N times normal" can read
+  below 2 for a run the rule judged more than twice the median.

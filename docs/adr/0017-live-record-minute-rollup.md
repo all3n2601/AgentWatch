@@ -1,7 +1,7 @@
 # 0017: Live record totals are kept per run and minute at ingestion
 
-Date: December 3, 2026. Status: proposed in the `feature/admin-customer-health-and-server-load`
-branch. The table and its operation are described in
+Date: December 3, 2026. Status: proposed in the `feature/live-and-platform-analysis` branch (written
+on `feature/admin-customer-health-and-server-load`). The table and its operation are described in
 [live ingestion](../live-ingestion.md#per-minute-record-totals-migration-0009).
 
 The platform-admin Server load analysis shows how many reports the server stored per day, per

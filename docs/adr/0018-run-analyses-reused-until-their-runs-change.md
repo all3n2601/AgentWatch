@@ -1,9 +1,9 @@
 # 0018: Run analyses are reused until the runs they read change
 
-Date: December 3, 2026. Status: proposed in the `feature/run-slowdown-and-path-analysis` branch.
-Number 0017 is taken on another branch. The analyses are described in
-[live ingestion](../live-ingestion.md#run-analyses); scopes come from
-[ADR 0016](0016-worker-owns-identity-and-tenancy.md).
+Date: December 3, 2026. Status: proposed in the `feature/live-and-platform-analysis` branch (written
+on `feature/run-slowdown-and-path-analysis`; 0017 is the per-minute record roll-up). The analyses
+are described in [live ingestion](../live-ingestion.md#run-analyses); scopes come from [ADR
+0016](0016-worker-owns-identity-and-tenancy.md).
 
 `GET /v1/live/analysis/slow-runs` and `GET /v1/live/analysis/paths` read every ended run of the
 caller's scope with its step events and vLLM counters. On the review copy (5,928 runs, 1.8M
