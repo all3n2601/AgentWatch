@@ -167,7 +167,9 @@ test("with no manifest the tab and route say the package was not built", async (
     page.getByText("The SDK package has not been built on this server."),
   ).toBeVisible();
   // A member is told who to ask, not the operator's build command.
-  const notBuilt = page.getByRole("alert").filter({ hasText: "has not been built" });
+  const notBuilt = page
+    .getByRole("alert")
+    .filter({ hasText: "has not been built" });
   await expect(notBuilt).toContainText("Ask your administrator.");
   await expect(notBuilt).not.toContainText("make sdk-wheel");
   await expect(page.getByRole("link", { name: /^Download / })).toHaveCount(0);

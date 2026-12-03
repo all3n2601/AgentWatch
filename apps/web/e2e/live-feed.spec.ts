@@ -67,7 +67,9 @@ test("a run moves from active to terminal and polling stops once it closes", asy
   await page.clock.runFor(POLL_MS);
   await expect(page.getByText("Final step totals")).toBeVisible();
   await expect(connection(page)).toContainText("Polling stopped");
-  await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("3 records received", { exact: true }),
+  ).toBeVisible();
 
   const readsWhenClosed = (await runReads(request, runId)).length;
   await page.clock.runFor(10 * POLL_MS);
@@ -173,7 +175,9 @@ test("a dropped connection retries with backoff, keeps the last data and recover
   await advanceRun(request, runId);
   await page.getByRole("button", { name: "Retry now" }).click();
   await expect(connection(page)).toContainText("Connected");
-  await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("3 records received", { exact: true }),
+  ).toBeVisible();
   // Every read after the first continued from the last record received.
   const reads = await runReads(request, runId);
   expect(reads[0]).toBe(0);
@@ -497,7 +501,9 @@ for (const skewMs of [-60_000, 60_000])
     // A new record arrives: its age is anchored again on this browser's clock.
     await advanceRun(request, runId);
     await page.clock.runFor(POLL_MS);
-    await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("3 records received", { exact: true }),
+    ).toBeVisible();
     await expect(feedTile(page)).toContainText("Receiving");
     await expect(tile(page, "Last record received")).toContainText("Just now");
   });
@@ -541,12 +547,12 @@ test.describe("checking a completed run for late evidence", () => {
       "Checking the live API for late evidence…",
     );
 
-    await expect(lateCheck(page)).toHaveText(
-      /^Checked .+ · no new records$/,
-    );
+    await expect(lateCheck(page)).toHaveText(/^Checked .+ · no new records$/);
     await expect(checkButton(page)).toHaveText("Check for late evidence");
     await expect(checkButton(page)).toBeEnabled();
-    await expect(page.getByText("3 records received", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("3 records received", { exact: true }),
+    ).toBeVisible();
   });
 
   test("reports how many new records the check found", async ({
@@ -568,10 +574,10 @@ test.describe("checking a completed run for late evidence", () => {
 
     await advanceRun(request, runId);
     await checkButton(page).click();
-    await expect(lateCheck(page)).toHaveText(
-      /^Checked .+ · 1 new record$/,
-    );
-    await expect(page.getByText("4 records received", { exact: true })).toBeVisible();
+    await expect(lateCheck(page)).toHaveText(/^Checked .+ · 1 new record$/);
+    await expect(
+      page.getByText("4 records received", { exact: true }),
+    ).toBeVisible();
   });
 
   test("shows the error when the check fails", async ({ page, request }) => {
