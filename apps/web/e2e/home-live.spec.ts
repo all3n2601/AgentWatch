@@ -501,6 +501,26 @@ test.describe("an admin's Home", () => {
     ).toBeVisible();
   });
 
+  test("typing a scope's first letter on the closed Enterprise selector opens that scope", async ({
+    page,
+    request,
+  }) => {
+    await seedTwoEnterprises(request);
+    await signInAsAdmin(page);
+    await page.goto("/");
+    // Radix selects by typeahead without opening the list, so no close follows the choice.
+    await page.getByLabel("Enterprise").focus();
+    await page.keyboard.press("u");
+    await expect(page).toHaveURL(/\/\?enterprise=unassigned$/);
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    // Escape on the opened list afterwards changes nothing: no earlier choice is left waiting.
+    await page.getByLabel("Enterprise").click();
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/\?enterprise=unassigned$/);
+  });
+
   test("the unassigned scope reads as runs recorded before accounts, and an invalid scope keeps the dataset Home", async ({
     page,
     request,

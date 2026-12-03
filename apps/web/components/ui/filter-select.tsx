@@ -29,6 +29,7 @@ function FilterSelect({
   onValueChange,
   options,
   placeholder,
+  onOpenChange,
   onClosed,
   className,
 }: {
@@ -40,6 +41,11 @@ function FilterSelect({
   options: readonly FilterOption[];
   placeholder?: string;
   /**
+   * The option list opened or started to close. A value can also change while the list is
+   * closed (typing on the focused trigger selects by typeahead), and no close follows that.
+   */
+  onOpenChange?: (open: boolean) => void;
+  /**
    * Called once the option list has closed and left the page (after its exit animation), for
    * work that must not start while the list is still on screen.
    */
@@ -47,7 +53,11 @@ function FilterSelect({
   className?: string;
 }) {
   return (
-    <Select value={value} onValueChange={onValueChange}>
+    <Select
+      value={value}
+      onValueChange={onValueChange}
+      onOpenChange={onOpenChange}
+    >
       <SelectTrigger
         aria-label={label}
         className={cn(

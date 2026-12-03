@@ -45,9 +45,11 @@ export function EnterpriseSelector({
   const router = useRouter();
   const search = useSearchParams();
   const [pending, startTransition] = useTransition();
-  // The choice waits here until the option list has left the page: navigating at once let the
-  // new page's render hold the closing list on screen until it finished loading.
+  // A choice made in the open list waits here until the list has left the page: navigating at
+  // once let the new page's render hold the closing list on screen until it finished loading.
+  // A choice made by typing on the closed trigger has no list to wait for and navigates now.
   const chosen = useRef<string | null>(null);
+  const listOpen = useRef(false);
   if (!SCOPED_PATHS.includes(pathname)) return null;
 
   const selected = parseEnterpriseScope(search.get(ENTERPRISE_PARAM));
@@ -56,7 +58,10 @@ export function EnterpriseSelector({
   function navigateToChoice() {
     const value = chosen.current;
     chosen.current = null;
-    if (value === null) return;
+    if (value !== null) navigateTo(value);
+  }
+
+  function navigateTo(value: string) {
     const next = new URLSearchParams(search.toString());
     if (value === ALL_ENTERPRISES) next.delete(ENTERPRISE_PARAM);
     else next.set(ENTERPRISE_PARAM, value);
@@ -75,7 +80,13 @@ export function EnterpriseSelector({
         icon={Building2}
         value={selected ?? ALL_ENTERPRISES}
         onValueChange={(value) => {
-          chosen.current = value;
+          if (listOpen.current) chosen.current = value;
+          else navigateTo(value);
+        }}
+        onOpenChange={(open) => {
+          listOpen.current = open;
+          // A new list starts with no choice; Escape then leaves the scope as it is.
+          if (open) chosen.current = null;
         }}
         onClosed={navigateToChoice}
         options={options}
