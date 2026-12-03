@@ -11,20 +11,26 @@ import {
   slowRunReportSchema,
 } from "../lib/run-analysis-schema";
 import {
+  extraPartRows,
   modelQueueEstimateText,
+  noComparisonText,
   pathCaveats,
   pathFootnote,
   pathLead,
   pathRows,
+  pathsDigest,
   percentText,
   secondsInWords,
+  serverChoiceLabel,
   slowRuleText,
   slowRunRows,
   slowRunsCoverage,
+  slowRunsDigest,
   slowRunsSummary,
   smallGroupsText,
   stepIdTitle,
   stepTitle,
+  taskChoiceLabel,
 } from "../lib/run-analysis-view";
 import {
   pathReport,
@@ -349,4 +355,100 @@ test("only one plain, acceptable task or server value is passed on", () => {
   });
   assert.equal(analysisIdentifier("x".repeat(129)), undefined);
   assert.equal(analysisIdentifier("a\u0000b"), undefined);
+});
+
+test("the extra time chart is largest first, shares the lead's denominator and highlights one part", () => {
+  const rows = extraPartRows(slowRunReport());
+  // Tools saved time in total, so they are not drawn (the quicker line says so).
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.seconds, row.largest]),
+    [
+      ["model", 12, true],
+      ["queue", 1.5, false],
+    ],
+  );
+  // 12 of the 13.2 net extra seconds: the same 91% as the lead sentence, not 12 of 13.5.
+  assert.equal(percentText(rows[0].share ?? 0), "91%");
+  assert.equal(rows[0].length, 1);
+  assert.equal(rows[1].length, 1.5 / 12);
+  // With no net extra time there is no share to give, never a made-up 0%.
+  const none = extraPartRows(
+    slowRunReport({
+      extra_seconds: 0,
+      extra_by_part: [{ part: "model", extra_seconds: 1 }],
+    }),
+  );
+  assert.deepEqual(none, []);
+});
+
+test("each slow run row says its extra time in words, largest part first, and names it for the bar", () => {
+  const [first, second] = slowRunRows(slowRunReport());
+  assert.equal(
+    first.extraLine,
+    "Extra 9.0 seconds: model working 8.0 seconds, waiting for a runner slot 1 second.",
+  );
+  assert.equal(first.largestPart, "model");
+  // A part that was quicker than typical is left out of the line and kept in its own one.
+  assert.doesNotMatch(second.extraLine, /tools/);
+  assert.match(second.quicker ?? "", /^tools was 0\.30 seconds quicker/);
+});
+
+test("the page summary answers each analysis with its real numbers or says why it cannot", () => {
+  assert.deepEqual(slowRunsDigest(slowRunReport()), {
+    headline: "2 of 65 runs judged were unusually slow",
+    detail:
+      "Most of their 13.2 seconds of extra time, 91%, was the model working longer.",
+    charted: true,
+  });
+  const empty = slowRunsDigest(
+    slowRunReport({
+      analysed_runs: 0,
+      judged_runs: 0,
+      slow_run_count: 0,
+      runs: [],
+    }),
+  );
+  assert.equal(empty.headline, "Nothing to judge yet");
+  assert.equal(empty.charted, false);
+  assert.equal(
+    slowRunsDigest(slowRunReport({ judged_runs: 0, slow_run_count: 0 }))
+      .headline,
+    "Not judged yet",
+  );
+  assert.equal(
+    slowRunsDigest(slowRunReport({ slow_run_count: 0, runs: [] })).detail,
+    "None of the 65 runs judged was unusually slow for its task.",
+  );
+
+  assert.deepEqual(pathsDigest(pathReport(), 2), {
+    headline: "5 of 17 runs of fix-window-count failed",
+    detail:
+      "Compared with the most common passed path, the most common failed path skipped “Read file 2” and added “Write another fix”, which failed.",
+    charted: true,
+  });
+  assert.equal(pathsDigest(pathReport(), 0).headline, "Nothing to compare yet");
+  const narrowed = pathsDigest(
+    pathReport({ model_server: "vllm", comparison: null }),
+    2,
+  );
+  assert.equal(narrowed.charted, false);
+  assert.equal(
+    narrowed.detail,
+    "Nothing to compare for fix-window-count on vllm: it needs at least one passed and one failed run.",
+  );
+  assert.equal(
+    noComparisonText(null, null),
+    "Choose a task to compare its passed and failed runs.",
+  );
+});
+
+test("menu choices name each task and model server with its passed and failed counts", () => {
+  assert.equal(
+    taskChoiceLabel({ task_id: "fix-a", passed: 1364, failed: 73 }),
+    "fix-a: 1,364 passed, 73 failed",
+  );
+  assert.equal(
+    serverChoiceLabel({ model_server: "vllm", passed: 9, failed: 0 }),
+    "Only vllm: 9 passed, 0 failed",
+  );
 });

@@ -33,6 +33,7 @@ export const SECTION_PATHS = {
   controls: "/controls",
   settings: "/settings",
   live: "/live",
+  analysis: "/analysis",
 } as const satisfies Record<string, Route>;
 
 export type Section = keyof typeof SECTION_PATHS;
@@ -80,23 +81,26 @@ export const routes = {
     model,
     unlabelled,
     enterprise,
-    task,
-    server,
   }: {
     model?: string;
     unlabelled?: boolean;
     enterprise?: string;
-    /** The "Passed vs failed paths" task and model server (lib/run-analysis-load.ts). */
-    task?: string;
-    server?: string;
   } = {}) =>
     withQuery("/", {
       model: unlabelled ? undefined : model,
       unlabelled: unlabelled ? "1" : undefined,
       enterprise,
-      task,
-      server,
     }),
+  /**
+   * The run analyses page. `task` and `server` choose the "Passed vs failed paths" task and
+   * model server (lib/run-analysis-load.ts); `enterprise` is a platform admin's scope.
+   */
+  analysis: ({
+    enterprise,
+    task,
+    server,
+  }: { enterprise?: string; task?: string; server?: string } = {}) =>
+    withQuery("/analysis", { enterprise, task, server }),
   /** Settings; `view` opens one of a member's tabs (components/pages/settings/sections.ts). */
   settings: (view?: "account" | "keys" | "sdk") =>
     withQuery("/settings", { view }),

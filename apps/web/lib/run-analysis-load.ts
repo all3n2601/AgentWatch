@@ -2,7 +2,7 @@ import type { LiveApiResult } from "./live-api";
 import { analysisIdentifier, type AnalysisApi } from "./run-analysis-api";
 import type { PathReportData, SlowRunReportData } from "./run-analysis-schema";
 
-// Which analysis reads the enterprise Home makes. The API is injected, so tenancy stays with
+// Which analysis reads the Analysis page makes. The API is injected, so tenancy stays with
 // the worker (`serverAnalysisApi` forwards the session) and tests can script each answer.
 
 export type SlowRunsLoad =
@@ -18,7 +18,7 @@ export type RunPathsLoad =
     }
   | { kind: "unavailable"; message: string };
 
-/** The Home's `?task=` and `?server=`, kept only when each is one acceptable value. */
+/** The Analysis page's `?task=` and `?server=`, kept only when each is one acceptable value. */
 export function runPathsQuery(params: {
   task?: string | readonly string[];
   server?: string | readonly string[];

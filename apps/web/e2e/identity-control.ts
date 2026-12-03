@@ -1,6 +1,9 @@
 import type { APIRequestContext } from "@playwright/test";
 import { z } from "zod";
-import { AUTH_FIXTURE_API_PORT } from "./fixture-control";
+import {
+  AUTH_FIXTURE_API_PORT,
+  requestLogEntrySchema,
+} from "./fixture-control";
 import { SEEDED_ENTERPRISE } from "./fixture-identity";
 import type { AnalysisScript, FixtureRun } from "./fixture-control";
 import {
@@ -210,4 +213,15 @@ export async function scriptAnalysis(
   });
   if (!response.ok())
     throw new Error(`Scripting the ${script.kind} analysis failed`);
+}
+
+/** The paths of every request the auth web server made to this API since the last reset. */
+export async function authFixtureRequestPaths(request: APIRequestContext) {
+  const response = await request.get(`${CONTROL_URL}/requests`);
+  if (!response.ok())
+    throw new Error("Reading the auth fixture request log failed");
+  return z
+    .array(requestLogEntrySchema)
+    .parse(await response.json())
+    .map((entry) => entry.path);
 }

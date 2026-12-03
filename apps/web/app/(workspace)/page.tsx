@@ -4,7 +4,6 @@ import {
   ModelOverviewPage,
   type ModelOverviewState,
 } from "@/components/model-overview";
-import { HomeAnalyses } from "@/components/pages/home/home-analyses";
 import {
   LiveHome,
   LiveHomeLayout,
@@ -23,7 +22,6 @@ import { insightConfig } from "@/lib/insights";
 import { loadLiveOverview } from "@/lib/live-overview-load";
 import { buildModelOverview } from "@/lib/model-overview";
 import { requirePageSession } from "@/lib/page-guards";
-import { runPathsQuery } from "@/lib/run-analysis-load";
 import { getSession, type Session } from "@/lib/session";
 import { webAuthMode } from "@/lib/web-auth";
 export const dynamic = "force-dynamic";
@@ -117,7 +115,6 @@ export default async function Home({
   const audience = homeAudience(session.user.role, params[ENTERPRISE_PARAM]);
   if (audience.kind === "live") {
     const query = liveHomeQuery(params);
-    const paths = runPathsQuery(params);
     const memberEnterpriseName = session.enterprise?.name;
     return (
       <LiveHomeLayout>
@@ -141,15 +138,6 @@ export default async function Home({
             params={params}
           />
         </Suspense>
-        <HomeAnalyses
-          links={{
-            model: query.model,
-            unlabelled: query.unlabelled,
-            enterprise: audience.enterprise,
-          }}
-          task={paths.task}
-          server={paths.server}
-        />
       </LiveHomeLayout>
     );
   }

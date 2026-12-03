@@ -55,3 +55,31 @@ export function liveScopeName({
   const match = choices?.find((choice) => choice.enterprise_id === enterprise);
   return match ? match.name : `Enterprise ${enterprise}`;
 }
+
+/**
+ * Whose runs the Analysis page covers, in words for its subtitle: a member's enterprise, or
+ * an admin's chosen scope, where no scope means every enterprise (the worker reads them all).
+ */
+export function analysisScopeText({
+  role,
+  enterprise,
+  memberEnterpriseName,
+  choices,
+}: {
+  role: Role;
+  enterprise: string | undefined;
+  memberEnterpriseName: string | undefined;
+  choices: readonly { enterprise_id: string; name: string }[] | null;
+}): string {
+  if (role === "platform_admin" && enterprise === undefined)
+    return "every enterprise's runs";
+  if (enterprise === UNASSIGNED_SCOPE) return "the unassigned runs";
+  if (enterprise === undefined)
+    return memberEnterpriseName
+      ? `the runs of ${memberEnterpriseName}`
+      : "your enterprise's runs";
+  const match = choices?.find((choice) => choice.enterprise_id === enterprise);
+  return match
+    ? `the runs of ${match.name}`
+    : `the runs of enterprise ${enterprise}`;
+}

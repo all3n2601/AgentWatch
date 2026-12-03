@@ -1,13 +1,14 @@
 import type {
   ObservedPathData,
   PathComparisonData,
+  PathReportData,
   PathStepData,
   SlowRunData,
   SlowRunReportData,
   TimePart,
 } from "./run-analysis-schema";
 
-// Plain-words views of the run analyses for the enterprise Home: which runs were unusually
+// Plain-words views of the run analyses for the Analysis page: which runs were unusually
 // slow and where their extra seconds went (M11), and the step paths of passed and failed runs
 // side by side (M8). Pure, so every sentence and number is tested without rendering. Units
 // are written out ("seconds"), measured parts stay apart from the vLLM queue estimate, and a
@@ -68,7 +69,7 @@ export const PART_WORDS: Record<
     family: "work",
   },
   other: {
-    label: "Other",
+    label: "Outside the steps",
     reason: "time outside the recorded steps",
     family: "other",
   },
@@ -190,6 +191,78 @@ export function slowRunsSummary(report: SlowRunReportData): SlowRunsSummary {
   };
 }
 
+export type ExtraPartRow = {
+  id: TimePart;
+  label: string;
+  seconds: number;
+  /**
+   * Share of all the slow runs' extra time, the lead sentence's denominator, so the chart and
+   * the sentence agree; null when there was no net extra time to divide.
+   */
+  share: number | null;
+  /** The bar's length relative to the largest part, 0 to 1. */
+  length: number;
+  /** The part that added the most time: the one the chart highlights. */
+  largest: boolean;
+};
+
+/**
+ * "Where the extra time went" as one labelled bar per part that added time, largest first.
+ * Parts that were quicker than typical are left to `SlowRunsSummary.quicker`, not drawn.
+ */
+export function extraPartRows(report: SlowRunReportData): ExtraPartRow[] {
+  const added = positiveSegments(report.extra_by_part, report.extra_seconds);
+  const sorted = [...added].sort((a, b) => b.seconds - a.seconds);
+  const longest = sorted[0]?.seconds ?? 0;
+  return sorted.map((segment, index) => ({
+    id: segment.id as TimePart,
+    label: segment.label,
+    seconds: segment.seconds,
+    share:
+      report.extra_seconds > 0 ? segment.seconds / report.extra_seconds : null,
+    length: longest > 0 ? segment.seconds / longest : 0,
+    largest: index === 0,
+  }));
+}
+
+/**
+ * The page summary's answer for one analysis: a short headline and one sentence under it.
+ * `charted` is true when the section below has a chart to read, not only a sentence.
+ */
+export type AnalysisDigest = {
+  headline: string;
+  detail: string;
+  charted: boolean;
+};
+
+/** The summary at the top of the Analysis page for the slow-run report. */
+export function slowRunsDigest(report: SlowRunReportData): AnalysisDigest {
+  const summary = slowRunsSummary(report);
+  if (summary.kind === "no-runs")
+    return {
+      headline: "Nothing to judge yet",
+      detail: summary.lead,
+      charted: false,
+    };
+  if (summary.kind === "too-few")
+    return { headline: "Not judged yet", detail: summary.lead, charted: false };
+  if (summary.kind === "none-slow")
+    return {
+      headline: "No unusually slow runs",
+      detail: summary.lead,
+      charted: false,
+    };
+  const [largest] = extraPartRows(report);
+  return {
+    headline: `${formatCount(report.slow_run_count)} of ${plural(report.judged_runs, "run")} judged ${report.slow_run_count === 1 ? "was" : "were"} unusually slow`,
+    detail:
+      largest && largest.share !== null
+        ? `Most of their ${secondsInWords(report.extra_seconds)} of extra time, ${percentText(largest.share)}, was ${PART_WORDS[largest.id].reason}.`
+        : `Together they took ${secondsInWords(report.extra_seconds)} longer than typical.`,
+    charted: true,
+  };
+}
+
 /** The vLLM queue estimate in words, or null when no slow run has one. */
 export function modelQueueEstimateText(
   report: SlowRunReportData,
@@ -290,6 +363,10 @@ export type SlowRunRow = {
   quicker: string | null;
   slowestStep: string | null;
   estimate: string | null;
+  /** "Extra 9.0 seconds: model working 8.0 seconds, …", largest part first. */
+  extraLine: string;
+  /** The part that added the most time, labelled on the bar; null when none did. */
+  largestPart: string | null;
   description: string;
 };
 
@@ -319,6 +396,14 @@ export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
       ? `Estimate, shared by overlapping runs: about ${secondsInWords(run.estimated_model_queue.seconds)} of its model time may have been waiting in vLLM's queue (typical ${secondsInWords(run.estimated_model_queue.typical_seconds)}).`
       : null;
     const heading = `${run.group.task_id}: ${secondsInWords(run.run_seconds)}, typical ${secondsInWords(run.typical_seconds)}`;
+    const bySize = [...added].sort((a, b) => b.seconds - a.seconds);
+    const parts = bySize
+      .map(
+        (segment) =>
+          `${segment.label.toLowerCase()} ${secondsInWords(segment.seconds)}`,
+      )
+      .join(", ");
+    const extraLine = `Extra ${secondsInWords(run.extra_seconds)}${parts ? `: ${parts}` : ""}.`;
     return {
       runId: run.run_id,
       rank: index + 1,
@@ -330,6 +415,8 @@ export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
       quicker: quickerText(run.parts),
       slowestStep: slowest,
       estimate,
+      extraLine,
+      largestPart: bySize[0]?.id ?? null,
       description: `Run ${index + 1}, ${run.group.task_id}: ${secondsInWords(run.run_seconds)} against a typical ${secondsInWords(run.typical_seconds)}, ${secondsInWords(run.extra_seconds)} extra: ${added
         .map(
           (segment) =>
@@ -485,10 +572,9 @@ export function pathRows(comparison: PathComparisonData): PathRow[] {
   });
 }
 
-/** The lead sentence: how the task's runs ended and how the two drawn paths differ. */
-export function pathLead(comparison: PathComparisonData): string {
-  const ended = `On ${comparison.task_id}, ${plural(comparison.passed_runs, "run")} passed and ${formatCount(comparison.failed_runs)} failed${comparison.model_server ? ` on ${comparison.model_server}` : ""}.`;
-  const changes = comparison.difference_rows.map((index) => {
+/** How the most common failed path differs from the passed one, one phrase per differing row. */
+function pathChanges(comparison: PathComparisonData): string[] {
+  return comparison.difference_rows.map((index) => {
     const row = comparison.rows[index];
     if (row.failed === null && row.passed !== null)
       return `skipped “${stepTitle(comparison.passed_path.steps[row.passed])}”`;
@@ -496,6 +582,12 @@ export function pathLead(comparison: PathComparisonData): string {
       return `added “${stepTitle(comparison.failed_path.steps[row.failed])}”${comparison.failed_path.steps[row.failed].failed ? ", which failed" : ""}`;
     return "";
   });
+}
+
+/** The lead sentence: how the task's runs ended and how the two drawn paths differ. */
+export function pathLead(comparison: PathComparisonData): string {
+  const ended = `On ${comparison.task_id}, ${plural(comparison.passed_runs, "run")} passed and ${formatCount(comparison.failed_runs)} failed${comparison.model_server ? ` on ${comparison.model_server}` : ""}.`;
+  const changes = pathChanges(comparison);
   if (changes.length === 0)
     return `${ended} Their most common passed and failed paths took the same steps, so the steps do not explain the outcome.`;
   return `${ended} Compared with the most common passed path, the most common failed path (${plural(comparison.failed_path.runs, "run")}) ${joinWords(changes)}.`;
@@ -572,6 +664,63 @@ export function pathCaveats(comparison: PathComparisonData): string[] {
     "“Passed” means the run ended completed and “failed” that it ended failed, as its runner recorded; a live run records no separate task result, and cancelled runs are left out.",
   ];
 }
+
+/** Says which task and model server had nothing to compare, or asks for a task. */
+export function noComparisonText(
+  task: string | null,
+  server: string | null,
+): string {
+  return task
+    ? `Nothing to compare for ${task}${server ? ` on ${server}` : ""}: it needs at least one passed and one failed run.`
+    : "Choose a task to compare its passed and failed runs.";
+}
+
+/** The summary at the top of the Analysis page for the paths report. */
+export function pathsDigest(
+  report: Pick<PathReportData, "task_id" | "model_server" | "comparison">,
+  comparableTasks: number,
+): AnalysisDigest {
+  if (comparableTasks === 0)
+    return {
+      headline: "Nothing to compare yet",
+      detail:
+        "No task in this scope has both a passed and a failed run, so there is no pair of paths to set side by side.",
+      charted: false,
+    };
+  const comparison = report.comparison;
+  if (comparison === null)
+    return {
+      headline: "Nothing to compare",
+      detail: noComparisonText(report.task_id, report.model_server),
+      charted: false,
+    };
+  const runs = comparison.passed_runs + comparison.failed_runs;
+  const changes = pathChanges(comparison);
+  return {
+    headline: `${formatCount(comparison.failed_runs)} of ${plural(runs, "run")} of ${comparison.task_id} failed${comparison.model_server ? ` on ${comparison.model_server}` : ""}`,
+    detail:
+      changes.length === 0
+        ? "Their most common passed and failed paths took the same steps."
+        : `Compared with the most common passed path, the most common failed path ${joinWords(changes)}.`,
+    charted: true,
+  };
+}
+
+/** A task's choice in the task menu: "fix-a: 12 passed, 5 failed". */
+export const taskChoiceLabel = (task: {
+  task_id: string;
+  passed: number;
+  failed: number;
+}) =>
+  `${task.task_id}: ${formatCount(task.passed)} passed, ${formatCount(task.failed)} failed`;
+
+/** A model server's choice in the model server menu: "Only vllm: 9 passed, 73 failed". */
+export const serverChoiceLabel = (outcome: {
+  model_server: string;
+  passed: number;
+  failed: number;
+}) =>
+  `Only ${outcome.model_server}: ${formatCount(outcome.passed)} passed, ${formatCount(outcome.failed)} failed`;
 
 /** Model servers that have both passed and failed runs of the task, for a fairer comparison. */
 export function sameServerChoices(

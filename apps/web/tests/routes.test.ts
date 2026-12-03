@@ -51,6 +51,24 @@ test("liveOverview links never reserve a label value and round-trip any label", 
   }
 });
 
+test("analysis links keep the scope, task and model server, and Home links carry neither", () => {
+  assert.equal(routes.analysis(), "/analysis");
+  assert.equal(
+    routes.analysis({
+      enterprise: "unassigned",
+      task: "fix a&b",
+      server: "vllm",
+    }),
+    "/analysis?enterprise=unassigned&task=fix+a%26b&server=vllm",
+  );
+  const params = new URL(
+    routes.analysis({ task: "../x?y=1#z" }),
+    "http://localhost",
+  ).searchParams;
+  assert.equal(params.get("task"), "../x?y=1#z");
+  assert.equal(params.get("server"), null);
+});
+
 test("every section path is a distinct top-level route", () => {
   const paths = Object.values(SECTION_PATHS);
   assert.equal(new Set(paths).size, paths.length);
