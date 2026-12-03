@@ -104,27 +104,28 @@ test("no runs, too few runs and no slow run each lead with their own sentence", 
   );
 });
 
-test("each slow run row shows its typical time in grey, then the parts that added time", () => {
+test("each slow run row says the run, its typical run and the extra in one sentence", () => {
   const [first, second] = slowRunRows(slowRunReport());
   assert.equal(first.runId, SLOW_RUN_ID);
+  assert.equal(first.taskId, "fix-slug-case");
   assert.equal(
-    first.heading,
-    "fix-slug-case: 10.5 seconds, typical 1.5 seconds",
+    first.lead,
+    "Took 10.5 seconds, about 7 times its task's typical (median) 1.5 seconds.",
   );
-  assert.deepEqual(
-    first.segments.map((segment) => [segment.id, segment.seconds]),
-    [
-      ["typical", 1.5],
-      ["queue", 1],
-      ["model", 8],
-    ],
+  assert.equal(
+    first.typicalLabel,
+    "Typical (median) run of this task: 1.5 seconds",
   );
-  assert.equal(first.scale, 1);
+  assert.equal(first.runLabel, "This run: 10.5 seconds");
   assert.equal(
     first.slowestStep,
     "Slowest step: Model call 1, 9.0 seconds (typical 1 second).",
   );
   assert.equal(second.runId, SECOND_SLOW_RUN_ID);
+  assert.equal(
+    second.lead,
+    "Took 5.7 seconds, about 3.8 times its task's typical (median) 1.5 seconds.",
+  );
   assert.match(
     second.groupLine,
     /^fix-config, on vllm, limit setting not recorded/,
@@ -133,10 +134,64 @@ test("each slow run row shows its typical time in grey, then the parts that adde
     second.estimate ?? "",
     /^Estimate, shared by overlapping runs: about 2\.0 seconds/,
   );
-  assert.ok(second.scale < 1);
-  assert.match(
-    second.description,
-    /^Run 2, fix-config: 5\.7 seconds against a typical 1\.5 seconds/,
+});
+
+test("a slow run's multiple is whole above ten times, and a near-zero typical run gives none", () => {
+  const [far] = slowRunRows(
+    slowRunReport({
+      runs: [slowRun(SLOW_RUN_ID, { model: [60.6, 1.7] })],
+    }),
+  );
+  assert.equal(
+    far.lead,
+    "Took 60.6 seconds, about 36 times its task's typical (median) 1.7 seconds.",
+  );
+  const [instant] = slowRunRows(
+    slowRunReport({ runs: [slowRun(SLOW_RUN_ID, { model: [3, 0] })] }),
+  );
+  assert.equal(
+    instant.lead,
+    "Took 3.0 seconds; a typical (median) run of its task takes 0 seconds.",
+  );
+});
+
+test("both bars of a slow run share one scale, and the run's bar adds up to its run time", () => {
+  const [first, second] = slowRunRows(slowRunReport());
+  // The slowest listed run fills the width; everything else is to that scale.
+  assert.equal(first.runScale, 1);
+  assert.equal(first.typicalScale, 1.5 / 10.5);
+  assert.equal(second.runScale, 5.7 / 10.5);
+  assert.equal(second.typicalScale, 1.5 / 10.5);
+  // No part was quicker: the outlined start is exactly the typical run.
+  assert.deepEqual(
+    first.segments.map((segment) => [segment.id, segment.seconds]),
+    [
+      ["typical", 1.5],
+      ["queue", 1],
+      ["model", 8],
+    ],
+  );
+  assert.equal(first.quicker, null);
+  // Tools saved 0.30 seconds, so the outlined start is 1.2 seconds, not 1.5: the bar is
+  // never drawn longer than the run was, and the saving is said in words.
+  const [start, ...extra] = second.segments;
+  assert.equal(start.id, "typical");
+  assert.ok(Math.abs(start.seconds - 1.2) < 1e-9);
+  assert.deepEqual(
+    extra.map((segment) => [segment.id, segment.seconds]),
+    [
+      ["queue", 0.5],
+      ["model", 4],
+    ],
+  );
+  const total = second.segments.reduce(
+    (sum, segment) => sum + segment.share,
+    0,
+  );
+  assert.ok(Math.abs(total - 1) < 1e-9);
+  assert.equal(
+    second.quicker,
+    "Tools was 0.30 seconds quicker than typical, so the outlined start of this run's bar is shorter than the typical run by that much.",
   );
 });
 
@@ -381,16 +436,15 @@ test("the extra time chart is largest first, shares the lead's denominator and h
   assert.deepEqual(none, []);
 });
 
-test("each slow run row says its extra time in words, largest part first, and names it for the bar", () => {
+test("each slow run row says where its extra time went in words, largest part first", () => {
   const [first, second] = slowRunRows(slowRunReport());
   assert.equal(
     first.extraLine,
-    "Extra 9.0 seconds: model working 8.0 seconds, waiting for a runner slot 1 second.",
+    "Where the extra 9.0 seconds went: model working 8.0 seconds, waiting for a runner slot 1 second.",
   );
-  assert.equal(first.largestPart, "model");
   // A part that was quicker than typical is left out of the line and kept in its own one.
   assert.doesNotMatch(second.extraLine, /tools/);
-  assert.match(second.quicker ?? "", /^tools was 0\.30 seconds quicker/);
+  assert.match(second.quicker ?? "", /^Tools was 0\.30 seconds quicker/);
 });
 
 test("the page summary answers each analysis with its real numbers or says why it cannot", () => {

@@ -197,18 +197,25 @@ test.describe("the Analysis page for a member", () => {
     const list = section.getByRole("list", { name: "The slowest runs" });
     await expect(list.getByRole("listitem")).toHaveCount(2);
     const first = list.getByRole("listitem").first();
-    await expect(first).toContainText(
-      "fix-slug-case: 10.5 seconds, typical 1.5 seconds",
+    // Each run leads with a sentence: its time, its typical (median) run and the multiple.
+    await expect(first.getByTestId("slow-run-lead")).toHaveText(
+      "Took 10.5 seconds, about 7 times its task's typical (median) 1.5 seconds.",
     );
+    // Its two bars are labelled with their seconds, so neither needs a legend.
     await expect(first).toContainText(
-      "Extra 9.0 seconds: model working 8.0 seconds, waiting for a runner slot 1 second.",
+      "Typical (median) run of this task: 1.5 seconds",
     );
+    await expect(first).toContainText("This run: 10.5 seconds");
     await expect(first).toContainText(
       "Slowest step: Model call 1, 9.0 seconds (typical 1 second).",
     );
-    // The bar is described in a full sentence for assistive technology.
-    await expect(first.locator("figcaption")).toHaveText(
-      /^Run 1, fix-slug-case: 10\.5 seconds against a typical 1\.5 seconds/,
+    // The caption under the bars names every part of the extra time in words.
+    await expect(first.getByRole("figure")).toHaveAccessibleName(
+      "Where the extra 9.0 seconds went: model working 8.0 seconds, waiting for a runner slot 1 second.",
+    );
+    // A part that saved time is said in words, with what it does to the bar.
+    await expect(list.getByRole("listitem").nth(1)).toContainText(
+      "Tools was 0.30 seconds quicker than typical, so the outlined start of this run's bar is shorter than the typical run by that much.",
     );
     await expect(
       section.getByRole("link", { name: "Open timeline of slow run 1" }),

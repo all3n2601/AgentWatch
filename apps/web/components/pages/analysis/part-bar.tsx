@@ -9,20 +9,21 @@ import { cn } from "@/lib/utils";
 
 /**
  * One colour per meaning across the whole Analysis page (docs/design-system.md): waiting is
- * hatched amber, working is green in three shades (model, tools, retrieval), time outside the
- * steps is mid grey and the typical run is the light grey track. Red means only a failed step
- * and orange only a step one path skipped (run-paths-section.tsx); neither appears here.
+ * hatched amber, working is green in three shades (model, tools, retrieval) and time outside
+ * the steps is filled mid grey. A typical run is not a part of the extra time, so it is drawn
+ * as an empty outline, never a fill that could read as one of the parts. Red means only a
+ * failed step and orange only a step one path skipped (run-paths-section.tsx); neither
+ * appears here.
  */
 const HATCH = (line: string, background: string): CSSProperties => ({
   backgroundColor: background,
   backgroundImage: `repeating-linear-gradient(135deg, ${line} 0 2px, transparent 2px 7px)`,
 });
 
+/** The outline of a typical run, the same on its own bar and at the start of a run's bar. */
+const TYPICAL_OUTLINE = "border-2 border-ink-muted bg-transparent";
+
 const FILL: Record<string, { style: CSSProperties; text: string }> = {
-  typical: {
-    style: { background: "var(--aw-bar-track)" },
-    text: "text-ink",
-  },
   queue: {
     style: HATCH("var(--aw-warning-solid)", "var(--aw-warning-soft)"),
     text: "text-ink",
@@ -39,9 +40,8 @@ const FILL: Record<string, { style: CSSProperties; text: string }> = {
   other: { style: { background: "var(--aw-info-solid)" }, text: "text-ink" },
 };
 
-/** The short words written on a bar segment; the line beside the bar has the full names. */
+/** The short words written on a bar segment; the line under the bars has the full names. */
 const SHORT_LABEL: Record<string, string> = {
-  typical: "Typical",
   queue: "Waiting",
   model: "Model",
   tools: "Tools",
@@ -62,45 +62,73 @@ function insideLabelClass(containerShare: number): string | null {
   return null;
 }
 
+/** A bar's width as a share of its container; a bar is never drawn narrower than a sliver. */
+const barWidth = (scale: number) => `${Math.max(scale, 0.02) * 100}%`;
+
+function BarLabel({ children }: { children: string }) {
+  return (
+    <p className="text-xs font-medium text-ink tabular-nums">{children}</p>
+  );
+}
+
 /**
- * One run's bar: the typical time first, then the parts that added time, drawn to the scale of
- * the slowest listed run. Only the largest part (and the typical time, when there is room) is
- * labelled on the bar; `extraLine` beside it names every part in words, so a small part is
- * never only a sliver of colour. The bar is hidden from assistive technology; `description`
- * says what it shows.
+ * One slow run against its task's typical run: two labelled bars on one scale for every
+ * listed run. The typical run is an empty outline; the run's own bar starts with the same
+ * outline and colours its extra time by part, each part labelled on the bar where it fits.
+ * The bars are hidden from assistive technology: their labels and the caption under them say
+ * every number they draw, so no part is only a sliver of colour.
  */
-export function RunPartBar({
+export function SlowRunBars({
+  typicalLabel,
+  typicalScale,
+  runLabel,
+  runScale,
   segments,
-  largestPart,
-  description,
-  scale,
+  caption,
 }: {
+  typicalLabel: string;
+  /** The typical bar's length relative to the slowest listed run, 0 to 1. */
+  typicalScale: number;
+  runLabel: string;
+  /** The run bar's length relative to the slowest listed run, 0 to 1. */
+  runScale: number;
+  /** The run's own bar, "typical" first; shares are of the run time. */
   segments: readonly BarSegment[];
-  largestPart: string | null;
-  description: string;
-  /** The bar's length relative to the slowest listed run, 0 to 1. */
-  scale: number;
+  /** Names every part of the extra time in words. */
+  caption: string;
 }) {
   return (
-    <figure className="@container min-w-0">
-      <figcaption className="sr-only">{description}</figcaption>
+    <figure className="@container min-w-0 space-y-1">
+      <BarLabel>{typicalLabel}</BarLabel>
       <div
         aria-hidden
-        className="flex h-8 gap-[2px] overflow-hidden rounded-lg"
-        style={{ width: `${Math.max(scale, 0.02) * 100}%` }}
+        className={cn("h-5 rounded-md", TYPICAL_OUTLINE)}
+        style={{ width: barWidth(typicalScale) }}
+      />
+      <div className="pt-1">
+        <BarLabel>{runLabel}</BarLabel>
+      </div>
+      <div
+        aria-hidden
+        className="flex h-8 gap-[2px] overflow-hidden rounded-md"
+        style={{ width: barWidth(runScale) }}
       >
         {segments.map((segment) => {
-          const labelClass =
-            segment.id === largestPart || segment.id === "typical"
-              ? insideLabelClass(segment.share * scale)
-              : null;
+          if (segment.id === "typical")
+            return (
+              <span
+                key={segment.id}
+                className={cn("h-full shrink-0 rounded-l-md", TYPICAL_OUTLINE)}
+                style={{ width: `${segment.share * 100}%` }}
+              />
+            );
+          const labelClass = insideLabelClass(segment.share * runScale);
           return (
             <span
               key={segment.id}
               className={cn(
-                "flex h-full min-w-[3px] items-center overflow-hidden px-2 text-xs font-medium whitespace-nowrap first:rounded-l-lg last:rounded-r-lg",
+                "flex h-full min-w-[3px] items-center overflow-hidden px-2 text-xs font-medium whitespace-nowrap last:rounded-r-md",
                 FILL[segment.id]?.text,
-                segment.id === "typical" && "border border-line",
               )}
               style={{
                 ...FILL[segment.id]?.style,
@@ -116,6 +144,7 @@ export function RunPartBar({
           );
         })}
       </div>
+      <figcaption className="pt-1 text-sm text-ink">{caption}</figcaption>
     </figure>
   );
 }

@@ -330,8 +330,8 @@ read" or "Passed and failed paths could not be read" with the reason in its sect
 shown as an empty analysis.
 
 Colours keep one meaning across the page: hatched amber is waiting for a runner slot, green is
-working (model, tools, retrieval in three shades), grey is time outside the steps and the light
-grey track is a typical run; red marks only a failed step and orange only a step one path took
+working (model, tools, retrieval in three shades), filled grey is time outside the steps and an
+empty outline is a typical run; red marks only a failed step and orange only a step one path took
 and the other skipped. Each chart leads with a sentence that holds the real number and has a
 "How to read this" line; units are written in words.
 
@@ -353,13 +353,18 @@ and groups by task and model server alone.
   in their own colours. A part that was quicker than typical is said in a line, not drawn as a
   negative.
 - **The slowest runs** follow, most extra time first: five shown and the rest of the worker's
-  list (at most 50) behind "Show N more slow runs". Each row has the task and its seconds against
-  the typical (median) run, a bar on one scale for every run with the typical time in light grey
-  and the extra split by part (the largest part, and the typical time, are labelled on the bar
-  where the bar is wide enough, decided by a container query), a line naming every part in words
-  ("Extra 25.0 seconds: model working 24.6 seconds, tools 0.24 seconds, …"), the slowest step
-  against that step's typical time, and an **Open timeline** link to
-  `/runs/<uuid>?tab=timeline`.
+  list (at most 50) behind "Show N more slow runs". Each row leads with a sentence ("Took 74.1
+  seconds, about 3.2 times its task's typical (median) 23.1 seconds."), then two labelled bars on
+  one scale for every listed run: "Typical (median) run of this task" as an empty outline and
+  "This run", which starts with the same outline and colours its extra time by part (each part
+  is labelled on the bar where it fits, decided by a container query). The typical run adds up
+  the median of each part over the group's runs, so the extra splits exactly into parts. The
+  run's bar adds up to its own run time: when a part was quicker than typical, its outlined start
+  is shorter by the time saved, and a line says so ("Tools was 0.30 seconds quicker than typical,
+  …") rather than the bar being drawn longer than the run. Under the bars a caption names every
+  part in words ("Where the extra 51.1 seconds went: model working 31.5 seconds, waiting for a
+  runner slot 19.5 seconds, …"), then the slowest step against that step's typical time, and an
+  **Open timeline** link to `/runs/<uuid>?tab=timeline`.
 - Run time and parts come from each run's own step ticks on its own monotonic clock (only ticks
   on one clock are subtracted). A run with no single top-level step that has a start and finish,
   missing ticks, steps on several clocks or overlapping steps is not timed; how many were left

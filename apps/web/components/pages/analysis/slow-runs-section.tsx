@@ -15,7 +15,7 @@ import {
   type SlowRunRow,
 } from "@/lib/run-analysis-view";
 import { HowToRead } from "./how-to-read";
-import { ExtraPartChart, RunPartBar } from "./part-bar";
+import { ExtraPartChart, SlowRunBars } from "./part-bar";
 
 /** Rows shown before "Show more"; the rest of the worker's list stays one click away. */
 const FIRST_ROWS = 5;
@@ -25,11 +25,11 @@ export const SLOW_RUNS_ID = "slow-runs";
 
 function SlowRunItem({ row }: { row: SlowRunRow }) {
   return (
-    <li className="glass-inset grid min-w-0 gap-x-6 gap-y-2 rounded-2xl p-3 sm:p-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
+    <li className="glass-inset grid min-w-0 gap-x-6 gap-y-2 rounded-2xl p-3 sm:p-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
       <div className="flex min-w-0 items-start justify-between gap-3 lg:flex-col lg:justify-start">
         <div className="min-w-0">
           <p className="font-semibold break-words text-ink tabular-nums">
-            <span className="text-ink-muted">{row.rank}.</span> {row.heading}
+            <span className="text-ink-muted">{row.rank}.</span> {row.taskId}
           </p>
           <p className="text-sm break-words text-ink-muted">{row.groupLine}</p>
         </div>
@@ -41,21 +41,21 @@ function SlowRunItem({ row }: { row: SlowRunRow }) {
           Open timeline
         </Link>
       </div>
-      <div className="min-w-0 space-y-1.5 lg:pt-1">
-        <RunPartBar
+      <div className="min-w-0 space-y-2 lg:pt-0.5">
+        <p className="font-semibold text-ink" data-testid="slow-run-lead">
+          {row.lead}
+        </p>
+        <SlowRunBars
+          typicalLabel={row.typicalLabel}
+          typicalScale={row.typicalScale}
+          runLabel={row.runLabel}
+          runScale={row.runScale}
           segments={row.segments}
-          largestPart={row.largestPart}
-          description={row.description}
-          scale={row.scale}
+          caption={row.extraLine}
         />
-        <p className="text-sm text-ink">{row.extraLine}</p>
+        {row.quicker && <p className="text-sm text-ink-muted">{row.quicker}</p>}
         {row.slowestStep && (
           <p className="text-sm text-ink-muted">{row.slowestStep}</p>
-        )}
-        {row.quicker && (
-          <p className="text-xs text-ink-muted">
-            Quicker than typical: {row.quicker}.
-          </p>
         )}
         {row.estimate && (
           <p className="text-xs text-ink-muted">{row.estimate}</p>
@@ -68,7 +68,8 @@ function SlowRunItem({ row }: { row: SlowRunRow }) {
 /**
  * "Unusually slow runs" on the Analysis page (M11): one sentence with the real numbers, a
  * directly labelled chart of where all the extra seconds went, then the slowest runs, each
- * against its group's typical run. Every figure comes from the worker's report.
+ * said in a sentence and drawn against its group's typical run. Every figure comes from the
+ * worker's report.
  */
 export function SlowRunsPanel({ load }: { load: SlowRunsLoad }) {
   return (
@@ -154,9 +155,12 @@ function SlowRunsBody({
               The slowest runs, most extra time first
             </h3>
             <HowToRead>
-              one bar per run, all on the same scale. The light grey start is
-              how long a typical run of its task takes; the coloured rest is its
-              extra time, in the same colours as above.
+              each run has two bars on one scale. The outlined bar is its
+              task&apos;s typical (median) run: the median time of each part
+              over that task&apos;s runs on the same model server and limit
+              setting, added up. The run&apos;s own bar starts with the same
+              outline; its coloured rest is the extra time, in the colours
+              above.
             </HowToRead>
             <ol className="space-y-3" aria-label="The slowest runs">
               {rows.slice(0, FIRST_ROWS).map((row) => (
