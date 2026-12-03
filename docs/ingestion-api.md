@@ -110,7 +110,7 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 | `GET /healthz`, `GET /readyz`, `/docs`, `/redoc`, `/openapi.json` | public | public | public | public |
 | `POST /v1/auth/login`, `POST /v1/auth/accept-invite`, `POST /v1/auth/reset-password` | public | public | public | public |
 | `POST /v1/auth/logout`, `GET /v1/auth/me`, `POST /v1/auth/change-password` | yes | no | yes | no |
-| `/v1/admin/*` (enterprises, enterprise key list, users, sign a user out everywhere, password reset, invites, key revoke, audit) | no | no | yes | no |
+| `/v1/admin/*` (enterprises, enterprise key list, users, sign a user out everywhere, password reset, invites, key revoke, audit, analyses) | no | no | yes | no |
 | `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
 | `/v1/live/runs*` create, list, state counts (`GET /v1/live/runs/counts`), read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `GET /v1/live/analysis/slow-runs`, `GET /v1/live/analysis/paths` (run analyses, [live ingestion](live-ingestion.md#run-analyses)) | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
@@ -215,6 +215,22 @@ members, and keys with no recorded creator, are untouched.
 `POST /v1/admin/users/{user_id}/sessions/revoke` ends every live session of that user at once
 and returns the user plus `sessions_revoked` (`404` for an unknown user); the password and any
 pending reset token are unchanged, and `user.sessions_revoked` is audited.
+`GET /v1/admin/analysis/customer-health` and `GET /v1/admin/analysis/server-load?days=` (1 to
+366, default 90; `422` outside that) are read-only platform-admin analyses (`403` for members,
+SDK keys and the platform service token, `401` without a valid credential). Both read one
+`REPEATABLE READ READ ONLY` snapshot under the worker's 5 s statement and 3 s lock timeouts and
+answer `503` when that runs out. Customer health returns every enterprise (bounded by the number of
+enterprises; at most 5 flagged keys each, with a count of the rest) with its journey dates,
+people, invites, keys, run activity and the status the worker's rules decided
+(`agentwatch_worker/customer_health.py`, thresholds returned with the answer), plus one row for
+unassigned runs. Server load returns counts and payload sizes from the per-minute roll-up
+(`live_record_minutes`, see [live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009)):
+per day, per day and UTC hour, the 6 busiest minutes with their top 3 tasks, per enterprise, the
+typical weight of a finished run per declared `sampling_interval_seconds` (at most 8 groups),
+weekly stored payload (at most 52 weeks, earlier weeks summed) and an estimate that repeats the
+last 4 complete weeks' pace for 4 weeks. Times are the server's `received_at` in UTC; nothing in
+either answer names the person or key that sent a run. Payload sizes are `pg_column_size` sums,
+an approximation of disk use.
 `POST /v1/auth/change-password` takes `{current_password, new_password}` (new: 12 to 256
 characters) from a member or admin session and returns `{other_sessions_revoked}` (`200`,
 `Cache-Control: no-store`). The caller's session stays live and every other session of the user

@@ -38,7 +38,11 @@ from test_live_api import change, event, post, sample
 INTERVAL_SECONDS = 5e-9  # a 10 ns window holds two whole intervals
 MIGRATION = "0005_step_attributions.sql"
 AUDIT_MIGRATION = "0006_attribution_evidence_audit.sql"
-LATER_MIGRATIONS = ("0007_enterprise_identity.sql", "0008_password_reset.sql")
+LATER_MIGRATIONS = (
+    "0007_enterprise_identity.sql",
+    "0008_password_reset.sql",
+    "0009_live_record_minutes.sql",
+)
 # An ingest or poll that waited behind an attribution transaction would take the 3 s lock_timeout.
 PROMPT_SECONDS = 2.0
 SECRET = "producer-secret-7f3a"
@@ -1042,7 +1046,8 @@ def test_migration_is_additive_and_applies_after_0004(pre_0005_dsn: str) -> None
             (run_id, request_id),
         )
         # This test scopes additivity to 0005 and 0006. Later migrations change other tables
-        # on purpose (0007 adds enterprise_id, 0008 adds invite columns), so mark them applied
+        # on purpose (0007 adds enterprise_id, 0008 adds invite columns, 0009 adds the per-minute
+        # record totals, which reference 0007's enterprises), so mark them applied
         # and let migrate() skip them.
         for later in LATER_MIGRATIONS:
             conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (later,))

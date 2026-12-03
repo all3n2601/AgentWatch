@@ -5,14 +5,20 @@ import {
   RECENT_RUN_LIMIT,
   formatAuditDetail,
   loadAuditPageWith,
+  loadCustomerHealthWith,
   loadEnterpriseKeysWith,
   loadEnterpriseListWith,
   loadEnterpriseRunsWith,
   loadEnterpriseUsersWith,
   loadEnterpriseWith,
+  loadServerLoadWith,
   parseAuditCursor,
 } from "../lib/admin-data";
 import type { LiveApi } from "../lib/live-api";
+import {
+  scriptedCustomerHealth,
+  scriptedServerLoad,
+} from "../e2e/fixtures/admin-analysis";
 
 const ENTERPRISE_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ID = "55555555-5555-4555-8555-555555555555";
@@ -407,4 +413,49 @@ test("only a UUID is an enterprise id", async () => {
     "unassigned",
   ])
     assert.equal(isEnterpriseId(value), false, value);
+});
+
+test("the admin analyses report an outage as unavailable, never as no companies or reports", async () => {
+  const health = await loadCustomerHealthWith({
+    customerHealth: async () => unavailable,
+  });
+  assert.deepEqual(health, {
+    status: "unavailable",
+    message: "Customer health could not be read. Try again in a moment.",
+  });
+  const denied = await loadServerLoadWith(
+    {
+      serverLoad: async () => ({
+        ok: false as const,
+        kind: "forbidden" as const,
+        message: "Forbidden",
+      }),
+    },
+    90,
+  );
+  assert.deepEqual(denied, {
+    status: "unavailable",
+    message: "Server load could not be read. This account cannot read it.",
+  });
+});
+
+test("the admin analyses pass the worker's answer and the requested window through", async () => {
+  const asked: number[] = [];
+  const payload = scriptedServerLoad(new Date("2026-12-03T12:00:00Z"));
+  const load = await loadServerLoadWith(
+    {
+      serverLoad: async (days) => {
+        asked.push(days);
+        return { ok: true as const, data: payload };
+      },
+    },
+    90,
+  );
+  assert.deepEqual(asked, [90]);
+  assert.equal(load.status === "ok" && load.data, payload);
+  const health = scriptedCustomerHealth(new Date("2026-12-03T12:00:00Z"));
+  const loaded = await loadCustomerHealthWith({
+    customerHealth: async () => ({ ok: true as const, data: health }),
+  });
+  assert.equal(loaded.status === "ok" && loaded.data, health);
 });

@@ -157,6 +157,22 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
   await expectFits(page, "admin audit");
 });
 
+test("the admin analyses fit and pass the accessibility scan in every tab", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  const views = [
+    ["/admin/health", ["status", "journey", "activity", "rules"]],
+    ["/admin/load", ["time", "senders", "storage"]],
+  ] as const;
+  for (const [path, tabs] of views)
+    for (const tab of tabs) {
+      await page.goto(`${path}?view=${tab}`);
+      await expect(page.locator('[data-slot="analysis-answer"]')).toBeVisible();
+      await expectFits(page, `${path} ${tab}`);
+    }
+});
+
 /**
  * Every link and button in the page's main landmark is at least 44 CSS pixels tall. A control
  * that is drawn smaller (the 3D campus's stage chips) counts when its `::after` hit area is

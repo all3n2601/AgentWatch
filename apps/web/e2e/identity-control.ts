@@ -4,7 +4,7 @@ import {
   AUTH_FIXTURE_API_PORT,
   requestLogEntrySchema,
 } from "./fixture-control";
-import { SEEDED_ENTERPRISE } from "./fixture-identity";
+import { SEEDED_ENTERPRISE, type AnalysisMode } from "./fixture-identity";
 import type { AnalysisScript, FixtureRun } from "./fixture-control";
 import {
   attributionItem,
@@ -224,4 +224,16 @@ export async function authFixtureRequestPaths(request: APIRequestContext) {
     .array(requestLogEntrySchema)
     .parse(await response.json())
     .map((entry) => entry.path);
+}
+
+/** What the scripted worker's `/v1/admin/analysis/*` answers until the next reset. */
+export async function setAnalysisMode(
+  request: APIRequestContext,
+  mode: AnalysisMode,
+) {
+  const response = await request.put(`${CONTROL_URL}/identity/analysis`, {
+    data: { mode },
+  });
+  if (!response.ok())
+    throw new Error(`Setting the analysis mode ${mode} failed`);
 }

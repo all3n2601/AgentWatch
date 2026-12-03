@@ -1,11 +1,14 @@
 import "server-only";
+import { SERVER_LOAD_DAYS } from "./admin-analysis-schema";
 import {
   loadAuditPageWith,
+  loadCustomerHealthWith,
   loadEnterpriseKeysWith,
   loadEnterpriseListWith,
   loadEnterpriseRunsWith,
   loadEnterpriseUsersWith,
   loadEnterpriseWith,
+  loadServerLoadWith,
 } from "./admin-data";
 import { serverLiveApi } from "./experiments";
 import { sessionIdentityApi } from "./identity-server";
@@ -27,3 +30,7 @@ export const loadEnterpriseRuns = (enterpriseId: string) =>
 export const loadAuditPage = (
   rawBefore: string | readonly string[] | undefined,
 ) => loadAuditPageWith(sessionIdentityApi(), rawBefore);
+export const loadCustomerHealth = () =>
+  loadCustomerHealthWith(sessionIdentityApi());
+export const loadServerLoad = () =>
+  loadServerLoadWith(sessionIdentityApi(), SERVER_LOAD_DAYS);

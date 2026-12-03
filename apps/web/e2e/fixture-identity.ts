@@ -3,7 +3,15 @@
 // shapes of api/openapi/identity.json, with the worker's status codes for the cases the pages
 // handle, and keeps all state in memory. Every account, password and token here is synthetic and
 // obviously fake (`aw_sess_TEST_*`, `aw_invite_TEST_*`, `aw_live_TEST_*`); none is a real
-// secret. Behaviour it does not script (rate limits) answers 404.
+// secret. Behaviour it does not script (rate limits) answers 404. The admin analyses answer
+// synthetic payloads from e2e/fixtures/admin-analysis.ts, switchable to empty or unavailable.
+
+import {
+  emptyCustomerHealth,
+  emptyServerLoad,
+  scriptedCustomerHealth,
+  scriptedServerLoad,
+} from "./fixtures/admin-analysis";
 
 type JsonObject = Record<string, unknown>;
 type Respond = (status: number, body?: unknown) => void;
@@ -52,6 +60,13 @@ type AuditEvent = {
   detail: JsonObject;
 };
 type Principal = { session: Session; user: User };
+/** What `/v1/admin/analysis/*` answers: scripted data, empty history, or a 503. */
+export type AnalysisMode = "scripted" | "empty" | "down";
+const ANALYSIS_MODES: readonly AnalysisMode[] = ["scripted", "empty", "down"];
+const isAnalysisMode = (value: unknown): value is AnalysisMode =>
+  ANALYSIS_MODES.some((mode) => mode === value);
+const SERVER_LOAD_DEFAULT_DAYS = 90;
+const SERVER_LOAD_MAX_DAYS = 366;
 
 export const SEEDED_ADMIN = {
   email: "admin@agentwatch.test",
@@ -93,6 +108,7 @@ export function createIdentityFixture() {
   let keys = new Map<string, Key>();
   let audit: AuditEvent[] = [];
   let runEnterprise = new Map<string, string>();
+  let analysisMode: AnalysisMode = "scripted";
   let counters = {
     user: 0,
     enterprise: 0,
@@ -172,6 +188,7 @@ export function createIdentityFixture() {
     keys = new Map();
     audit = [];
     runEnterprise = new Map();
+    analysisMode = "scripted";
     counters = {
       user: 0,
       enterprise: 0,
@@ -411,6 +428,33 @@ export function createIdentityFixture() {
     return respond(404, { detail: "Not found" });
   }
 
+  function analysis(id: string | undefined, url: URL, respond: Respond) {
+    if (id !== "customer-health" && id !== "server-load")
+      return respond(404, { detail: "Not found" });
+    if (analysisMode === "down")
+      return respond(503, {
+        detail: "The analysis could not be read in time. Try again.",
+      });
+    const now = new Date();
+    if (id === "customer-health")
+      return respond(
+        200,
+        analysisMode === "empty"
+          ? emptyCustomerHealth(now)
+          : scriptedCustomerHealth(now),
+      );
+    const raw = url.searchParams.get("days");
+    const days = raw === null ? SERVER_LOAD_DEFAULT_DAYS : Number(raw);
+    if (!Number.isInteger(days) || days < 1 || days > SERVER_LOAD_MAX_DAYS)
+      return respond(422, { detail: "days must be 1 to 366" });
+    return respond(
+      200,
+      analysisMode === "empty"
+        ? emptyServerLoad(now, days)
+        : scriptedServerLoad(now, days),
+    );
+  }
+
   function admin(
     method: string,
     parts: string[],
@@ -423,6 +467,9 @@ export function createIdentityFixture() {
     if (!caller) return;
     const actor = caller.user;
     const [resource, id, sub] = parts;
+
+    if (resource === "analysis" && method === "GET" && !sub)
+      return analysis(id, url, respond);
 
     if (resource === "enterprises" && !id) {
       if (method === "GET")
@@ -819,6 +866,16 @@ export function createIdentityFixture() {
       const enterpriseId = text(body, "enterprise_id");
       if (enterpriseId) runEnterprise.set(parts[1], enterpriseId);
       else runEnterprise.delete(parts[1]);
+      respond(204);
+      return true;
+    }
+    if (method === "PUT" && parts[0] === "analysis") {
+      const mode = text(body, "mode");
+      if (!isAnalysisMode(mode)) {
+        respond(400, { detail: "mode must be scripted, empty or down" });
+        return true;
+      }
+      analysisMode = mode;
       respond(204);
       return true;
     }
