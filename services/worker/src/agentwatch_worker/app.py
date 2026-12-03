@@ -30,6 +30,7 @@ from agentwatch_worker.identity_store import IdentityError, IdentityStore
 from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
+from agentwatch_worker.run_analysis_api import router as analysis_router
 from agentwatch_worker.store import ConflictError, RunStore, database_url
 
 
@@ -60,6 +61,7 @@ app = FastAPI(title="AgentWatch Ingestion API", version="0.3.0", lifespan=lifesp
 app.include_router(live_router)
 app.include_router(policy_router)
 app.include_router(attribution_router)
+app.include_router(analysis_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(enterprise_router)
