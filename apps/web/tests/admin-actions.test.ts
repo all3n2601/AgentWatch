@@ -59,6 +59,7 @@ type Identity = Pick<
   | "createEnterprise"
   | "setEnterpriseStatus"
   | "setUserStatus"
+  | "revokeUserSessions"
   | "createPasswordReset"
   | "createInvite"
   | "revokeAnyKey"
@@ -95,7 +96,11 @@ function harness({
     }),
     setUserStatus: record("setUserStatus", {
       ok: true,
-      data: adminUser("deactivated"),
+      data: { ...adminUser("deactivated"), keys_revoked: 0 },
+    }),
+    revokeUserSessions: record("revokeUserSessions", {
+      ok: true,
+      data: { ...adminUser("active"), sessions_revoked: 2 },
     }),
     createPasswordReset: record("createPasswordReset", {
       ok: true,
@@ -139,6 +144,7 @@ function everyAction(actions: ReturnType<typeof harness>["actions"]) {
     setEnterpriseStatus: () =>
       actions.setEnterpriseStatus(ENTERPRISE_ID, "suspended"),
     setUserStatus: () => actions.setUserStatus(USER_ID, "deactivated"),
+    revokeUserSessions: () => actions.revokeUserSessions(USER_ID),
     createPasswordReset: () => actions.createPasswordReset(USER_ID),
     createInvite: () =>
       actions.createInvite(
@@ -287,6 +293,9 @@ test("status and id arguments from the client are validated before any call", as
     await actions.setEnterpriseStatus("not-a-uuid", "active"),
     await actions.setUserStatus(USER_ID, "suspended" as never),
     await actions.setUserStatus("../admin", "active"),
+    await actions.setUserStatus(USER_ID, "active", true),
+    await actions.setUserStatus(USER_ID, "deactivated", "yes" as never),
+    await actions.revokeUserSessions("../admin"),
     await actions.createPasswordReset("x"),
     await actions.revokeKey("1; DROP"),
     await actions.createInvite("x", IDLE, form({ email: "a@b.test" })),
@@ -473,4 +482,65 @@ test("a failed invite or reset never carries a token", async () => {
   assert.equal(reset.status, "error");
   assert.equal(reset.message, "The user is deactivated.");
   assert.equal(JSON.stringify([invite, reset]).includes(SECRET), false);
+});
+
+test("deactivating with revokeKeys asks the worker to revoke and says how many keys stopped", async () => {
+  const { actions, calls, refreshes } = harness({
+    identity: {
+      setUserStatus: {
+        ok: true,
+        data: { ...adminUser("deactivated"), keys_revoked: 2 },
+      },
+    },
+  });
+  const result = await actions.setUserStatus(USER_ID, "deactivated", true);
+  assert.deepEqual(calls, [
+    {
+      method: "setUserStatus",
+      args: [USER_ID, "deactivated", { revokeKeys: true }],
+    },
+  ]);
+  assert.equal(result.status, "ok");
+  assert.match(result.message, /deactivated and signed out/);
+  assert.match(result.message, /2 SDK keys they created were revoked/);
+  assert.equal(refreshes.length, 1);
+
+  const one = harness({
+    identity: {
+      setUserStatus: {
+        ok: true,
+        data: { ...adminUser("deactivated"), keys_revoked: 1 },
+      },
+    },
+  });
+  const single = await one.actions.setUserStatus(USER_ID, "deactivated", true);
+  assert.match(single.message, /1 SDK key they created was revoked/);
+});
+
+test("deactivating without revokeKeys says the keys still work", async () => {
+  const { actions, calls } = harness();
+  const result = await actions.setUserStatus(USER_ID, "deactivated");
+  assert.deepEqual(calls[0]?.args, [
+    USER_ID,
+    "deactivated",
+    { revokeKeys: false },
+  ]);
+  assert.match(result.message, /SDK keys they created still work/);
+});
+
+test("signing a user out everywhere reports the sessions ended and keeps the page as is", async () => {
+  const { actions, calls, refreshes } = harness();
+  const result = await actions.revokeUserSessions(USER_ID);
+  assert.deepEqual(calls, [{ method: "revokeUserSessions", args: [USER_ID] }]);
+  assert.equal(result.status, "ok");
+  assert.match(result.message, /signed out everywhere \(2 sessions ended\)/);
+  assert.match(result.message, /current password still signs in/);
+  assert.deepEqual(refreshes, []);
+
+  const failed = harness({
+    identity: { revokeUserSessions: failure("not_found", "Not found") },
+  });
+  const missing = await failed.actions.revokeUserSessions(USER_ID);
+  assert.equal(missing.status, "error");
+  assert.match(missing.message, /no longer exists/);
 });

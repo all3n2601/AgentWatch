@@ -2459,3 +2459,60 @@ reviewed or merged). Operator steps and what a member can see:
   `serverActions.allowedOrigins`; per-source login rate limiting is not built.
 - [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
   are built (see above).
+
+### Account sessions, key revocation and password change — 2026-12-02
+
+Branch `fix/account-sessions-and-keys` (from `feature/enterprise-home-live-runs`; not reviewed or
+merged). Operator steps: [enterprise accounts](enterprise-accounts.md#suspending-deactivating-and-revoking);
+worker contract: [ingestion API](ingestion-api.md#authentication-and-tenancy); ADR 0016 gaps 10
+and 14. No migration: keys already record `created_by`.
+
+- [x] Deactivate can revoke the user's SDK keys: the Deactivate dialog's "Also revoke their keys"
+  (ticked by default) sends `revoke_keys: true`, and the worker revokes every active key whose
+  `created_by` is that user in the deactivation's transaction, with one `key.revoked` event per
+  key (`reason: creator_deactivated`). Keys created by other members and keys with no recorded
+  creator are untouched; reactivating does not restore revoked keys. Verified by
+  `services/worker/tests/test_identity_account_security.py` (revoked keys get `401` on
+  `POST /v1/live/runs`, unticked keeps them `201`, other creators' keys keep working, rollback
+  when the audit write fails leaves user, session and keys unchanged, `422` for `revoke_keys`
+  with `active`), `apps/web/tests/admin-actions.test.ts` and `e2e/admin.spec.ts` "deactivating
+  revokes the member's keys by default, and unticking keeps them".
+- [x] Sign out everywhere: the Reset dialog's "Sign out everywhere now" calls
+  `POST /v1/admin/users/{user_id}/sessions/revoke`, which ends every live session of the user and
+  audits `user.sessions_revoked`; the password and a pending reset link are unchanged. Verified by
+  the same worker test file, `tests/admin-actions.test.ts`, `tests/identity-api.test.ts` and
+  `e2e/admin.spec.ts` "the reset dialog signs a member out everywhere at once".
+- [x] Change password in Settings > Account (`components/pages/settings/change-password-form.tsx`,
+  `lib/account-actions*.ts`) calls `POST /v1/auth/change-password`: the current password is
+  verified under the sign-in lock and failure count (a wrong one is `400` and a `login.failed` row
+  with `via: change_password`, sharing the 10-per-15-minutes lockout), the caller's session stays,
+  the others end, `password.changed` is audited. Verified by the worker test file (wrong current
+  rejected and counted, lockout `429`, other sessions ended and current kept, body validation
+  without echo, keys and service token refused), `tests/account-actions.test.ts` and
+  `e2e/auth.spec.ts` "a member changes their password in Settings and their other browser is
+  signed out".
+- [x] Users table (`components/pages/admin/user-table.tsx`): Email column and an Actions column on
+  the right; the reset button's accessible name is "Reset password for <email>" (WCAG 2.5.3).
+- [x] Real-stack check, 2026-12-02: a copy of the review database (`agentwatch_wt_accounts`,
+  dropped afterwards), the worker in `required` mode and `next dev` with web auth `required`,
+  driven by a Playwright script (not committed): ticked deactivation revoked the user's key (the
+  ingestion endpoint then answered `401`), unticked kept it (`201`), sign out everywhere sent two
+  open member browsers to sign-in, change password reported the wrong current password, kept the
+  changing browser signed in and signed the other out, the old password then failed and the new
+  one worked, audit rows present without passwords or keys, no page-level sideways scroll at 390
+  and 768 px and at 200% zoom (Settings): 33 of 33 checks passed. One run on one machine.
+- [ ] Not built or not verified: platform admins have no Account tab, so they cannot change their
+  password from the web (the worker route accepts an admin session; deferred item X4); sign out
+  everywhere does not block sign-in with the current password (deactivate for that); the new
+  Deactivate option and Reset dialog buttons were not axe-scanned (the Account tab with the new
+  form is, by `e2e/auth-layout.spec.ts` "member Settings fits" at 390, 768, 1280 px and 200%
+  zoom); screen readers and browsers other than Chromium were not tried; the Playwright specs
+  still need to pass in PR CI.
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  648 tests, 645 pass, 3 fail in files this branch does not touch (`sdk-snippets` and `sdk-wheel`
+  assume POSIX path separators and symlink rights); `playwright test e2e/admin.spec.ts
+  e2e/auth.spec.ts e2e/auth-layout.spec.ts` 53 passed; `ruff check .` clean; `pytest
+  services/worker/tests` with `AGENTWATCH_TEST_DATABASE_URL` set: 904 passed, none skipped, with
+  `test_gpu_probe_script.py` (13 tests that run a POSIX shell script) deselected. The root
+  `uv run pytest` cannot collect on Windows (`import resource` in the sandbox and agent
+  packages); CI on Linux is the full Python run.

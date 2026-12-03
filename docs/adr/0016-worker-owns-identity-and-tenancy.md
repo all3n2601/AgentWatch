@@ -143,8 +143,17 @@ These are stated so reviewers and operators do not assume more isolation than ex
     suspension, the unused invites) so reactivation does not revive them. An admin can reset any
     user, including another admin, and then sign in as them with the link they issued: the
     `password.reset` audit event records the target user as actor, so the log cannot show who
-    redeemed the link (`password.reset_requested` names the issuing admin). Still missing: an
-    operator CLI to reset the last platform admin when no admin session is left.
+    redeemed the link (`password.reset_requested` names the issuing admin). Issuing a token
+    leaves the user's sessions and password working until it is used; since 2026-12-02 an admin
+    can end every session at once with `POST /v1/admin/users/{user_id}/sessions/revoke`
+    (`user.sessions_revoked`), which leaves the password and pending token unchanged. A
+    signed-in user (member or admin) changes their own password with
+    `POST /v1/auth/change-password`: the current password is verified under the same per-email
+    advisory lock and failure count as `login` (a wrong one is a `login.failed` row with detail
+    `via: change_password`, so it shares the lockout), and on success the hash is replaced, the
+    caller's session is kept, every other session of the user is revoked and `password.changed`
+    is recorded, in one transaction. Still missing: an operator CLI to reset the last platform
+    admin when no admin session is left.
 11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
     within 15 minutes rate limit that email, and failures are counted for unknown emails too.
     Anyone who can reach the worker can sustain the lockout indefinitely, including for every
@@ -165,9 +174,15 @@ These are stated so reviewers and operators do not assume more isolation than ex
     7 days after creation, including a `platform_admin` invite, and there is no route to list
     or cancel one; a leaked invite token is valid for that whole time. Follow-up before the
     admin dashboard PR: list and revoke routes, and a shorter lifetime for admin invites.
-14. **SDK keys outlive their creator.** Deactivating a user revokes that user's sessions but
-    not the SDK keys the user created; they keep working until revoked or until the enterprise
-    is suspended.
+14. **SDK keys outlive their creator by default in the API.** Keys belong to the enterprise
+    (`api_keys.enterprise_id`); `created_by` is their only link to a user. Since 2026-12-02,
+    `PATCH /v1/admin/users/{user_id}` with `revoke_keys: true` (allowed only with
+    `status: deactivated`) revokes, in the deactivation's transaction, every active key whose
+    `created_by` is that user, writing one `key.revoked` event per key (detail
+    `reason: creator_deactivated`). The field defaults to `false` so existing clients keep their
+    behaviour; the admin dashboard sends `true` unless the admin unticks "Also revoke their
+    keys". A key with a `NULL` creator, or one created by another member, is never revoked this
+    way, and reactivating the user does not restore revoked keys.
 15. **Service token strength.** `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters, and
     attempts to guess it are not rate limited or counted. Use at least 32 random bytes (for
     example `secrets.token_urlsafe(32)`) and keep the worker off untrusted networks.
