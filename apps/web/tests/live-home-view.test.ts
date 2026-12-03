@@ -7,6 +7,7 @@ import {
   groupWindowText,
   listedWindowText,
   liveScopeDescription,
+  learnedModelPlacement,
   notMeasuredForLiveRuns,
   recordedRangeText,
   stepCoverageText,
@@ -297,12 +298,17 @@ test("one not-measured line names the slowdown, the task result and an unavailab
     available: false as const,
     reason,
   });
+  const read = {
+    available: true as const,
+    value: { present: 1, of: 1 },
+  };
   const items = notMeasuredForLiveRuns({
     slowdown: unavailable("No clean-replay baseline."),
     outcomes: unavailable("No pass or fail result."),
     learnedModel: unavailable(
       'The served model reports "No model configured".',
     ),
+    telemetry: read,
   });
   assert.deepEqual(
     items.map((item) => item.label),
@@ -317,6 +323,7 @@ test("one not-measured line names the slowdown, the task result and an unavailab
   const promoted = notMeasuredForLiveRuns({
     slowdown: unavailable("No clean-replay baseline."),
     outcomes: unavailable("No pass or fail result."),
+    telemetry: read,
     learnedModel: {
       available: true,
       value: {
@@ -329,4 +336,34 @@ test("one not-measured line names the slowdown, the task result and an unavailab
     },
   });
   assert.equal(promoted.length, 2);
+});
+
+test("unread attributions leave the learned model unavailable, not in the not-measured line", () => {
+  const unread = {
+    available: false as const,
+    reason: "Attributions could not be read for any of the 2 sampled runs.",
+  };
+  const overview = {
+    slowdown: { available: false as const, reason: "No baseline." },
+    outcomes: { available: false as const, reason: "No result." },
+    // live-overview.ts gives telemetry and the learned model one reason when no row was read.
+    telemetry: unread,
+    learnedModel: unread,
+  };
+  assert.equal(learnedModelPlacement(overview), "unavailable");
+  assert.deepEqual(
+    notMeasuredForLiveRuns(overview).map((item) => item.label),
+    ["Largest observed slowdown", "Task pass or fail"],
+  );
+  // Rows were read, but the served model is not promoted: a figure live runs do not have.
+  assert.equal(
+    learnedModelPlacement({
+      telemetry: { available: true, value: { present: 0, of: 3 } },
+      learnedModel: {
+        available: false,
+        reason: 'The served model reports "Not promoted".',
+      },
+    }),
+    "not-measured",
+  );
 });

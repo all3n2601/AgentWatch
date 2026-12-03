@@ -11,6 +11,7 @@ import {
   attributionLowerBound,
   coverageNotes,
   groupWindowText,
+  learnedModelPlacement,
   notMeasuredForLiveRuns,
   stepsLowerBound,
   stepTimingNote,
@@ -319,7 +320,10 @@ function HostTelemetry({ overview }: { overview: LiveOverview }) {
   );
 }
 
-/** Shown only for a promoted model's readings; otherwise it is in the not-measured line. */
+/**
+ * Shown only for a promoted model's readings; an unpromoted model is in the not-measured line,
+ * and unread attributions are an unavailable reading of their own.
+ */
 function LearnedModel({
   learnedModel,
   lowerBound,
@@ -407,11 +411,19 @@ export function LiveDetailPanel({ overview }: { overview: LiveOverview }) {
       <InsetCard className="grid gap-6 lg:grid-cols-2 lg:gap-8">
         <WaitingTime overview={overview} />
         <HostTelemetry overview={overview} />
-        {learnedModel.available && (
+        {learnedModel.available ? (
           <LearnedModel
             learnedModel={learnedModel}
             lowerBound={attributionLowerBound(overview.attributionCoverage)}
           />
+        ) : (
+          // Unread attributions are an unavailable reading, not a figure live runs lack.
+          learnedModelPlacement(overview) === "unavailable" && (
+            <div className="min-w-0">
+              <Heading3>Learned model</Heading3>
+              <UnavailableRow reading={learnedModel} />
+            </div>
+          )
         )}
         <NotMeasured overview={overview} />
       </InsetCard>

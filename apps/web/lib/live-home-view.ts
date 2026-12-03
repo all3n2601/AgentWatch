@@ -263,22 +263,38 @@ export function stepTimingNote(
 }
 
 /**
+ * Where the learned model's reading goes: its own section with the readings (`shown`), its own
+ * section as an unavailable reading (`unavailable`) when no attribution row could be read or
+ * used, or the "not measured" line (`not-measured`) when rows were read but the served model is
+ * not promoted or has scored none. Host telemetry is unavailable exactly when no attribution
+ * row could be read or used (`lib/live-overview.ts` gives all three readings that reason), so a
+ * failed read is reported beside Host telemetry and Rule baseline, never as "not measured".
+ */
+export function learnedModelPlacement(
+  overview: Pick<LiveOverview, "learnedModel" | "telemetry">,
+): "shown" | "unavailable" | "not-measured" {
+  if (overview.learnedModel.available) return "shown";
+  return overview.telemetry.available ? "not-measured" : "unavailable";
+}
+
+/**
  * The figures live runs cannot supply, each with its reason, for one "not measured" line: the
- * slowdown and the task result always, and the learned model's readings while it has none.
+ * slowdown and the task result always, and the learned model's readings while the served model
+ * has none for rows that were read (see `learnedModelPlacement`).
  */
 export function notMeasuredForLiveRuns(
-  overview: Pick<LiveOverview, "slowdown" | "outcomes" | "learnedModel">,
+  overview: Pick<
+    LiveOverview,
+    "slowdown" | "outcomes" | "learnedModel" | "telemetry"
+  >,
 ): { label: string; reason: string }[] {
+  const { learnedModel } = overview;
   return [
     { label: "Largest observed slowdown", reason: overview.slowdown.reason },
     { label: "Task pass or fail", reason: overview.outcomes.reason },
-    ...(overview.learnedModel.available
-      ? []
-      : [
-          {
-            label: "Learned model readings",
-            reason: overview.learnedModel.reason,
-          },
-        ]),
+    ...(!learnedModel.available &&
+    learnedModelPlacement(overview) === "not-measured"
+      ? [{ label: "Learned model readings", reason: learnedModel.reason }]
+      : []),
   ];
 }

@@ -239,9 +239,11 @@ The figures themselves are bounded:
   for live runs: Largest observed slowdown · Task pass or fail · Learned model readings"), whose
   "Why" disclosure gives each reason: the largest observed slowdown (it needs a clean-replay
   baseline of the same workload), the task's pass or fail result, and the learned model's
-  readings while it has none to show (its section appears instead once a promoted model has
-  scored rows). Host telemetry and the rule baseline stay in their own sections and read
-  "Unavailable — <reason>" while their attribution pages cannot be read or hold no rows. None
+  readings while the served model is not promoted or has scored none of the rows read (its
+  section appears instead once a promoted model has scored rows). Host telemetry, the rule
+  baseline and the learned model stay in their own sections and read "Unavailable — <reason>"
+  while their attribution pages cannot be read or hold no usable rows, so a failed read is never
+  listed as "not measured". None
   is ever shown as zero or borrowed from the dataset. The rule baseline is a rule verdict
   (`rules-v1` can only name `cpu_sandbox`), not a measured stage count; the learned model is
   shown only when the page reports it promoted, and as a classifier output rather than a

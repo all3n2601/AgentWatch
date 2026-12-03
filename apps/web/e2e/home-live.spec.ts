@@ -193,7 +193,13 @@ test.describe("a member's Home", () => {
         .getByText(name)
         .first()
         .locator("xpath=ancestor::div[contains(., 'Unavailable — ')][1]");
-    for (const label of [/^Host telemetry/, /^Rule baseline/]) {
+    // The learned model's reading is unavailable for the same reason, in its own section: a
+    // failed read is never listed as a figure live runs do not measure.
+    for (const label of [
+      /^Host telemetry/,
+      /^Rule baseline/,
+      /^Learned model$/,
+    ]) {
       await expect(unavailable(label), String(label)).toContainText(
         /Attributions could not be read/,
       );
@@ -201,13 +207,12 @@ test.describe("a member's Home", () => {
     // What live runs cannot supply is one line, not a card each; opening it gives the reasons.
     const notMeasured = page.getByTestId("live-not-measured");
     await expect(notMeasured.locator("summary")).toHaveText(
-      /Not measured for live runs: Largest observed slowdown · Task pass or fail · Learned model readings/,
+      /^Not measured for live runs: Largest observed slowdown · Task pass or fail\s*Why$/,
     );
     await notMeasured.locator("summary").click();
     for (const reason of [
       /Largest observed slowdown: .*clean-replay baseline/,
       /Task pass or fail: .*not whether the task passed/,
-      /Learned model readings: Attributions could not be read/,
     ])
       await expect(notMeasured.getByText(reason)).toBeVisible();
     await expect(page.getByText(/^Unavailable — A slowdown/)).toHaveCount(0);
