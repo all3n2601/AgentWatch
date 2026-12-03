@@ -2687,3 +2687,55 @@ reviewed or merged).
   timed out at the base `d97a79c` too (3 of 4 viewports in a 4-CPU Linux Playwright 1.64.1
   container). The test is now one test per Home state with the same assertions; in that container
   `--repeat-each=3` of the spec passed 120 of 120, the slowest Home state 20.7 s.
+
+### Platform-admin Customer health and Server load — 2026-12-03
+
+Branch `feature/admin-customer-health-and-server-load` (local commits, not pushed or reviewed).
+Specification: the approved preview of the two admin analyses (C1 Customer health, P1 Server
+load and its storage view).
+
+- [x] Migration `0009_live_record_minutes.sql` and per-batch counting at ingestion
+  (`agentwatch_worker/ingest_rollup.py`, called from `LiveStore` in the accepting transaction);
+  roll-up chosen over a `received_at` index with `EXPLAIN ANALYZE` measurements and recorded in
+  [ADR 0017](adr/0017-live-record-minute-rollup.md). Regression tests in
+  `services/worker/tests/test_ingest_rollup.py`: totals match a fresh count, a retried or
+  duplicate batch is not counted twice, rejected batches (`409` conflict, `422` invalid clock)
+  roll their counts back, enterprise runs count under their enterprise, `verify` and `rebuild`,
+  and an upgrade from `0008` backfills exactly.
+- [x] `GET /v1/admin/analysis/customer-health` and `/server-load?days=` behind the platform-admin
+  guard, one read-only snapshot each, `503` on the statement timeout; rules R1 to R11 and key risk
+  F as a pure module with named thresholds (`customer_health.py`). Tests:
+  `test_customer_health_rules.py` (every rule and boundary) and `test_admin_analysis_api.py`
+  (PostgreSQL: access `401`/`403`/`200`, empty history, each journey and activity rule, run time
+  from one clock, server-load figures after real ingestion, `days` validation, the storage
+  projection, `503`). `api/openapi/identity.json` regenerated with the exporter.
+- [x] Web pages `/admin/health` and `/admin/load` in the Admin sub-navigation, platform admins
+  only, with zod-checked clients, unavailable and empty states kept distinct, one-sentence
+  answers, "How to read this" lines, keyboard-readable charts and a stacked table at 390 px.
+  Unit tests (`node:test` through `tsx`, the repository's runner, not vitest):
+  `customer-health-view.test.ts`, `server-load-view.test.ts`, `storage-chart.test.ts`, and the
+  analysis cases in `admin-data.test.ts` and `identity-api.test.ts`. Browser tests:
+  `e2e/admin-analysis.spec.ts` (both pages, keyboard readout, empty, unavailable, member `404`,
+  390 px) and the analysis case in `auth-layout.spec.ts` (every tab, every audit viewport, axe).
+- [x] Real-stack check on a scratch copy of the review database (1,835,811 records, not the
+  shared databases), worker and web dev server with sign-in required, 2026-12-03: admin sees both
+  pages at 1366 and 390 px; member gets `404` on both pages and `403` from both routes; no
+  credential `401`; `days=0` and `days=367` `422`. Statuses on the real calendar: Review Co,
+  Demo — Northwind (with key risk "creator deactivated") and Demo — Saltmarsh New (R10); Flow Co
+  Nobody active (R4); Demo — Juniper Bay and Demo — Lantern Works Setting up (R6, R5); Demo —
+  Quarry Lane Invited, waiting (R3); the unassigned producers Failing more than usual (R8,
+  155 of 328 finished runs this week against a usual 0.4%). The demo companies are a few hours
+  old, so none is stuck on the real calendar. Server load: 1,835,811 reports, the busiest minute
+  Nov 11 21:20 UTC with 71,810 (33 times a typical busy minute of 2,182), resource samples 87.5%
+  of payload bytes, records table 2.32 GB on disk (the preview's 2.51 GB was measured before the
+  copy was restored compactly). Customer health took 0.36 s and Server load 0.07 s on that copy.
+- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 701 of 704 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures); Playwright 237 of 238 (the Windows-only clipboard line ending in `sdk.spec.ts:68`;
+  `sdk.spec.ts:39` failed once on a streamed duplicate and passed on rerun and in the final run);
+  `uv run ruff check .` clean; worker `pytest` 988 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected, Windows-only).
+- [ ] Not built: collecting request timings, rejected requests, CPU and memory (P1-collect), so
+  Server load remains volume, not strain.
+- [ ] Not measured: the per-batch cost the roll-up adds to ingestion, and Customer health's cost
+  with many enterprises.
