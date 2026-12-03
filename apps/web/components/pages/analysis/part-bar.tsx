@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 /**
  * One colour per meaning across the whole Analysis page (docs/design-system.md): waiting is
  * hatched amber, working is green in three shades (model, tools, retrieval) and time outside
- * the steps is filled mid grey. A typical run is not a part of the extra time, so it is drawn
- * as an empty outline, never a fill that could read as one of the parts. Red means only a
+ * the steps is filled mid grey. The time up to a typical run is not a part of the extra time,
+ * so it is an empty outline, never a fill that could read as one of the parts. Red means only a
  * failed step and orange only a step one path skipped (run-paths-section.tsx); neither
  * appears here.
  */
@@ -20,7 +20,10 @@ const HATCH = (line: string, background: string): CSSProperties => ({
   backgroundImage: `repeating-linear-gradient(135deg, ${line} 0 2px, transparent 2px 7px)`,
 });
 
-/** The outline of a typical run, the same on its own bar and at the start of a run's bar. */
+/**
+ * The time up to a typical run, at the start of a run's bar: an empty outline, so it reads
+ * as "the normal amount" rather than as one of the filled parts of the extra time.
+ */
 const TYPICAL_OUTLINE = "border-2 border-ink-muted bg-transparent";
 
 const FILL: Record<string, { style: CSSProperties; text: string }> = {
@@ -40,7 +43,7 @@ const FILL: Record<string, { style: CSSProperties; text: string }> = {
   other: { style: { background: "var(--aw-info-solid)" }, text: "text-ink" },
 };
 
-/** The short words written on a bar segment; the line under the bars has the full names. */
+/** The short words written on a bar segment; the caption under the bar has the full names. */
 const SHORT_LABEL: Record<string, string> = {
   queue: "Waiting",
   model: "Model",
@@ -65,48 +68,53 @@ function insideLabelClass(containerShare: number): string | null {
 /** A bar's width as a share of its container; a bar is never drawn narrower than a sliver. */
 const barWidth = (scale: number) => `${Math.max(scale, 0.02) * 100}%`;
 
-function BarLabel({ children }: { children: string }) {
-  return (
-    <p className="text-xs font-medium text-ink tabular-nums">{children}</p>
-  );
-}
+/**
+ * Past this share of the container the marker's text would run off the right edge, so it
+ * is written to the left of the line instead. Typical is under half a slow run, so this is
+ * rare.
+ */
+const MARKER_FLIP_SHARE = 0.55;
 
 /**
- * One slow run against its task's typical run: two labelled bars on one scale for every
- * listed run. The typical run is an empty outline; the run's own bar starts with the same
- * outline and colours its extra time by part, each part labelled on the bar where it fits.
- * The bars are hidden from assistive technology: their labels and the caption under them say
- * every number they draw, so no part is only a sliver of colour.
+ * One slow run: a bar of its run time, on one scale for every listed run, with a marker line
+ * at its task's typical time. The marker sits above the bar, so it never covers a segment,
+ * and says its time in text. The bar starts with an outline up to typical and colours the
+ * extra time by part, each labelled on the bar where it fits. The bar is hidden from
+ * assistive technology: the marker and the caption under the bar say every number it draws.
  */
-export function SlowRunBars({
-  typicalLabel,
-  typicalScale,
-  runLabel,
+export function SlowRunBar({
+  typicalMarker,
+  typicalShare,
   runScale,
   segments,
   caption,
 }: {
-  typicalLabel: string;
-  /** The typical bar's length relative to the slowest listed run, 0 to 1. */
-  typicalScale: number;
-  runLabel: string;
+  typicalMarker: string;
+  /** Where the typical time falls along the run's bar, 0 to 1. */
+  typicalShare: number;
   /** The run bar's length relative to the slowest listed run, 0 to 1. */
   runScale: number;
-  /** The run's own bar, "typical" first; shares are of the run time. */
+  /** The run's bar, "typical" first; shares are of the run time. */
   segments: readonly BarSegment[];
   /** Names every part of the extra time in words. */
   caption: string;
 }) {
+  const flip = typicalShare * runScale > MARKER_FLIP_SHARE;
   return (
-    <figure className="@container min-w-0 space-y-1">
-      <BarLabel>{typicalLabel}</BarLabel>
-      <div
-        aria-hidden
-        className={cn("h-5 rounded-md", TYPICAL_OUTLINE)}
-        style={{ width: barWidth(typicalScale) }}
-      />
-      <div className="pt-1">
-        <BarLabel>{runLabel}</BarLabel>
+    <figure className="@container min-w-0">
+      <div className="relative h-6" style={{ width: barWidth(runScale) }}>
+        <span
+          className={cn(
+            "absolute inset-y-0 flex items-start text-xs leading-4 font-semibold whitespace-nowrap text-ink tabular-nums",
+            flip
+              ? "-translate-x-full border-r-2 border-ink pr-1.5"
+              : "-translate-x-px border-l-2 border-ink pl-1.5",
+          )}
+          style={{ left: `${typicalShare * 100}%` }}
+          data-testid="slow-run-typical-marker"
+        >
+          {typicalMarker}
+        </span>
       </div>
       <div
         aria-hidden
@@ -144,7 +152,7 @@ export function SlowRunBars({
           );
         })}
       </div>
-      <figcaption className="pt-1 text-sm text-ink">{caption}</figcaption>
+      <figcaption className="pt-2 text-sm text-ink">{caption}</figcaption>
     </figure>
   );
 }

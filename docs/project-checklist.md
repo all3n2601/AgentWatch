@@ -2759,13 +2759,13 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
   (the same 3 Windows-only failures); Playwright 242 of 243 (the same `sdk.spec.ts` clipboard
   line).
 - [x] Slowest-run rows redrawn so each says its purpose (2026-12-03, web only): a sentence first
-  ("Took 74.1 seconds, about 3.2 times its task's typical (median) 23.1 seconds."), then two
-  labelled bars on one scale, "Typical (median) run of this task" as an empty outline (no longer
-  a light grey fill that could read as time outside the steps) and "This run", which starts with
-  the same outline and adds its extra parts, each labelled where it fits; a caption names every
-  part. The run's bar now adds up to its own run time: a part quicker than typical shortens the
-  outlined start and is said in words, instead of the bar being drawn longer than the run
-  (`tests/run-analysis.test.ts`, `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and
+  ("Took 74.1 seconds, about 3.2 times its task's typical (median) 23.1 seconds."), then one bar
+  of the run time on one scale, with a line above it at the typical time labelled in text
+  ("typical 23.1 seconds"); the bar is an empty outline up to that time (no longer a light grey
+  fill that could read as time outside the steps) and its extra parts follow, each labelled where
+  it fits; a caption names every part. The bar now adds up to the run time: a part quicker than
+  typical moves the extra parts before the marker and is said in words, instead of the bar being
+  drawn longer than the run (`tests/run-analysis.test.ts`, `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and
   390 px, light and dark, with no sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build`
   clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); `e2e/analysis.spec.ts` and
   `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.

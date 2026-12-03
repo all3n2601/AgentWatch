@@ -15,7 +15,7 @@ import {
   type SlowRunRow,
 } from "@/lib/run-analysis-view";
 import { HowToRead } from "./how-to-read";
-import { ExtraPartChart, SlowRunBars } from "./part-bar";
+import { ExtraPartChart, SlowRunBar } from "./part-bar";
 
 /** Rows shown before "Show more"; the rest of the worker's list stays one click away. */
 const FIRST_ROWS = 5;
@@ -45,10 +45,9 @@ function SlowRunItem({ row }: { row: SlowRunRow }) {
         <p className="font-semibold text-ink" data-testid="slow-run-lead">
           {row.lead}
         </p>
-        <SlowRunBars
-          typicalLabel={row.typicalLabel}
-          typicalScale={row.typicalScale}
-          runLabel={row.runLabel}
+        <SlowRunBar
+          typicalMarker={row.typicalMarker}
+          typicalShare={row.typicalShare}
           runScale={row.runScale}
           segments={row.segments}
           caption={row.extraLine}
@@ -155,12 +154,12 @@ function SlowRunsBody({
               The slowest runs, most extra time first
             </h3>
             <HowToRead>
-              each run has two bars on one scale. The outlined bar is its
-              task&apos;s typical (median) run: the median time of each part
-              over that task&apos;s runs on the same model server and limit
-              setting, added up. The run&apos;s own bar starts with the same
-              outline; its coloured rest is the extra time, in the colours
-              above.
+              one bar per run, the length of its run time, all on one scale. The
+              line above each bar marks its task&apos;s typical (median) time:
+              the median time of each part over that task&apos;s runs on the
+              same model server and limit setting, added up. The outlined start
+              of the bar runs up to that time; the coloured rest is the extra
+              time, in the colours above.
             </HowToRead>
             <ol className="space-y-3" aria-label="The slowest runs">
               {rows.slice(0, FIRST_ROWS).map((row) => (

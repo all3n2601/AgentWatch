@@ -357,22 +357,20 @@ export type SlowRunRow = {
   groupLine: string;
   /** "Took 74.1 seconds, about 3.2 times its task's typical (median) 23.1 seconds." */
   lead: string;
-  /** Label of the outlined bar: "Typical (median) run of this task: 23.1 seconds". */
-  typicalLabel: string;
-  /** Label of the run's own bar: "This run: 74.1 seconds". */
-  runLabel: string;
-  /** The typical bar's length relative to the slowest listed run, 0 to 1. */
-  typicalScale: number;
+  /** The marker's text at the typical time: "typical 23.1 seconds". */
+  typicalMarker: string;
+  /** Where the typical time falls along the run's bar, 0 to 1. */
+  typicalShare: number;
   /** The run bar's length relative to the slowest listed run, 0 to 1. */
   runScale: number;
   /**
-   * The run's own bar, adding up to its run time: first the time up to a typical run
-   * (outlined, id "typical"), then the parts that added time. Shares are of the run time.
+   * The run's bar, adding up to its run time: first the time up to a typical run (id
+   * "typical"), then the parts that added time. Shares are of the run time.
    */
   segments: BarSegment[];
   /** "Where the extra 51.1 seconds went: model working 31.5 seconds, …", largest part first. */
   extraLine: string;
-  /** Parts quicker than typical, which shorten the outlined start; null when none did. */
+  /** Parts quicker than typical, which move the extra parts before the marker; null when none did. */
   quicker: string | null;
   slowestStep: string | null;
   estimate: string | null;
@@ -398,11 +396,11 @@ function capitalise(text: string): string {
 }
 
 /**
- * The slowest runs, each as two bars on one scale for every listed run: its task's typical
- * run, then the run itself. The run's bar adds up to its own run time: the extra parts are
+ * The slowest runs, each as one bar of its run time on one scale for every listed run, with a
+ * marker at its task's typical time. The bar adds up to the run time: the extra parts are
  * drawn after the time up to typical, which is the run time less those parts. When a part
- * was quicker than typical, that start is shorter than the typical bar by the time saved,
- * and `quicker` says so, rather than drawing the run longer than it was.
+ * was quicker than typical, the extra parts start before the marker by the time saved, and
+ * `quicker` says so, rather than drawing the run longer than it was.
  */
 export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
   const longest = Math.max(0, ...report.runs.map((run) => run.run_seconds));
@@ -446,14 +444,13 @@ export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
       taskId: run.group.task_id,
       groupLine: `${groupText(run.group)} · ${run.state} · ${run.created_at.slice(0, 10)}`,
       lead: slowRunLead(run),
-      typicalLabel: `Typical (median) run of this task: ${secondsInWords(run.typical_seconds)}`,
-      runLabel: `This run: ${secondsInWords(run.run_seconds)}`,
-      typicalScale: scaleOf(run.typical_seconds),
+      typicalMarker: `typical ${secondsInWords(run.typical_seconds)}`,
+      typicalShare: Math.min(1, shareOf(run.typical_seconds)),
       runScale: scaleOf(run.run_seconds),
       segments,
       extraLine,
       quicker: quicker
-        ? `${capitalise(quicker)}, so the outlined start of this run's bar is shorter than the typical run by that much.`
+        ? `${capitalise(quicker)}, so the extra parts start that much before the typical marker.`
         : null,
       slowestStep: run.slowest_step
         ? `Slowest step: ${stepIdTitle(run.slowest_step.step_id)}, ${secondsInWords(run.slowest_step.seconds)} (typical ${secondsInWords(run.slowest_step.typical_seconds)}).`

@@ -112,11 +112,7 @@ test("each slow run row says the run, its typical run and the extra in one sente
     first.lead,
     "Took 10.5 seconds, about 7 times its task's typical (median) 1.5 seconds.",
   );
-  assert.equal(
-    first.typicalLabel,
-    "Typical (median) run of this task: 1.5 seconds",
-  );
-  assert.equal(first.runLabel, "This run: 10.5 seconds");
+  assert.equal(first.typicalMarker, "typical 1.5 seconds");
   assert.equal(
     first.slowestStep,
     "Slowest step: Model call 1, 9.0 seconds (typical 1 second).",
@@ -155,14 +151,15 @@ test("a slow run's multiple is whole above ten times, and a near-zero typical ru
   );
 });
 
-test("both bars of a slow run share one scale, and the run's bar adds up to its run time", () => {
+test("each slow run is one bar on a shared scale, marked at its typical time, adding up to its run time", () => {
   const [first, second] = slowRunRows(slowRunReport());
   // The slowest listed run fills the width; everything else is to that scale.
   assert.equal(first.runScale, 1);
-  assert.equal(first.typicalScale, 1.5 / 10.5);
   assert.equal(second.runScale, 5.7 / 10.5);
-  assert.equal(second.typicalScale, 1.5 / 10.5);
-  // No part was quicker: the outlined start is exactly the typical run.
+  // The marker sits at the typical time along the run's own bar.
+  assert.equal(first.typicalShare, 1.5 / 10.5);
+  assert.equal(second.typicalShare, 1.5 / 5.7);
+  // No part was quicker: the outlined start ends exactly at the marker.
   assert.deepEqual(
     first.segments.map((segment) => [segment.id, segment.seconds]),
     [
@@ -172,8 +169,8 @@ test("both bars of a slow run share one scale, and the run's bar adds up to its 
     ],
   );
   assert.equal(first.quicker, null);
-  // Tools saved 0.30 seconds, so the outlined start is 1.2 seconds, not 1.5: the bar is
-  // never drawn longer than the run was, and the saving is said in words.
+  // Tools saved 0.30 seconds, so the outlined start is 1.2 seconds and ends before the
+  // marker at 1.5: the bar is never drawn longer than the run was, and the saving is said.
   const [start, ...extra] = second.segments;
   assert.equal(start.id, "typical");
   assert.ok(Math.abs(start.seconds - 1.2) < 1e-9);
@@ -191,7 +188,7 @@ test("both bars of a slow run share one scale, and the run's bar adds up to its 
   assert.ok(Math.abs(total - 1) < 1e-9);
   assert.equal(
     second.quicker,
-    "Tools was 0.30 seconds quicker than typical, so the outlined start of this run's bar is shorter than the typical run by that much.",
+    "Tools was 0.30 seconds quicker than typical, so the extra parts start that much before the typical marker.",
   );
 });
 
