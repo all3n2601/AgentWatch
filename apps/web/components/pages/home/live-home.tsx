@@ -1,15 +1,21 @@
 import Link from "next/link";
-import { Info } from "lucide-react";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
-import { GlassPanel } from "@/components/ui/glass-panel";
+import { CampusLiveScene } from "@/components/widgets/campus-live-scene";
 import {
   EmptyState,
   Skeleton,
   UnavailableState,
 } from "@/components/widgets/state-views";
 import { UNASSIGNED_SCOPE } from "@/lib/enterprise-scope";
+import {
+  LIVE_CAMPUS_CAPTION,
+  LIVE_LEGEND_ITEMS,
+  liveCampusLabels,
+  liveCampusStages,
+  liveCampusTraffic,
+} from "@/lib/live-campus-status";
 import { liveScopeLine } from "@/lib/live-home-view";
 import type { LiveOverviewLoad } from "@/lib/live-overview-load-core";
 import { routes } from "@/lib/routes";
@@ -24,8 +30,10 @@ import { LiveModelSwitcher } from "./live-model-switcher";
 /**
  * Home for an enterprise's recorded live runs (a member's, or a platform admin's chosen
  * scope). Server-rendered from one load, with no polling; it never shows the research
- * dataset, its release or the assistant, and no 3D campus scene (see the PR notes: that scene
- * draws stage health from dataset counts and has no way to say "unavailable").
+ * dataset, its release or the assistant. Its 3D campus is fed by `lib/live-campus-status.ts`,
+ * not the dataset's `campus-status.ts`: live runs have no clean-replay baseline, so no stage
+ * is judged by excess wait and the scene says so (tone null, "Not judged"/"Unavailable").
+ * Loading, empty, busy and unavailable loads draw no scene: there is nothing to draw.
  */
 export function LiveHome({
   load,
@@ -95,35 +103,53 @@ export function LiveHome({
   const { overview } = load;
   const { selected } = overview;
   return (
-    <HomeFrame
-      scopeName={scopeName}
-      actions={
+    <>
+      {/* In the one-screen layout the scene fills the first screen, less a strip that shows the
+          evidence panel below it (the panels scroll inside the page's own main column). */}
+      <div className="fit:h-[calc(100%-4rem)] fit:shrink-0">
+        <CampusLiveScene
+          header={
+            <PageHeader
+              title="Home"
+              description={scopeName}
+              scope={
+                <span
+                  data-testid="live-home-scope"
+                  className="block max-w-[40rem] min-w-0 text-sm wrap-anywhere sm:text-base"
+                >
+                  {liveScopeLine({
+                    scopeName,
+                    unassigned: enterprise === UNASSIGNED_SCOPE,
+                    scope: overview.scope,
+                    modelLabel:
+                      selected.label === null ? null : selected.displayName,
+                    listTruncated: load.listTruncated,
+                  })}
+                </span>
+              }
+            />
+          }
+          stages={liveCampusStages(overview)}
+          traffic={liveCampusTraffic(overview)}
+          labels={liveCampusLabels(overview)}
+          caption={LIVE_CAMPUS_CAPTION}
+          legendItems={LIVE_LEGEND_ITEMS}
+        />
+      </div>
+      <div className="mt-4 space-y-4">
+        {/* Below the scene, not floating over it: any number of model groups wrap here without
+            covering the scene's building chips. */}
         <LiveModelSwitcher
           groups={overview.groups}
           selectedKey={selected.key}
           enterprise={enterprise}
         />
-      }
-    >
-      <GlassPanel padding="sm" className="rounded-2xl">
-        <p className="flex items-start gap-2 text-sm text-ink-muted">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span data-testid="live-home-scope" className="min-w-0 break-words">
-            {liveScopeLine({
-              scopeName,
-              unassigned: enterprise === UNASSIGNED_SCOPE,
-              scope: overview.scope,
-              modelLabel: selected.label === null ? null : selected.displayName,
-              listTruncated: load.listTruncated,
-            })}
-          </span>
-        </p>
-      </GlassPanel>
-      <LiveCallouts overview={overview} />
-      <LiveEvidencePanel overview={overview} />
-      <LiveDetailPanel overview={overview} />
-      <LiveNotes overview={overview} readNotes={load.notes} />
-    </HomeFrame>
+        <LiveEvidencePanel overview={overview} />
+        <LiveCallouts overview={overview} />
+        <LiveDetailPanel overview={overview} />
+        <LiveNotes overview={overview} readNotes={load.notes} />
+      </div>
+    </>
   );
 }
 

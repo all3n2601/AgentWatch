@@ -228,8 +228,29 @@ What the page covers is stated on it and is bounded:
   useful work.
 
 The page is rendered on the server when it is opened and does not refresh itself; reload it to
-read again. The dataset Home's 3D campus scene, assistant and release wording are not shown on
-this page: the scene draws stage health from dataset counts and has no way to say "unavailable".
+read again. The dataset Home's assistant and release wording are not shown on this page.
+
+The page draws the same 3D campus as the dataset Home (the static picture when WebGL is
+unavailable), fed by `lib/live-campus-status.ts` from the figures above and not by the dataset's
+`lib/campus-status.ts`. What each building says:
+
+- **Agent gateway:** "N runs listed", the newest-N sample (never "all runs"), the runs in the
+  selected model group and, when step details were read, the steps counted.
+- **Model runtime, Retrieval, CPU tool:** the number of model, retrieval and tool calls the
+  sampled runs recorded (a lower bound, "at least", while steps wait for a missing revision), or
+  "Unavailable" when step details could not be read; a call type with no calls is a measured
+  zero. These buildings carry no colour and read "Not judged": excess wait is measured against a
+  clean-replay baseline, a live run is recorded once and has none, so "Excess wait" is
+  "Unavailable" and the roads between the buildings carry plain beads. The rule baseline's
+  verdict is not used here (it names only `cpu_sandbox` and is not per stage).
+- **Complete:** the run states as recorded (completed, failed, cancelled, in progress) and the
+  share of completed or failed runs that failed (cancelled and in-progress runs are listed and
+  left out of the share). It is coloured with the dataset campus's failure-share thresholds
+  (display emphasis, not a quality gate) only once a run has completed or failed. The exit road
+  flags that failed share; nothing is called "passed".
+
+The caption under the scene reads "Recorded runs, not live traffic; excess wait is not measured
+for live runs." Selecting a building opens its card on the page; it links nowhere.
 
 ### What a Home view costs and how it is limited
 
@@ -406,7 +427,7 @@ Read these before exposing the app to an enterprise.
   does not refresh itself, and an uncached load costs up to 41 worker requests (see
   [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
   process, there is no worker-side rate limit, and no load test has been run. It has no pass or
-  fail figure and no 3D campus scene.
+  fail figure, and its 3D campus does not judge excess wait (not measured for live runs).
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

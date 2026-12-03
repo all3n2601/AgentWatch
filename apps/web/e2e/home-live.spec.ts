@@ -279,6 +279,88 @@ test.describe("a member's Home", () => {
   });
 });
 
+test.describe("the 3D campus on a member's Home", () => {
+  test("shows recorded counts, leaves excess wait unjudged and never says passed", async ({
+    page,
+    request,
+  }) => {
+    await seedTwoEnterprises(request);
+    await signUpMember(page, request, MEMBER_EMAIL);
+    await page.goto("/");
+    await expect(homeHeading(page)).toBeVisible();
+
+    // The scene's stage chips are buttons whose names carry the same status as the cards, so
+    // the text exists with or without WebGL (headless Chromium may draw the static picture).
+    const stages = page.getByRole("list", { name: "Pipeline stages" });
+    await expect(stages).toBeVisible();
+    const unjudged = "excess wait is not measured for live runs";
+    // Qwen3's newest runs: two tool steps in one, one model call in the failed one.
+    await expect(
+      stages.getByRole("button", { name: /^Agent gateway: 4 runs listed$/ }),
+    ).toBeVisible();
+    await expect(
+      stages.getByRole("button", {
+        name: `Qwen3 1.7B · 2 runs: 1 model call recorded; ${unjudged}`,
+      }),
+    ).toBeVisible();
+    await expect(
+      stages.getByRole("button", {
+        name: `Retrieval: 0 retrieval calls recorded; ${unjudged}`,
+      }),
+    ).toBeVisible();
+    await expect(
+      stages.getByRole("button", {
+        name: `CPU tool: 2 tool calls recorded; ${unjudged}`,
+      }),
+    ).toBeVisible();
+    await expect(
+      stages.getByRole("button", {
+        name: "Complete: 1 of 2 finished runs failed",
+      }),
+    ).toBeVisible();
+
+    // The legend says what the beads mean and that excess wait is not measured.
+    const legend = page.getByRole("list", { name: "Traffic legend" });
+    await expect(legend).toHaveText(/Run or step\s*Failed run/);
+    await expect(
+      page.getByText(
+        "Recorded runs, not live traffic; excess wait is not measured for live runs.",
+      ),
+    ).toBeVisible();
+
+    // Opening a building shows its facts: not judged, never a baseline claim.
+    await stages
+      .getByRole("button", { name: /^Qwen3 1.7B · 2 runs: / })
+      .click();
+    // The card renders twice (docked and stacked); one is hidden at any width.
+    const card = (text: string) =>
+      page.getByText(text, { exact: true }).locator("visible=true");
+    await expect(card("Not judged")).toBeVisible();
+    await expect(card("Excess wait")).toBeVisible();
+    await expect(card("Unavailable")).toBeVisible();
+
+    // None of the dataset campus's wording appears.
+    const text = await page.locator("body").innerText();
+    expect(text).not.toMatch(/waited beyond|Step with excess wait|Passed run/i);
+  });
+
+  test("a member whose runs cannot be read gets no scene", async ({
+    page,
+    request,
+  }) => {
+    await seedTwoEnterprises(request);
+    await signUpMember(page, request, MEMBER_EMAIL);
+    await takeAuthLiveListDown(request);
+    await page.goto("/");
+    await expect(
+      page.getByText("Your recorded runs could not be read"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Pipeline stages" }),
+    ).toHaveCount(0);
+  });
+});
+
 test.describe("an admin's Home", () => {
   test("shows the dataset Home without a scope and the enterprise's live Home with one", async ({
     page,
@@ -311,6 +393,13 @@ test.describe("an admin's Home", () => {
       "Newest 4 recorded runs in Acme Research; step figures cover the newest 2 runs of Qwen3 1.7B.",
     );
     await expect(page.locator("body")).not.toContainText(FOREIGN_MODEL);
+    // The same scene, from the admin's chosen scope.
+    await expect(
+      page.getByRole("list", { name: "Pipeline stages" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/excess wait is not measured for live runs\./),
+    ).toBeVisible();
     // Switching models keeps the admin's scope.
     await switcher(page)
       .getByRole("link", { name: /Llama3 8B/ })

@@ -155,15 +155,24 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
   await expectFits(page, "admin audit");
 });
 
-/** Every link and button in the page's main landmark is at least 44 CSS pixels tall. */
+/**
+ * Every link and button in the page's main landmark is at least 44 CSS pixels tall. A control
+ * that is drawn smaller (the 3D campus's stage chips) counts when its `::after` hit area is
+ * absolutely positioned and at least 44 pixels tall.
+ */
 async function expectTargetsAtLeast44(page: Page, name: string) {
   const small = await page.locator("main").evaluate((main) =>
     [...main.querySelectorAll<HTMLElement>("a[href], button")]
       .filter((element) => element.getClientRects().length > 0)
-      .map((element) => ({
-        label: (element.textContent ?? "").trim().slice(0, 40),
-        height: element.getBoundingClientRect().height,
-      }))
+      .map((element) => {
+        const hit = getComputedStyle(element, "::after");
+        const hitArea =
+          hit.position === "absolute" ? parseFloat(hit.height) : 0;
+        return {
+          label: (element.textContent ?? "").trim().slice(0, 40),
+          height: Math.max(element.getBoundingClientRect().height, hitArea),
+        };
+      })
       .filter(({ height }) => height < 43.5),
   );
   expect(small, `${name}: targets under 44 px`).toEqual([]);
@@ -208,6 +217,13 @@ test("the enterprise Home fits in every state and passes the accessibility scan"
     page.getByRole("heading", { level: 1, name: "Home" }),
   ).toBeVisible();
   await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  // The 3D campus (or its static picture) is part of every layout checked here.
+  await expect(
+    page.getByRole("list", { name: "Pipeline stages" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/excess wait is not measured for live runs\./),
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Coverage notes" }),
   ).toBeVisible();

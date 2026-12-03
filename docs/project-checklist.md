@@ -2316,8 +2316,24 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   process (several instances multiply them) and there is no worker-side rate limit; a request
   that joins a running load or hits the reuse is served from reads made with the first
   request's session (same user id, within the 20 s read deadline plus the 5 s reuse); no pass or
-  fail figure because live runs record no task result; the 3D campus scene is omitted from the
-  live Home (it has no unavailable state).
+  fail figure because live runs record no task result.
+  2026-12-02, the 3D campus on the enterprise Home: the live Home now draws the dataset Home's
+  campus scene, fed by `lib/live-campus-status.ts` (dataset `campus-status.ts` unchanged). Excess
+  wait is intentionally unmeasured for live runs (no clean-replay baseline), so the model,
+  retrieval and CPU-tool buildings show recorded call counts with no colour and read "Not judged"
+  or "Unavailable"; the Complete building judges only the failed share of completed or failed
+  runs (never "passed"); the middle roads carry plain beads and the exit road flags failed
+  runs. Verified: `tests/live-campus-status.test.ts` (wording, null tones, unavailable steps,
+  state counts, shares, no NaN or Infinity), `pnpm test` 632 passed, `pnpm lint`, `pnpm typecheck` and `pnpm build` clean, full
+  `pnpm test:e2e` 204 passed (including the known expected failure in `keyboard.spec.ts`), with
+  `home-live.spec.ts`
+  (scene status text, legend, caption, no scene when the list is down, admin scope) and the Home
+  layout spec at 390, 768, 1280 and 200% zoom; by hand with the real stack (member and admin) in
+  Chromium at 1280, 768, 390 and 640 px wide, with WebGL and with it disabled (static picture).
+  Not verified: a real screen reader, 360 and 1440 px, browsers other than Chromium, WebGL on a
+  low-end GPU. Open: the static fallback picture and the 3D buildings carry green accent
+  panels that are art, not status; the gateway chip is partly cut at the left edge at 390 px (the
+  scene component is shared; the dataset Home was not checked at 390 px).
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on

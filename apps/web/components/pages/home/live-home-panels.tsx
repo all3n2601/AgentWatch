@@ -43,7 +43,7 @@ const STATE_COLORS = {
   inProgress: "var(--aw-info-solid)",
 } as const;
 
-/** The three callouts above the evidence: run states, slowdown and host telemetry. */
+/** The three callouts: run states, slowdown and host telemetry. */
 export function LiveCallouts({ overview }: { overview: LiveOverview }) {
   const { states, telemetry, attributionCoverage } = overview;
   const stateTone: Tone = states.failed > 0 ? "warning" : "info";
