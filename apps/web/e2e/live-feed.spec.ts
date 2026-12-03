@@ -455,14 +455,20 @@ test("a run older than the newest 50 is read by UUID; the default is the newest"
   await expect(
     picker.getByRole("link", { name: new RegExp(oldest.slice(0, 8)) }),
   ).toHaveCount(0);
-  await expect(page.getByText("1 record received for run")).toContainText(
-    oldest,
-  );
+  await expect(
+    page.getByText("1 record received", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${oldest}` }),
+  ).toBeVisible();
 
   await page.goto("/live");
-  await expect(page.getByText("1 record received for run")).toContainText(
-    newest,
-  );
+  await expect(
+    page.getByText("1 record received", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy run ID ${newest}` }),
+  ).toBeVisible();
   await expect(picker.locator('[aria-current="page"]')).toContainText(
     newest.slice(0, 8),
   );

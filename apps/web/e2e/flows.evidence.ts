@@ -117,7 +117,7 @@ async function walkFlows(
 
   // Live runs, refresh and reconnect.
   await page.goto(`/live?liveRun=${seeded.live}`);
-  await expect(page.getByText(/records? received for run/)).toBeVisible();
+  await expect(page.getByText(/^[\d,]+ records? received$/)).toBeVisible();
   await shot("live", "status");
   await page.getByRole("tab", { name: "Timeline" }).click();
   await shot("live", "timeline");
