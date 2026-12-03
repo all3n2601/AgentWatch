@@ -2680,6 +2680,13 @@ reviewed or merged).
   failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
   ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
   `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+- [x] CI fix, 2026-12-03: the `javascript` job of PR #120 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" at 1280 px and 200% zoom. Under
+  software WebGL (no GPU, as on CI) the animated campus keeps the page's main thread busy, so each
+  page evaluation took about 2 s and the test's five audited loads ran 28–32 s; the same test
+  timed out at the base `d97a79c` too (3 of 4 viewports in a 4-CPU Linux Playwright 1.64.1
+  container). The test is now one test per Home state with the same assertions; in that container
+  `--repeat-each=3` of the spec passed 120 of 120, the slowest Home state 20.7 s.
 
 ### Unusually slow runs and passed vs failed paths on the enterprise Home — 2026-12-03
 
