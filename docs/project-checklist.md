@@ -2504,5 +2504,15 @@ and 14. No migration: keys already record `created_by`.
 - [ ] Not built or not verified: platform admins have no Account tab, so they cannot change their
   password from the web (the worker route accepts an admin session; deferred item X4); sign out
   everywhere does not block sign-in with the current password (deactivate for that); the new
-  form and dialogs were not run through `e2e/auth-layout.spec.ts` axe checks; screen readers and
-  browsers other than Chromium were not tried.
+  Deactivate option and Reset dialog buttons were not axe-scanned (the Account tab with the new
+  form is, by `e2e/auth-layout.spec.ts` "member Settings fits" at 390, 768, 1280 px and 200%
+  zoom); screen readers and browsers other than Chromium were not tried; the Playwright specs
+  still need to pass in PR CI.
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  648 tests, 645 pass, 3 fail in files this branch does not touch (`sdk-snippets` and `sdk-wheel`
+  assume POSIX path separators and symlink rights); `playwright test e2e/admin.spec.ts
+  e2e/auth.spec.ts e2e/auth-layout.spec.ts` 53 passed; `ruff check .` clean; `pytest
+  services/worker/tests` with `AGENTWATCH_TEST_DATABASE_URL` set: 904 passed, none skipped, with
+  `test_gpu_probe_script.py` (13 tests that run a POSIX shell script) deselected. The root
+  `uv run pytest` cannot collect on Windows (`import resource` in the sandbox and agent
+  packages); CI on Linux is the full Python run.
