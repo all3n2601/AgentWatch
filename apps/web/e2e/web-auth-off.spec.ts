@@ -70,6 +70,9 @@ test.describe("Home with a scope", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Home" }),
     ).toBeVisible();
+    // The loading state names the scope too; until React reveals the streamed page its copy is
+    // in the DOM (hidden), so wait for the loaded scope lines first.
+    await expect(page.getByTestId("live-home-scope")).toBeVisible();
     await expect(
       page.getByText(`Enterprise ${SCOPE}`, { exact: true }),
     ).toBeVisible();
