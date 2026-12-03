@@ -127,6 +127,7 @@ export default async function Home({
                 memberEnterpriseName,
                 choices: null,
               })}
+              enterprise={audience.enterprise}
             />
           }
         >

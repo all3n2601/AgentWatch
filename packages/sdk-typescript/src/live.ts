@@ -181,6 +181,17 @@ export interface RunSnapshot {
   next_cursor: number | null;
 }
 
+export interface RunStateCounts {
+  total: number;
+  queued: number;
+  running: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  first_created_at: string | null;
+  last_created_at: string | null;
+}
+
 export interface RunSummary {
   run_id: string;
   registration: RunRegistrationSnapshot;

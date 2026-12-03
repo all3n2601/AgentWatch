@@ -1,6 +1,10 @@
 import type { AttributionPageData } from "./attribution-schema";
 import { LIVE_RUN_LIST_LIMIT, type LiveApiResult } from "./live-api";
-import type { LiveRunPage, LiveRunSnapshot } from "./live-api-schema";
+import type {
+  LiveRunPage,
+  LiveRunSnapshot,
+  LiveRunStateCounts,
+} from "./live-api-schema";
 import {
   buildLiveOverview,
   LIVE_STEP_RUN_LIMIT,
@@ -9,12 +13,15 @@ import {
   selectLiveGroup,
   stepSampleRunIds,
   type LiveOverview,
+  type Measured,
+  type Unavailable,
 } from "./live-overview";
 import { readRunSnapshot } from "./live-snapshot";
 import type { LiveRunView } from "./live-view";
 
-// Reads what the enterprise Home needs from the live API: one page of runs, then for the
-// selected group's newest runs a snapshot and an attribution page each. The calls are
+// Reads what the enterprise Home needs from the live API: one page of runs and the scope's
+// all-time state counts (in parallel), then for the selected group's newest runs a snapshot
+// and an attribution page each. The calls are
 // injected, so tenancy stays where it is enforced (the worker, through `serverLiveApi`) and
 // this module only decides which reads to make, bounds them, and turns failures into notes.
 
@@ -28,6 +35,8 @@ export const LIVE_OVERVIEW_DEADLINE_MS = 20_000;
 
 export type LiveOverviewDeps = {
   runPage: () => Promise<LiveApiResult<LiveRunPage>>;
+  /** Every run in the same scope as `runPage`, counted by state; not limited to one page. */
+  runCounts: () => Promise<LiveApiResult<LiveRunStateCounts>>;
   /** The run's snapshot; only its steps and gaps are used, so one record is enough. */
   snapshot: (runId: string) => Promise<LiveApiResult<LiveRunSnapshot>>;
   attributions: (runId: string) => Promise<LiveApiResult<AttributionPageData>>;
@@ -53,6 +62,12 @@ export type LiveOverviewLimits = {
   deadlineMs?: number;
 };
 
+/**
+ * Every run in the scope by state, from its own worker read. Unavailable when that read failed:
+ * the page then says so and never shows the page's counts, or zero, in its place.
+ */
+export type AllTimeCounts = Measured<LiveRunStateCounts> | Unavailable;
+
 /** A load that read the worker: what the page renders. */
 export type SettledLiveOverview =
   | {
@@ -62,6 +77,7 @@ export type SettledLiveOverview =
       notes: string[];
       /** Older runs exist beyond the listed page and are not counted. */
       listTruncated: boolean;
+      allTime: AllTimeCounts;
     }
   | { kind: "empty" }
   | { kind: "unavailable"; message: string };
@@ -124,26 +140,63 @@ function failureNote(
   ];
 }
 
-/** The run list read that starts every load; shared by requests of one user and scope. */
+/**
+ * The scope-level reads that start every load (the run list and the all-time counts, made in
+ * parallel); shared by requests of one user and scope. The two are separate statements, so a
+ * run recorded between them can be in one and not the other.
+ */
 export type RunListRead =
-  | { kind: "ok"; runs: LiveRunPage["runs"]; listTruncated: boolean }
+  | {
+      kind: "ok";
+      runs: LiveRunPage["runs"];
+      listTruncated: boolean;
+      allTime: AllTimeCounts;
+    }
   | { kind: "unavailable"; message: string };
+
+const ALL_TIME_UNAVAILABLE = "All-time totals could not be read:";
+
+/** Never rejects: a failed or thrown counts read is an unavailable reading, never zero. */
+async function readAllTime(
+  deps: Pick<LiveOverviewDeps, "runCounts">,
+): Promise<AllTimeCounts> {
+  try {
+    const counts = await deps.runCounts();
+    return counts.ok
+      ? { available: true, value: counts.data }
+      : {
+          available: false,
+          reason: `${ALL_TIME_UNAVAILABLE} ${counts.message}`,
+        };
+  } catch (error) {
+    return {
+      available: false,
+      reason: `${ALL_TIME_UNAVAILABLE} ${messageOf(error)}`,
+    };
+  }
+}
 
 /** Never rejects: a thrown dependency is an unavailable list, not an unhandled rejection. */
 export async function readRunList(
-  deps: Pick<LiveOverviewDeps, "runPage">,
+  deps: Pick<LiveOverviewDeps, "runPage" | "runCounts">,
 ): Promise<RunListRead> {
+  const allTime = readAllTime(deps);
   let page: LiveApiResult<LiveRunPage>;
   try {
     page = await deps.runPage();
   } catch (error) {
+    await allTime;
     return { kind: "unavailable", message: messageOf(error) };
   }
-  if (!page.ok) return { kind: "unavailable", message: page.message };
+  if (!page.ok) {
+    await allTime;
+    return { kind: "unavailable", message: page.message };
+  }
   return {
     kind: "ok",
     runs: page.data.runs,
     listTruncated: page.data.next_cursor !== null,
+    allTime: await allTime,
   };
 }
 
@@ -257,6 +310,7 @@ export async function loadSelectedGroup(
     overview,
     notes,
     listTruncated: list.listTruncated,
+    allTime: list.allTime,
   };
 }
 
@@ -284,16 +338,18 @@ export async function loadLiveOverviewWith(
 // ---------------------------------------------------------------------------------------
 // Admission: what keeps one signed-in member from loading the worker
 //
-// One Home view costs up to 1 list + 20 snapshot + 20 attribution reads, and every read opens
-// its own database connection in the worker (it has no pool). So per web-server process:
+// One Home view costs up to 1 list + 1 count + 20 snapshot + 20 attribution reads, and every
+// read opens its own database connection in the worker (it has no pool). So per web-server
+// process:
 //  - a user has at most ONE running load; a different request by the same user makes no worker
 //    read and renders `busy`. Only a request for the same scope and the same RESOLVED group
 //    (junk `?model=` values resolve to the largest group) joins the running load and shares
 //    its result. The list read is shared too, because resolving a request's group needs it.
 //  - a successful, complete result is kept for a short cooldown (default 5 s) per user, scope
 //    and resolved group, so a reload inside it makes no worker read. This is a deliberate,
-//    bounded exception to "no cache": data may be up to the cooldown old, a failure or a
-//    result with read notes is never kept, and the entry count is capped.
+//    bounded exception to "no cache": data may be up to the cooldown old, a failure, a result
+//    with read notes or one without its all-time counts is never kept, and the entry count is
+//    capped.
 // Both are per process: several web servers multiply them, and the worker has no limit of its
 // own. Callers authorise first (the page runs `requirePageSession` before any of this), so a
 // revoked session never reaches the cooldown; the cache holds nothing across users.
@@ -394,8 +450,10 @@ export function createLiveHomeGate(options: LiveHomeGateOptions) {
   };
 
   const remember = (userId: string, scopeKey: string, load: ReadyLoad) => {
-    // A load with read notes is partial, and one that failed is not a result: neither is reused.
-    if (cooldownMs <= 0 || load.notes.length > 0) return;
+    // A load with read notes or without its all-time counts is partial, and one that failed is
+    // not a result: none is reused.
+    if (cooldownMs <= 0 || load.notes.length > 0 || !load.allTime.available)
+      return;
     const now = nowMs();
     pruneCooled(now);
     const selectedKey = load.overview.selected.key;

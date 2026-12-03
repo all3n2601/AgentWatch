@@ -88,6 +88,25 @@ class LiveStore:
         if row is None:
             raise MissingRunError("Live run not found")
 
+    def state_counts(self, *, scope: Scope) -> dict:
+        """Count every run in `scope` by stored state, with its first and last creation time.
+
+        One statement, so the counts and dates come from one snapshot and always sum to `total`.
+        """
+        predicate, params = scope.predicate("enterprise_id")
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT count(*) AS total,"
+                "count(*) FILTER (WHERE state='queued') AS queued,"
+                "count(*) FILTER (WHERE state='running') AS running,"
+                "count(*) FILTER (WHERE state='completed') AS completed,"
+                "count(*) FILTER (WHERE state='failed') AS failed,"
+                "count(*) FILTER (WHERE state='cancelled') AS cancelled,"
+                "min(created_at) AS first_created_at,max(created_at) AS last_created_at "
+                f"FROM live_runs WHERE {predicate}",
+                params,
+            ).fetchone()
+
     @staticmethod
     def expire(conn: Connection, run_id: UUID) -> None:
         # Expiry is durable evidence and is evaluated on reads/writes, never silently deleted.

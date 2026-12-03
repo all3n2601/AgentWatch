@@ -1,10 +1,4 @@
-import {
-  Database,
-  Layers,
-  ListChecks,
-  TriangleAlert,
-  Timer,
-} from "lucide-react";
+import { Ban, ChevronDown, Layers, TriangleAlert, Timer } from "lucide-react";
 import {
   GlassPanel,
   InsetCard,
@@ -12,11 +6,12 @@ import {
 } from "@/components/ui/glass-panel";
 import { BarList } from "@/components/widgets/bar-list";
 import { DonutChart } from "@/components/widgets/donut-chart";
-import { StatCallout } from "@/components/widgets/stat";
 import { modelStateDisplay, rulesVerdictLabel } from "@/lib/attribution-view";
 import {
   attributionLowerBound,
   coverageNotes,
+  groupWindowText,
+  notMeasuredForLiveRuns,
   stepsLowerBound,
   stepTimingNote,
   telemetryRatioText,
@@ -24,7 +19,6 @@ import {
 } from "@/lib/live-home-view";
 import type { LiveOverview } from "@/lib/live-overview";
 import { formatQuantity, formatSeconds } from "@/lib/measurement-format";
-import type { Tone } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 import { UnavailableRow } from "./unavailable-row";
 
@@ -42,56 +36,6 @@ const STATE_COLORS = {
   cancelled: "var(--aw-warning-solid)",
   inProgress: "var(--aw-info-solid)",
 } as const;
-
-/** The three callouts: run states, slowdown and host telemetry. */
-export function LiveCallouts({ overview }: { overview: LiveOverview }) {
-  const { states, telemetry, attributionCoverage } = overview;
-  const stateTone: Tone = states.failed > 0 ? "warning" : "info";
-  return (
-    <div className="grid gap-3 md:grid-cols-3">
-      <StatCallout
-        icon={ListChecks}
-        tone={stateTone}
-        label="Run states"
-        value={`${count(states.completed)} completed · ${count(states.failed)} failed · ${count(states.cancelled)} cancelled · ${count(states.inProgress)} in progress`}
-        detail="How each run ended, not whether its task passed"
-      />
-      <UnavailableCallout
-        label="Largest observed slowdown"
-        reading={overview.slowdown}
-      />
-      {telemetry.available ? (
-        <StatCallout
-          icon={Database}
-          tone="info"
-          label="Host telemetry"
-          value={telemetryRatioText(
-            telemetry.value.present,
-            telemetry.value.of,
-            attributionLowerBound(attributionCoverage),
-          )}
-          detail="Steps whose host telemetry was present, over steps with a recorded attribution"
-        />
-      ) : (
-        <UnavailableCallout label="Host telemetry" reading={telemetry} />
-      )}
-    </div>
-  );
-}
-
-function UnavailableCallout({
-  label,
-  reading,
-}: {
-  label: string;
-  reading: { available: false; reason: string };
-}) {
-  return (
-    <GlassPanel padding="sm" className="rounded-2xl">
-      <UnavailableRow label={label} reading={reading} />
-    </GlassPanel>
-  );
-}
 
 function Heading3({ children, unit }: { children: string; unit?: string }) {
   return (
@@ -179,11 +123,24 @@ function RuleBaseline({ overview }: { overview: LiveOverview }) {
   );
 }
 
-function RunStatesChart({ overview }: { overview: LiveOverview }) {
+function RunStatesChart({
+  overview,
+  listTruncated,
+}: {
+  overview: LiveOverview;
+  listTruncated: boolean;
+}) {
   const { states } = overview;
   return (
-    <div>
-      <Heading3>Run states</Heading3>
+    <div className="min-w-0">
+      <Heading3 unit="runs">Run states</Heading3>
+      {/* The window beside the counts: these are the listed runs, not the whole history. */}
+      <p
+        data-testid="live-run-states-window"
+        className="-mt-2 mb-3 max-w-[18rem] text-xs text-ink-muted"
+      >
+        {groupWindowText(overview.scope, overview.selected.runs, listTruncated)}
+      </p>
       <DonutChart
         label="Run states"
         slices={[
@@ -220,7 +177,13 @@ function RunStatesChart({ overview }: { overview: LiveOverview }) {
 }
 
 /** Call types, the rule baseline and run states for the selected model. */
-export function LiveEvidencePanel({ overview }: { overview: LiveOverview }) {
+export function LiveEvidencePanel({
+  overview,
+  listTruncated,
+}: {
+  overview: LiveOverview;
+  listTruncated: boolean;
+}) {
   const { selected } = overview;
   return (
     <GlassPanel as="section" aria-labelledby="live-evidence">
@@ -242,7 +205,7 @@ export function LiveEvidencePanel({ overview }: { overview: LiveOverview }) {
       <InsetCard className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:gap-4 lg:divide-x lg:divide-line 2xl:gap-6">
         <CallTypes overview={overview} />
         <RuleBaseline overview={overview} />
-        <RunStatesChart overview={overview} />
+        <RunStatesChart overview={overview} listTruncated={listTruncated} />
       </InsetCard>
     </GlassPanel>
   );
@@ -330,17 +293,41 @@ function WaitingTime({ overview }: { overview: LiveOverview }) {
   );
 }
 
-function LearnedModel({ overview }: { overview: LiveOverview }) {
-  const { learnedModel } = overview;
-  if (!learnedModel.available)
-    return (
-      <div className="min-w-0">
-        <Heading3>Learned model</Heading3>
-        <UnavailableRow reading={learnedModel} />
-      </div>
-    );
+function HostTelemetry({ overview }: { overview: LiveOverview }) {
+  const { telemetry, attributionCoverage } = overview;
+  return (
+    <div className="min-w-0">
+      <Heading3 unit="steps">Host telemetry</Heading3>
+      {telemetry.available ? (
+        <>
+          <p className="text-base font-semibold text-ink tabular-nums">
+            {telemetryRatioText(
+              telemetry.value.present,
+              telemetry.value.of,
+              attributionLowerBound(attributionCoverage),
+            )}
+          </p>
+          <p className="mt-2 text-xs text-ink-muted">
+            Steps whose host telemetry was present, over steps with a recorded
+            attribution.
+          </p>
+        </>
+      ) : (
+        <UnavailableRow reading={telemetry} />
+      )}
+    </div>
+  );
+}
+
+/** Shown only for a promoted model's readings; otherwise it is in the not-measured line. */
+function LearnedModel({
+  learnedModel,
+  lowerBound,
+}: {
+  learnedModel: Extract<LiveOverview["learnedModel"], { available: true }>;
+  lowerBound: boolean;
+}) {
   const { value } = learnedModel;
-  const lowerBound = attributionLowerBound(overview.attributionCoverage);
   return (
     <div className="min-w-0">
       <Heading3>Learned model</Heading3>
@@ -366,8 +353,49 @@ function LearnedModel({ overview }: { overview: LiveOverview }) {
   );
 }
 
-/** Queue and execution totals, the learned model's reading, and the pass or fail gap. */
+/**
+ * The figures live runs cannot supply, in one line rather than a card each: the slowdown and
+ * the task result always, and the learned model's readings while it has none to show. The
+ * summary names them; opening it gives each reason, so none reads as a zero.
+ */
+function NotMeasured({ overview }: { overview: LiveOverview }) {
+  const items = notMeasuredForLiveRuns(overview);
+  return (
+    <details
+      data-testid="live-not-measured"
+      className="group rounded-xl border border-dashed border-line text-sm text-ink-muted lg:col-span-2"
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-start gap-2 rounded-xl px-3 py-2.5 outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40 [&::-webkit-details-marker]:hidden">
+        <Ban className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="font-medium text-ink">
+            Not measured for live runs:
+          </span>{" "}
+          {items.map((item) => item.label).join(" · ")}
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ink">
+          Why
+          <ChevronDown
+            className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            aria-hidden
+          />
+        </span>
+      </summary>
+      <ul className="space-y-1.5 px-3 pb-3 pl-9 break-words">
+        {items.map((item) => (
+          <li key={item.label}>
+            <span className="font-medium text-ink">{item.label}:</span>{" "}
+            {item.reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Queue and execution totals and the attribution readings, then what is not measured. */
 export function LiveDetailPanel({ overview }: { overview: LiveOverview }) {
+  const { learnedModel } = overview;
   return (
     <GlassPanel as="section" aria-labelledby="live-detail">
       <PanelHeader
@@ -378,12 +406,14 @@ export function LiveDetailPanel({ overview }: { overview: LiveOverview }) {
       />
       <InsetCard className="grid gap-6 lg:grid-cols-2 lg:gap-8">
         <WaitingTime overview={overview} />
-        <LearnedModel overview={overview} />
-        <UnavailableRow
-          className="lg:col-span-2"
-          label="Task pass or fail"
-          reading={overview.outcomes}
-        />
+        <HostTelemetry overview={overview} />
+        {learnedModel.available && (
+          <LearnedModel
+            learnedModel={learnedModel}
+            lowerBound={attributionLowerBound(overview.attributionCoverage)}
+          />
+        )}
+        <NotMeasured overview={overview} />
       </InsetCard>
     </GlassPanel>
   );

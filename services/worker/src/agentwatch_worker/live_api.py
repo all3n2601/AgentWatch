@@ -14,6 +14,7 @@ from agentwatch_sdk.live import (
     RunCreate,
     RunPage,
     RunSnapshot,
+    RunStateCounts,
     StepEvent,
 )
 from agentwatch_sdk.policy import RunPolicy
@@ -60,6 +61,19 @@ router = APIRouter(
 
 def store(request: Request) -> LiveStore:
     return LiveStore(request.app.state.store)
+
+
+# Registered before `GET /{run_id}`, which would otherwise take "counts" as a run id and 422.
+@router.get(
+    "/counts",
+    response_model=RunStateCounts,
+    description="Every live run in the caller's read scope (the same scope as `GET "
+    "/v1/live/runs`, including the `enterprise` filter for platform principals) counted by "
+    "stored state, with the oldest and newest `created_at`. One statement, not one page: "
+    "use it for all-time totals beside a newest-first page.",
+)
+def count_runs(request: Request, caller: Caller, enterprise: EnterpriseFilter = None):
+    return store(request).state_counts(scope=read_scope(caller, enterprise))
 
 
 @router.post(

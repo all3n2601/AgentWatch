@@ -30,7 +30,10 @@ const EXCESS_WAIT_UNMEASURED = "excess wait is not measured for live runs";
 
 /** The legend caption; replaces the dataset campus's "Recorded in <release>, not live traffic". */
 export const LIVE_CAMPUS_CAPTION =
-  "Recorded runs, not live traffic; excess wait is not measured for live runs.";
+  "Recorded runs, not live traffic, with excess wait not measured for live runs.";
+/** The same caption once the buildings can be selected: one sentence, not a "·" suffix. */
+export const LIVE_CAMPUS_INTERACTIVE_CAPTION =
+  "Recorded runs, not live traffic, with excess wait not measured for live runs; select a building to see its counts.";
 
 /** Bead kinds the live roads can carry (see `liveCampusTraffic`), with what each stands for. */
 export const LIVE_LEGEND_ITEMS = [

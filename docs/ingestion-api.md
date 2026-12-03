@@ -111,7 +111,7 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 | `POST /v1/auth/logout`, `GET /v1/auth/me`, `POST /v1/auth/change-password` | yes | no | yes | no |
 | `/v1/admin/*` (enterprises, enterprise key list, users, sign a user out everywhere, password reset, invites, key revoke, audit) | no | no | yes | no |
 | `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
-| `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
+| `/v1/live/runs*` create, list, state counts (`GET /v1/live/runs/counts`), read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `/v1/policies/concurrency/*`, `GET /v1/live/attribution/model` | no | no | yes | yes |
 | `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
 
