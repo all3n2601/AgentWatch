@@ -2688,12 +2688,12 @@ reviewed or merged).
   container). The test is now one test per Home state with the same assertions; in that container
   `--repeat-each=3` of the spec passed 120 of 120, the slowest Home state 20.7 s.
 
-### Unusually slow runs and passed vs failed paths on the enterprise Home — 2026-12-03
+### Unusually slow runs and passed vs failed paths on the Analysis page — 2026-12-03
 
 Branch `feature/run-slowdown-and-path-analysis` (from `fix/enterprise-review-fixes` at `1f64733`;
 local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; behaviour in
 [live ingestion](live-ingestion.md#run-analyses) and
-[the enterprise Home](enterprise-accounts.md#unusually-slow-runs-and-passed-vs-failed-paths).
+[the Analysis page](enterprise-accounts.md#unusually-slow-runs-and-passed-vs-failed-paths).
 
 - [x] `GET /v1/live/analysis/slow-runs`: ended runs grouped by registered task, model server and
   limit setting; unusual is slower than the group's 95th percentile and more than twice its
@@ -2711,9 +2711,30 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
 - [x] Python SDK `slow_runs()` and `run_paths()`, TypeScript types, and the web client validate
   responses with zod (`tests/run-analysis.test.ts`, 16 tests with `node:test`, the repository's
   unit runner).
-- [x] Home sections "Unusually slow runs" and "Passed vs failed paths" (member, and admin with a
-  scope), each under its own loading state, with unavailable states that never read as empty
-  (`e2e/home-analysis.spec.ts`, 8 tests against the scripted worker).
+- [x] The analyses have their own page, **Analysis** (`/analysis`), in the side and mobile
+  navigation for members and admins, and Home no longer reads them (first built as two Home
+  sections; the browser test checks that a Home view makes no `/v1/live/analysis` request). The
+  page is guarded like the other workspace pages and scoped like Live and Runs: a member's own
+  enterprise whatever `?enterprise=` says, an admin's choice from the header's Enterprise
+  selector (an enterprise, Unassigned, or every enterprise), which drops `?task=` and
+  `?server=` when it changes. A one-line subtitle names the scope, with an info tooltip.
+- [x] A summary at the top answers both questions with the real numbers and links to each
+  section; a summary and its section share one worker read per view (React `cache`). Each chart
+  leads with a sentence holding the real number and a "How to read this" line; "Where the extra
+  time went" is one directly labelled bar per part, largest first and highlighted, with its share
+  on the lead sentence's denominator; run bars are labelled on the bar where wide enough (a
+  container query) and named in a line of words; colours keep one meaning across the page (amber
+  waiting, green working, grey outside the steps, red a failed step, orange a step one path
+  skipped). Task and model server chips became `FilterSelect` menus whose values are the page
+  URLs, so the choice survives a reload (`useNavigatingChoice`, now shared with the Enterprise
+  selector). Empty, not judged and unreadable states stay distinct and no figure is filled in
+  (`tests/run-analysis.test.ts`, `tests/home-audience.test.ts`, `tests/navigation.test.ts`,
+  `tests/routes.test.ts`; `e2e/analysis.spec.ts`, 11 tests against the scripted worker; the
+  Analysis case of `e2e/auth-layout.spec.ts` at 390, 768, 1280 and 200% zoom with the axe scan).
+- [x] Checked by hand on the review copy (dev server, `?enterprise=unassigned`, and the review
+  member with a forged `?enterprise=unassigned`, which still shows only Review Co) at 1366 and
+  390 px in light and dark themes: no sideways scroll, the menus change `?task=` and `?server=`
+  by pointer and keyboard and survive a reload.
 - [x] Measured on a scratch copy of the review database (5,928 unassigned runs, 1.8M records),
   2026-12-03, warm cache, 5 runs each: the slow-runs store call took a median 970 ms, one task's
   paths 230 ms and the task list 28 ms. `EXPLAIN ANALYZE` with the store's own parameters: runs
@@ -2727,15 +2748,20 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
   second file read and the passed path's refused call and adds a test run.
   `fix-config-precedence-r1` on vLLM only: 9 passed, 73 failed; the most common failed path (53
   runs) adds a second, refused patch.
-- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
-  `pnpm build` clean; `pnpm test` 685 of 688 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
-  failures, also failing at the base); Playwright 219 of 220 (the Windows-only clipboard line
-  ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
-  `pytest` 983 passed against PostgreSQL (`test_gpu_probe_script.py` deselected).
+- [x] Checks on Windows, 2026-12-03, for the endpoints and the first Home sections:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 685 of 688 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the base); Playwright 219
+  of 220 (the Windows-only clipboard line ending in `sdk.spec.ts`, also failing at the base);
+  `uv run ruff check .` clean; worker `pytest` 983 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected).
+- [x] Checks on Windows, 2026-12-03, after moving the analyses to the Analysis page (web only, no
+  Python changed): `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 692 of 695
+  (the same 3 Windows-only failures); Playwright 242 of 243 (the same `sdk.spec.ts` clipboard
+  line).
 - [ ] Not verified: CI; behaviour under load, and the cost at larger histories (the step and
   counter statements scan `live_records` and grow with it); screen readers and browsers other
   than Chromium.
-- [ ] Still open: the analyses are read on every Home view, outside the per-user load limit and
-  the 5 s reuse; "passed" is a run that ended `completed`, not a recorded task result; tool names
+- [ ] Still open: the analyses are read on every Analysis view, outside the per-user load limit
+  and the 5 s reuse; "passed" is a run that ended `completed`, not a recorded task result; tool names
   come only from the `tool-<n>-<name>` step id convention and tool arguments are not recorded;
   the vLLM queue estimate is server-wide; Ollama reports no queue time.
