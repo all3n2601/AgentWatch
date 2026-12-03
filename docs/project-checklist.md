@@ -2639,3 +2639,43 @@ merged). Review items U1, U2, U6–U9, S3, S4 and S5 (404 script).
   `pnpm test` 634 of 637 pass, the 3 failures being the Windows-only `sdk-snippets` and
   `sdk-wheel` path, symlink and line-ending assumptions, which also fail at the branch base;
   Playwright `live-feed`, `live-smoke`, `a11y` and `responsive` 31 of 31 passed.
+
+### Combined review of the four enterprise branches — 2026-12-03
+
+Branch `fix/enterprise-review-fixes` (base `feature/enterprise-home-live-runs` at `d97a79c`, with
+`fix/account-sessions-and-keys`, `fix/workspace-ui-cleanup`,
+`fix/enterprise-home-labels-and-window` and `feature/live-runs-server-search` merged; not yet
+reviewed or merged).
+
+- [x] The enterprise selector switches scope when a scope is chosen by typing on the closed
+  selector (Radix typeahead): it used to wait for a list close that never came, then applied the
+  stale choice on the next Escape (`components/shell/enterprise-selector.tsx`,
+  `home-live.spec.ts` "typing a scope's first letter").
+- [x] When no attribution row could be read, the learned model reads "Unavailable — <reason>" in
+  its own section beside Host telemetry and Rule baseline instead of being listed as "Not measured
+  for live runs" (`learnedModelPlacement` in `lib/live-home-view.ts`).
+- [x] `live-scenarios.spec.ts` checks the Live subtitle the page now shows, and
+  `home-live.spec.ts` and `web-auth-off.spec.ts` wait for the streamed Home before reading its
+  scope sentence:
+  the loading state shares that sentence, and React keeps the streamed copy hidden in the DOM
+  until it reveals it, so only one copy is ever visible.
+- [x] Real-stack smoke pass on a scratch copy of the review database (5,928 unassigned runs),
+  admin and member at 1366 and 390 px: raw label `review-model:1b`, window, all-time and step
+  lines, one scope sentence and no hidden copy after load; Runs search of the oldest run, State
+  counts 178 / 5,750 / 0 matching SQL, paging under a filter; Live header and late-evidence
+  check; member Settings (Account card, change password ending 12 other sessions, SDK tab "not
+  built" with no operator hint); admin Users columns, sign out everywhere, reset link,
+  deactivate with and without key revocation (revoked key 401, kept key 200), audit without
+  secrets; 404 page keeps the light theme; no page-level overflow at 390 px.
+- [ ] Not fixed, explained: the hydration warnings reported on the enterprise page and Settings
+  were reproduced only when the script clicked during hydration (a Radix dialog's
+  `aria-hidden` on a not-yet-hydrated sibling, and a Radix radio bubble input's style); not seen
+  on an idle load. Pre-existing component behaviour, not changed by these branches.
+- [ ] Open question, not changed: a password change keeps a pending admin-issued reset link
+  valid (as sign out everywhere does by design); expiring it would stop a leaked link but also
+  lets someone holding the current password void the link given to the real user.
+- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 669 of 672 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
+  ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
