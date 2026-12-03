@@ -2274,7 +2274,8 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   from the newest 20 runs of the selected model, and the page states both. A figure a live run
   cannot supply (largest observed slowdown, task pass or fail, host telemetry or attribution
   readings that were not read or not recorded, the learned model unless promoted) reads
-  "Unavailable" with its reason. Behaviour: [enterprise accounts](enterprise-accounts.md#enterprise-home).
+  "Unavailable" with its reason. Behaviour:
+  [enterprise accounts](enterprise-accounts.md#enterprise-home).
   Verified: unit tests (`live-overview`, `live-overview-load`, `live-home-view`, `home-audience`);
   scripted-worker browser specs `e2e/home-live.spec.ts` (grouping, model switch, other
   enterprise absent, unavailable rows, a truncated attribution page, forged `?model=` and
@@ -2289,17 +2290,34 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   absent and a forged `?enterprise=` changed nothing; a failed and a cancelled run counted apart;
   the admin saw the dataset Home's unavailable state without a scope (no dataset configured) and
   each enterprise's live Home through the selector. One run on one machine, not a repeatable
-  test. Final-run counts: `pnpm test` 600 passed, `pnpm test:e2e` 202 passed (`e2e/home-live.spec.ts`
-  9, the Home layout tests in `auth-layout.spec.ts` at four viewports), worker and `pipelines/data`
-  pytest 2218 passed and `services/agent/tests` 1369 passed against `agentwatch_test_web`,
-  `ruff`, `pnpm lint`, `typecheck` and `build` clean. Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
+  test. Final-run counts before the final-review fixes: `pnpm test` 600 passed, `pnpm test:e2e`
+  202 passed (`e2e/home-live.spec.ts` 9, the Home layout tests in `auth-layout.spec.ts` at four
+  viewports), worker and `pipelines/data` pytest 2218 passed and `services/agent/tests` 1369
+  passed against `agentwatch_test_web`, `ruff`, `pnpm lint`, `typecheck` and `build` clean.
+  Final-review fixes (2026-12-02): a signed-in user runs one Home load at a time (another request
+  shows "Your Home is still loading from another request. Reload in a few seconds." without a
+  worker read), requests are compared by the group they resolve to rather than by `?model=` text,
+  a settled successful load is reused for 5 seconds per user, scope and group
+  (`AGENTWATCH_HOME_COOLDOWN_SECONDS`, 0 turns it off), the "no attributions" reason separates
+  none recorded, recorded under an earlier configuration and a truncated first page, timing notes
+  name only the cause that applies, and a truncated page's telemetry ratio is no longer worded as
+  a lower bound. Unit tests cover each (`pnpm test` 615 passed after these fixes; the e2e
+  suite, 202 passed, ran with the Home reuse set to 0 for the auth web server).
+  Not verified: **CI has not run** the new `home-live` and Home layout e2e specs (local runs
+  only); 360 and 1440 px and 200% zoom on the real stack; web auth `off` with `?enterprise=` on
+  the real stack (scripted only); a truncated attribution page on the real stack (scripted
+  only); behaviour under load (no load test was run, so no latency or connection count is
+  claimed); screen readers and browsers other than Chromium.
+  Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
   worker aggregate such as `GET /v1/live/runs/summary` with an expression index); no
-  self-refresh; a load makes up to 41 worker requests on short database connections and a
-  snapshot read takes the run's row lock (identical concurrent loads by one user share one set of
-  reads, nothing is cached); no pass or fail figure because live runs record no task result; the
-  3D campus scene is omitted from the live Home (it has no unavailable state); not run against
-  the real stack: web auth `off` with `?enterprise=`, a truncated attribution page, 200% zoom;
-  screen readers and browsers other than Chromium were not checked.
+  self-refresh; an uncached load makes up to 1 list + 20 snapshot + 20 attribution reads (41
+  requests), each request opens its own database connections (the worker has no pool) and
+  snapshot reads lock the run row; the per-user limit and the 5 s reuse are per web-server
+  process (several instances multiply them) and there is no worker-side rate limit; a request
+  that joins a running load or hits the reuse is served from reads made with the first
+  request's session (same user id, within the 20 s read deadline plus the 5 s reuse); no pass or
+  fail figure because live runs record no task result; the 3D campus scene is omitted from the
+  live Home (it has no unavailable state).
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
