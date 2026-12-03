@@ -172,11 +172,12 @@ name comes only from the manifest and only when it matches
 `agentwatch_sdk-<version>-py3-none-any.whl`, a bare name read from inside `AGENTWATCH_SDK_DIR`
 (on POSIX systems the file is opened with `O_NOFOLLOW`, so a symlink is refused; where the
 platform has no `O_NOFOLLOW`, such as Windows, that guard is not applied); the request chooses nothing. Failures answer `503` with JSON
-`{error, kind}` and no wheel bytes:
+`{error, kind}` and no wheel bytes; for a platform admin a `not_built` answer also carries
+`operatorHint` (how an operator builds the package), which members are never shown:
 
 | `kind` | Cause | The tab says |
 |---|---|---|
-| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator, and an operator builds it with `make sdk-wheel` (see [Building the SDK wheel](#building-the-sdk-wheel)) |
+| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator. The operator's step, `make sdk-wheel` (see [Building the SDK wheel](#building-the-sdk-wheel)), is in the admin's `operatorHint` only |
 | `unreadable` | Manifest unparseable, oversized or of the wrong shape, or the wheel cannot be opened | The package could not be read; ask your administrator |
 | `integrity` | The manifest names something other than a bare wheel name, or the wheel is absent, a symlink (POSIX only), over 32 MiB, or differs in size or SHA-256 | The package does not match its manifest; ask your administrator to rebuild it |
 

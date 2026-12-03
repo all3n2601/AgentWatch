@@ -89,9 +89,11 @@ test("a missing directory or manifest means the package was not built", async ()
   const noManifest = await readSdkWheel(sdkDirectory(null));
   assert.ok(!noManifest.ok);
   assert.equal(noManifest.kind, "not_built");
-  // The operator-facing clause that tells whoever reads the tab how the package gets built.
+  // A member is told who to ask; how the package gets built is kept for operators.
+  assert.match(noManifest.message, /Ask your administrator\.$/);
+  assert.doesNotMatch(noManifest.message, /make sdk-wheel|docs\//);
   assert.match(
-    noManifest.message,
+    noManifest.operatorHint ?? "",
     /`make sdk-wheel`.*docs\/enterprise-accounts\.md/,
   );
 });
@@ -401,4 +403,21 @@ test("not built and unreadable answer 503 with their own kind", async () => {
     ((await unreadable.json()) as { kind: string }).kind,
     "unreadable",
   );
+});
+
+test("only a platform admin's not-built answer carries the operator hint", async () => {
+  type Body = { error: string; kind: string; operatorHint?: string };
+  const member = (await (
+    await route(async () => MEMBER, sdkDirectory(null))(REQUEST, {})
+  ).json()) as Body;
+  assert.equal(member.kind, "not_built");
+  assert.match(member.error, /Ask your administrator/);
+  assert.equal(member.operatorHint, undefined);
+  assert.doesNotMatch(JSON.stringify(member), /make sdk-wheel/);
+
+  const admin = (await (
+    await route(async () => ADMIN, sdkDirectory(null))(REQUEST, {})
+  ).json()) as Body;
+  assert.equal(admin.error, member.error);
+  assert.match(admin.operatorHint ?? "", /`make sdk-wheel`/);
 });

@@ -236,7 +236,7 @@ export function auditPages(seeded: SeededWorkspace): AuditPage[] {
     {
       name: "live",
       path: `/live?liveRun=${seeded.live}`,
-      ready: (page) => page.getByText(/records? received for run/),
+      ready: (page) => page.getByText(/^[\d,]+ records? received$/),
     },
     {
       name: "compare",

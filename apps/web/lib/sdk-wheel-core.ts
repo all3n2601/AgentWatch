@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import type { Session } from "./session-core";
 
 // The Python SDK wheel the Settings SDK tab offers, and the check that comes before any byte of
 // it is served. `make sdk-wheel` writes `<dir>/agentwatch_sdk-<version>-py3-none-any.whl` and
@@ -59,21 +60,34 @@ export type SdkWheelResult =
       builtFromCommit: string;
       bytes: Uint8Array;
     }
-  | { ok: false; kind: SdkWheelFailureKind; message: string };
+  | {
+      ok: false;
+      kind: SdkWheelFailureKind;
+      /** For anyone signed in: what is wrong and who to ask. */
+      message: string;
+      /** How an operator fixes it; for platform admins only, since a member cannot act on it. */
+      operatorHint: string | null;
+    };
 
 const FAILURES = {
   not_built:
-    "The SDK package has not been built on this server. Ask your administrator. An operator builds it with `make sdk-wheel`; see docs/enterprise-accounts.md.",
+    "The SDK package has not been built on this server. Ask your administrator.",
   integrity:
     "The SDK package on this server does not match its manifest, so it is not offered. Ask your administrator to rebuild it.",
   unreadable:
     "The SDK package on this server could not be read. Ask your administrator to check it.",
 } as const satisfies Record<SdkWheelFailureKind, string>;
 
+const OPERATOR_HINTS: Partial<Record<SdkWheelFailureKind, string>> = {
+  not_built:
+    "An operator builds it with `make sdk-wheel`; see docs/enterprise-accounts.md.",
+};
+
 const fail = (kind: SdkWheelFailureKind): SdkWheelResult => ({
   ok: false,
   kind,
   message: FAILURES[kind],
+  operatorHint: OPERATOR_HINTS[kind] ?? null,
 });
 
 const errorCode = (error: unknown) =>
@@ -190,13 +204,25 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * The handler of `GET /api/sdk/wheel`, for `guardedRoute("session", ...)`. It takes no input
  * from the request: the file is whatever the verified manifest names. Failures are JSON, never
  * a body that could be mistaken for the wheel, and 503 because the server cannot provide it.
+ * Only a platform admin's failure body carries the operator hint.
  */
 export function createSdkWheelHandler(read: () => Promise<SdkWheelResult>) {
-  return async (): Promise<Response> => {
+  return async (
+    _request: Request,
+    _context: unknown,
+    session: Pick<Session, "user">,
+  ): Promise<Response> => {
     const result = await read();
     if (!result.ok)
       return Response.json(
-        { error: result.message, kind: result.kind },
+        {
+          error: result.message,
+          kind: result.kind,
+          ...(session.user.role === "platform_admin" &&
+            result.operatorHint !== null && {
+              operatorHint: result.operatorHint,
+            }),
+        },
         { status: 503, headers: NO_STORE },
       );
     return new Response(new Uint8Array(result.bytes), {

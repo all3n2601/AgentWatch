@@ -20,7 +20,7 @@ are represented in the URL. See [the UI redesign plan](ui-redesign-plan.md) for 
 | `/quality` | The dataset release summary: labels, label basis, workload mix, telemetry coverage, `split-v2` composition, held-out checks, single-feature AUC, empty-value shares, quality-gate result. Reads `data/datasets` (or `AGENTWATCH_DATASET_DIR`); shows "Dataset unavailable" with a `make pull-dataset` hint when files are missing, malformed, or disagree with the manifest counts |
 | `/controls` | Versioned manual concurrency limits for coding-agent runs (`docs/concurrency-policy.md`): the active version with its read time and Read again, limits applied by runners (not recorded by the API), a form that starts from the active limits and previews the change, disable and restore with confirmation, paginated history; conflicts, rejected and unconfirmed changes as banners, each described to the inputs it is about (`aria-describedby`); Retry states the change it resends; Read again keeps keyboard focus. Nothing changes limits automatically |
 | `/settings` | Persistent table density, sidebar and automatic completed-history refresh preferences, observed source/connection details |
-| `/live?liveRun=UUID` | Live runs (in the sidebar): the newest runs from the live API beside the selected run's Status, Timeline, Resources and Evidence tabs (`?tab=`). Follows the newest run when no `liveRun` is given; an unknown or invalid UUID is reported, never replaced by another run |
+| `/live?liveRun=UUID` | Live runs (in the sidebar): the newest runs from the live API beside the selected run's Status, Timeline, Resources and Evidence tabs (`?tab=`). Follows the newest run when no `liveRun` is given; an unknown or invalid UUID is reported, never replaced by another run. The run header is the short-ID copy chip (it copies the full UUID), the run state and "4,349 records received". On a closed run, "Check for late evidence" reads the run again and says what that read found: "Checked 21:14:05 · no new records", the number of new records it received, or "Check failed 21:14:05 · " and the error, in the browser's time |
 
 ### Routing
 
@@ -125,6 +125,11 @@ same preferences; Reset expands it. The theme control (System, Light, Dark) is s
 separately under `agentwatch.theme` and defaults to the operating-system setting.
 Connection details describe the actual history source or local fallback. Check connection
 requests current history again and reports failures without discarding loaded evidence.
+The header keeps one subtitle line; that preferences are kept in this browser (and, for an admin,
+that the connection is checked when the page loads) is in its info tooltip. A member's Account
+tab fills the content width; the preference tabs keep a narrower reading width. A member whose
+server has no SDK package built is told to ask their administrator; the operator's step
+(`make sdk-wheel`) is only in a platform admin's `/api/sdk/wheel` answer.
 
 ## Local validation
 
