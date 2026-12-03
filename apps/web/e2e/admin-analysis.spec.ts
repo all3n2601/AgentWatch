@@ -121,7 +121,7 @@ test("an admin reads server load by keyboard and sees the storage estimate label
   await expect(
     page
       .getByRole("listitem")
-      .filter({ hasText: "megabytes a typical week adds" }),
+      .filter({ hasText: "a typical week adds" }),
   ).toContainText("estimate");
   const chart = page.getByRole("group", {
     name: /Stored report payload in megabytes/,

@@ -146,7 +146,9 @@ const addDays = (day: string, days: number) =>
 export function dayColumns(load: ServerLoad): DayColumn[] {
   if (load.days.length === 0) return [];
   const byDay = new Map(load.days.map((row) => [row.day, row]));
-  const today = load.as_of.slice(0, 10);
+  // The UTC date, like `days`: as_of carries the database session's offset, and its own
+  // date part would be a day behind UTC in the evening west of Greenwich.
+  const today = new Date(load.as_of).toISOString().slice(0, 10);
   const totals = load.days.map((row) => row.step_events + row.resource_samples);
   const busiest = Math.max(...totals);
   const labelled = new Set(
@@ -290,7 +292,8 @@ export function minuteBars(load: ServerLoad): MinuteBar[] {
 function intervalPhrase(seconds: number | null): string {
   return seconds === null
     ? "declares no sampling interval"
-    : `declares ${formatDecimal(seconds, seconds < 1 ? 2 : 0)} second sampling`;
+    : // As declared, without rounding: 1.5 and 2 are different groups and must read so.
+      `declares ${seconds.toLocaleString("en-US", { maximumSignificantDigits: 6 })} second sampling`;
 }
 
 export function weightBars(load: ServerLoad): WeightBar[] {
@@ -350,9 +353,6 @@ export function projectionOf(load: ServerLoad): Projection | null {
   };
 }
 
-const gigabytes = (bytes: number) =>
-  `${formatDecimal(bytes / 1e9, 2)} gigabytes`;
-
 export function serverLoadView(load: ServerLoad): LoadView {
   const { totals, storage } = load;
   const days = dayColumns(load);
@@ -392,7 +392,7 @@ export function serverLoadView(load: ServerLoad): LoadView {
           heaviest && lightest && heaviest !== lightest && lightest.total > 0
             ? `, and a typical run that ${heaviest.phrase} weighs ${bytesWords(heaviest.total)}, ${formatDecimal(heaviest.total / lightest.total, 1)} times one that ${lightest.phrase} (${bytesWords(lightest.total)})`
             : ""
-        }; ${gigabytes(storagePayload)} of payload is stored in all.`;
+        }; ${bytesWords(storagePayload)} of payload is stored in all.`;
 
   return {
     empty: totals.records === 0,
@@ -449,15 +449,17 @@ export function serverLoadView(load: ServerLoad): LoadView {
     storageFigures: [
       {
         id: "payload",
-        value: formatDecimal(storagePayload / 1e9, 2),
+        // In the unit that keeps a small store readable: a fixed unit would print 4 MB as
+        // "0.00 gigabytes", a stored amount that reads as nothing.
+        value: bytesWords(storagePayload),
         label:
-          "gigabytes of report payloads stored, all time (sum of each payload's stored size)",
+          "of report payloads stored, all time (sum of each payload's stored size)",
       },
       {
         id: "disk",
-        value: formatDecimal(storage.records_table_bytes / 1e9, 2),
+        value: bytesWords(storage.records_table_bytes),
         label:
-          "gigabytes: the records table on disk with its indexes, as PostgreSQL reports it",
+          "the records table on disk with its indexes, as PostgreSQL reports it",
       },
       {
         id: "sample-bytes",
@@ -468,8 +470,8 @@ export function serverLoadView(load: ServerLoad): LoadView {
         ? [
             {
               id: "pace",
-              value: formatDecimal(projection.typicalWeekly / 1e6, 0),
-              label: `megabytes a typical week adds (estimate, average of the last ${plural(projection.weeks, "complete week")})`,
+              value: bytesWords(projection.typicalWeekly),
+              label: `a typical week adds (estimate, average of the last ${plural(projection.weeks, "complete week")})`,
               estimate: true,
             },
           ]

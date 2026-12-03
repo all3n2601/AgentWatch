@@ -58,6 +58,14 @@ test("every day from the first report to today gets a column, silent days as zer
   assert.deepEqual(dayColumns(emptyServerLoad(NOW)), []);
 });
 
+test("today is the UTC day even when as_of carries a western offset", () => {
+  // 20:00 at UTC-5 on Dec 3 is 01:00 UTC on Dec 4, the day the newest reports were counted in.
+  const load = scriptedServerLoad(NOW);
+  load.as_of = "2026-12-03T20:00:00-05:00";
+  load.days = [...load.days, { ...load.days[0], day: "2026-12-04" }];
+  assert.equal(dayColumns(load).at(-1)?.day, "2026-12-04");
+});
+
 test("heat cells keep quiet hours visible and empty hours at zero", () => {
   const rows = heatRows(scriptedServerLoad(NOW));
   assert.equal(rows.length, 3);
@@ -159,7 +167,7 @@ test("the view leads with the real numbers and labels the only estimate", () => 
   const estimates = view.storageFigures.filter((figure) => figure.estimate);
   assert.deepEqual(
     estimates.map((figure) => figure.value),
-    ["100"],
+    ["100 megabytes"],
   );
   assert.match(
     estimates[0].label,
@@ -167,7 +175,50 @@ test("the view leads with the real numbers and labels the only estimate", () => 
   );
   assert.match(
     view.storageAnswer,
-    /^Resource samples are 88% of the payload stored in the last 90 days, and a typical run that declares 0.25 second sampling weighs 300 kilobytes, 4.3 times one that declares no sampling interval \(70 kilobytes\); 0.40 gigabytes of payload is stored in all\.$/,
+    /^Resource samples are 88% of the payload stored in the last 90 days, and a typical run that declares 0.25 second sampling weighs 300 kilobytes, 4.3 times one that declares no sampling interval \(70 kilobytes\); 400 megabytes of payload is stored in all\.$/,
+  );
+});
+
+test("a small store is written in a unit that does not round it to nothing", () => {
+  const load = scriptedServerLoad(NOW);
+  load.storage.payload_bytes = 4_000_000;
+  load.storage.records_table_bytes = 24_000_000;
+  load.storage.weeks = load.storage.weeks.map((week) => ({
+    ...week,
+    payload_bytes: 1_000_000,
+  }));
+  if (load.storage.projection)
+    load.storage.projection.typical_weekly_bytes = 300_000;
+  const view = serverLoadView(load);
+  const figure = (id: string) =>
+    view.storageFigures.find((item) => item.id === id)?.value;
+  // Not "0.00" gigabytes or "0" megabytes: each amount keeps a readable unit.
+  assert.equal(figure("payload"), "4.0 megabytes");
+  assert.equal(figure("disk"), "24.0 megabytes");
+  assert.equal(figure("pace"), "300 kilobytes");
+  assert.match(
+    view.storageAnswer,
+    /; 4\.0 megabytes of payload is stored in all\.$/,
+  );
+});
+
+test("a declared sampling interval is named as declared, not rounded into another group", () => {
+  const load = scriptedServerLoad(NOW);
+  load.weight = [1.5, 2, 0.0001].map((interval, index) => ({
+    sampling_interval_seconds: interval,
+    runs: 3,
+    median_step_events: 10,
+    median_resource_samples: 10,
+    median_step_payload_bytes: 1_000 * (index + 1),
+    median_sample_payload_bytes: 1_000,
+  }));
+  assert.deepEqual(
+    weightBars(load).map((bar) => bar.name),
+    [
+      "Declares 0.0001 second sampling",
+      "Declares 2 second sampling",
+      "Declares 1.5 second sampling",
+    ],
   );
 });
 
