@@ -139,6 +139,10 @@ class SlowRunReport(ResponseModel):
     estimated_model_queue: ModelQueueEstimateTotal | None
     listed_limit: int
     runs: list[SlowRun]
+    # The database time this report's data was read. The worker reuses a report until the
+    # scope's runs change, so a repeat request can return an earlier time; None from workers
+    # that predate reuse.
+    computed_at: datetime | None = None
 
 
 class TaskOutcomes(ResponseModel):
@@ -227,3 +231,5 @@ class PathReport(ResponseModel):
     run_limit: int
     truncated: bool
     comparison: PathComparison | None
+    # As in `SlowRunReport`: when this report's data was read; None from older workers.
+    computed_at: datetime | None = None

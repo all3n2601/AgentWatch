@@ -12,7 +12,7 @@
           "live run analysis"
         ],
         "summary": "Slow Runs",
-        "description": "Ended runs in the caller's scope that were unusually slow for their group (the same task, model server and limit setting): slower than 95% of the group's runs and more than 2 times its median, in groups of at least 20 timed runs. Each run's time and its parts (waiting for a runner slot, model calls, tools, retrieval, other) are measured from its own step ticks on one clock; runs that cannot be timed are counted by reason, never as zero. Reads the newest 10000 ended runs and lists the 50 with the most extra seconds. `estimated_model_queue` is an estimate from vLLM's server-wide counters, shared by overlapping runs.",
+        "description": "Ended runs in the caller's scope that were unusually slow for their group (the same task, model server and limit setting): slower than 95% of the group's runs and more than 2 times its median, in groups of at least 20 timed runs. Each run's time and its parts (waiting for a runner slot, model calls, tools, retrieval, other) are measured from its own step ticks on one clock; runs that cannot be timed are counted by reason, never as zero. Reads the newest 10000 ended runs and lists the 50 with the most extra seconds. `estimated_model_queue` is an estimate from vLLM's server-wide counters, shared by overlapping runs. The worker reuses a report until the scope's ended runs, their applied records or their policy links change, checked on every request; `computed_at` is the database time the report's data was read, so a reused report keeps it.",
         "operationId": "slow_runs_v1_live_analysis_slow_runs_get",
         "parameters": [
           {
@@ -103,7 +103,7 @@
           "live run analysis"
         ],
         "summary": "Paths",
-        "description": "The scope's tasks with their passed (completed) and failed run counts, and for `task` the most common passed and failed step paths side by side. A path is the run's tool, retrieval and other steps in submission order (model calls left out), each named by its tool or step id, with failed steps marked. `model_server` keeps only runs whose model calls went to that server (`not recorded` for runs that name none). Tool arguments, such as which file a read opened, are not recorded. An observed difference, not a cause.",
+        "description": "The scope's tasks with their passed (completed) and failed run counts, and for `task` the most common passed and failed step paths side by side. A path is the run's tool, retrieval and other steps in submission order (model calls left out), each named by its tool or step id, with failed steps marked. `model_server` keeps only runs whose model calls went to that server (`not recorded` for runs that name none). Tool arguments, such as which file a read opened, are not recorded. An observed difference, not a cause. The worker reuses a report until the scope's ended runs, their applied records or their policy links change, checked on every request; `computed_at` is the database time the report's data was read, so a reused report keeps it.",
         "operationId": "paths_v1_live_analysis_paths_get",
         "parameters": [
           {
@@ -559,6 +559,18 @@
                 "type": "null"
               }
             ]
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
           }
         },
         "type": "object",
@@ -866,6 +878,18 @@
             },
             "type": "array",
             "title": "Runs"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
           }
         },
         "type": "object",

@@ -1,7 +1,8 @@
 """Read-only analyses of the caller's live runs: unusually slow runs and passed/failed paths.
 
 Both read only the caller's scope (`read_scope`: a member or SDK key gets its own enterprise
-whatever `enterprise` says; a platform principal may choose an enterprise or `unassigned`).
+whatever `enterprise` says; a platform principal may choose an enterprise or `unassigned`), and
+are reused per worker process until that scope's runs change (`run_analysis_cache`).
 """
 
 from agentwatch_sdk.analysis import PathReport, SlowRunReport
@@ -14,6 +15,7 @@ from agentwatch_worker.run_analysis import (
     SLOW_RUN_MEDIAN_MULTIPLE,
     SLOW_RUN_PERCENTILE,
 )
+from agentwatch_worker.run_analysis_cache import CachedRunAnalyses
 from agentwatch_worker.run_analysis_store import (
     MAX_ANALYSED_RUNS,
     MAX_LISTED_SLOW_RUNS,
@@ -40,8 +42,18 @@ router = APIRouter(
 )
 
 
-def store(request: Request) -> RunAnalysisStore:
-    return RunAnalysisStore(request.app.state.store)
+# Shared by both descriptions: when a report is recalculated, and what `computed_at` means.
+REUSE_NOTE = (
+    " The worker reuses a report until the scope's ended runs, their applied records or their "
+    "policy links change, checked on every request; `computed_at` is the database time the "
+    "report's data was read, so a reused report keeps it."
+)
+
+
+def analyses(request: Request) -> CachedRunAnalyses:
+    return CachedRunAnalyses(
+        RunAnalysisStore(request.app.state.store), request.app.state.analysis_cache
+    )
 
 
 @router.get(
@@ -55,10 +67,10 @@ def store(request: Request) -> RunAnalysisStore:
     "from its own step ticks on one clock; runs that cannot be timed are counted by reason, "
     f"never as zero. Reads the newest {MAX_ANALYSED_RUNS} ended runs and lists the "
     f"{MAX_LISTED_SLOW_RUNS} with the most extra seconds. `estimated_model_queue` is an "
-    "estimate from vLLM's server-wide counters, shared by overlapping runs.",
+    "estimate from vLLM's server-wide counters, shared by overlapping runs." + REUSE_NOTE,
 )
 def slow_runs(request: Request, caller: Caller, enterprise: EnterpriseFilter = None):
-    return store(request).slow_runs(read_scope(caller, enterprise))
+    return analyses(request).slow_runs(read_scope(caller, enterprise))
 
 
 @router.get(
@@ -69,7 +81,8 @@ def slow_runs(request: Request, caller: Caller, enterprise: EnterpriseFilter = N
     "tool, retrieval and other steps in submission order (model calls left out), each named by "
     "its tool or step id, with failed steps marked. `model_server` keeps only runs whose model "
     "calls went to that server (`not recorded` for runs that name none). Tool arguments, such "
-    "as which file a read opened, are not recorded. An observed difference, not a cause.",
+    "as which file a read opened, are not recorded. An observed difference, not a cause."
+    + REUSE_NOTE,
 )
 def paths(
     request: Request,
@@ -80,4 +93,4 @@ def paths(
         None, max_length=IDENTIFIER_LENGTH, pattern=IDENTIFIER_PATTERN
     ),
 ):
-    return store(request).paths(read_scope(caller, enterprise), task, model_server)
+    return analyses(request).paths(read_scope(caller, enterprise), task, model_server)

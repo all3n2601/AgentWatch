@@ -1,13 +1,17 @@
 """Read the records the run analyses need, inside the caller's scope, in bounded statements.
 
 Both reads of one analysis run in one read-only REPEATABLE READ transaction, so the runs and
-their steps come from the same snapshot. Every value is a bound parameter; the only text
-joined into a statement is the scope's fixed predicate and fragments written here.
+their steps come from the same snapshot, and the scope's change marker (see `ChangeMarker`) is
+read first in that snapshot, so a stored report and its marker describe the same data. Every
+value is a bound parameter; the only text joined into a statement is the scope's fixed
+predicate and fragments written here.
 """
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
+from decimal import Decimal
 
 from psycopg import Connection
 
@@ -77,6 +81,25 @@ VLLM_COUNTERS_SQL = (
     "AND payload->>'metric'=ANY(%s) AND payload->>'availability'='measured' "
     "GROUP BY 1,2,3,4"
 )
+# The scope's change marker: what the analyses read can only change when one of these values
+# does. Only ended runs are read, and every write the analyses depend on rewrites an ended
+# run's row in the same transaction: a state change (`LiveStore.change`), late records
+# (`LiveStore.ingest` sets `updated_at` whenever it adds one, and pending step events are only
+# applied in such a batch) and an enterprise reassignment. A rewritten row has a new `xmin`
+# (the writing transaction), so the sum of a hash of (run_id, xmin) over the scope's ended
+# runs changes with any of them, and a run entering or leaving the scope changes it too; the
+# count and newest sequence make a new run visible at a glance. Policy links are rows of their
+# own (`PolicyStore.link_active_runs` can link a run that ends concurrently), so they are
+# counted. Policy versions are never updated, and step attributions, pending or expired
+# records and running runs are not read, so none of them is part of the marker. Freezing a
+# row (VACUUM) keeps the `xmin` it reports (checked on PostgreSQL 17), so it changes nothing.
+CHANGE_MARKER_SQL = (
+    "SELECT now() AS read_at,count(*) AS runs,COALESCE(max(run.sequence),0) AS last_sequence,"
+    "COALESCE(sum(hashtextextended(run.run_id::text||':'||run.xmin::text,0)),0) AS row_versions,"
+    "(SELECT count(*) FROM live_run_policy_links link JOIN live_runs linked "
+    "ON linked.run_id=link.run_id WHERE {linked_scope} AND linked.state=ANY(%s)) AS policy_links "
+    "FROM live_runs run WHERE {scope} AND run.state=ANY(%s)"
+)
 TASKS_SQL = (
     "SELECT registration->>'task_id' AS task_id,"
     "count(*) FILTER (WHERE state='completed') AS passed,"
@@ -112,9 +135,51 @@ def limit_setting(policies: Sequence[dict]) -> str | None:
     return text[0].upper() + text[1:]
 
 
+@dataclass(frozen=True)
+class ChangeMarker:
+    """The values of `CHANGE_MARKER_SQL` for one scope. Any change to what the analyses read
+    gives a different marker (barring a 64-bit hash collision in `row_versions`)."""
+
+    runs: int
+    last_sequence: int
+    row_versions: Decimal
+    policy_links: int
+
+
+@dataclass(frozen=True)
+class MarkedReport:
+    """A report and the marker read in the same snapshot; `report` is never mutated."""
+
+    marker: ChangeMarker
+    report: dict
+
+
 class RunAnalysisStore:
     def __init__(self, store: RunStore):
         self.live = LiveStore(store)
+
+    @staticmethod
+    def read_marker(conn: Connection, scope: Scope) -> tuple[ChangeMarker, datetime]:
+        """The scope's change marker and the database time it was read at."""
+        linked_predicate, linked_params = scope.predicate("linked.enterprise_id")
+        predicate, params = scope.predicate("run.enterprise_id")
+        row = conn.execute(
+            CHANGE_MARKER_SQL.format(linked_scope=linked_predicate, scope=predicate),
+            (*linked_params, ENDED_STATES, *params, ENDED_STATES),
+        ).fetchone()
+        marker = ChangeMarker(
+            runs=row["runs"],
+            last_sequence=row["last_sequence"],
+            row_versions=row["row_versions"],
+            policy_links=row["policy_links"],
+        )
+        return marker, row["read_at"]
+
+    def change_marker(self, scope: Scope) -> ChangeMarker:
+        """The scope's current change marker, in its own short read-only transaction."""
+        with self.live.connect() as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            return self.read_marker(conn, scope)[0]
 
     def read_runs(
         self, conn: Connection, scope: Scope, states: list[str], task_id: str | None = None
@@ -193,24 +258,27 @@ class RunAnalysisStore:
     def snapshot(self, conn: Connection) -> None:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
 
-    def slow_runs(self, scope: Scope) -> dict:
+    def slow_runs(self, scope: Scope) -> MarkedReport:
         with self.live.connect() as conn:
             self.snapshot(conn)
+            marker, read_at = self.read_marker(conn, scope)
             runs, truncated = self.read_runs(conn, scope, ENDED_STATES)
             counters = self.vllm_queue_counters(conn, [run.run_id for run in runs])
         runs = [replace(run, vllm_queue_counters=counters.get(run.run_id)) for run in runs]
-        return slow_run_report(
+        report = slow_run_report(
             runs,
             run_limit=MAX_ANALYSED_RUNS,
             truncated=truncated,
             listed_limit=MAX_LISTED_SLOW_RUNS,
             small_group_limit=MAX_LISTED_SMALL_GROUPS,
         )
+        return MarkedReport(marker, {**report, "computed_at": read_at})
 
-    def paths(self, scope: Scope, task_id: str | None, server: str | None = None) -> dict:
+    def paths(self, scope: Scope, task_id: str | None, server: str | None = None) -> MarkedReport:
         predicate, params = scope.predicate("enterprise_id")
         with self.live.connect() as conn:
             self.snapshot(conn)
+            marker, read_at = self.read_marker(conn, scope)
             tasks = conn.execute(
                 TASKS_SQL.format(scope=predicate), (*params, OUTCOME_STATES, MAX_LISTED_TASKS + 1)
             ).fetchall()
@@ -222,7 +290,7 @@ class RunAnalysisStore:
         comparison = (
             path_comparison(task_id, runs, MAX_OTHER_PATHS, server) if task_id is not None else None
         )
-        return {
+        report = {
             "tasks": tasks[:MAX_LISTED_TASKS],
             "tasks_truncated": len(tasks) > MAX_LISTED_TASKS,
             "task_id": task_id,
@@ -232,4 +300,6 @@ class RunAnalysisStore:
             "run_limit": MAX_ANALYSED_RUNS,
             "truncated": truncated,
             "comparison": comparison,
+            "computed_at": read_at,
         }
+        return MarkedReport(marker, report)

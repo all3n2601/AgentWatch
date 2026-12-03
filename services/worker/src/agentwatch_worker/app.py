@@ -31,6 +31,7 @@ from agentwatch_worker.live_api import router as live_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
 from agentwatch_worker.run_analysis_api import router as analysis_router
+from agentwatch_worker.run_analysis_cache import AnalysisCache
 from agentwatch_worker.store import ConflictError, RunStore, database_url
 
 
@@ -50,6 +51,8 @@ async def lifespan(app):
     app.state.attribution = AttributionStore(
         app.state.store, load_rules(), ModelService.from_environ(os.environ)
     )
+    # Per process: reports are reused until their scope's runs change (ADR 0018).
+    app.state.analysis_cache = AnalysisCache()
     yield
 
 

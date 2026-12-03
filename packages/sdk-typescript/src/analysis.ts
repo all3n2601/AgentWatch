@@ -57,6 +57,7 @@ export interface PathReport {
   run_limit: number;
   truncated: boolean;
   comparison: PathComparison | null;
+  computed_at?: string | null;
 }
 
 export interface PathStep {
@@ -111,6 +112,7 @@ export interface SlowRunReport {
   estimated_model_queue: ModelQueueEstimateTotal | null;
   listed_limit: number;
   runs: Array<SlowRun>;
+  computed_at?: string | null;
 }
 
 export interface SlowRunRule {
