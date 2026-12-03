@@ -120,9 +120,13 @@ function positiveSegments(
   }));
 }
 
-/** Parts that were quicker than typical, in words, so they are not silently dropped. */
+/**
+ * Parts that were quicker than typical, in words, so they are not silently dropped. The page
+ * summary says "typical"; a slow-run row says "normal", the word its bar is labelled with.
+ */
 function quickerText(
   parts: readonly { part: TimePart; extra_seconds: number }[],
+  typicalWord: "typical" | "normal" = "typical",
 ): string | null {
   const quicker = parts.filter(
     (part) => part.extra_seconds <= -SMALLEST_QUICKER_SECONDS,
@@ -131,7 +135,7 @@ function quickerText(
   return quicker
     .map(
       (part) =>
-        `${PART_WORDS[part.part].label.toLowerCase()} was ${secondsInWords(-part.extra_seconds)} quicker than typical`,
+        `${PART_WORDS[part.part].label.toLowerCase()} was ${secondsInWords(-part.extra_seconds)} quicker than ${typicalWord}`,
     )
     .join("; ");
 }
@@ -350,31 +354,46 @@ export function stepIdTitle(stepId: string): string {
   return stepTitle({ name: stepId.replace(/-\d+$/, ""), occurrence: 1 });
 }
 
+export type SlowRunKeyPart = { id: string; label: string; seconds: string };
+
 export type SlowRunRow = {
   runId: string;
   rank: number;
   taskId: string;
-  groupLine: string;
-  /** "Took 74.1 seconds, about 3.2 times its task's typical (median) 23.1 seconds." */
+  /** ["vllm", "inference requests limited to 1", "failed", "2026-11-26"]; the task is the title. */
+  meta: string[];
+  /** The full sentence for assistive technology: "Took 74.1 seconds: a normal run …". */
   lead: string;
-  /** The marker's text at the typical time: "typical 23.1 seconds". */
-  typicalMarker: string;
-  /** Where the typical time falls along the run's bar, 0 to 1. */
-  typicalShare: number;
+  /** The headline figure: "74.1 seconds". */
+  runText: string;
+  /** Beside it: "51.1 seconds extra · 3.2× normal". */
+  headlineDetail: string;
+  /** The bracket over the outlined part: "normal 23.1 seconds". */
+  normalLabel: string;
+  /** The bracket over the coloured parts: "extra 51.1 seconds". */
+  extraLabel: string;
   /** The run bar's length relative to the slowest listed run, 0 to 1. */
   runScale: number;
   /**
-   * The run's bar, adding up to its run time: first the time up to a typical run (id
-   * "typical"), then the parts that added time. Shares are of the run time.
+   * The run's bar, adding up to its run time: first the time up to a normal run (id
+   * "typical", outlined), then the parts that added time. Shares are of the run time.
    */
   segments: BarSegment[];
-  /** "Where the extra 51.1 seconds went: model working 31.5 seconds, …", largest part first. */
+  /** The key under the bar, largest first: parts of at least 1% of the extra. */
+  keyParts: SlowRunKeyPart[];
+  /** The parts under 1% of the extra, added up, with their ids for the key's swatches. */
+  smallerParts: { ids: string[]; seconds: string } | null;
+  /** "The extra 51.1 seconds were: model working 31.5 seconds, …", every part exactly. */
   extraLine: string;
-  /** Parts quicker than typical, which move the extra parts before the marker; null when none did. */
-  quicker: string | null;
-  slowestStep: string | null;
-  estimate: string | null;
+  /** The quieter notes behind "Details": slowest step, quicker parts, vLLM estimate. */
+  details: string[];
 };
+
+/**
+ * A display threshold, not a measurement rule: in a row's key, a part under this share of the
+ * run's extra time is added into "smaller parts"; `extraLine` still names it exactly.
+ */
+export const SMALLEST_KEY_SHARE = 0.01;
 
 /** "3.2", "36": one decimal below ten times, whole numbers above. */
 function timesText(ratio: number): string {
@@ -383,24 +402,31 @@ function timesText(ratio: number): string {
   );
 }
 
-function slowRunLead(run: SlowRunData): string {
-  const took = `Took ${secondsInWords(run.run_seconds)}`;
-  const typical = secondsInWords(run.typical_seconds);
-  if (run.typical_seconds < SMALLEST_SHOWN_SECONDS)
-    return `${took}; a typical (median) run of its task takes ${typical}.`;
-  return `${took}, about ${timesText(run.run_seconds / run.typical_seconds)} times its task's typical (median) ${typical}.`;
-}
+/** "were" for a plural duration, "was" for exactly "1 second". */
+const wasOrWere = (duration: string) =>
+  duration === "1 second" ? "was" : "were";
 
 function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** ["vllm", "no limit set"]: what the row's group is, without the task its title names. */
+function groupSettings(group: SlowRunData["group"]): string[] {
+  return [
+    group.model_server ?? "model server not recorded",
+    group.limit_setting === null
+      ? "limit setting not recorded"
+      : group.limit_setting.toLowerCase(),
+  ];
+}
+
 /**
- * The slowest runs, each as one bar of its run time on one scale for every listed run, with a
- * marker at its task's typical time. The bar adds up to the run time: the extra parts are
- * drawn after the time up to typical, which is the run time less those parts. When a part
- * was quicker than typical, the extra parts start before the marker by the time saved, and
- * `quicker` says so, rather than drawing the run longer than it was.
+ * The slowest runs, each as one bar of its run time on one scale for every listed run, split
+ * by two labelled brackets into its normal run and its extra time. The bar adds up to the run
+ * time: the extra parts are drawn after the time up to normal, which is the run time less
+ * those parts. When a part was quicker than normal, the outlined part is shorter than a normal
+ * run and the coloured parts add up to more than the extra, by the time saved; a detail says
+ * so, rather than drawing the run longer than it was.
  */
 export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
   const longest = Math.max(0, ...report.runs.map((run) => run.run_seconds));
@@ -416,7 +442,7 @@ export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
     const segments: BarSegment[] = [
       {
         id: "typical",
-        label: "Up to a typical run",
+        label: "Up to a normal run",
         seconds: upToTypical,
         share: shareOf(upToTypical),
         family: "typical",
@@ -427,37 +453,74 @@ export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
       })),
     ];
     const bySize = [...added].sort((a, b) => b.seconds - a.seconds);
+    const normal = secondsInWords(run.typical_seconds);
+    const extra = secondsInWords(run.extra_seconds);
     const parts = bySize
       .map(
         (segment) =>
           `${segment.label.toLowerCase()} ${secondsInWords(segment.seconds)}`,
       )
       .join(", ");
-    const extra = secondsInWords(run.extra_seconds);
     const extraLine = parts
-      ? `Where the extra ${extra} went: ${parts}.`
+      ? `The extra ${extra} ${wasOrWere(extra)}: ${parts}.`
       : `The extra ${extra} is not split by part: no part added ${secondsInWords(SMALLEST_SHOWN_SECONDS)} or more.`;
-    const quicker = quickerText(run.parts);
+    const keyBase = run.extra_seconds > 0 ? run.extra_seconds : addedSum;
+    const shown = bySize.filter(
+      (segment) => segment.seconds >= SMALLEST_KEY_SHARE * keyBase,
+    );
+    const smaller = bySize.filter((segment) => !shown.includes(segment));
+    const smallerSum = smaller.reduce(
+      (sum, segment) => sum + segment.seconds,
+      0,
+    );
+    const multiple =
+      run.typical_seconds >= SMALLEST_SHOWN_SECONDS
+        ? timesText(run.run_seconds / run.typical_seconds)
+        : null;
+    const lead = `Took ${secondsInWords(run.run_seconds)}: a normal run of this task takes ${normal}, so ${extra} ${wasOrWere(extra)} extra${multiple ? ` (about ${multiple} times normal)` : ""}.`;
+    const quicker = quickerText(run.parts, "normal");
+    const saved = secondsInWords(Math.max(0, addedSum - run.extra_seconds));
+    const details = [
+      run.slowest_step
+        ? `Slowest step: ${stepIdTitle(run.slowest_step.step_id)}, ${secondsInWords(run.slowest_step.seconds)} (normal ${secondsInWords(run.slowest_step.typical_seconds)}).`
+        : null,
+      quicker
+        ? `${capitalise(quicker)}, so the outlined part is ${saved} shorter than a normal run and the coloured parts add up to ${saved} more than the extra.`
+        : null,
+      run.estimated_model_queue
+        ? `Estimate, shared by overlapping runs: about ${secondsInWords(run.estimated_model_queue.seconds)} of its model time may have been waiting in vLLM's queue (normal ${secondsInWords(run.estimated_model_queue.typical_seconds)}).`
+        : null,
+    ].filter((detail): detail is string => detail !== null);
     return {
       runId: run.run_id,
       rank: index + 1,
       taskId: run.group.task_id,
-      groupLine: `${groupText(run.group)} · ${run.state} · ${run.created_at.slice(0, 10)}`,
-      lead: slowRunLead(run),
-      typicalMarker: `typical ${secondsInWords(run.typical_seconds)}`,
-      typicalShare: Math.min(1, shareOf(run.typical_seconds)),
+      meta: [
+        ...groupSettings(run.group),
+        run.state,
+        run.created_at.slice(0, 10),
+      ],
+      lead,
+      runText: secondsInWords(run.run_seconds),
+      headlineDetail: `${extra} extra${multiple ? ` · ${multiple}× normal` : ""}`,
+      normalLabel: `normal ${normal}`,
+      extraLabel: `extra ${extra}`,
       runScale: scaleOf(run.run_seconds),
       segments,
+      keyParts: shown.map((segment) => ({
+        id: segment.id,
+        label: segment.label,
+        seconds: secondsInWords(segment.seconds),
+      })),
+      smallerParts:
+        smaller.length > 0
+          ? {
+              ids: smaller.map((segment) => segment.id),
+              seconds: secondsInWords(smallerSum),
+            }
+          : null,
       extraLine,
-      quicker: quicker
-        ? `${capitalise(quicker)}, so the extra parts start that much before the typical marker.`
-        : null,
-      slowestStep: run.slowest_step
-        ? `Slowest step: ${stepIdTitle(run.slowest_step.step_id)}, ${secondsInWords(run.slowest_step.seconds)} (typical ${secondsInWords(run.slowest_step.typical_seconds)}).`
-        : null,
-      estimate: run.estimated_model_queue
-        ? `Estimate, shared by overlapping runs: about ${secondsInWords(run.estimated_model_queue.seconds)} of its model time may have been waiting in vLLM's queue (typical ${secondsInWords(run.estimated_model_queue.typical_seconds)}).`
-        : null,
+      details,
     };
   });
 }

@@ -24,40 +24,71 @@ const FIRST_ROWS = 5;
 export const SLOW_RUNS_ID = "slow-runs";
 
 function SlowRunItem({ row }: { row: SlowRunRow }) {
+  // The exact seconds of the parts the key adds up, kept one click away.
+  const details = row.smallerParts
+    ? [...row.details, row.extraLine]
+    : row.details;
   return (
-    <li className="glass-inset grid min-w-0 gap-x-6 gap-y-2 rounded-2xl p-3 sm:p-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
-      <div className="flex min-w-0 items-start justify-between gap-3 lg:flex-col lg:justify-start">
+    <li className="grid min-w-0 gap-x-8 gap-y-3 py-5 first:pt-2 last:pb-2 lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 items-start justify-between gap-3 lg:flex-col lg:justify-start lg:gap-0">
         <div className="min-w-0">
           <p className="font-semibold break-words text-ink tabular-nums">
             <span className="text-ink-muted">{row.rank}.</span> {row.taskId}
           </p>
-          <p className="text-sm break-words text-ink-muted">{row.groupLine}</p>
+          <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-ink-muted">
+            {row.meta.map((item, index) => (
+              <span key={`${index}-${item}`} className="break-words">
+                {index > 0 && <span aria-hidden>· </span>}
+                {item}
+              </span>
+            ))}
+          </p>
         </div>
         <Link
           href={routes.run(row.runId, "timeline")}
           aria-label={`Open timeline of slow run ${row.rank}`}
-          className="glass-raised inline-flex min-h-11 shrink-0 items-center rounded-xl px-3 text-sm font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40"
+          className="-my-2.5 inline-flex min-h-11 shrink-0 items-center rounded-lg text-sm font-medium text-brand-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-brand/40 lg:my-0"
         >
           Open timeline
         </Link>
       </div>
-      <div className="min-w-0 space-y-2 lg:pt-0.5">
-        <p className="font-semibold text-ink" data-testid="slow-run-lead">
-          {row.lead}
+      <div className="min-w-0 space-y-3">
+        <p>
+          <span className="sr-only" data-testid="slow-run-lead">
+            {row.lead}
+          </span>
+          <span
+            aria-hidden
+            className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5"
+            data-testid="slow-run-headline"
+          >
+            <span className="text-xl font-semibold text-ink tabular-nums">
+              {row.runText}
+            </span>
+            <span className="text-sm text-ink-muted tabular-nums">
+              {row.headlineDetail}
+            </span>
+          </span>
         </p>
         <SlowRunBar
-          typicalMarker={row.typicalMarker}
-          typicalShare={row.typicalShare}
+          normalLabel={row.normalLabel}
+          extraLabel={row.extraLabel}
           runScale={row.runScale}
           segments={row.segments}
-          caption={row.extraLine}
+          keyParts={row.keyParts}
+          smallerParts={row.smallerParts}
         />
-        {row.quicker && <p className="text-sm text-ink-muted">{row.quicker}</p>}
-        {row.slowestStep && (
-          <p className="text-sm text-ink-muted">{row.slowestStep}</p>
-        )}
-        {row.estimate && (
-          <p className="text-xs text-ink-muted">{row.estimate}</p>
+        {details.length > 0 && (
+          <details className="text-xs text-ink-muted">
+            <summary className="-my-2.5 inline-flex min-h-11 cursor-pointer items-center rounded-lg font-medium outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40">
+              Details<span className="sr-only"> of slow run {row.rank}</span>
+            </summary>
+            <ul className="mt-1 max-w-[90ch] space-y-1">
+              {details.map((detail) => (
+                <li key={detail}>{detail}</li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
     </li>
@@ -67,7 +98,7 @@ function SlowRunItem({ row }: { row: SlowRunRow }) {
 /**
  * "Unusually slow runs" on the Analysis page (M11): one sentence with the real numbers, a
  * directly labelled chart of where all the extra seconds went, then the slowest runs, each
- * said in a sentence and drawn against its group's typical run. Every figure comes from the
+ * headed by its run time and drawn against its group's normal run. Every figure comes from the
  * worker's report.
  */
 export function SlowRunsPanel({ load }: { load: SlowRunsLoad }) {
@@ -154,14 +185,13 @@ function SlowRunsBody({
               The slowest runs, most extra time first
             </h3>
             <HowToRead>
-              one bar per run, the length of its run time, all on one scale. The
-              line above each bar marks its task&apos;s typical (median) time:
-              the median time of each part over that task&apos;s runs on the
-              same model server and limit setting, added up. The outlined start
-              of the bar runs up to that time; the coloured rest is the extra
-              time, in the colours above.
+              each bar is one run, all on one scale. &ldquo;Normal&rdquo; is its
+              task&apos;s normal (median) run: each part&apos;s median over runs
+              on the same model server and limit setting, added up.
+              &ldquo;Extra&rdquo; is the time beyond it, coloured by part as
+              above.
             </HowToRead>
-            <ol className="space-y-3" aria-label="The slowest runs">
+            <ol className="divide-y divide-line" aria-label="The slowest runs">
               {rows.slice(0, FIRST_ROWS).map((row) => (
                 <SlowRunItem key={row.runId} row={row} />
               ))}
@@ -172,7 +202,7 @@ function SlowRunsBody({
                   Show {rows.length - FIRST_ROWS} more slow runs
                 </summary>
                 <ol
-                  className="mt-3 space-y-3"
+                  className="mt-1 divide-y divide-line"
                   start={FIRST_ROWS + 1}
                   aria-label="More slow runs"
                 >

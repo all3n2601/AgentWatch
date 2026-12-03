@@ -195,26 +195,47 @@ test.describe("the Analysis page for a member", () => {
       "Not drawn, because they saved time: over all slow runs, tools was 0.30 seconds quicker than typical.",
     );
     const list = section.getByRole("list", { name: "The slowest runs" });
-    await expect(list.getByRole("listitem")).toHaveCount(2);
-    const first = list.getByRole("listitem").first();
-    // Each run leads with a sentence: its time, its typical (median) run and the multiple.
+    await expect(list.locator(":scope > li")).toHaveCount(2);
+    const first = list.locator(":scope > li").first();
+    // Each run heads with its run time, then its extra and how many times normal.
+    await expect(first.getByTestId("slow-run-headline")).toHaveText(
+      "10.5 seconds9.0 seconds extra · 7× normal",
+    );
+    // Screen readers get the same split as one sentence.
     await expect(first.getByTestId("slow-run-lead")).toHaveText(
-      "Took 10.5 seconds, about 7 times its task's typical (median) 1.5 seconds.",
+      "Took 10.5 seconds: a normal run of this task takes 1.5 seconds, so 9.0 seconds were extra (about 7 times normal).",
     );
-    // One bar per run; the typical time is marked on it in text, not by colour alone.
-    await expect(first.getByTestId("slow-run-typical-marker")).toHaveText(
-      "typical 1.5 seconds",
-    );
-    await expect(first).toContainText(
-      "Slowest step: Model call 1, 9.0 seconds (typical 1 second).",
-    );
-    // The caption under the bars names every part of the extra time in words.
+    // Two brackets over the bar name its normal and extra time in text, not by colour alone.
+    await expect(
+      first.getByText("normal 1.5 seconds", { exact: true }).filter({
+        visible: true,
+      }),
+    ).toHaveCount(1);
+    await expect(
+      first.getByText("extra 9.0 seconds", { exact: true }).filter({
+        visible: true,
+      }),
+    ).toHaveCount(1);
+    // The key under the bar names each part of the extra time, largest first.
     await expect(first.getByRole("figure")).toHaveAccessibleName(
-      "Where the extra 9.0 seconds went: model working 8.0 seconds, waiting for a runner slot 1 second.",
+      /^Model working\s*8\.0 seconds\s*Waiting for a runner slot\s*1 second$/,
     );
+    // The slowest step is kept, quieter, behind the row's Details.
+    const details = first.locator("summary");
+    await expect(
+      first.getByText(
+        "Slowest step: Model call 1, 9.0 seconds (normal 1 second).",
+      ),
+    ).toBeHidden();
+    await details.click();
+    await expect(
+      first.getByText(
+        "Slowest step: Model call 1, 9.0 seconds (normal 1 second).",
+      ),
+    ).toBeVisible();
     // A part that saved time is said in words, with what it does to the bar.
-    await expect(list.getByRole("listitem").nth(1)).toContainText(
-      "Tools was 0.30 seconds quicker than typical, so the extra parts start that much before the typical marker.",
+    await expect(list.locator(":scope > li").nth(1)).toContainText(
+      "Tools was 0.30 seconds quicker than normal, so the outlined part is 0.30 seconds shorter than a normal run and the coloured parts add up to 0.30 seconds more than the extra.",
     );
     await expect(
       section.getByRole("link", { name: "Open timeline of slow run 1" }),

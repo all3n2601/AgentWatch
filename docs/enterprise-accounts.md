@@ -331,7 +331,7 @@ shown as an empty analysis.
 
 Colours keep one meaning across the page: hatched amber is waiting for a runner slot, green is
 working (model, tools, retrieval in three shades), filled grey is time outside the steps and an
-empty outline is the time up to a typical run; red marks only a failed step and orange only a step one path took
+empty outline is the time up to a normal (median) run; red marks only a failed step and orange only a step one path took
 and the other skipped. Each chart leads with a sentence that holds the real number and has a
 "How to read this" line; units are written in words.
 
@@ -353,19 +353,25 @@ and groups by task and model server alone.
   in their own colours. A part that was quicker than typical is said in a line, not drawn as a
   negative.
 - **The slowest runs** follow, most extra time first: five shown and the rest of the worker's
-  list (at most 50) behind "Show N more slow runs". Each row leads with a sentence ("Took 74.1
-  seconds, about 3.2 times its task's typical (median) 23.1 seconds."), then one bar of the run
-  time on one scale for every listed run. A line above the bar, labelled in text ("typical 23.1
-  seconds"), marks the typical time without covering a segment; the bar is an empty outline up to
-  that time and colours its extra time by part after it (each part is labelled on the bar where
-  it fits, decided by a container query). The typical run adds up the median of each part over
-  the group's runs, so the extra splits exactly into parts. The bar adds up to the run time: when
-  a part was quicker than typical, the extra parts start before the marker by the time saved, and
-  a line says so ("Tools was 0.30 seconds quicker than typical, …") rather than the bar being
-  drawn longer than the run. Under the bar a caption names every
-  part in words ("Where the extra 51.1 seconds went: model working 31.5 seconds, waiting for a
-  runner slot 19.5 seconds, …"), then the slowest step against that step's typical time, and an
-  **Open timeline** link to `/runs/<uuid>?tab=timeline`.
+  list (at most 50) behind "Show N more slow runs", separated by thin dividers. Each row has
+  the rank and task as its title, one muted line of model server, limit setting, state and date,
+  and an **Open timeline** link to `/runs/<uuid>?tab=timeline`. Its headline is the run time
+  ("74.1 seconds") with "51.1 seconds extra · 3.2× normal" beside it; screen readers get the
+  same as one sentence ("Took 74.1 seconds: a normal run of this task takes 23.1 seconds, so 51.1
+  seconds were extra (about 3.2 times normal)."). One bar of the run time follows, on one scale
+  for every listed run, under two brackets that meet edge to edge and cover the bar: "normal 23.1
+  seconds" over the empty outline and, larger and bolder, "extra 51.1 seconds" over the coloured
+  parts. A bracket label too long for its bracket moves to its own line above, with a leader
+  line down to the bracket, and a part is labelled on the bar only where its label fits (both
+  decided by container queries), so labels never overlap. A normal run adds up the median of
+  each part over the group's runs, so the extra splits exactly into parts; "How to read this"
+  says "normal (median)" once. Under the bar a key names the parts largest first, each with a
+  swatch of its colour or hatch; parts under 1% of the extra are added into "Other parts" with
+  their swatches. The bar adds up to the run time: when a part was quicker than normal, the
+  outline is shorter than a normal run and the coloured parts add up to more than the extra, by
+  the time saved. A **Details** disclosure keeps the quieter notes: the slowest step against its
+  normal time, any quicker part with that effect on the bar, the vLLM queue estimate, and the
+  exact seconds of every part when some were added into "Other parts".
 - Run time and parts come from each run's own step ticks on its own monotonic clock (only ticks
   on one clock are subtracted). A run with no single top-level step that has a start and finish,
   missing ticks, steps on several clocks or overlapping steps is not timed; how many were left

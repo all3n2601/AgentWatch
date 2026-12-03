@@ -2758,17 +2758,19 @@ local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; be
   Python changed): `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 692 of 695
   (the same 3 Windows-only failures); Playwright 242 of 243 (the same `sdk.spec.ts` clipboard
   line).
-- [x] Slowest-run rows redrawn so each says its purpose (2026-12-03, web only): a sentence first
-  ("Took 74.1 seconds, about 3.2 times its task's typical (median) 23.1 seconds."), then one bar
-  of the run time on one scale, with a line above it at the typical time labelled in text
-  ("typical 23.1 seconds"); the bar is an empty outline up to that time (no longer a light grey
-  fill that could read as time outside the steps) and its extra parts follow, each labelled where
-  it fits; a caption names every part. The bar now adds up to the run time: a part quicker than
-  typical moves the extra parts before the marker and is said in words, instead of the bar being
-  drawn longer than the run (`tests/run-analysis.test.ts`, `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and
-  390 px, light and dark, with no sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build`
-  clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); `e2e/analysis.spec.ts` and
-  `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.
+- [x] Slowest-run rows redrawn so each says its purpose (2026-12-03, web only): the run time as
+  the headline with "51.1 seconds extra · 3.2× normal" beside it (one full sentence for screen
+  readers), then one bar of the run time on one scale under two edge-to-edge brackets, "normal
+  23.1 seconds" over an empty outline (no longer a light grey fill that could read as time
+  outside the steps) and a bolder "extra 51.1 seconds" over the coloured parts; a label that does
+  not fit moves to its own line with a leader. A key in the bar's colours lists the parts largest
+  first, with parts under 1% of the extra added into "Other parts"; the slowest step, quicker
+  parts, the vLLM estimate and exact part seconds sit behind a per-row Details. The bar now adds
+  up to the run time: a part quicker than normal shortens the outline and is said in words,
+  instead of the bar being drawn longer than the run (`tests/run-analysis.test.ts`,
+  `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and 390 px, light and dark, with no
+  sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 695 of 698 (the same 3 Windows-only failures);
+  `e2e/analysis.spec.ts` and `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.
 - [x] The worker reuses each report until the runs it reads change (2026-12-03,
   `run_analysis_cache.py`, [ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md)):
   one report per endpoint, resolved read scope and query parameters, at most 128 per process,

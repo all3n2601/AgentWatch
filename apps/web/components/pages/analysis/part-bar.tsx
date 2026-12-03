@@ -4,6 +4,8 @@ import {
   secondsInWords,
   type BarSegment,
   type ExtraPartRow,
+  type SlowRunKeyPart,
+  type SlowRunRow,
 } from "@/lib/run-analysis-view";
 import { cn } from "@/lib/utils";
 
@@ -26,10 +28,14 @@ const HATCH = (line: string, background: string): CSSProperties => ({
  */
 const TYPICAL_OUTLINE = "border-2 border-ink-muted bg-transparent";
 
+/**
+ * `text` colours a label written on the segment. The hatch has no single background colour,
+ * so a label on it gets a solid backing of its own to stay readable in both themes.
+ */
 const FILL: Record<string, { style: CSSProperties; text: string }> = {
   queue: {
     style: HATCH("var(--aw-warning-solid)", "var(--aw-warning-soft)"),
-    text: "text-ink",
+    text: "text-ink [&>span]:rounded-sm [&>span]:bg-surface [&>span]:px-1",
   },
   model: {
     style: { background: "var(--aw-brand-strong)" },
@@ -43,7 +49,7 @@ const FILL: Record<string, { style: CSSProperties; text: string }> = {
   other: { style: { background: "var(--aw-info-solid)" }, text: "text-ink" },
 };
 
-/** The short words written on a bar segment; the caption under the bar has the full names. */
+/** The short words written on a bar segment; the key under the bar has the full names. */
 const SHORT_LABEL: Record<string, string> = {
   queue: "Waiting",
   model: "Model",
@@ -53,73 +59,207 @@ const SHORT_LABEL: Record<string, string> = {
 };
 
 /**
- * A label is written on a segment only where the segment is wide enough to hold it (about
- * 150 px for "Waiting 22.4 seconds"). The segment's share of the bar's container, together
- * with a container query on the container's width, decides that without measuring in the
- * browser; `truncate` stays as a last guard.
+ * A label is written inside its bracket or bar segment only from the container width at which
+ * that span is wide enough to hold it, decided by a container query without measuring in the
+ * browser. Below that a bracket label moves to its own line above the brackets, with a leader
+ * line down to the bracket's start, and a segment label is left off (the key names the part).
+ * One entry per container-query size, from narrowest, as literal class names so Tailwind
+ * generates them: `inside` shows the label in its span and `outside` on its own line, never
+ * both at once.
  */
-function insideLabelClass(containerShare: number): string | null {
-  if (containerShare >= 0.5) return "inline";
-  if (containerShare >= 0.3) return "hidden @lg:inline";
-  if (containerShare >= 0.2) return "hidden @3xl:inline";
-  return null;
+const BRACKET_FITS = [
+  { px: 256, inside: "hidden @3xs:inline", outside: "flex @3xs:hidden" },
+  { px: 288, inside: "hidden @2xs:inline", outside: "flex @2xs:hidden" },
+  { px: 320, inside: "hidden @xs:inline", outside: "flex @xs:hidden" },
+  { px: 384, inside: "hidden @sm:inline", outside: "flex @sm:hidden" },
+  { px: 448, inside: "hidden @md:inline", outside: "flex @md:hidden" },
+  { px: 512, inside: "hidden @lg:inline", outside: "flex @lg:hidden" },
+  { px: 576, inside: "hidden @xl:inline", outside: "flex @xl:hidden" },
+  { px: 672, inside: "hidden @2xl:inline", outside: "flex @2xl:hidden" },
+  { px: 768, inside: "hidden @3xl:inline", outside: "flex @3xl:hidden" },
+  { px: 896, inside: "hidden @4xl:inline", outside: "flex @4xl:hidden" },
+  { px: 1024, inside: "hidden @5xl:inline", outside: "flex @5xl:hidden" },
+] as const;
+const NEVER_FITS = { inside: "hidden", outside: "flex" } as const;
+
+/**
+ * Generous widths per character of the labels (the extra label is larger and bolder), plus
+ * room for a bracket's end ticks and a short line either side, or a segment's padding. An
+ * over-estimate only moves or drops a label; it never lets two labels overlap.
+ */
+const SMALL_LABEL_CHAR_PX = 6.8;
+const EXTRA_LABEL_CHAR_PX = 8.4;
+const BRACKET_ENDS_PX = 36;
+const SEGMENT_PADDING_PX = 28;
+
+function labelFit(
+  label: string,
+  charPx: number,
+  paddingPx: number,
+  containerShare: number,
+) {
+  if (containerShare <= 0) return NEVER_FITS;
+  const neededPx = label.length * charPx + paddingPx;
+  return (
+    BRACKET_FITS.find((fit) => fit.px * containerShare >= neededPx) ??
+    NEVER_FITS
+  );
 }
 
-/** A bar's width as a share of its container; a bar is never drawn narrower than a sliver. */
-const barWidth = (scale: number) => `${Math.max(scale, 0.02) * 100}%`;
+/** Bracket and leader lines use the text colour, for full contrast in both themes. */
+const BRACKET_LINE = "border-ink";
+const NORMAL_TEXT = "text-xs font-medium text-ink-muted";
+const EXTRA_TEXT = "text-sm font-semibold text-ink";
+
+/** "|—— label ——|": end ticks and a line either side of the label, across the bracket's width. */
+function Bracket({
+  label,
+  labelClass,
+  textClass,
+  leftTick,
+  widthPercent,
+}: {
+  label: string;
+  labelClass: string;
+  textClass: string;
+  /** The extra bracket shares the normal bracket's right tick, so the two meet edge to edge. */
+  leftTick: boolean;
+  widthPercent: number;
+}) {
+  return (
+    <span
+      className="flex h-full min-w-0 shrink-0 items-center overflow-hidden"
+      style={{ width: `${widthPercent}%` }}
+    >
+      {leftTick && (
+        <span aria-hidden className={cn("h-full border-l-2", BRACKET_LINE)} />
+      )}
+      <span
+        aria-hidden
+        className={cn("h-0 min-w-0 flex-1 border-t-2", BRACKET_LINE)}
+      />
+      <span
+        className={cn(
+          "shrink-0 px-1.5 whitespace-nowrap tabular-nums",
+          textClass,
+          labelClass,
+        )}
+      >
+        {label}
+      </span>
+      <span
+        aria-hidden
+        className={cn("h-0 min-w-0 flex-1 border-t-2", BRACKET_LINE)}
+      />
+      <span aria-hidden className={cn("h-full border-r-2", BRACKET_LINE)} />
+    </span>
+  );
+}
 
 /**
- * Past this share of the container the marker's text would run off the right edge, so it
- * is written to the left of the line instead. Typical is under half a slow run, so this is
- * rare.
- */
-const MARKER_FLIP_SHARE = 0.55;
-
-/**
- * One slow run: a bar of its run time, on one scale for every listed run, with a marker line
- * at its task's typical time. The marker sits above the bar, so it never covers a segment,
- * and says its time in text. The bar starts with an outline up to typical and colours the
- * extra time by part, each labelled on the bar where it fits. The bar is hidden from
- * assistive technology: the marker and the caption under the bar say every number it draws.
+ * One slow run: a bar of its run time, on one scale for every listed run, under two brackets
+ * that meet edge to edge and cover the whole bar: "normal …" over the outlined part and,
+ * larger, "extra …" over the coloured parts, each part labelled on the bar only where it fits.
+ * A bracket label too long for its bracket moves to its own line above, left-aligned at the
+ * bracket's start with a leader line down to it, so labels never overlap. Under the bar a key
+ * names each part, largest first, in the bar's colours and patterns. The bar itself is hidden
+ * from assistive technology; the labels and the key say what it draws.
  */
 export function SlowRunBar({
-  typicalMarker,
-  typicalShare,
+  normalLabel,
+  extraLabel,
   runScale,
   segments,
-  caption,
+  keyParts,
+  smallerParts,
 }: {
-  typicalMarker: string;
-  /** Where the typical time falls along the run's bar, 0 to 1. */
-  typicalShare: number;
+  normalLabel: string;
+  extraLabel: string;
   /** The run bar's length relative to the slowest listed run, 0 to 1. */
   runScale: number;
-  /** The run's bar, "typical" first; shares are of the run time. */
+  /** The run's bar, "typical" (the time up to a normal run) first; shares are of the run time. */
   segments: readonly BarSegment[];
-  /** Names every part of the extra time in words. */
-  caption: string;
+  /** The key under the bar, largest first. */
+  keyParts: readonly SlowRunKeyPart[];
+  /** The parts too small for the key, added up, or null. */
+  smallerParts: SlowRunRow["smallerParts"];
 }) {
-  const flip = typicalShare * runScale > MARKER_FLIP_SHARE;
+  // A bar is never drawn narrower than a sliver.
+  const scale = Math.max(runScale, 0.02);
+  const normalShare =
+    segments.find((segment) => segment.id === "typical")?.share ?? 0;
+  const normalFit = labelFit(
+    normalLabel,
+    SMALL_LABEL_CHAR_PX,
+    BRACKET_ENDS_PX,
+    normalShare * scale,
+  );
+  const extraFit = labelFit(
+    extraLabel,
+    EXTRA_LABEL_CHAR_PX,
+    BRACKET_ENDS_PX,
+    (1 - normalShare) * scale,
+  );
   return (
     <figure className="@container min-w-0">
-      <div className="relative h-6" style={{ width: barWidth(runScale) }}>
+      <div className={cn("h-6 items-stretch", normalFit.outside)}>
         <span
           className={cn(
-            "absolute inset-y-0 flex items-start text-xs leading-4 font-semibold whitespace-nowrap text-ink tabular-nums",
-            flip
-              ? "-translate-x-full border-r-2 border-ink pr-1.5"
-              : "-translate-x-px border-l-2 border-ink pl-1.5",
+            "flex items-center border-l-2 pl-1.5",
+            BRACKET_LINE,
+            NORMAL_TEXT,
           )}
-          style={{ left: `${typicalShare * 100}%` }}
-          data-testid="slow-run-typical-marker"
         >
-          {typicalMarker}
+          {normalLabel}
         </span>
+      </div>
+      <div
+        className={cn("relative min-h-6 items-stretch", extraFit.outside)}
+        // Padding in percent is of the figure's width, the same base as the bar's width.
+        style={{ paddingLeft: `${normalShare * scale * 100}%` }}
+      >
+        {/* The normal label's leader runs on past this line when both are on their own lines. */}
+        <span
+          aria-hidden
+          className={cn(
+            "absolute inset-y-0 left-0 border-l-2",
+            BRACKET_LINE,
+            normalFit.outside,
+          )}
+        />
+        <span
+          className={cn(
+            "-ml-0.5 flex min-w-0 items-center border-l-2 pl-1.5",
+            BRACKET_LINE,
+            EXTRA_TEXT,
+          )}
+        >
+          {extraLabel}
+        </span>
+      </div>
+      <div
+        className="flex h-6 items-center pb-1"
+        style={{ width: `${scale * 100}%` }}
+      >
+        <Bracket
+          label={normalLabel}
+          labelClass={normalFit.inside}
+          textClass={NORMAL_TEXT}
+          leftTick
+          widthPercent={normalShare * 100}
+        />
+        <Bracket
+          label={extraLabel}
+          labelClass={extraFit.inside}
+          textClass={EXTRA_TEXT}
+          leftTick={false}
+          widthPercent={(1 - normalShare) * 100}
+        />
       </div>
       <div
         aria-hidden
         className="flex h-8 gap-[2px] overflow-hidden rounded-md"
-        style={{ width: barWidth(runScale) }}
+        style={{ width: `${scale * 100}%` }}
       >
         {segments.map((segment) => {
           if (segment.id === "typical")
@@ -130,7 +270,13 @@ export function SlowRunBar({
                 style={{ width: `${segment.share * 100}%` }}
               />
             );
-          const labelClass = insideLabelClass(segment.share * runScale);
+          const label = `${SHORT_LABEL[segment.id]} ${secondsInWords(segment.seconds)}`;
+          const fit = labelFit(
+            label,
+            SMALL_LABEL_CHAR_PX,
+            SEGMENT_PADDING_PX,
+            segment.share * scale,
+          );
           return (
             <span
               key={segment.id}
@@ -143,16 +289,44 @@ export function SlowRunBar({
                 width: `${segment.share * 100}%`,
               }}
             >
-              {labelClass && (
-                <span className={cn("truncate", labelClass)}>
-                  {SHORT_LABEL[segment.id]} {secondsInWords(segment.seconds)}
-                </span>
-              )}
+              <span className={cn("truncate", fit.inside)}>{label}</span>
             </span>
           );
         })}
       </div>
-      <figcaption className="pt-2 text-sm text-ink">{caption}</figcaption>
+      <figcaption className="flex flex-wrap gap-x-4 gap-y-1 pt-2.5 text-xs text-ink-muted">
+        {keyParts.map((part) => (
+          <span key={part.id} className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className="size-2.5 shrink-0 rounded-[3px]"
+              style={FILL[part.id]?.style}
+            />
+            {part.label}
+            <span className="font-medium text-ink tabular-nums">
+              {part.seconds}
+            </span>
+          </span>
+        ))}
+        {smallerParts && (
+          <span className="inline-flex items-center gap-1.5">
+            {/* The colours of the slivers it adds up, so every colour on the bar is in the key. */}
+            <span aria-hidden className="inline-flex gap-0.5">
+              {smallerParts.ids.map((id) => (
+                <span
+                  key={id}
+                  className="size-2.5 shrink-0 rounded-[3px]"
+                  style={FILL[id]?.style}
+                />
+              ))}
+            </span>
+            Other parts
+            <span className="font-medium text-ink tabular-nums">
+              {smallerParts.seconds}
+            </span>
+          </span>
+        )}
+      </figcaption>
     </figure>
   );
 }
