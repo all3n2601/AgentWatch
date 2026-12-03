@@ -260,7 +260,8 @@ test.describe("a member's Home", () => {
     await signUpMember(page, request, MEMBER_EMAIL);
     const baseline = await (async () => {
       await page.goto("/");
-      return scopeLine(page).innerText();
+      // textContent, which toHaveText compares against (innerText adds the rows' line breaks).
+      return (await scopeLine(page).textContent()) ?? "";
     })();
     for (const forged of [
       `/?enterprise=${globex}`,
@@ -400,8 +401,16 @@ test.describe("the 3D campus on a member's Home", () => {
       .getByRole("button", { name: new RegExp(`^${QWEN_CHIP}: `) })
       .click();
     // The card renders twice (docked and stacked); one is hidden at any width.
+    // The scope lines under the title use the same wording, so they are left out here.
     const card = (text: string) =>
-      page.getByText(text, { exact: true }).locator("visible=true");
+      page
+        .getByText(text, { exact: true })
+        .locator("visible=true")
+        .and(
+          page.locator(
+            'xpath=//*[not(ancestor-or-self::*[@data-testid="live-home-scope"])]',
+          ),
+        );
     await expect(card("Not judged")).toBeVisible();
     await expect(card("Excess wait")).toBeVisible();
     // The card says which runs its count covers, in the scope line's words.
