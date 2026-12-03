@@ -21,6 +21,7 @@ from agentwatch_sdk.live import (
     RunCreate,
     RunPage,
     RunSnapshot,
+    RunStateCounts,
 )
 from agentwatch_sdk.policy import (
     PolicyChange,
@@ -235,3 +236,7 @@ class LiveClient:
 
     def get_run_policy(self, run_id: UUID) -> RunPolicy:
         return self._request(f"/v1/live/runs/{UUID(str(run_id))}/policy", RunPolicy)
+
+    def run_state_counts(self) -> RunStateCounts:
+        """Every run the credential may read, counted by state; not limited to one list page."""
+        return self._request("/v1/live/runs/counts", RunStateCounts)

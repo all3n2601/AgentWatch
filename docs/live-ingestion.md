@@ -76,6 +76,14 @@ The integration transport is polling, not SSE/WebSocket delivery. Producer instr
 is an A02 follow-up; the dashboard's live consumer (F02) now polls the live read API. Poll
 intervals are caller choices; B01 makes no live-latency or instrumentation-overhead claim.
 
+`GET /v1/live/runs/counts` (2026-12-02) counts every run in the caller's read scope, the same
+scope as the list (members and SDK keys their own enterprise; platform principals everything,
+or one enterprise or `unassigned` with `?enterprise=`), by stored state: `total`, `queued`,
+`running`, `completed`, `failed` and `cancelled`, with the oldest and newest `created_at`
+(`first_created_at`, `last_created_at`, null only when `total` is 0). It is one aggregate
+statement over `live_runs`, not a page, and is bounded by the same 5 s statement timeout; the
+enterprise Home uses it for all-time totals beside its newest-50 page.
+
 ## Bounds, retries and gaps
 
 | Bound | Limit |

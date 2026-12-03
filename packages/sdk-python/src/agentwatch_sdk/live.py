@@ -488,6 +488,25 @@ class RunPage(ResponseModel):
     next_cursor: int | None
 
 
+class RunStateCounts(ResponseModel):
+    """Every live run in the caller's read scope by recorded state, read in one statement.
+
+    The state is the run's stored state, as `RunSummary.state` reports it; the service stores
+    only these five states, so the counts sum to `total`. `first_created_at` and
+    `last_created_at` are the oldest and newest registration times in the scope, and are null
+    only when `total` is 0.
+    """
+
+    total: int
+    queued: int
+    running: int
+    completed: int
+    failed: int
+    cancelled: int
+    first_created_at: datetime | None
+    last_created_at: datetime | None
+
+
 class ValidationIssue(ResponseModel):
     loc: list[str | int]
     msg: str
