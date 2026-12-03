@@ -35,6 +35,11 @@
   --color-brand-ink: var(--aw-brand-ink);
   --color-bar: var(--aw-bar);
   --color-bar-track: var(--aw-bar-track);
+  --color-series-step: var(--aw-series-step);
+  --color-series-sample: var(--aw-series-sample);
+  --color-series-volume: var(--aw-series-volume);
+  --color-series-volume-soft: var(--aw-series-volume-soft);
+  --color-series-earlier: var(--aw-series-earlier);
 
   --color-success: var(--aw-success);
   --color-success-soft: var(--aw-success-soft);
@@ -133,6 +138,13 @@
   --aw-scene-road: #c3cac6;
   --aw-scene-ground: #e6ebe7;
   --aw-scene-bead: #fcfdfc;
+
+  /* Data series with one meaning everywhere (docs/design-system.md, Data series). */
+  --aw-series-step: #6a4ce2;
+  --aw-series-sample: #14a3a0;
+  --aw-series-volume: #2370cd;
+  --aw-series-volume-soft: #e6f0fc;
+  --aw-series-earlier: #c9d0cb;
 }
 
 :root.dark {
@@ -198,6 +210,11 @@
   --aw-scene-recess: #0f1418;
   --aw-scene-glass: #1b262d;
   --aw-scene-road: #333d45;
+  --aw-series-step: #9887ef;
+  --aw-series-sample: #1aa89a;
+  --aw-series-volume: #519ced;
+  --aw-series-volume-soft: #16243a;
+  --aw-series-earlier: #3a444c;
   --aw-scene-ground: #151c22;
   --aw-scene-bead: #b3bdc3;
 }

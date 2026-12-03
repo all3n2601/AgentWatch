@@ -1,7 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { z } from "zod";
 import { AUTH_FIXTURE_API_PORT } from "./fixture-control";
-import { SEEDED_ENTERPRISE } from "./fixture-identity";
+import { SEEDED_ENTERPRISE, type AnalysisMode } from "./fixture-identity";
 import type { FixtureRun } from "./fixture-control";
 import {
   attributionItem,
@@ -195,4 +195,16 @@ export async function takeAuthLiveCountsDown(request: APIRequestContext) {
 export async function auditActions(request: APIRequestContext) {
   const response = await request.get(`${CONTROL_URL}/identity/audit-actions`);
   return z.array(z.string()).parse(await response.json());
+}
+
+/** What the scripted worker's `/v1/admin/analysis/*` answers until the next reset. */
+export async function setAnalysisMode(
+  request: APIRequestContext,
+  mode: AnalysisMode,
+) {
+  const response = await request.put(`${CONTROL_URL}/identity/analysis`, {
+    data: { mode },
+  });
+  if (!response.ok())
+    throw new Error(`Setting the analysis mode ${mode} failed`);
 }
