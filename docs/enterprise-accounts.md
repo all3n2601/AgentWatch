@@ -300,6 +300,70 @@ may wrap long unbroken text. The scope lines sit under the title in normal flow 
 the remaining height of the first screen. The scope lines and the campus cards share
 `stepCoverageText` (`lib/live-home-view.ts`).
 
+### Unusually slow runs and passed vs failed paths
+
+Below the figures above, the live Home (a member's, and an admin's with `?enterprise=`) has two
+run analyses (2026-12-03). They cover every ended run of the scope up to the worker's bounds, not
+the newest-50 page, and come from the worker's `GET /v1/live/analysis/slow-runs` and
+`GET /v1/live/analysis/paths` ([Run analyses](live-ingestion.md#run-analyses)), scoped like the
+run list. Each is read on its own under its own loading state, so one that is slow or fails
+never holds back the rest of the Home; one that cannot be read says "Unusually slow runs could
+not be read" or "Passed and failed paths could not be read" with the reason, and is never shown
+as an empty analysis.
+
+**Unusually slow runs** compares each run with the runs of the same task, on the same model
+server with the same limit setting, as recorded. A run is unusually slow when it is slower than
+95% of its group and more than twice the group's median; a group needs at least 20 timed runs
+to be judged ("Not enough runs of these tasks to judge" names the ones that have fewer). Groups
+use the task id exactly as registered, so `fix-window-count-r1` and `fix-window-count` are two
+tasks. When no limit setting was linked to a run, its group says "limit setting not recorded"
+and groups by task and model server alone.
+
+- One sentence leads with the real numbers ("292 runs were unusually slow; 93% of their 3,337
+  seconds of extra time was the model working longer."), then a "How to read this" line that
+  states the rule in words.
+- One bar shows where all the extra seconds went, split into **queue wait** (waiting for a
+  runner slot: the steps' submitted-to-started time), **model work**, **tool work**,
+  **retrieval work** and **other** (run time outside those steps). Waiting is hatched amber,
+  working is green, other is neutral; red is not used. Every segment is also listed with its
+  seconds in words and its share. A part that was quicker than typical is said in a line, not
+  drawn as a negative.
+- The slowest runs follow, most extra time first: five shown and the rest of the worker's list
+  (at most 50) behind "Show N more slow runs". Each row has the task and its seconds against the
+  typical (median) run, a bar with the typical time in grey and the extra split by part, the
+  slowest step against that step's typical time, and an **Open timeline** link to
+  `/runs/<uuid>?tab=timeline`.
+- Run time and parts come from each run's own step ticks on its own monotonic clock (only ticks
+  on one clock are subtracted). A run with no single top-level step that has a start and finish,
+  missing ticks, steps on several clocks or overlapping steps is not timed; how many were left
+  out and why is listed, never counted as zero.
+- **Model work is the model server's measured time for each call, so it includes any waiting
+  inside the server.** For vLLM runs that recorded the server's queue counters, a separate line
+  gives an estimate of that queue time ("Estimate, shared by overlapping runs: …"): the
+  server-wide queue-seconds per request over the run's window, times the run's model calls,
+  capped at its model time. It is server-wide and overlapping runs share it, so it is shown
+  beside the measured parts and never added to or taken out of them.
+
+**Passed vs failed paths** sets, for one task, the most common ordered step path of passed runs
+beside the most common path of failed runs, the same step on the same row ("Passed" means the run
+ended `completed` and "failed" that it ended `failed`, as the runner recorded; a live run records
+no separate task result, and cancelled runs are left out).
+
+- Steps are named in plain words from the tool name in the step id (`tool-3-read_file` is "Read
+  file", its second use "Read file 2"; an unknown tool is quoted). Model calls between steps are
+  left out. A step the runner refused or the tool failed is marked in red with its recorded
+  reason. Tool arguments are not recorded, so no file name is ever shown or guessed.
+- Rows are aligned (longest common subsequence); a step one side never took reads "(skipped)",
+  and each differing row is highlighted with a label in words ("The difference: failed runs never
+  read file 2"). Headers give each path's run count; rarer paths are counted in a footnote.
+- "What it doesn't prove" lists what else differs between the two paths' runs (model servers,
+  limit settings, registration dates) and that the comparison is observed, not causal.
+- Task links (`?task=`) list only tasks with at least one passed and one failed run, most
+  failed runs first, and the first is shown when none is chosen; with none, the section says
+  "Nothing to compare yet". When a task's runs span model servers, "Only <server>" links
+  (`?server=`) narrow both sides to one server; "Every model server" clears it. Links keep the
+  model switcher's and the admin's scope.
+
 ### What a Home view costs and how it is limited
 
 An uncached view makes up to 1 list + 1 count + 20 snapshot + 20 attribution reads (42
@@ -332,6 +396,14 @@ count is claimed.
   is at most the 5 s reuse window older than that.
 - The loads of different users are independent: one user's load never blocks, or is shared with,
   another's.
+- **The two run analyses are not covered by these limits** (2026-12-03). Every Home view makes
+  one slow-runs read and one or two paths reads (two when no task is chosen: the task list, then
+  the first task), even when the rest of the Home shows the "still loading" status page or is
+  reused, and nothing is reused between views. On the 1.8M-record review copy (5,928 runs) the
+  store took a median 970 ms for slow runs and 230 ms for one task's paths, 28 ms for the task
+  list alone (5 runs each, warm cache); the step and vLLM counter statements are sequential scans
+  of `live_records` of about 250 ms each at that size, bounded by the worker's 5 s statement
+  timeout. They are read-only (one repeatable-read transaction each) and lock no rows.
 
 
 ## Suspending, deactivating and revoking
@@ -509,6 +581,12 @@ Read these before exposing the app to an enterprise.
   [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
   process, there is no worker-side rate limit, and no load test has been run. It has no pass or
   fail figure, and its 3D campus does not judge excess wait (not measured for live runs).
+- The Home's run analyses (2026-12-03) read at most the newest 10,000 ended runs and 400,000
+  step events per scope, and say so when cut. Their "passed" is a run that ended `completed`,
+  not a recorded task result. Tool names come only from the `tool-<n>-<name>` step id
+  convention and tool arguments are not recorded, so paths never name files. The vLLM queue
+  estimate is server-wide and shared by overlapping runs. Their reads are outside the per-user
+  load limit and the reuse window (see above).
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

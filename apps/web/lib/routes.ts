@@ -80,15 +80,22 @@ export const routes = {
     model,
     unlabelled,
     enterprise,
+    task,
+    server,
   }: {
     model?: string;
     unlabelled?: boolean;
     enterprise?: string;
+    /** The "Passed vs failed paths" task and model server (lib/run-analysis-load.ts). */
+    task?: string;
+    server?: string;
   } = {}) =>
     withQuery("/", {
       model: unlabelled ? undefined : model,
       unlabelled: unlabelled ? "1" : undefined,
       enterprise,
+      task,
+      server,
     }),
   /** Settings; `view` opens one of a member's tabs (components/pages/settings/sections.ts). */
   settings: (view?: "account" | "keys" | "sdk") =>

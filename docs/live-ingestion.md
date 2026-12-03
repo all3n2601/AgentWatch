@@ -319,6 +319,75 @@ and `worker_capacity`. Others are missing when their reading is, for example
 the prediction. A verdict or prediction attributes the resource a step likely waited on; it
 does not establish a cause, so never describe it causally.
 
+## Run analyses
+
+Two read-only reports over the ended runs in the caller's read scope (2026-12-03), scoped exactly
+like `GET /v1/live/runs` (members and SDK keys their own enterprise, whatever `?enterprise=`
+says; platform principals everything, or one enterprise or `unassigned`). Contract:
+`api/openapi/analysis.json` (TypeScript `packages/sdk-typescript/src/analysis.ts`, Python
+`agentwatch_sdk.analysis`; `AgentWatchClient.slow_runs()` and `run_paths(task, model_server)`).
+Implementation: `run_analysis.py` (calculations), `run_analysis_store.py` (statements) and
+`run_analysis_api.py` (routes) in `services/worker/src/agentwatch_worker/`. Each report is read
+in one repeatable-read transaction under the worker's 5 s statement timeout; no rows are locked
+or written, and no index or migration was added (the statements are measured in the
+[project checklist](project-checklist.md)).
+
+`GET /v1/live/analysis/slow-runs` groups the newest ended (`completed`, `failed`, `cancelled`)
+runs by registered `task_id` (exactly as registered), model server and limit setting:
+
+- **Model server** is the distinct `service_id`s of the run's model calls, joined with `+`, or
+  "not recorded" when it made none.
+- **Limit setting** comes from the concurrency policy versions linked to the run (`No limit
+  set`, `Limits turned off`, `Inference requests limited to 1`, `Limit changed while the run was
+  open`), or null when none was linked; such a group says so and is in effect grouped by task and
+  model server.
+- **Run time** is the single top-level step's started-to-finished ticks (nanoseconds on the
+  run's one monotonic clock; ticks on different clocks are never subtracted). **Parts**, from
+  its direct children: `queue` (submitted to started, waiting for a runner slot), `model`,
+  `tools`, `retrieval` (started to finished of those step types) and `other` (the rest of the run
+  time), so the parts add up to the run time. Runs without one timed top-level step, with a child
+  that has not ended or lacks ticks, with steps on several clocks or with overlapping children
+  are counted in `untimed_runs` by reason and left out, never timed as zero.
+- **Unusual** is slower than the group's 95th percentile (linear interpolation) and more than
+  twice its median (`rule`: `percentile` 0.95, `median_multiple` 2, `min_group_runs` 20; named
+  constants in `run_analysis.py`). Groups with fewer than 20 timed runs are not judged; the
+  first 20 are listed in `small_groups`.
+- Each slow run (at most 50, most extra seconds first) has its seconds, the group's median as
+  `typical_seconds`, each part against the group's median part, and its slowest step against
+  that step's group median. `extra_by_part` sums the parts' extra seconds over every slow run.
+- `estimated_model_queue` (per run and in total) is an **estimate** for vLLM runs whose resource
+  samples recorded the server's `inference.vllm.request_queue.seconds_total.v1` and
+  `inference.vllm.request_queue.requests_total.v1` counters on one resource and clock: the
+  change in queue seconds per request over the run's samples, times the run's model calls,
+  capped at its model time. The counters are server-wide, so runs open at the same time share
+  it; it is reported beside the measured parts and never added to or subtracted from them. Its
+  typical value needs 20 runs of the group with estimates.
+
+`GET /v1/live/analysis/paths?task=&model_server=` lists up to 100 tasks with their passed
+(ended `completed`) and failed (ended `failed`) run counts, comparable tasks (at least one of
+each) first and then most failed runs. A live run records no separate task result; cancelled
+runs are left out. With `task` it also compares that task's runs (with `model_server`, only runs
+on that server; `server_outcomes` counts each server):
+
+- A run's **path** is its steps under the top-level step other than model calls, in submission
+  order, each named from its step id (`tool-<n>-<name>` gives `<name>`; another id loses a
+  trailing number), with its occurrence (the second `read_file` is occurrence 2) and whether it
+  failed (state `failed`, which includes a call the runner refused), with the most common
+  recorded reason (at most 200 characters). Runs whose steps are on several clocks cannot be
+  ordered; they are counted in `unordered_runs` and left out.
+- The most common passed path and the most common failed path are aligned by longest common
+  subsequence into `rows` (an index into each path, or null when that side skipped the step);
+  `difference_rows` are the rows only one side took. Up to 10 rarer paths per outcome are in
+  `other_passed_paths` and `other_failed_paths`. Each path carries its model servers, limit
+  settings and first and last `created_at`, so a reader can see what else differs.
+- `comparison` is null when the task has no passed or no failed run in that scope and server.
+
+Both read at most the newest 10,000 runs and 400,000 step events; `truncated` is true when either
+bound cut the read, and the run the step bound cut mid-way is dropped with every older run.
+`task` and `model_server` are 1 to 128 characters, not blank and without NUL (`422` otherwise).
+Only the step id, type, state, parent, clock, service id, ticks and reason are read; tool
+arguments are not recorded, so no report names a file.
+
 ## Producer and frontend handoff
 
 ```python

@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { analysisIdentifier, createAnalysisApi } from "../lib/run-analysis-api";
+import {
+  loadRunPaths,
+  loadSlowRuns,
+  runPathsQuery,
+} from "../lib/run-analysis-load";
+import {
+  pathReportSchema,
+  slowRunReportSchema,
+} from "../lib/run-analysis-schema";
+import {
+  modelQueueEstimateText,
+  pathCaveats,
+  pathFootnote,
+  pathLead,
+  pathRows,
+  percentText,
+  secondsInWords,
+  slowRuleText,
+  slowRunRows,
+  slowRunsCoverage,
+  slowRunsSummary,
+  smallGroupsText,
+  stepIdTitle,
+  stepTitle,
+} from "../lib/run-analysis-view";
+import {
+  pathReport,
+  SECOND_SLOW_RUN_ID,
+  SLOW_RUN_ID,
+  slowRun,
+  slowRunReport,
+} from "./analysis-fixtures";
+
+const URL_BASE = "http://worker.test/v1/live/analysis";
+
+test("durations and shares are written in words, and a tiny share is never 0%", () => {
+  assert.equal(secondsInWords(0), "0 seconds");
+  assert.equal(secondsInWords(1), "1 second");
+  assert.equal(secondsInWords(0.25), "0.25 seconds");
+  assert.equal(secondsInWords(58.93), "58.9 seconds");
+  assert.equal(secondsInWords(3336.8), "3,337 seconds");
+  assert.equal(secondsInWords(0.004), "less than 0.01 seconds");
+  assert.equal(percentText(0.928), "93%");
+  assert.equal(percentText(0.001), "less than 1%");
+  assert.equal(percentText(0), "0%");
+});
+
+test("the declared rule is said in words from the worker's constants", () => {
+  assert.equal(
+    slowRuleText({ percentile: 0.95, median_multiple: 2, min_group_runs: 20 }),
+    "Unusually slow means slower than 95% of runs of the same task, on the same model server with the same limit setting, and more than twice their typical (median) time. Tasks with fewer than 20 such runs are not judged.",
+  );
+});
+
+test("the lead names how many runs were slow and the largest share of their extra time", () => {
+  const summary = slowRunsSummary(slowRunReport());
+  assert.equal(summary.kind, "slow");
+  assert.equal(
+    summary.lead,
+    "2 runs were unusually slow; 91% of their 13.2 seconds of extra time was the model working longer.",
+  );
+  if (summary.kind !== "slow") return;
+  assert.deepEqual(
+    summary.segments.map((segment) => [segment.id, segment.family]),
+    [
+      ["queue", "wait"],
+      ["model", "work"],
+    ],
+  );
+  assert.match(
+    summary.barDescription,
+    /^Where the 13.2 seconds of extra time went: /,
+  );
+  // Tools were quicker in total, so they are said in words instead of dropped.
+  assert.equal(summary.quicker, "tools was 0.30 seconds quicker than typical");
+});
+
+test("no runs, too few runs and no slow run each lead with their own sentence", () => {
+  const empty = slowRunReport({
+    analysed_runs: 0,
+    judged_runs: 0,
+    slow_run_count: 0,
+    runs: [],
+  });
+  assert.equal(slowRunsSummary(empty).kind, "no-runs");
+  const tooFew = slowRunsSummary(
+    slowRunReport({ judged_runs: 0, slow_run_count: 0, runs: [] }),
+  );
+  assert.equal(tooFew.kind, "too-few");
+  assert.match(tooFew.lead, /at least 20 timed runs/);
+  const none = slowRunsSummary(slowRunReport({ slow_run_count: 0, runs: [] }));
+  assert.equal(
+    none.lead,
+    "None of the 65 runs judged was unusually slow for its task.",
+  );
+});
+
+test("each slow run row shows its typical time in grey, then the parts that added time", () => {
+  const [first, second] = slowRunRows(slowRunReport());
+  assert.equal(first.runId, SLOW_RUN_ID);
+  assert.equal(
+    first.heading,
+    "fix-slug-case: 10.5 seconds, typical 1.5 seconds",
+  );
+  assert.deepEqual(
+    first.segments.map((segment) => [segment.id, segment.seconds]),
+    [
+      ["typical", 1.5],
+      ["queue", 1],
+      ["model", 8],
+    ],
+  );
+  assert.equal(first.scale, 1);
+  assert.equal(
+    first.slowestStep,
+    "Slowest step: Model call 1, 9.0 seconds (typical 1 second).",
+  );
+  assert.equal(second.runId, SECOND_SLOW_RUN_ID);
+  assert.match(
+    second.groupLine,
+    /^fix-config, on vllm, limit setting not recorded/,
+  );
+  assert.match(
+    second.estimate ?? "",
+    /^Estimate, shared by overlapping runs: about 2\.0 seconds/,
+  );
+  assert.ok(second.scale < 1);
+  assert.match(
+    second.description,
+    /^Run 2, fix-config: 5\.7 seconds against a typical 1\.5 seconds/,
+  );
+});
+
+test("the vLLM estimate is labelled as shared and absent when no slow run has one", () => {
+  const text = modelQueueEstimateText(slowRunReport());
+  assert.match(
+    text ?? "",
+    /^Estimate, shared by overlapping runs: for the 1 slow run on vLLM, about 1\.5 seconds/,
+  );
+  assert.match(text ?? "", /not added to it/);
+  assert.equal(
+    modelQueueEstimateText(slowRunReport({ estimated_model_queue: null })),
+    null,
+  );
+});
+
+test("untimed runs, cut history and small groups are reported, never counted as zero", () => {
+  assert.deepEqual(slowRunsCoverage(slowRunReport({ truncated: true })), [
+    "1 run could not be timed from their step ticks and is left out, not counted as zero: 1 without one top-level step with a start and a finish.",
+    "Only the newest 10,000 ended runs were read; older runs are not judged.",
+  ]);
+  assert.equal(
+    smallGroupsText(slowRunReport()),
+    "Not enough runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 runs).",
+  );
+  assert.equal(
+    smallGroupsText(slowRunReport({ small_groups: [], small_group_runs: 0 })),
+    null,
+  );
+});
+
+test("step names are plain words and reads are numbered, never named after a file", () => {
+  assert.equal(stepTitle({ name: "read_file", occurrence: 2 }), "Read file 2");
+  assert.equal(
+    stepTitle({ name: "apply_patch", occurrence: 2 }),
+    "Write another fix",
+  );
+  assert.equal(
+    stepTitle({ name: "custom_tool", occurrence: 3 }),
+    "Step “custom_tool” (3rd time)",
+  );
+  assert.equal(stepIdTitle("tool-4-run_tests"), "Run the tests (step 4)");
+  assert.equal(stepIdTitle("model-call-5"), "Model call 5");
+});
+
+test("aligned rows put skipped steps on their own row with the difference in words", () => {
+  const comparison = pathReport().comparison!;
+  const rows = pathRows(comparison);
+  assert.deepEqual(
+    rows.map((row) => [
+      row.passed?.title ?? "(skipped)",
+      row.failed?.title ?? "(skipped)",
+    ]),
+    [
+      ["Search the docs", "Search the docs"],
+      ["Read file 1", "Read file 1"],
+      ["Read file 2", "(skipped)"],
+      ["Write a fix", "Write a fix"],
+      ["(skipped)", "Write another fix"],
+    ],
+  );
+  assert.equal(
+    rows[2].difference,
+    "The difference: failed runs never read file 2",
+  );
+  assert.equal(
+    rows[4].difference,
+    "The difference: only failed runs wrote another fix, and that step failed",
+  );
+  assert.equal(rows[4].failed?.failed, true);
+  assert.equal(rows[0].difference, null);
+  assert.equal(
+    rows[2].description,
+    "Step 3. Passed runs: Read file 2. Failed runs: skipped. The difference: failed runs never read file 2.",
+  );
+});
+
+test("the paths lead, footnote and caveats use the real counts and say what is not proven", () => {
+  const comparison = pathReport().comparison!;
+  assert.equal(
+    pathLead(comparison),
+    "On fix-window-count, 12 runs passed and 5 failed. Compared with the most common passed path, the most common failed path (4 runs) skipped “Read file 2” and added “Write another fix”, which failed.",
+  );
+  assert.equal(
+    pathFootnote(comparison),
+    "Not drawn: 2 passed runs took another path (2 runs); 1 failed run took another path (1 run).",
+  );
+  const caveats = pathCaveats(comparison);
+  assert.match(
+    caveats[0],
+    /^This is an observed difference, not a proven cause: .*passed runs used ollama and failed runs vllm/,
+  );
+  assert.equal(
+    caveats[1],
+    "Passed runs were registered on 2026-11-05, failed runs from 2026-11-11 to 2026-11-26.",
+  );
+  assert.match(caveats[2], /which file each read opened is not known/);
+  assert.match(caveats[3], /^“Passed” means the run ended completed/);
+  const same = pathLead({ ...comparison, difference_rows: [] });
+  assert.match(
+    same,
+    /took the same steps, so the steps do not explain the outcome\.$/,
+  );
+});
+
+test("responses are validated: rows past a path's end and non-finite numbers are refused", () => {
+  assert.equal(slowRunReportSchema.safeParse(slowRunReport()).success, true);
+  assert.equal(pathReportSchema.safeParse(pathReport()).success, true);
+  const report = pathReport();
+  const broken = {
+    ...report,
+    comparison: { ...report.comparison!, rows: [{ passed: 9, failed: null }] },
+  };
+  assert.equal(pathReportSchema.safeParse(broken).success, false);
+  const bad = { ...slowRunReport(), extra_seconds: Number.NaN };
+  assert.equal(slowRunReportSchema.safeParse(bad).success, false);
+  const run = slowRun(SLOW_RUN_ID, {}, { run_id: "not-a-uuid" });
+  assert.equal(
+    slowRunReportSchema.safeParse(slowRunReport({ runs: [run] })).success,
+    false,
+  );
+});
+
+test("the client sends the scope and parameters, and a failure is an unavailable load", async () => {
+  const requested: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    requested.push(String(input));
+    return String(input).includes("slow-runs")
+      ? Response.json({ detail: "Database unavailable" }, { status: 503 })
+      : Response.json(pathReport());
+  }) as typeof fetch;
+  const api = createAnalysisApi(URL_BASE, {
+    fetchImpl,
+    enterprise: "unassigned",
+  });
+  assert.deepEqual(await loadSlowRuns(api), {
+    kind: "unavailable",
+    message: "The live API responded with HTTP 503.",
+  });
+  const paths = await loadRunPaths(api, { task: "fix window", server: "vllm" });
+  assert.equal(paths.kind, "ready");
+  assert.deepEqual(requested, [
+    `${URL_BASE}/slow-runs?enterprise=unassigned`,
+    `${URL_BASE}/paths?task=fix+window&model_server=vllm&enterprise=unassigned`,
+  ]);
+});
+
+test("without a task the comparable task with the most failed runs is read", async () => {
+  const requested: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    requested.push(String(input));
+    return Response.json(
+      String(input).includes("task=")
+        ? pathReport()
+        : pathReport({
+            task_id: null,
+            comparable: false,
+            comparison: null,
+            server_outcomes: [],
+          }),
+    );
+  }) as typeof fetch;
+  const load = await loadRunPaths(createAnalysisApi(URL_BASE, { fetchImpl }), {
+    server: "vllm",
+  });
+  assert.equal(load.kind, "ready");
+  if (load.kind !== "ready") return;
+  assert.deepEqual(
+    load.comparableTasks.map((task) => task.task_id),
+    ["fix-window-count", "fix-config"],
+  );
+  // A server without a task is dropped: it only narrows a chosen task.
+  assert.deepEqual(requested, [
+    `${URL_BASE}/paths`,
+    `${URL_BASE}/paths?task=fix-window-count`,
+  ]);
+});
+
+test("a scope with no comparable task makes one read and has nothing to compare", async () => {
+  let reads = 0;
+  const fetchImpl = (async () => {
+    reads += 1;
+    return Response.json(
+      pathReport({
+        tasks: [{ task_id: "a", passed: 3, failed: 0 }],
+        task_id: null,
+        comparison: null,
+        comparable: false,
+      }),
+    );
+  }) as typeof fetch;
+  const load = await loadRunPaths(
+    createAnalysisApi(URL_BASE, { fetchImpl }),
+    {},
+  );
+  assert.equal(reads, 1);
+  assert.equal(load.kind === "ready" && load.comparableTasks.length, 0);
+});
+
+test("a thrown read is an unavailable load, never an empty one", async () => {
+  const fetchImpl = (async () => {
+    throw new Error("socket closed");
+  }) as typeof fetch;
+  const load = await loadSlowRuns(createAnalysisApi(URL_BASE, { fetchImpl }));
+  assert.equal(load.kind, "unavailable");
+});
+
+test("only one plain, acceptable task or server value is passed on", () => {
+  assert.deepEqual(runPathsQuery({ task: "fix-a", server: "vllm" }), {
+    task: "fix-a",
+    server: "vllm",
+  });
+  assert.deepEqual(runPathsQuery({ task: ["a", "b"], server: " " }), {
+    task: undefined,
+    server: undefined,
+  });
+  assert.equal(analysisIdentifier("x".repeat(129)), undefined);
+  assert.equal(analysisIdentifier("a\u0000b"), undefined);
+});

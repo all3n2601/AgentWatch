@@ -5,6 +5,7 @@ import { z } from "zod";
 import { experimentSchema, type DashboardData } from "./experiment-schema";
 import { createLiveApi } from "./live-api";
 import { createPolicyApi } from "./policy-api";
+import { createAnalysisApi } from "./run-analysis-api";
 import { apiUrl } from "./worker-fetch-core";
 import { workerFetch } from "./worker-fetch";
 
@@ -78,6 +79,12 @@ export const policyUrl = () =>
 /** Live runs API client for the web server: worker calls carry the signed-in session. */
 export const serverLiveApi = (enterprise?: string) =>
   createLiveApi(liveRunsUrl(), { fetchImpl: workerFetch, enterprise });
+/** Run analyses client for the web server: worker calls carry the signed-in session. */
+export const serverAnalysisApi = (enterprise?: string) =>
+  createAnalysisApi(`${apiUrl()}/v1/live/analysis`, {
+    fetchImpl: workerFetch,
+    enterprise,
+  });
 /** Policy API client for the web server: worker calls carry the signed-in session. */
 export const serverPolicyApi = () =>
   createPolicyApi(

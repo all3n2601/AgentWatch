@@ -1,0 +1,581 @@
+import type {
+  ObservedPathData,
+  PathComparisonData,
+  PathStepData,
+  SlowRunData,
+  SlowRunReportData,
+  TimePart,
+} from "./run-analysis-schema";
+
+// Plain-words views of the run analyses for the enterprise Home: which runs were unusually
+// slow and where their extra seconds went (M11), and the step paths of passed and failed runs
+// side by side (M8). Pure, so every sentence and number is tested without rendering. Units
+// are written out ("seconds"), measured parts stay apart from the vLLM queue estimate, and a
+// path difference is described as observed, never as a cause.
+
+const countFormat = new Intl.NumberFormat("en-US");
+export const formatCount = (value: number) => countFormat.format(value);
+export const plural = (value: number, noun: string, nouns = `${noun}s`) =>
+  `${formatCount(value)} ${value === 1 ? noun : nouns}`;
+
+/** A duration in words: "1 second", "0.25 seconds", "58.9 seconds", "3,337 seconds". */
+export function secondsInWords(value: number): string {
+  const magnitude = Math.abs(value);
+  if (magnitude === 0) return "0 seconds";
+  if (magnitude < 0.01) return "less than 0.01 seconds";
+  const text =
+    magnitude >= 100
+      ? countFormat.format(Math.round(value))
+      : magnitude >= 1
+        ? value.toFixed(1)
+        : value.toFixed(2);
+  return text === "1.0" ? "1 second" : `${text} seconds`;
+}
+
+/** A share as a whole percentage; a share that rounds to zero is "less than 1%", not "0%". */
+export function percentText(share: number): string {
+  const rounded = Math.round(share * 100);
+  return rounded === 0 && share > 0 ? "less than 1%" : `${rounded}%`;
+}
+
+// ------------------------------------------------------------------ unusually slow runs (M11)
+
+export type PartFamily = "wait" | "work" | "other";
+
+/** How each measured part is named and coloured: waiting is one family, working another. */
+export const PART_WORDS: Record<
+  TimePart,
+  { label: string; reason: string; family: PartFamily }
+> = {
+  queue: {
+    label: "Waiting for a runner slot",
+    reason: "waiting for a runner slot",
+    family: "wait",
+  },
+  model: {
+    label: "Model working",
+    reason: "the model working longer",
+    family: "work",
+  },
+  tools: {
+    label: "Tools",
+    reason: "tools taking longer",
+    family: "work",
+  },
+  retrieval: {
+    label: "Retrieval",
+    reason: "retrieval taking longer",
+    family: "work",
+  },
+  other: {
+    label: "Other",
+    reason: "time outside the recorded steps",
+    family: "other",
+  },
+};
+
+/** The declared rule in words, from the worker's own constants. */
+export function slowRuleText(rule: SlowRunReportData["rule"]): string {
+  const multiple =
+    rule.median_multiple === 2
+      ? "twice"
+      : `${formatCount(rule.median_multiple)} times`;
+  return `Unusually slow means slower than ${Math.round(rule.percentile * 100)}% of runs of the same task, on the same model server with the same limit setting, and more than ${multiple} their typical (median) time. Tasks with fewer than ${formatCount(rule.min_group_runs)} such runs are not judged.`;
+}
+
+export type BarSegment = {
+  id: string;
+  label: string;
+  seconds: number;
+  /** Fraction of the bar, 0 to 1. */
+  share: number;
+  family: PartFamily | "typical";
+};
+
+/**
+ * A display threshold, not a measurement rule: a part that added or saved less than this is
+ * left off a run's bar and its "quicker than typical" line, where it would only be a sliver.
+ */
+export const SMALLEST_SHOWN_SECONDS = 0.01;
+/** Saving less than this against typical is not worth a line of its own. */
+export const SMALLEST_QUICKER_SECONDS = 0.1;
+
+/** Parts that added time, in part order; negatives and slivers left out. */
+function positiveSegments(
+  parts: readonly { part: TimePart; extra_seconds: number }[],
+  extraTotal: number,
+): BarSegment[] {
+  const positive = parts.filter(
+    (part) => part.extra_seconds >= SMALLEST_SHOWN_SECONDS,
+  );
+  const sum = positive.reduce((total, part) => total + part.extra_seconds, 0);
+  if (sum <= 0 || extraTotal <= 0) return [];
+  return positive.map((part) => ({
+    id: part.part,
+    label: PART_WORDS[part.part].label,
+    seconds: part.extra_seconds,
+    share: part.extra_seconds / sum,
+    family: PART_WORDS[part.part].family,
+  }));
+}
+
+/** Parts that were quicker than typical, in words, so they are not silently dropped. */
+function quickerText(
+  parts: readonly { part: TimePart; extra_seconds: number }[],
+): string | null {
+  const quicker = parts.filter(
+    (part) => part.extra_seconds <= -SMALLEST_QUICKER_SECONDS,
+  );
+  if (quicker.length === 0) return null;
+  return quicker
+    .map(
+      (part) =>
+        `${PART_WORDS[part.part].label.toLowerCase()} was ${secondsInWords(-part.extra_seconds)} quicker than typical`,
+    )
+    .join("; ");
+}
+
+export type SlowRunsSummary =
+  | { kind: "no-runs"; lead: string }
+  | { kind: "too-few"; lead: string }
+  | { kind: "none-slow"; lead: string }
+  | {
+      kind: "slow";
+      lead: string;
+      segments: BarSegment[];
+      /** One sentence describing the bar for assistive technology. */
+      barDescription: string;
+      quicker: string | null;
+    };
+
+/** The lead sentence, with the real numbers, and the bar of where all the extra time went. */
+export function slowRunsSummary(report: SlowRunReportData): SlowRunsSummary {
+  if (report.analysed_runs === 0)
+    return {
+      kind: "no-runs",
+      lead: "No run has ended in this scope yet, so there is nothing to judge.",
+    };
+  if (report.judged_runs === 0)
+    return {
+      kind: "too-few",
+      lead: `Not enough runs of any task to judge yet: each task needs at least ${formatCount(report.rule.min_group_runs)} timed runs on the same model server with the same limit setting.`,
+    };
+  if (report.slow_run_count === 0)
+    return {
+      kind: "none-slow",
+      lead: `None of the ${plural(report.judged_runs, "run")} judged was unusually slow for its task.`,
+    };
+  const segments = positiveSegments(report.extra_by_part, report.extra_seconds);
+  const largest = [...report.extra_by_part].sort(
+    (a, b) => b.extra_seconds - a.extra_seconds,
+  )[0];
+  const share =
+    report.extra_seconds > 0 ? largest.extra_seconds / report.extra_seconds : 0;
+  const runs = `${plural(report.slow_run_count, "run was", "runs were")} unusually slow`;
+  const lead =
+    share > 0
+      ? `${runs}; ${percentText(share)} of their ${secondsInWords(report.extra_seconds)} of extra time was ${PART_WORDS[largest.part].reason}.`
+      : `${runs}.`;
+  return {
+    kind: "slow",
+    lead,
+    segments,
+    barDescription: `Where the ${secondsInWords(report.extra_seconds)} of extra time went: ${segments
+      .map(
+        (segment) =>
+          `${segment.label.toLowerCase()} ${secondsInWords(segment.seconds)} (${percentText(segment.share)})`,
+      )
+      .join(", ")}.`,
+    quicker: quickerText(report.extra_by_part),
+  };
+}
+
+/** The vLLM queue estimate in words, or null when no slow run has one. */
+export function modelQueueEstimateText(
+  report: SlowRunReportData,
+): string | null {
+  const estimate = report.estimated_model_queue;
+  if (estimate === null || estimate.runs === 0) return null;
+  const share =
+    estimate.model_extra_seconds > 0
+      ? ` (${percentText(Math.max(0, estimate.extra_seconds) / estimate.model_extra_seconds)} of their extra model time)`
+      : "";
+  return `Estimate, shared by overlapping runs: for the ${plural(estimate.runs, "slow run")} on vLLM, about ${secondsInWords(Math.max(0, estimate.extra_seconds))} of the model's extra time may have been waiting in vLLM's queue rather than working${share}. vLLM reports queue time only for the whole server, so runs open at the same time share one average. It is part of the model time above, not added to it; Ollama reports none.`;
+}
+
+/** Notes on runs the rule could not judge: untimed runs and groups that are too small. */
+export function slowRunsCoverage(report: SlowRunReportData): string[] {
+  const notes: string[] = [];
+  const untimed = Object.values(report.untimed_runs).reduce(
+    (sum, value) => sum + value,
+    0,
+  );
+  if (untimed > 0) {
+    const reasons = Object.entries(report.untimed_runs)
+      .filter(([, value]) => value > 0)
+      .map(([reason, value]) => `${formatCount(value)} ${untimedWords(reason)}`)
+      .join(", ");
+    notes.push(
+      `${plural(untimed, "run")} could not be timed from their step ticks and ${untimed === 1 ? "is" : "are"} left out, not counted as zero: ${reasons}.`,
+    );
+  }
+  if (report.truncated)
+    notes.push(
+      `Only the newest ${formatCount(report.run_limit)} ended runs were read; older runs are not judged.`,
+    );
+  return notes;
+}
+
+function untimedWords(reason: string): string {
+  switch (reason) {
+    case "no_single_top_step":
+      return "without one top-level step with a start and a finish";
+    case "missing_ticks":
+      return "with a step that never finished";
+    case "several_clocks":
+      return "recorded on more than one clock";
+    case "overlapping_steps":
+      return "whose steps overlap";
+    default:
+      return `left out (${reason})`;
+  }
+}
+
+/** "fix-a on vllm, no limit set"; says when a setting was not recorded. */
+export function groupText(group: SlowRunData["group"]): string {
+  const server =
+    group.model_server === null
+      ? "model server not recorded"
+      : `on ${group.model_server}`;
+  const limit =
+    group.limit_setting === null
+      ? "limit setting not recorded"
+      : group.limit_setting.toLowerCase();
+  return `${group.task_id}, ${server}, ${limit}`;
+}
+
+export function smallGroupsText(report: SlowRunReportData): string | null {
+  if (report.small_groups.length === 0) return null;
+  const listed = report.small_groups
+    .map((group) => `${groupText(group)} (${plural(group.runs, "run")})`)
+    .join("; ");
+  const more =
+    report.small_group_runs >
+    report.small_groups.reduce((sum, group) => sum + group.runs, 0)
+      ? "; and more"
+      : "";
+  return `Not enough runs of these tasks to judge: ${listed}${more}.`;
+}
+
+/** Plain words for a step id: "Model call 5", "Run the tests (step 4)". */
+export function stepIdTitle(stepId: string): string {
+  const tool = /^tool-(\d+)-(.+)$/.exec(stepId);
+  if (tool)
+    return `${stepTitle({ name: tool[2], occurrence: 1 })} (step ${tool[1]})`;
+  const model = /^model-call-(\d+)$/.exec(stepId);
+  if (model) return `Model call ${model[1]}`;
+  return stepTitle({ name: stepId.replace(/-\d+$/, ""), occurrence: 1 });
+}
+
+export type SlowRunRow = {
+  runId: string;
+  rank: number;
+  heading: string;
+  groupLine: string;
+  runSeconds: number;
+  /** Typical first (grey), then the parts that added time. */
+  segments: BarSegment[];
+  /** The row's bar length relative to the slowest listed run, 0 to 1. */
+  scale: number;
+  quicker: string | null;
+  slowestStep: string | null;
+  estimate: string | null;
+  description: string;
+};
+
+export function slowRunRows(report: SlowRunReportData): SlowRunRow[] {
+  const longest = Math.max(0, ...report.runs.map((run) => run.run_seconds));
+  return report.runs.map((run, index) => {
+    const added = positiveSegments(run.parts, run.extra_seconds);
+    const addedSum = added.reduce((sum, part) => sum + part.seconds, 0);
+    const total = run.typical_seconds + addedSum;
+    const segments: BarSegment[] = [
+      {
+        id: "typical",
+        label: "Typical",
+        seconds: run.typical_seconds,
+        share: total > 0 ? run.typical_seconds / total : 0,
+        family: "typical",
+      },
+      ...added.map((segment) => ({
+        ...segment,
+        share: total > 0 ? segment.seconds / total : 0,
+      })),
+    ];
+    const slowest = run.slowest_step
+      ? `Slowest step: ${stepIdTitle(run.slowest_step.step_id)}, ${secondsInWords(run.slowest_step.seconds)} (typical ${secondsInWords(run.slowest_step.typical_seconds)}).`
+      : null;
+    const estimate = run.estimated_model_queue
+      ? `Estimate, shared by overlapping runs: about ${secondsInWords(run.estimated_model_queue.seconds)} of its model time may have been waiting in vLLM's queue (typical ${secondsInWords(run.estimated_model_queue.typical_seconds)}).`
+      : null;
+    const heading = `${run.group.task_id}: ${secondsInWords(run.run_seconds)}, typical ${secondsInWords(run.typical_seconds)}`;
+    return {
+      runId: run.run_id,
+      rank: index + 1,
+      heading,
+      groupLine: `${groupText(run.group)} · ${run.state} · ${run.created_at.slice(0, 10)}`,
+      runSeconds: run.run_seconds,
+      segments,
+      scale: longest > 0 ? total / longest : 0,
+      quicker: quickerText(run.parts),
+      slowestStep: slowest,
+      estimate,
+      description: `Run ${index + 1}, ${run.group.task_id}: ${secondsInWords(run.run_seconds)} against a typical ${secondsInWords(run.typical_seconds)}, ${secondsInWords(run.extra_seconds)} extra: ${added
+        .map(
+          (segment) =>
+            `${segment.label.toLowerCase()} ${secondsInWords(segment.seconds)}`,
+        )
+        .join(", ")}.${slowest ? ` ${slowest}` : ""}`,
+    };
+  });
+}
+
+// ------------------------------------------------------------------------ step paths (M8)
+
+type StepWords = { title: string; past: string };
+
+/**
+ * Plain words for a step of a path. Tool arguments are not recorded, so a read is "Read file
+ * 2" (the second read in the path), never a file name.
+ */
+export function stepWords(
+  step: Pick<PathStepData, "name" | "occurrence">,
+): StepWords {
+  const again = step.occurrence > 1;
+  switch (step.name) {
+    case "read_file":
+      return {
+        title: `Read file ${step.occurrence}`,
+        past: `read file ${step.occurrence}`,
+      };
+    case "search_docs":
+      return again
+        ? {
+            title: "Search the docs again",
+            past: "searched the docs again",
+          }
+        : {
+            title: "Search the docs",
+            past: "searched the docs",
+          };
+    case "apply_patch":
+      return again
+        ? {
+            title: "Write another fix",
+            past: "wrote another fix",
+          }
+        : { title: "Write a fix", past: "wrote a fix" };
+    case "run_tests":
+      return again
+        ? {
+            title: "Run the tests again",
+            past: "ran the tests again",
+          }
+        : {
+            title: "Run the tests",
+            past: "ran the tests",
+          };
+    case "verify-tests":
+      return {
+        title: "Final check: the runner's tests",
+        past: "reached the final test check",
+      };
+    case "rejected":
+      return {
+        title: "Ask for something not allowed",
+        past: "asked for something not allowed",
+      };
+    default: {
+      const suffix = again
+        ? ` (${step.occurrence}${ordinalSuffix(step.occurrence)} time)`
+        : "";
+      return {
+        title: `Step “${step.name}”${suffix}`,
+        past: `took step “${step.name}”${suffix}`,
+      };
+    }
+  }
+}
+
+function ordinalSuffix(value: number) {
+  const tens = value % 100;
+  if (tens >= 11 && tens <= 13) return "th";
+  return (
+    ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[value % 10] ??
+    "th"
+  );
+}
+
+export const stepTitle = (step: Pick<PathStepData, "name" | "occurrence">) =>
+  stepWords(step).title;
+
+export type PathCell = {
+  title: string;
+  failed: boolean;
+  reason: string | null;
+} | null;
+
+export type PathRow = {
+  number: number;
+  passed: PathCell;
+  failed: PathCell;
+  /** "The difference: failed runs never read file 2", on rows only one side took. */
+  difference: string | null;
+  description: string;
+};
+
+const cell = (step: PathStepData | undefined): PathCell =>
+  step
+    ? { title: stepTitle(step), failed: step.failed, reason: step.reason }
+    : null;
+
+function differenceText(
+  passed: PathStepData | undefined,
+  failed: PathStepData | undefined,
+) {
+  if (passed && !failed) {
+    const words = stepWords(passed);
+    return `The difference: failed runs never ${words.past}${passed.failed ? " (in passed runs, that step failed)" : ""}`;
+  }
+  if (failed && !passed) {
+    const words = stepWords(failed);
+    return `The difference: only failed runs ${words.past}${failed.failed ? ", and that step failed" : ""}`;
+  }
+  return null;
+}
+
+const cellWords = (side: string, value: PathCell) =>
+  value === null
+    ? `${side}: skipped`
+    : `${side}: ${value.title}${value.failed ? ", failed" : ""}`;
+
+export function pathRows(comparison: PathComparisonData): PathRow[] {
+  const differences = new Set(comparison.difference_rows);
+  return comparison.rows.map((row, index) => {
+    const passed =
+      row.passed === null
+        ? undefined
+        : comparison.passed_path.steps[row.passed];
+    const failed =
+      row.failed === null
+        ? undefined
+        : comparison.failed_path.steps[row.failed];
+    const passedCell = cell(passed);
+    const failedCell = cell(failed);
+    const difference = differences.has(index)
+      ? differenceText(passed, failed)
+      : null;
+    return {
+      number: index + 1,
+      passed: passedCell,
+      failed: failedCell,
+      difference,
+      description: `Step ${index + 1}. ${cellWords("Passed runs", passedCell)}. ${cellWords("Failed runs", failedCell)}.${difference ? ` ${difference}.` : ""}`,
+    };
+  });
+}
+
+/** The lead sentence: how the task's runs ended and how the two drawn paths differ. */
+export function pathLead(comparison: PathComparisonData): string {
+  const ended = `On ${comparison.task_id}, ${plural(comparison.passed_runs, "run")} passed and ${formatCount(comparison.failed_runs)} failed${comparison.model_server ? ` on ${comparison.model_server}` : ""}.`;
+  const changes = comparison.difference_rows.map((index) => {
+    const row = comparison.rows[index];
+    if (row.failed === null && row.passed !== null)
+      return `skipped “${stepTitle(comparison.passed_path.steps[row.passed])}”`;
+    if (row.failed !== null)
+      return `added “${stepTitle(comparison.failed_path.steps[row.failed])}”${comparison.failed_path.steps[row.failed].failed ? ", which failed" : ""}`;
+    return "";
+  });
+  if (changes.length === 0)
+    return `${ended} Their most common passed and failed paths took the same steps, so the steps do not explain the outcome.`;
+  return `${ended} Compared with the most common passed path, the most common failed path (${plural(comparison.failed_path.runs, "run")}) ${joinWords(changes)}.`;
+}
+
+function joinWords(items: readonly string[]) {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+export function pathHeader(path: ObservedPathData): string {
+  return `${plural(path.runs, "run")} took this path`;
+}
+
+/** Rarer variants that are not drawn, as one footnote. */
+export function pathFootnote(comparison: PathComparisonData): string {
+  const side = (
+    outcome: string,
+    total: number,
+    drawn: ObservedPathData,
+    others: readonly ObservedPathData[],
+  ) => {
+    const rest = total - drawn.runs;
+    if (rest <= 0) return `every ${outcome} run took the path drawn`;
+    const listed = others.length;
+    return `${plural(rest, `${outcome} run`)} took ${listed === 1 ? "another path" : `${formatCount(listed)}${others.reduce((sum, p) => sum + p.runs, 0) < rest ? " or more" : ""} other paths`} (${others.map((p) => plural(p.runs, "run")).join(", ")})`;
+  };
+  const notes = [
+    `Not drawn: ${side("passed", comparison.passed_runs, comparison.passed_path, comparison.other_passed_paths)}; ${side("failed", comparison.failed_runs, comparison.failed_path, comparison.other_failed_paths)}.`,
+  ];
+  if (comparison.unordered_runs > 0)
+    notes.push(
+      `${plural(comparison.unordered_runs, "run")} recorded on more than one clock ${comparison.unordered_runs === 1 ? "is" : "are"} left out, since their steps cannot be put in order.`,
+    );
+  return notes.join(" ");
+}
+
+const keysText = (counts: Record<string, number>) =>
+  Object.keys(counts).join(" and ");
+
+/** One setting by name; several as a count, so the caveat stays one readable line. */
+const settingsText = (counts: Record<string, number>) => {
+  const names = Object.keys(counts);
+  return names.length === 1
+    ? names[0].toLowerCase()
+    : `${formatCount(names.length)} different settings`;
+};
+
+const dateRange = (path: ObservedPathData) => {
+  const first = path.first_created_at.slice(0, 10);
+  const last = path.last_created_at.slice(0, 10);
+  return first === last ? `on ${first}` : `from ${first} to ${last}`;
+};
+
+/** What the comparison does not prove, with the ways the two groups differ besides the path. */
+export function pathCaveats(comparison: PathComparisonData): string[] {
+  const { passed_path: passed, failed_path: failed } = comparison;
+  const differences: string[] = [];
+  if (keysText(passed.model_servers) !== keysText(failed.model_servers))
+    differences.push(
+      `passed runs used ${keysText(passed.model_servers)} and failed runs ${keysText(failed.model_servers)}`,
+    );
+  if (keysText(passed.limit_settings) !== keysText(failed.limit_settings))
+    differences.push(
+      `limit settings: passed runs ${settingsText(passed.limit_settings)}, failed runs ${settingsText(failed.limit_settings)}`,
+    );
+  const dates = `Passed runs were registered ${dateRange(passed)}, failed runs ${dateRange(failed)}.`;
+  return [
+    differences.length > 0
+      ? `This is an observed difference, not a proven cause: the runs also differ in other ways (${differences.join("; ")}).`
+      : "This is an observed difference, not a proven cause: the runs may also differ in ways that are not recorded, such as load at the time.",
+    dates,
+    "Tool arguments are not recorded, so which file each read opened is not known.",
+    "“Passed” means the run ended completed and “failed” that it ended failed, as its runner recorded; a live run records no separate task result, and cancelled runs are left out.",
+  ];
+}
+
+/** Model servers that have both passed and failed runs of the task, for a fairer comparison. */
+export function sameServerChoices(
+  outcomes: readonly { model_server: string; passed: number; failed: number }[],
+) {
+  return outcomes.filter((outcome) => outcome.passed > 0 && outcome.failed > 0);
+}

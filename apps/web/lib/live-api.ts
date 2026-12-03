@@ -157,6 +157,60 @@ async function failureOf(response: Response): Promise<LiveApiFailure> {
   return statusFailure(response.status);
 }
 
+/**
+ * One GET of a live API resource at `url`, validated with `schema`. Never throws: a timeout,
+ * an unreachable service, an error status or a body that does not match is a failure result.
+ */
+export async function liveGet<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  {
+    fetchImpl = fetch,
+    timeoutMs = LIVE_API_TIMEOUT_MS,
+    signal,
+  }: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<LiveApiResult<T>> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      cache: "no-store",
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+    });
+  } catch {
+    return {
+      ok: false,
+      kind: "unavailable",
+      message: timeout.aborted
+        ? `The live API did not respond within ${timeoutMs / 1000} s.`
+        : "The live API could not be reached.",
+    };
+  }
+  if (!response.ok) return { ok: false, ...(await failureOf(response)) };
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return {
+      ok: false,
+      kind: "invalid_response",
+      message: "The live API returned a body that is not JSON.",
+    };
+  }
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { ok: true, data: parsed.data }
+    : {
+        ok: false,
+        kind: "invalid_response",
+        message: `The live API response does not match live-contracts-v1 (${parsed.error.issues.length} issue${parsed.error.issues.length === 1 ? "" : "s"}).`,
+      };
+}
+
 /** The query string of one run-list request; the same for the worker and this app's route. */
 export function liveListQuery(
   before: number | undefined,
@@ -194,47 +248,8 @@ export function createLiveApi(
     enterprise?: string;
   } = {},
 ) {
-  async function get<T>(
-    path: string,
-    schema: z.ZodType<T>,
-    signal?: AbortSignal,
-  ): Promise<LiveApiResult<T>> {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    let response: Response;
-    try {
-      response = await fetchImpl(`${runsUrl}${path}`, {
-        cache: "no-store",
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-      });
-    } catch {
-      return {
-        ok: false,
-        kind: "unavailable",
-        message: timeout.aborted
-          ? `The live API did not respond within ${timeoutMs / 1000} s.`
-          : "The live API could not be reached.",
-      };
-    }
-    if (!response.ok) return { ok: false, ...(await failureOf(response)) };
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return {
-        ok: false,
-        kind: "invalid_response",
-        message: "The live API returned a body that is not JSON.",
-      };
-    }
-    const parsed = schema.safeParse(body);
-    return parsed.success
-      ? { ok: true, data: parsed.data }
-      : {
-          ok: false,
-          kind: "invalid_response",
-          message: `The live API response does not match live-contracts-v1 (${parsed.error.issues.length} issue${parsed.error.issues.length === 1 ? "" : "s"}).`,
-        };
-  }
+  const get = <T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) =>
+    liveGet(`${runsUrl}${path}`, schema, { fetchImpl, timeoutMs, signal });
 
   return {
     /**

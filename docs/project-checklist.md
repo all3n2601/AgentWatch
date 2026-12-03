@@ -2680,3 +2680,55 @@ reviewed or merged).
   failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
   ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
   `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+
+### Unusually slow runs and passed vs failed paths on the enterprise Home — 2026-12-03
+
+Branch `feature/run-slowdown-and-path-analysis` (from `fix/enterprise-review-fixes` at `1f64733`;
+local commits, not pushed or reviewed). Contract `api/openapi/analysis.json`; behaviour in
+[live ingestion](live-ingestion.md#run-analyses) and
+[the enterprise Home](enterprise-accounts.md#unusually-slow-runs-and-passed-vs-failed-paths).
+
+- [x] `GET /v1/live/analysis/slow-runs`: ended runs grouped by registered task, model server and
+  limit setting; unusual is slower than the group's 95th percentile and more than twice its
+  median, with groups under 20 timed runs not judged (named constants in `run_analysis.py`);
+  extra seconds split into queue wait, model, tools, retrieval and other from each run's own
+  ticks; untimed runs counted by reason, never timed as zero; vLLM queue time as a separate
+  estimate shared by overlapping runs, never mixed into the measured parts
+  (`services/worker/tests/test_run_analysis.py`, `test_run_analysis_api.py`).
+- [x] `GET /v1/live/analysis/paths?task=&model_server=`: tasks with passed (ended `completed`)
+  and failed counts; the most common passed and failed step paths aligned by longest common
+  subsequence, failed and refused steps marked with their most common reason, rarer paths
+  counted. Both reports are read-only, scoped by `read_scope` (a forged `?enterprise=` from a
+  member changes nothing, tested), bounded to the newest 10,000 runs and 400,000 step events,
+  and say when cut.
+- [x] Python SDK `slow_runs()` and `run_paths()`, TypeScript types, and the web client validate
+  responses with zod (`tests/run-analysis.test.ts`, 16 tests with `node:test`, the repository's
+  unit runner).
+- [x] Home sections "Unusually slow runs" and "Passed vs failed paths" (member, and admin with a
+  scope), each under its own loading state, with unavailable states that never read as empty
+  (`e2e/home-analysis.spec.ts`, 8 tests against the scripted worker).
+- [x] Measured on a scratch copy of the review database (5,928 unassigned runs, 1.8M records),
+  2026-12-03, warm cache, 5 runs each: the slow-runs store call took a median 970 ms, one task's
+  paths 230 ms and the task list 28 ms. `EXPLAIN ANALYZE` with the store's own parameters: runs
+  16 ms (index on `live_runs.sequence`), steps 250 ms and vLLM counters 254 ms (sequential scans
+  of `live_records`), tasks 2 ms. No index was added: the scope here holds every record, and the
+  plans are far inside the 5 s statement timeout.
+- [x] Real numbers on that copy: 292 slow runs with 3,337 s extra, 93% of it model time (which
+  includes waiting inside the model server); for the 43 slow vLLM runs about 361 s of the model's
+  586 s extra is the queue estimate, so without it model work is about 82% of the extra.
+  `fix-window-count-r1`: 507 passed (Ollama) and 94 failed (vLLM); the failed path skips the
+  second file read and the passed path's refused call and adds a test run.
+  `fix-config-precedence-r1` on vLLM only: 9 passed, 73 failed; the most common failed path (53
+  runs) adds a second, refused patch.
+- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 685 of 688 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 219 of 220 (the Windows-only clipboard line
+  ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 983 passed against PostgreSQL (`test_gpu_probe_script.py` deselected).
+- [ ] Not verified: CI; behaviour under load, and the cost at larger histories (the step and
+  counter statements scan `live_records` and grow with it); screen readers and browsers other
+  than Chromium.
+- [ ] Still open: the analyses are read on every Home view, outside the per-user load limit and
+  the 5 s reuse; "passed" is a run that ended `completed`, not a recorded task result; tool names
+  come only from the `tool-<n>-<name>` step id convention and tool arguments are not recorded;
+  the vLLM queue estimate is server-wide; Ollama reports no queue time.
