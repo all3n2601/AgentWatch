@@ -339,7 +339,9 @@ change marker (one statement over the scope's ended runs, a few milliseconds) an
 report only when the marker equals the one read with it; otherwise the report is recalculated.
 The marker changes with a new ended run, a state change, records added to an ended run, a run
 moved to or from the scope and a policy link added to an ended run; runs that have not ended
-and step attributions are not read, so they change nothing. A failed marker read fails the
+and step attributions are not read, so they change nothing. The per-minute record roll-up
+(migration `0009`) and its `ingest_rollup rebuild` write only `live_record_minutes`, never a
+`live_runs` row, so they change nothing either (`test_run_analysis_cache.py`). A failed marker read fails the
 request (503) instead of serving the kept report, and a failed calculation is never kept.
 Reports are kept per worker process, so each process and each restart calculates its own.
 `computed_at` (optional, absent from older workers) is the database time a report's data was
@@ -501,7 +503,10 @@ replaces the roll-up from the records in one transaction. Both read `DATABASE_UR
 restoring `live_records` from a backup taken without the roll-up, or if a version without this
 change wrote records after `0009` was applied (a rolling deploy, or an application rollback: the
 older application ignores the table and does not count, so `verify` reports the gap). Rolling the
-application back is otherwise safe; the table and its migration record stay.
+application back is otherwise safe; the table and its migration record stay. The roll-up keeps
+each run's enterprise as it was when its records were counted; no API moves a run to another
+enterprise, but a run moved by hand in SQL keeps its old enterprise in the roll-up until
+`rebuild`, which reads the run's current enterprise.
 
 The roll-up records what was stored, not how the server coped: no request timings, rejected
 requests, CPU or memory are collected, so Server load is volume, not strain (see the known gap

@@ -2860,3 +2860,21 @@ load and its storage view).
   Server load remains volume, not strain.
 - [ ] Not measured: the per-batch cost the roll-up adds to ingestion, and Customer health's cost
   with many enterprises.
+
+### Live run analyses and platform-admin analyses combined — 2026-12-03
+
+Branch `feature/live-and-platform-analysis`: a merge of `feature/admin-customer-health-and-server-load`
+into `feature/run-slowdown-and-path-analysis` (local commits, not pushed or reviewed).
+
+- [x] The per-minute record roll-up (migration `0009`) writes only `live_record_minutes`; its
+  foreign key takes a key-share lock on `live_runs` and rewrites no row, so the run-analysis
+  change marker (ADR 0018) is unaffected. Regression test: `ingest_rollup.rebuild` after a
+  recorded run leaves the kept slow-run report in use (`test_run_analysis_cache.py`).
+- [x] Checks on Windows, 2026-12-03, on the combined branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 727 of 730 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures); Playwright 252 of 253 (the Windows-only clipboard line ending in `sdk.spec.ts:68`);
+  `uv run ruff check .` clean; worker `pytest` 1043 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected). The exported contracts match the committed ones apart
+  from line endings.
+- [ ] Still open: a run moved to another enterprise by hand in SQL (no API does it) keeps its old
+  enterprise in the roll-up until `ingest_rollup rebuild`; CI.

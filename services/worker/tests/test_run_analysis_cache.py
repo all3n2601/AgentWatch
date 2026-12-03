@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from agentwatch_worker import ingest_rollup
 from agentwatch_worker.run_analysis_cache import AnalysisCache
 from agentwatch_worker.run_analysis_store import RunAnalysisStore
 from test_run_analysis_api import (
@@ -261,6 +262,22 @@ def test_late_records_for_an_ended_run_recalculate_and_a_retry_does_not(
     assert post_records(auth_client, token, run_id, late)["added"] == 0
     get(auth_client, SLOW, token)
     assert calculations["slow_runs"] == 2
+
+
+def test_maintaining_the_record_roll_up_does_not_recalculate(auth_client, tenants, calculations):
+    # The per-minute roll-up (migration 0009) is written in the ingesting transaction and
+    # rebuilt by `ingest_rollup rebuild`; neither rewrites a live_runs row (its foreign key only
+    # takes a key-share lock), so the change marker, and with it the kept report, stays.
+    token = tenants.first.member_token
+    record_run(auth_client, token, "fix-a")
+    before = get(auth_client, SLOW, token)
+
+    with auth_client.app.state.store.connect() as conn:
+        assert ingest_rollup.rebuild(conn) > 0
+        assert ingest_rollup.differences(conn) == []
+
+    assert get(auth_client, SLOW, token) == before
+    assert calculations["slow_runs"] == 1
 
 
 def test_moving_a_run_to_another_enterprise_recalculates_both(auth_client, tenants, calculations):
