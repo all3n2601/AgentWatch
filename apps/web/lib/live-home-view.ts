@@ -1,3 +1,4 @@
+import type { AllTimeCounts } from "./live-overview-load-core";
 import type { LiveOverview, Unavailable } from "./live-overview";
 import { formatQuantity } from "./measurement-format";
 
@@ -43,34 +44,136 @@ export function stepCoverageText(
 }
 
 /**
- * What the page's figures cover. The run counts come from the newest listed runs and the
- * step figures from the selected model's newest runs; the sentence says so and never claims
- * to cover every run.
+ * Whose runs the Home shows, under its title. The unassigned scope has no enterprise name, so
+ * it says which runs those are: recorded before accounts, or posted by a platform principal.
  */
-export function liveScopeLine({
-  scopeName,
-  unassigned = false,
-  scope,
-  modelLabel,
-  listTruncated,
-}: {
-  scopeName: string;
-  /** The admin scope of runs recorded before accounts; it has no enterprise name to put after "in". */
-  unassigned?: boolean;
+export function liveScopeDescription(
+  scopeName: string,
+  unassigned: boolean,
+): string {
+  return unassigned
+    ? `${scopeName}, recorded before accounts or by the platform`
+    : scopeName;
+}
+
+// Recorded times are shown in UTC so that every viewer (and the server render) reads one clock.
+const DAY = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const TIME = new Intl.DateTimeFormat("en-US", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+
+/**
+ * A recorded time range in UTC, said as briefly as it allows: "Nov 26, 2026, 22:38–22:48 UTC"
+ * within one day, "Nov 20, 2026, 08:00 – Nov 26, 2026, 22:48 UTC" across days, and a single
+ * time when both ends fall in the same minute. Null when either end is not a readable time.
+ */
+export function recordedRangeText(
+  oldestIso: string | null,
+  newestIso: string | null,
+): string | null {
+  if (oldestIso === null || newestIso === null) return null;
+  const oldest = new Date(oldestIso);
+  const newest = new Date(newestIso);
+  if (!Number.isFinite(oldest.getTime()) || !Number.isFinite(newest.getTime()))
+    return null;
+  const [fromDay, toDay] = [DAY.format(oldest), DAY.format(newest)];
+  const [fromTime, toTime] = [TIME.format(oldest), TIME.format(newest)];
+  if (fromDay !== toDay)
+    return `${fromDay}, ${fromTime} – ${toDay}, ${toTime} UTC`;
+  return fromTime === toTime
+    ? `${fromDay}, ${fromTime} UTC`
+    : `${fromDay}, ${fromTime}–${toTime} UTC`;
+}
+
+/** A date range in UTC ("Oct 3, 2026 – Nov 26, 2026", or one date). */
+function recordedDaysText(firstIso: string, lastIso: string): string {
+  const [first, last] = [
+    DAY.format(new Date(firstIso)),
+    DAY.format(new Date(lastIso)),
+  ];
+  return first === last ? first : `${first} – ${last}`;
+}
+
+/**
+ * Which runs the page's run figures come from: the listed page and when it was recorded
+ * ("Newest 50 runs · Nov 26, 2026, 22:38–22:48 UTC"). A page that holds every run says so.
+ */
+export function listedWindowText(
   scope: Pick<
     LiveOverview["scope"],
-    "runsListed" | "stepRunsSampled" | "stepRunsCovered"
-  >;
-  /** The selected model's display name; null is the group with no model recorded. */
-  modelLabel: string | null;
-  listTruncated: boolean;
-}): string {
-  const listed = unassigned
-    ? `Newest ${plural(scope.runsListed, "run")} recorded before accounts (unassigned)`
-    : `Newest ${plural(scope.runsListed, "recorded run")} in ${scopeName}`;
-  const older = listTruncated ? " (older runs are not counted)" : "";
-  const target = stepCoverageText(scope, modelLabel);
-  return `${listed}${older}; step figures cover ${target}.`;
+    "runsListed" | "oldestRecordedAt" | "newestRecordedAt"
+  >,
+  listTruncated: boolean,
+): string {
+  const runs = listTruncated
+    ? `Newest ${runCount(scope.runsListed)}`
+    : scope.runsListed === 1
+      ? "The only run"
+      : `All ${runCount(scope.runsListed)}`;
+  return withRange(runs, scope);
+}
+
+const runCount = (runs: number) =>
+  `${count(runs)} ${runs === 1 ? "run" : "runs"}`;
+
+function withRange(
+  text: string,
+  scope: Pick<LiveOverview["scope"], "oldestRecordedAt" | "newestRecordedAt">,
+) {
+  const range = recordedRangeText(
+    scope.oldestRecordedAt,
+    scope.newestRecordedAt,
+  );
+  return range === null ? text : `${text} · ${range}`;
+}
+
+/** How many of the listed runs the selected group's run states count. */
+export function groupWindowText(
+  scope: Pick<
+    LiveOverview["scope"],
+    "runsListed" | "oldestRecordedAt" | "newestRecordedAt"
+  >,
+  groupRuns: number,
+  listTruncated: boolean,
+): string {
+  if (groupRuns === scope.runsListed)
+    return listedWindowText(scope, listTruncated);
+  const of = listTruncated
+    ? `the newest ${runCount(scope.runsListed)}`
+    : `all ${runCount(scope.runsListed)}`;
+  return withRange(`${count(groupRuns)} of ${of}`, scope);
+}
+
+/**
+ * Every run in the scope by state, from the worker's own count (not the listed page): total,
+ * completed, failed, cancelled, in progress when any, and the first and last recorded day.
+ */
+export function allTimeText(allTime: AllTimeCounts): {
+  available: boolean;
+  text: string;
+} {
+  if (!allTime.available) return { available: false, text: allTime.reason };
+  const counts = allTime.value;
+  const inProgress = counts.queued + counts.running;
+  const parts = [
+    runCount(counts.total),
+    `${count(counts.completed)} completed`,
+    `${count(counts.failed)} failed`,
+    `${count(counts.cancelled)} cancelled`,
+    ...(inProgress > 0 ? [`${count(inProgress)} in progress`] : []),
+    ...(counts.first_created_at !== null && counts.last_created_at !== null
+      ? [recordedDaysText(counts.first_created_at, counts.last_created_at)]
+      : []),
+  ];
+  return { available: true, text: parts.join(" · ") };
 }
 
 /** Step totals are lower bounds while steps wait for a revision that has not arrived. */
@@ -157,4 +260,25 @@ export function stepTimingNote(
       `${plural(caveats.runsWithUntimedSteps, "run")} ${have(caveats.runsWithUntimedSteps)} finished steps that reported no timing, so the sums cover only the steps that did.`,
     );
   return parts.join(" ");
+}
+
+/**
+ * The figures live runs cannot supply, each with its reason, for one "not measured" line: the
+ * slowdown and the task result always, and the learned model's readings while it has none.
+ */
+export function notMeasuredForLiveRuns(
+  overview: Pick<LiveOverview, "slowdown" | "outcomes" | "learnedModel">,
+): { label: string; reason: string }[] {
+  return [
+    { label: "Largest observed slowdown", reason: overview.slowdown.reason },
+    { label: "Task pass or fail", reason: overview.outcomes.reason },
+    ...(overview.learnedModel.available
+      ? []
+      : [
+          {
+            label: "Learned model readings",
+            reason: overview.learnedModel.reason,
+          },
+        ]),
+  ];
 }

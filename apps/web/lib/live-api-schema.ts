@@ -4,6 +4,7 @@ import type {
   ResourceSampleSnapshot,
   RunPage,
   RunSnapshot,
+  RunStateCounts,
   RunSummary,
   SavedRecord,
   StepEventSnapshot,
@@ -178,3 +179,44 @@ export type LiveRunSnapshot = z.infer<typeof runSnapshotSchema>;
 export type LiveSavedRecord = z.infer<typeof savedRecordSchema>;
 export type LiveGap = z.infer<typeof gapSchema>;
 export type LiveStepView = z.infer<typeof stepViewSchema>;
+
+const runCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * `GET /v1/live/runs/counts`: every run in the read scope by stored state. The service reads it
+ * in one statement, so a body whose states do not sum to `total`, or whose dates disagree with
+ * `total`, is malformed rather than a partial reading.
+ */
+export const runStateCountsSchema = z
+  .looseObject({
+    total: runCount,
+    queued: runCount,
+    running: runCount,
+    completed: runCount,
+    failed: runCount,
+    cancelled: runCount,
+    first_created_at: timestamp.nullable(),
+    last_created_at: timestamp.nullable(),
+  })
+  .refine(
+    (counts) =>
+      counts.queued +
+        counts.running +
+        counts.completed +
+        counts.failed +
+        counts.cancelled ===
+      counts.total,
+    { message: "State counts do not sum to the total" },
+  )
+  .refine(
+    (counts) =>
+      counts.total === 0
+        ? counts.first_created_at === null && counts.last_created_at === null
+        : counts.first_created_at !== null &&
+          counts.last_created_at !== null &&
+          Date.parse(counts.first_created_at) <=
+            Date.parse(counts.last_created_at),
+    { message: "First and last run dates do not match the total" },
+  ) satisfies z.ZodType<RunStateCounts>;
+
+export type LiveRunStateCounts = z.infer<typeof runStateCountsSchema>;

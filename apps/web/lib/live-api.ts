@@ -7,8 +7,10 @@ import {
   MAX_LIVE_CURSOR,
   runPageSchema,
   runSnapshotSchema,
+  runStateCountsSchema,
   type LiveRunPage,
   type LiveRunSnapshot,
+  type LiveRunStateCounts,
 } from "./live-api-schema";
 
 // Reads the B01 live read API. The base URL and fetch are passed in so route handlers keep
@@ -219,6 +221,19 @@ export function createLiveApi(
         attributionPageSchema,
         signal,
       );
+    },
+    /**
+     * Every run in the same scope as `runPage` (the `enterprise` filter included), counted by
+     * state in one worker statement: all-time totals, not one page.
+     */
+    runStateCounts(
+      signal?: AbortSignal,
+    ): Promise<LiveApiResult<LiveRunStateCounts>> {
+      const query =
+        enterprise === undefined
+          ? ""
+          : `?${new URLSearchParams({ enterprise })}`;
+      return get(`/counts${query}`, runStateCountsSchema, signal);
     },
   };
 }

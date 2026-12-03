@@ -5,6 +5,7 @@ import {
   resetAuthFixture,
   SEEDED_ENTERPRISE,
   seedEnterprise,
+  takeAuthLiveCountsDown,
   takeAuthLiveListDown,
 } from "./identity-control";
 
@@ -71,6 +72,15 @@ async function seedTwoEnterprises(
 const switcher = (page: Page) =>
   page.getByRole("navigation", { name: "Model" });
 const scopeLine = (page: Page) => page.getByTestId("live-home-scope");
+/** One row of the scope lines under the title: "Run figures", "All time" or "Step figures". */
+const scopeRow = (page: Page, term: string) =>
+  scopeLine(page)
+    .locator("dt", { hasText: term })
+    .locator("xpath=following-sibling::dd[1]");
+const runStates = (page: Page) =>
+  page.getByRole("figure", { name: "Run states" });
+/** Every fixture run is registered within one minute of this time (tests/live-fixtures.ts). */
+const WINDOW = "Oct 24, 2026, 12:00 UTC";
 const homeHeading = (page: Page) =>
   page.getByRole("heading", { level: 1, name: "Home" });
 
@@ -84,21 +94,41 @@ test.describe("a member's Home", () => {
     await page.goto("/");
     await expect(homeHeading(page)).toBeVisible();
 
+    // Labels are shown exactly as the SDK recorded them, never prettified.
     await expect(switcher(page).getByRole("link")).toHaveText([
-      "Qwen3 1.7B · 2 runs",
+      "qwen3:1.7b · 2 runs",
       // Equal run counts: the group with the newest run first.
       "No model recorded · 1 run",
-      "Llama3 8B · 1 run",
+      "llama3:8b · 1 run",
     ]);
     await expect(
-      switcher(page).getByRole("link", { name: /Qwen3 1.7B/ }),
+      switcher(page).getByRole("link", { name: /qwen3:1\.7b/ }),
     ).toHaveAttribute("aria-current", "page");
-    // The sample is stated, never "all runs".
-    await expect(scopeLine(page)).toHaveText(
-      "Newest 4 recorded runs in Acme Research; step figures cover the newest 2 runs of Qwen3 1.7B.",
+    // Under the title: the listed window with its dates, the worker's all-time count of the
+    // enterprise's runs only, and the runs the step figures come from.
+    await expect(
+      page.getByText("Acme Research", { exact: true }),
+    ).toBeVisible();
+    await expect(scopeRow(page, "Run figures")).toHaveText(
+      `All 4 runs · ${WINDOW}`,
     );
-    // Run states of the selected model keep failed apart from completed.
-    await expect(page.getByText("1 completed · 1 failed")).toBeVisible();
+    await expect(scopeRow(page, "All time")).toHaveText(
+      "4 runs · 3 completed · 1 failed · 0 cancelled · Oct 24, 2026",
+    );
+    await expect(scopeRow(page, "Step figures")).toHaveText(
+      "the newest 2 runs of qwen3:1.7b",
+    );
+    // Run states of the selected model keep failed apart from completed, beside their window.
+    await expect(runStates(page)).toHaveText(
+      /Completed\s*1\s*Failed\s*1\s*Cancelled\s*0/,
+    );
+    await expect(page.getByTestId("live-run-states-window")).toHaveText(
+      `2 of all 4 runs · ${WINDOW}`,
+    );
+    // Run states appear once, not again as a callout.
+    await expect(
+      page.getByRole("heading", { name: /^Run states/ }),
+    ).toHaveCount(1);
     await expect(page.getByText("3 steps across 2 runs")).toBeVisible();
     await expect(
       page.getByText(/Summed over the finished steps/),
@@ -124,23 +154,27 @@ test.describe("a member's Home", () => {
     await expect(page.getByText("3 steps across 2 runs")).toBeVisible();
 
     await switcher(page)
-      .getByRole("link", { name: /Llama3 8B/ })
+      .getByRole("link", { name: /llama3:8b/ })
       .click();
     await expect(page).toHaveURL(/\/\?model=llama3%3A8b$/);
-    await expect(scopeLine(page)).toHaveText(
-      "Newest 4 recorded runs in Acme Research; step figures cover the newest run of Llama3 8B.",
+    await expect(scopeRow(page, "Step figures")).toHaveText(
+      "the newest run of llama3:8b",
+    );
+    // The window and all-time lines are the scope's, whichever model is selected.
+    await expect(scopeRow(page, "Run figures")).toHaveText(
+      `All 4 runs · ${WINDOW}`,
     );
     await expect(page.getByText("1 step across 1 run")).toBeVisible();
-    await expect(page.getByText("1 completed · 0 failed")).toBeVisible();
+    await expect(runStates(page)).toHaveText(/Completed\s*1\s*Failed\s*0/);
     await expect(
-      switcher(page).getByRole("link", { name: /Llama3 8B/ }),
+      switcher(page).getByRole("link", { name: /llama3:8b/ }),
     ).toHaveAttribute("aria-current", "page");
 
     await switcher(page)
       .getByRole("link", { name: /No model recorded/ })
       .click();
     await expect(page).toHaveURL(/\/\?unlabelled=1$/);
-    await expect(scopeLine(page)).toContainText(
+    await expect(scopeRow(page, "Step figures")).toHaveText(
       "the newest run with no model recorded",
     );
   });
@@ -153,21 +187,30 @@ test.describe("a member's Home", () => {
     await signUpMember(page, request, MEMBER_EMAIL);
     await page.goto("/");
     await expect(homeHeading(page)).toBeVisible();
-    // Each figure is a heading (or a callout label) with its reason as muted text.
-    const unavailable = (name: RegExp | string) =>
+    // A figure under a heading carries its reason as muted text.
+    const unavailable = (name: RegExp) =>
       page
-        .getByText(name, { exact: typeof name === "string" })
+        .getByText(name)
         .first()
         .locator("xpath=ancestor::div[contains(., 'Unavailable — ')][1]");
-    for (const [label, reason] of [
-      ["Largest observed slowdown", /clean-replay baseline/],
-      ["Task pass or fail", /not whether the task passed|pass or fail/],
-      ["Host telemetry", /Attributions could not be read/],
-      [/^Rule baseline/, /Attributions could not be read/],
-      [/^Learned model/, /Attributions could not be read/],
-    ] as const) {
-      await expect(unavailable(label), String(label)).toContainText(reason);
+    for (const label of [/^Host telemetry/, /^Rule baseline/]) {
+      await expect(unavailable(label), String(label)).toContainText(
+        /Attributions could not be read/,
+      );
     }
+    // What live runs cannot supply is one line, not a card each; opening it gives the reasons.
+    const notMeasured = page.getByTestId("live-not-measured");
+    await expect(notMeasured.locator("summary")).toHaveText(
+      /Not measured for live runs: Largest observed slowdown · Task pass or fail · Learned model readings/,
+    );
+    await notMeasured.locator("summary").click();
+    for (const reason of [
+      /Largest observed slowdown: .*clean-replay baseline/,
+      /Task pass or fail: .*not whether the task passed/,
+      /Learned model readings: Attributions could not be read/,
+    ])
+      await expect(notMeasured.getByText(reason)).toBeVisible();
+    await expect(page.getByText(/^Unavailable — A slowdown/)).toHaveCount(0);
     // The attribution reads failed, so a note says so and no bar claims a measured zero.
     await expect(
       page.getByRole("region", { name: "Coverage notes" }),
@@ -262,6 +305,26 @@ test.describe("a member's Home", () => {
     await expect(switcher(page)).toHaveCount(0);
   });
 
+  test("all-time totals that cannot be read say so and are never shown as zero", async ({
+    page,
+    request,
+  }) => {
+    await seedTwoEnterprises(request);
+    await signUpMember(page, request, MEMBER_EMAIL);
+    await takeAuthLiveCountsDown(request);
+    await page.goto("/");
+    await expect(homeHeading(page)).toBeVisible();
+    await expect(scopeRow(page, "All time")).toHaveText(
+      "Unavailable — All-time totals could not be read: The live API responded with HTTP 503.",
+    );
+    await expect(scopeRow(page, "All time")).not.toContainText("0 runs");
+    // The listed runs still render with their own window.
+    await expect(scopeRow(page, "Run figures")).toHaveText(
+      `All 4 runs · ${WINDOW}`,
+    );
+    await expect(runStates(page)).toBeVisible();
+  });
+
   test("a worker that cannot list runs shows an unavailable page, not an empty one", async ({
     page,
     request,
@@ -294,13 +357,14 @@ test.describe("the 3D campus on a member's Home", () => {
     const stages = page.getByRole("list", { name: "Pipeline stages" });
     await expect(stages).toBeVisible();
     const unjudged = "excess wait is not measured for live runs";
+    const QWEN_CHIP = "qwen3:1.7b · 2 runs";
     // Qwen3's newest runs: two tool steps in one, one model call in the failed one.
     await expect(
       stages.getByRole("button", { name: /^Agent gateway: 4 runs listed$/ }),
     ).toBeVisible();
     await expect(
       stages.getByRole("button", {
-        name: `Qwen3 1.7B · 2 runs: 1 model call recorded across 2 sampled runs; ${unjudged}`,
+        name: `${QWEN_CHIP}: 1 model call recorded across 2 sampled runs; ${unjudged}`,
       }),
     ).toBeVisible();
     await expect(
@@ -322,15 +386,18 @@ test.describe("the 3D campus on a member's Home", () => {
     // The legend says what the beads mean and that excess wait is not measured.
     const legend = page.getByRole("list", { name: "Traffic legend" });
     await expect(legend).toHaveText(/Run or step\s*Failed run/);
-    await expect(
-      page.getByText(
-        "Recorded runs, not live traffic; excess wait is not measured for live runs.",
-      ),
-    ).toBeVisible();
+    // One sentence at 14 px (with or without WebGL), never a "·"-joined fragment.
+    const caption = page.getByText(
+      /^Recorded runs, not live traffic, with excess wait not measured for live runs(; select a building to see its counts)?\.$/,
+    );
+    await expect(caption).toBeVisible();
+    await expect(caption).toHaveCSS("font-size", "14px");
+    await expect(legend).toHaveCSS("font-size", "14px");
+    await expect(page.getByText(/\. · select/)).toHaveCount(0);
 
     // Opening a building shows its facts: not judged, never a baseline claim.
     await stages
-      .getByRole("button", { name: /^Qwen3 1.7B · 2 runs: / })
+      .getByRole("button", { name: new RegExp(`^${QWEN_CHIP}: `) })
       .click();
     // The card renders twice (docked and stacked); one is hidden at any width.
     const card = (text: string) =>
@@ -339,7 +406,7 @@ test.describe("the 3D campus on a member's Home", () => {
     await expect(card("Excess wait")).toBeVisible();
     // The card says which runs its count covers, in the scope line's words.
     await expect(card("Step figures from")).toBeVisible();
-    await expect(card("the newest 2 runs of Qwen3 1.7B")).toBeVisible();
+    await expect(card("the newest 2 runs of qwen3:1.7b")).toBeVisible();
     await expect(card("Unavailable")).toBeVisible();
 
     // None of the dataset campus's wording appears.
@@ -392,8 +459,12 @@ test.describe("an admin's Home", () => {
     await page.getByRole("option", { name: "Acme Research" }).click();
     await expect(page).toHaveURL(new RegExp(`/\\?enterprise=${ACME}$`));
     await expect(homeHeading(page)).toBeVisible();
-    await expect(scopeLine(page)).toHaveText(
-      "Newest 4 recorded runs in Acme Research; step figures cover the newest 2 runs of Qwen3 1.7B.",
+    await expect(scopeRow(page, "Step figures")).toHaveText(
+      "the newest 2 runs of qwen3:1.7b",
+    );
+    // The admin's all-time count is the chosen enterprise's, not every run.
+    await expect(scopeRow(page, "All time")).toHaveText(
+      "4 runs · 3 completed · 1 failed · 0 cancelled · Oct 24, 2026",
     );
     await expect(page.locator("body")).not.toContainText(FOREIGN_MODEL);
     // The same scene, from the admin's chosen scope.
@@ -401,11 +472,11 @@ test.describe("an admin's Home", () => {
       page.getByRole("list", { name: "Pipeline stages" }),
     ).toBeVisible();
     await expect(
-      page.getByText(/excess wait is not measured for live runs\./),
+      page.getByText(/excess wait not measured for live runs/),
     ).toBeVisible();
     // Switching models keeps the admin's scope.
     await switcher(page)
-      .getByRole("link", { name: /Llama3 8B/ })
+      .getByRole("link", { name: /llama3:8b/ })
       .click();
     await expect(page).toHaveURL(
       new RegExp(`/\\?model=llama3%3A8b&enterprise=${ACME}$`),
@@ -429,10 +500,21 @@ test.describe("an admin's Home", () => {
     await signInAsAdmin(page);
     await page.goto("/?enterprise=unassigned");
     await expect(homeHeading(page)).toBeVisible();
-    await expect(scopeLine(page)).toHaveText(
-      "Newest 1 run recorded before accounts (unassigned); step figures cover the newest run of pre-accounts-model.",
+    await expect(
+      page.getByText(
+        "Unassigned runs, recorded before accounts or by the platform",
+      ),
+    ).toBeVisible();
+    await expect(scopeRow(page, "Run figures")).toHaveText(
+      `The only run · ${WINDOW}`,
     );
-    await expect(page.locator("body")).not.toContainText("Qwen3");
+    await expect(scopeRow(page, "All time")).toHaveText(
+      "1 run · 1 completed · 0 failed · 0 cancelled · Oct 24, 2026",
+    );
+    await expect(scopeRow(page, "Step figures")).toHaveText(
+      "the newest run of pre-accounts-model",
+    );
+    await expect(page.locator("body")).not.toContainText(QWEN);
     for (const invalid of ["garbage", "not-a-uuid", `${ACME}&enterprise=x`]) {
       await page.goto(`/?enterprise=${invalid}`);
       await expect(page.getByTestId("live-home-scope"), invalid).toHaveCount(0);
