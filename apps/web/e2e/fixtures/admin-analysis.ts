@@ -131,6 +131,7 @@ export function scriptedCustomerHealth(now = new Date()): CustomerHealth {
   const t = (ms: number) => ago(now, ms);
   return {
     as_of: now.toISOString(),
+    run_times_available: true,
     thresholds: ANALYSIS_THRESHOLDS,
     enterprises: [
       enterpriseHealth(1, "Birch Labs", t(10 * DAY_MS), {
@@ -285,10 +286,29 @@ export function scriptedCustomerHealth(now = new Date()): CustomerHealth {
   };
 }
 
+/**
+ * The scripted companies when the worker's run-time statement ran out of time: every typical
+ * run time is unknown and every other figure is as scripted.
+ */
+export function customerHealthWithoutRunTimes(
+  now = new Date(),
+): CustomerHealth {
+  const health = scriptedCustomerHealth(now);
+  for (const activity of [
+    ...health.enterprises.map((row) => row.activity),
+    health.unassigned.activity,
+  ]) {
+    activity.typical_run_seconds = null;
+    activity.timed_runs = 0;
+  }
+  return { ...health, run_times_available: false };
+}
+
 /** No company and no run with no company: a real, successful empty result. */
 export function emptyCustomerHealth(now = new Date()): CustomerHealth {
   return {
     as_of: now.toISOString(),
+    run_times_available: true,
     thresholds: ANALYSIS_THRESHOLDS,
     enterprises: [],
     unassigned: {

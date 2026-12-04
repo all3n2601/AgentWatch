@@ -395,8 +395,11 @@ answer that carries the real numbers, and ends with a "How to read this" line.
 - *Activity*: for companies with keys or runs, runs this week against last week, this week's
   failed share against the company's own share over the 4 weeks before (unknown with fewer than
   5 finished runs, shown as a dash, never 0%), the typical run time (median, from each run's own
-  monotonic clock, of up to the newest 200 runs completed this week), people signed in in the last
-  7 days and keys used in the last 7 days.
+  monotonic clock, of up to the newest 200 runs each company completed this week), people signed
+  in in the last 7 days and keys used in the last 7 days. The 200 is per company, so a busy company
+  cannot leave a quieter one unmeasured; the cost therefore grows with the number of companies,
+  and run times that the worker cannot read within 2 s show as "Unavailable" ("could not be read
+  in time") while every other figure and status is still shown.
 - Runs with no company (the platform's own producers) get their own row, judged by the same
   activity rules.
 
@@ -535,7 +538,8 @@ Read these before exposing the app to an enterprise.
   overloaded. Collecting those (the "P1-collect" follow-up) is not built.
 - Customer health and Server load are computed on every page load (about 0.4 s and 0.07 s on a
   copy with 1.8 million records); they are not cached, and the cost of Customer health at many
-  enterprises is not measured. Server load needs migration `0009`; records written by an
+  enterprises is not measured (its run times give up after 2 s and show as Unavailable instead
+  of failing the page). Server load needs migration `0009`; records written by an
   application without it are not counted until `ingest_rollup rebuild` runs.
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the
   checklist for the date and what was covered, and what was not). No load or latency

@@ -7,6 +7,7 @@
 // synthetic payloads from e2e/fixtures/admin-analysis.ts, switchable to empty or unavailable.
 
 import {
+  customerHealthWithoutRunTimes,
   emptyCustomerHealth,
   emptyServerLoad,
   scriptedCustomerHealth,
@@ -60,9 +61,15 @@ type AuditEvent = {
   detail: JsonObject;
 };
 type Principal = { session: Session; user: User };
-/** What `/v1/admin/analysis/*` answers: scripted data, empty history, or a 503. */
-export type AnalysisMode = "scripted" | "empty" | "down";
-const ANALYSIS_MODES: readonly AnalysisMode[] = ["scripted", "empty", "down"];
+/** What `/v1/admin/analysis/*` answers: scripted data, empty history, a 503, or scripted
+ * data whose run times the worker could not read in time. */
+export type AnalysisMode = "scripted" | "empty" | "down" | "no-run-times";
+const ANALYSIS_MODES: readonly AnalysisMode[] = [
+  "scripted",
+  "empty",
+  "down",
+  "no-run-times",
+];
 const isAnalysisMode = (value: unknown): value is AnalysisMode =>
   ANALYSIS_MODES.some((mode) => mode === value);
 const SERVER_LOAD_DEFAULT_DAYS = 90;
@@ -401,7 +408,9 @@ export function createIdentityFixture() {
         200,
         analysisMode === "empty"
           ? emptyCustomerHealth(now)
-          : scriptedCustomerHealth(now),
+          : analysisMode === "no-run-times"
+            ? customerHealthWithoutRunTimes(now)
+            : scriptedCustomerHealth(now),
       );
     const raw = url.searchParams.get("days");
     const days = raw === null ? SERVER_LOAD_DEFAULT_DAYS : Number(raw);
@@ -767,7 +776,9 @@ export function createIdentityFixture() {
     if (method === "PUT" && parts[0] === "analysis") {
       const mode = text(body, "mode");
       if (!isAnalysisMode(mode)) {
-        respond(400, { detail: "mode must be scripted, empty or down" });
+        respond(400, {
+          detail: "mode must be scripted, empty, down or no-run-times",
+        });
         return true;
       }
       analysisMode = mode;

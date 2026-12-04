@@ -119,9 +119,7 @@ test("an admin reads server load by keyboard and sees the storage estimate label
 
   await page.getByRole("tab", { name: "Storage" }).click();
   await expect(
-    page
-      .getByRole("listitem")
-      .filter({ hasText: "a typical week adds" }),
+    page.getByRole("listitem").filter({ hasText: "a typical week adds" }),
   ).toContainText("estimate");
   const chart = page.getByRole("group", {
     name: /Stored report payload in megabytes/,
@@ -164,6 +162,27 @@ test("an unavailable analysis says so and is not shown as no data", async ({
     page.getByText(/This is not the same as no reports\./),
   ).toBeVisible();
   await expect(page.getByText("No reports received yet")).toHaveCount(0);
+});
+
+test("run times the worker could not read in time are Unavailable, the rest is shown", async ({
+  page,
+  request,
+}) => {
+  await setAnalysisMode(request, "no-run-times");
+  await signInAsAdmin(page);
+  await page.goto("/admin/health?view=activity");
+  await expect(page.locator('[data-slot="analysis-answer"]')).toContainText(
+    "Typical run times could not be read in time, so they show as Unavailable; every other figure was read.",
+  );
+  const cedar = page
+    .getByRole("table", {
+      name: "Run activity per company this week and last week",
+    })
+    .getByRole("row", { name: /Cedar Works/ });
+  await expect(cedar).toContainText("45% (9 of 20)");
+  await expect(cedar).toContainText("Unavailable");
+  await expect(cedar).toContainText("could not be read in time");
+  await expect(page.getByText("Customer health unavailable")).toHaveCount(0);
 });
 
 test("a member cannot open either analysis", async ({

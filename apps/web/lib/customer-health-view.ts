@@ -195,17 +195,33 @@ function usualWords(
     : percentWords(activity.usual_failed_share);
 }
 
+const RUN_TIME_UNAVAILABLE = "Unavailable";
+const RUN_TIME_UNAVAILABLE_NOTE = "could not be read in time";
+
+/**
+ * `runTimesAvailable` is false when the worker could not read run times in time: the run time
+ * is then unknown and says so, never "not measured", which means no completed run was timed.
+ */
 export function activityView(
   activity: HealthActivity,
   thresholds: HealthThresholds,
   subject: string,
+  runTimesAvailable = true,
 ): ActivityView {
   const [thisWeek, lastWeek] = activity.weeks;
   const failedText = failedWords(activity);
   const usualText = usualWords(activity, thresholds);
-  const runTimeText = secondsWords(activity.typical_run_seconds);
-  const runTimeNote =
-    activity.typical_run_seconds === null
+  const runTimeText = runTimesAvailable
+    ? secondsWords(activity.typical_run_seconds)
+    : RUN_TIME_UNAVAILABLE;
+  const runTimeSentence = !runTimesAvailable
+    ? RUN_TIME_UNAVAILABLE_NOTE
+    : activity.typical_run_seconds === null
+      ? "not measured"
+      : runTimeText;
+  const runTimeNote = !runTimesAvailable
+    ? RUN_TIME_UNAVAILABLE_NOTE
+    : activity.typical_run_seconds === null
       ? null
       : activity.timed_runs >= thresholds.run_time_max_runs
         ? `median of the newest ${formatCount(activity.timed_runs)} completed runs`
@@ -224,7 +240,7 @@ export function activityView(
     usualText,
     runTimeText,
     runTimeNote,
-    description: `${subject} sent ${plural(thisWeek.runs, "run")} this week and ${plural(lastWeek.runs, "run")} last week. ${failedSentence} Typical run time this week: ${activity.typical_run_seconds === null ? "not measured" : runTimeText}.`,
+    description: `${subject} sent ${plural(thisWeek.runs, "run")} this week and ${plural(lastWeek.runs, "run")} last week. ${failedSentence} Typical run time this week: ${runTimeSentence}.`,
   };
 }
 
@@ -458,6 +474,7 @@ export function healthRow(
   row: EnterpriseHealth,
   thresholds: HealthThresholds,
   asOf: string,
+  runTimesAvailable = true,
 ): HealthRow {
   const journey = journeyOf(row, asOf);
   const firstMissing = journey.findIndex((step) => !step.reached);
@@ -481,7 +498,12 @@ export function healthRow(
     journey,
     journeyPosition:
       firstMissing === -1 ? journey.length - 1 : Math.max(0, firstMissing - 1),
-    activity: activityView(row.activity, thresholds, row.name),
+    activity: activityView(
+      row.activity,
+      thresholds,
+      row.name,
+      runTimesAvailable,
+    ),
     people: peopleWords(row),
     keys: keysWords(row),
     active: row.activity.total_runs > 0 || row.keys.active > 0,
@@ -633,9 +655,13 @@ export function rulesText(thresholds: HealthThresholds): RuleText[] {
 }
 
 export function healthView(health: CustomerHealth): HealthView {
-  const { as_of: asOf, thresholds } = health;
+  const {
+    as_of: asOf,
+    thresholds,
+    run_times_available: runTimesAvailable,
+  } = health;
   const rows = health.enterprises
-    .map((row) => healthRow(row, thresholds, asOf))
+    .map((row) => healthRow(row, thresholds, asOf, runTimesAvailable))
     .sort(
       (a, b) =>
         TONE_RANK[a.tone] - TONE_RANK[b.tone] ||
@@ -665,6 +691,7 @@ export function healthView(health: CustomerHealth): HealthView {
         activity,
         thresholds,
         "The unassigned platform producers",
+        runTimesAvailable,
       ),
     },
     funnel,
@@ -672,7 +699,7 @@ export function healthView(health: CustomerHealth): HealthView {
     activityAnswer:
       active.length === 0
         ? "No company has an SDK key or a run yet."
-        : `${plural(active.length, "company", "companies")} with keys or runs sent ${plural(weekRuns, "run")} this week; the unassigned platform producers sent ${formatCount(activity.weeks[0].runs)}.`,
+        : `${plural(active.length, "company", "companies")} with keys or runs sent ${plural(weekRuns, "run")} this week; the unassigned platform producers sent ${formatCount(activity.weeks[0].runs)}.${runTimesAvailable ? "" : " Typical run times could not be read in time, so they show as Unavailable; every other figure was read."}`,
     journeyAnswer:
       rows.length === 0
         ? "No companies have been created yet."

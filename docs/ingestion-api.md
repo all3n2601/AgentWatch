@@ -218,25 +218,28 @@ changes land. The sign-in, admin and enterprise routes are described in
 their documents; the legacy `/v1/runs*` routes and the health and documentation routes are in no
 published OpenAPI document.
 
-`GET /v1/admin/analysis/customer-health` and `GET /v1/admin/analysis/server-load?days=` (1 to
-366, default 90; `422` outside that) are read-only platform-admin analyses (`403` for members,
-SDK keys and the platform service token, `401` without a valid credential). Both read one
-`REPEATABLE READ READ ONLY` snapshot under the worker's 5 s statement and 3 s lock timeouts and
-answer `503` when that runs out. Customer health returns every enterprise (bounded by the number of
-enterprises; at most 5 flagged keys each, with a count of the rest) with its journey dates,
-people, invites, keys, run activity and the status the worker's rules decided
-(`agentwatch_worker/customer_health.py`, thresholds returned with the answer), plus one row for
-unassigned runs. Server load returns counts and payload sizes from the per-minute roll-up
-(`live_record_minutes`, see [live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009)):
-per day, per day and UTC hour, the 6 busiest minutes with their top 3 tasks, per enterprise, the
-typical weight of a finished run per declared `sampling_interval_seconds` (at most 8 groups;
-the runs with records in the window, each weighed with every record it stored),
-weekly stored payload (at most 52 weeks, earlier weeks summed) and an estimate that repeats the
-last 4 complete weeks' pace for 4 weeks. Times are the server's `received_at` in UTC (the
-snapshot sets its session time zone to UTC, so windows are whole UTC days whatever the
-database's `TimeZone`); nothing in
-either answer names the person or key that sent a run. Payload sizes are `pg_column_size` sums,
-an approximation of disk use.
+`GET /v1/admin/analysis/customer-health` and `GET /v1/admin/analysis/server-load?days=` (1 to 366,
+default 90; `422` outside that) are read-only platform-admin analyses (`403` for members, SDK keys
+and the platform service token, `401` without a valid credential). Both read one `REPEATABLE READ
+READ ONLY` snapshot under the worker's 5 s statement and 3 s lock timeouts and answer `503` when
+that runs out. Customer health returns every enterprise (bounded by the number of enterprises; at
+most 5 flagged keys each, with a count of the rest) with its journey dates, people, invites, keys,
+run activity and the status the worker's rules decided (`agentwatch_worker/customer_health.py`,
+thresholds returned with the answer), plus one row for unassigned runs. Its typical run times
+(median over the newest 200 completed runs of each company this week) are the only figures read from
+`live_records`, so they are read last, in a savepoint, under a 2 s statement timeout
+(`RUN_TIME_STATEMENT_TIMEOUT`): when that runs out the answer is still `200`, with
+`run_times_available: false` and every `typical_run_seconds` null; no rule uses run times, so every
+status is unchanged. Server load returns counts and payload sizes from the per-minute roll-up
+(`live_record_minutes`, see [live
+ingestion](live-ingestion.md#per-minute-record-totals-migration-0009)): per day, per day and UTC
+hour, the 6 busiest minutes with their top 3 tasks, per enterprise, the typical weight of a finished
+run per declared `sampling_interval_seconds` (at most 8 groups; the runs with records in the window,
+each weighed with every record it stored), weekly stored payload (at most 52 weeks, earlier weeks
+summed) and an estimate that repeats the last 4 complete weeks' pace for 4 weeks. Times are the
+server's `received_at` in UTC (the snapshot sets its session time zone to UTC, so windows are whole
+UTC days whatever the database's `TimeZone`); nothing in either answer names the person or key that
+sent a run. Payload sizes are `pg_column_size` sums, an approximation of disk use.
 
 Recovery: rolling the worker back to a pre-`0007` version removes all authentication and tenant
 scoping, and once two enterprises share a `request_id` its registration lookup can return another

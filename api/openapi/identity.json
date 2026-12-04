@@ -2263,12 +2263,12 @@
               }
             ],
             "title": "Typical Run Seconds",
-            "description": "Median duration of completed runs this week on each run's own monotonic clock (first step submitted to last step finished); null when none could be timed"
+            "description": "Median duration of completed runs this week on each run's own monotonic clock (first step submitted to last step finished); null when none could be timed or when run_times_available is false"
           },
           "timed_runs": {
             "type": "integer",
             "title": "Timed Runs",
-            "description": "Runs the median covers (at most run_time_max_runs)"
+            "description": "Runs the median covers (at most run_time_max_runs per company)"
           }
         },
         "type": "object",
@@ -2518,6 +2518,11 @@
             "title": "As Of",
             "description": "The server instant every rule and window is judged at"
           },
+          "run_times_available": {
+            "type": "boolean",
+            "title": "Run Times Available",
+            "description": "False when the typical run times could not be read in time; every typical_run_seconds is then null and unknown (not 'no run timed'), and every other figure, which no rule takes from run times, is still read"
+          },
           "thresholds": {
             "$ref": "#/components/schemas/HealthThresholdsOut"
           },
@@ -2535,6 +2540,7 @@
         "type": "object",
         "required": [
           "as_of",
+          "run_times_available",
           "thresholds",
           "enterprises",
           "unassigned"

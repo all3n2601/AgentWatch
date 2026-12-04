@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, errors
 
 from agentwatch_worker import customer_health as health
 from agentwatch_worker.live_store import LiveStore
@@ -131,7 +131,9 @@ GROUP BY enterprise_id
 # Run time on the producer's own monotonic clock: first step submitted to last step finished,
 # from applied step events of one clock domain. A run whose steps use several clocks has no
 # comparable duration and is left out. Bounded to the newest RUN_TIME_MAX_RUNS completed runs
-# of each owner this week.
+# of each owner this week: per owner, not overall, so a busy company cannot leave a quieter
+# one's typical run time unmeasured. Its cost therefore grows with the number of owners, so it
+# is the one statement read under RUN_TIME_STATEMENT_TIMEOUT and allowed to come back empty.
 RUN_TIME_SQL = """
 WITH recent AS (
     SELECT run_id, enterprise_id,
@@ -156,6 +158,12 @@ FROM timed
 WHERE seconds >= 0
 GROUP BY enterprise_id
 """
+
+# The typical run time is the only Customer health figure read from live_records. It is read
+# last, in a savepoint, with this shorter timeout: when it runs out, the answer keeps every other
+# figure and says run times are unavailable (`run_times_available`) instead of failing with 503,
+# and this statement alone cannot use up the web's 8 s identity API timeout.
+RUN_TIME_STATEMENT_TIMEOUT = "2s"
 
 # --- server load -----------------------------------------------------------------------------
 
@@ -341,11 +349,7 @@ class AdminAnalysisStore:
                 },
             ).fetchall()
             run_totals = by_owner(conn.execute(RUN_TOTALS_SQL, {"week": week}).fetchall())
-            run_times = by_owner(
-                conn.execute(
-                    RUN_TIME_SQL, {"week": week, "limit": health.RUN_TIME_MAX_RUNS}
-                ).fetchall()
-            )
+            run_times = read_run_times(conn, week)
         weeks = week_counts(run_weeks)
         flagged_by_owner: dict[UUID, dict[str, list[dict]]] = defaultdict(
             lambda: {"orphaned": [], "unused": []}
@@ -354,7 +358,7 @@ class AdminAnalysisStore:
             flagged_by_owner[row["enterprise_id"]][row["kind"]].append(row)
 
         def run_facts(owner: UUID | None) -> health.RunFacts:
-            totals, timing = run_totals.get(owner, {}), run_times.get(owner, {})
+            totals, timing = run_totals.get(owner, {}), (run_times or {}).get(owner, {})
             return health.RunFacts(
                 weeks=weeks.get(owner, empty_weeks()),
                 total=as_int(totals.get("total")),
@@ -428,6 +432,7 @@ class AdminAnalysisStore:
         unassigned = run_facts(None)
         return {
             "as_of": as_of,
+            "run_times_available": run_times is not None,
             "thresholds": health.thresholds(),
             "enterprises": rows,
             "unassigned": {
@@ -562,6 +567,25 @@ class AdminAnalysisStore:
                 "minutes_table_bytes": as_int(disk["minutes_table_bytes"]),
             },
         }
+
+
+def read_run_times(conn: Connection, week: timedelta) -> dict[UUID | None, dict] | None:
+    """Typical run time per owner, or None when RUN_TIME_SQL ran out of time.
+
+    Must be the snapshot's last statement: the shorter timeout stays set until it ends. The
+    savepoint keeps the snapshot usable after a cancelled statement.
+    """
+    try:
+        with conn.transaction():
+            conn.execute(
+                "SELECT set_config('statement_timeout', %s, true)", (RUN_TIME_STATEMENT_TIMEOUT,)
+            )
+            rows = conn.execute(
+                RUN_TIME_SQL, {"week": week, "limit": health.RUN_TIME_MAX_RUNS}
+            ).fetchall()
+    except errors.QueryCanceled:
+        return None
+    return by_owner(rows)
 
 
 def by_owner(rows: list[dict]) -> dict[UUID | None, dict]:

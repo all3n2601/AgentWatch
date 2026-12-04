@@ -112,6 +112,8 @@ export const thresholdsSchema = z.object({
 });
 export const customerHealthSchema = z.object({
   as_of: timestamp,
+  /** False when the worker's run-time statement ran out of time; every other figure was read. */
+  run_times_available: z.boolean(),
   thresholds: thresholdsSchema,
   enterprises: z.array(enterpriseHealthSchema),
   unassigned: z.object({

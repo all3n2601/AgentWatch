@@ -76,9 +76,12 @@ class ActivityOut(BaseModel):
     usual_finished_runs: int
     typical_run_seconds: float | None = Field(
         description="Median duration of completed runs this week on each run's own monotonic "
-        "clock (first step submitted to last step finished); null when none could be timed"
+        "clock (first step submitted to last step finished); null when none could be timed or "
+        "when run_times_available is false"
     )
-    timed_runs: int = Field(description="Runs the median covers (at most run_time_max_runs)")
+    timed_runs: int = Field(
+        description="Runs the median covers (at most run_time_max_runs per company)"
+    )
 
 
 class FlagOut(BaseModel):
@@ -171,6 +174,11 @@ class HealthThresholdsOut(BaseModel):
 
 class CustomerHealthOut(BaseModel):
     as_of: datetime = Field(description="The server instant every rule and window is judged at")
+    run_times_available: bool = Field(
+        description="False when the typical run times could not be read in time; every "
+        "typical_run_seconds is then null and unknown (not 'no run timed'), and every other "
+        "figure, which no rule takes from run times, is still read"
+    )
     thresholds: HealthThresholdsOut
     enterprises: list[EnterpriseHealthOut]
     unassigned: UnassignedHealthOut

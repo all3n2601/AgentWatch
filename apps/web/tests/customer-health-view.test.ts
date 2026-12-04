@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ANALYSIS_THRESHOLDS,
+  customerHealthWithoutRunTimes,
   emptyCustomerHealth,
   enterpriseHealth,
   healthActivity,
@@ -114,6 +115,34 @@ test("run time names how many runs it is the median of, capped at the newest", (
     "Acme",
   );
   assert.equal(few.runTimeNote, "median of 1 completed run");
+});
+
+test("run times the worker could not read in time say so, never 'not measured'", () => {
+  const health = customerHealthWithoutRunTimes(NOW);
+  assert.equal(customerHealthSchema.safeParse(health).success, true);
+  const view = healthView(health);
+  for (const activity of [
+    ...view.rows.map((row) => row.activity),
+    view.unassigned.activity,
+  ]) {
+    assert.equal(activity.runTimeText, "Unavailable");
+    assert.equal(activity.runTimeNote, "could not be read in time");
+    assert.match(
+      activity.description,
+      /Typical run time this week: could not be read in time\.$/,
+    );
+  }
+  assert.match(
+    view.activityAnswer,
+    /Typical run times could not be read in time, so they show as Unavailable; every other figure was read\.$/,
+  );
+  // The statuses come from the other figures, which were read, so they do not change.
+  const read = healthView(scriptedCustomerHealth(NOW));
+  assert.deepEqual(
+    view.rows.map((row) => row.code),
+    read.rows.map((row) => row.code),
+  );
+  assert.doesNotMatch(read.activityAnswer, /could not be read/);
 });
 
 test("journey steps carry real dates, gaps and where the company is now", () => {

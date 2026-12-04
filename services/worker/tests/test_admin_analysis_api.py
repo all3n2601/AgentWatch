@@ -459,6 +459,52 @@ def test_window_starts_at_midnight_utc_in_a_daylight_saving_session(auth_client,
     assert datetime.fromisoformat(load["as_of"]).utcoffset() == timedelta(0)
 
 
+def test_run_times_that_run_out_of_time_are_unavailable_and_the_rest_is_read(
+    auth_client, admin, monkeypatch
+):
+    from agentwatch_worker import admin_analysis_store
+
+    seed = admin
+    enterprise_id, _ = seed.joined("timed-out")
+    (run_id,) = seed.runs(enterprise_id, DAY, 1)
+    seed.ticks(run_id, 0, 2_000_000_000)
+    before, before_rows = health(auth_client)
+    assert before["run_times_available"] is True
+    assert before_rows["timed-out"]["activity"]["typical_run_seconds"] == pytest.approx(2.0)
+    # A run-time statement slower than its (shortened) timeout, standing in for a large history.
+    monkeypatch.setattr(admin_analysis_store, "RUN_TIME_STATEMENT_TIMEOUT", "50ms")
+    monkeypatch.setattr(
+        admin_analysis_store,
+        "RUN_TIME_SQL",
+        "SELECT NULL::uuid AS enterprise_id, 1.0 AS typical_run_seconds, 1 AS timed_runs "
+        "FROM pg_sleep(1) WHERE %(week)s IS NOT NULL AND %(limit)s IS NOT NULL",
+    )
+    after, rows = health(auth_client)
+    assert after["run_times_available"] is False
+    activity = rows["timed-out"]["activity"]
+    assert (activity["typical_run_seconds"], activity["timed_runs"]) == (None, 0)
+    assert after["unassigned"]["activity"]["typical_run_seconds"] is None
+
+    # Everything else is still read, and no rule changes its decision.
+    def without_run_times(row):
+        return {
+            **row,
+            "activity": {
+                key: value
+                for key, value in row["activity"].items()
+                if key not in ("typical_run_seconds", "timed_runs")
+            },
+        }
+
+    assert without_run_times(rows["timed-out"]) == without_run_times(before_rows["timed-out"])
+    assert after["thresholds"] == before["thresholds"]
+
+
+def test_run_times_are_available_when_read_in_time(auth_client, admin):
+    body, _ = health(auth_client)
+    assert body["run_times_available"] is True
+
+
 def test_runs_declaring_equal_intervals_written_differently_are_one_group(auth_client, admin):
     seed = admin
     store = auth_client.app.state.store
