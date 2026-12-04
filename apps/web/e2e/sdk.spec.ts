@@ -49,7 +49,9 @@ test("a member sees the package facts and downloads exactly the checked wheel", 
   await expect(panel).toContainText(SDK_FIXTURE.version);
   await expect(panel).toContainText(SDK_FIXTURE.requiresPython);
   await expect(panel).toContainText(SDK_FIXTURE.filename);
-  const shown = (await page.getByTestId("sdk-sha256").textContent()) ?? "";
+  // Read inside the tab panel: until React reveals a streamed section, a hidden copy of it can
+  // sit at the end of the document, and a page-wide match would find both.
+  const shown = (await panel.getByTestId("sdk-sha256").textContent()) ?? "";
   expect(shown).toBe(SDK_FIXTURE_SHA256);
 
   const download = page.waitForEvent("download");
