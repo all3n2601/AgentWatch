@@ -300,8 +300,13 @@ def release_manifest(
     schema_sha256: str,
     schema_version: str = SCHEMA_VERSION,
     release_format: int | None = None,
+    columns: tuple[Column, ...] = COLUMNS,
 ) -> dict:
-    """A release's manifest: content-derived fields only, so its rows determine it."""
+    """A release's manifest: content-derived fields only, so its rows determine it.
+
+    `columns` is the release's own column contract: missing counts cover exactly its columns, so
+    a release of an earlier schema version is checked against the columns it was built with.
+    """
     release_format = RELEASE_FORMAT if release_format is None else release_format
     manifest = {
         "release_format": release_format,
@@ -331,7 +336,7 @@ def release_manifest(
         # rows hold every column; a value absent from a row (only rows that break the contract,
         # which integrity refuses separately) is missing too, never a measured value.
         "missing": {
-            column.name: sum(row.get(column.name) is None for row in rows) for column in COLUMNS
+            column.name: sum(row.get(column.name) is None for row in rows) for column in columns
         },
     }
 
@@ -341,7 +346,7 @@ def release_manifest(
                 column.name: sum(
                     row.get(column.name) is None for row in rows if row["kind"] == kind
                 )
-                for column in COLUMNS
+                for column in columns
             }
             for kind in sorted({row["kind"] for row in rows})
         }
