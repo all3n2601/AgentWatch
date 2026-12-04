@@ -341,8 +341,9 @@ The marker changes with a new ended run, a state change, records added to an end
 moved to or from the scope and a policy link added to an ended run; runs that have not ended
 and step attributions are not read, so they change nothing. A row in another table that
 references an ended run by foreign key only takes a key-share lock on the `live_runs` row, which
-leaves its `xmin` alone, so it changes nothing either (`test_run_analysis_cache.py`). A failed marker read fails the
-request (503) instead of serving the kept report, and a failed calculation is never kept.
+leaves its `xmin` alone, so it changes nothing either (`test_run_analysis_cache.py`). A failed
+marker read fails the request (503) instead of serving the kept report, and a failed calculation
+is never kept.
 Reports are kept per worker process, so each process and each restart calculates its own.
 `computed_at` (optional, absent from older workers) is the database time a report's data was
 read; a reused report keeps it.
@@ -375,7 +376,8 @@ and failed runs are both judged against it.
   `baseline_runs` (timed completed runs).
 - Each slow run (at most 50, most extra seconds first) has its seconds, the sum of the
   completed runs' per-part medians as `typical_seconds`, each part against the completed runs'
-  median part, and its slowest step against that step's median over the completed runs. `extra_by_part` sums the parts' extra seconds over every slow run.
+  median part, and its slowest step against that step's median over the completed runs.
+  `extra_by_part` sums the parts' extra seconds over every slow run.
 - `estimated_model_queue` (per run and in total) is an **estimate** for vLLM runs whose resource
   samples recorded the server's `inference.vllm.request_queue.seconds_total.v1` and
   `inference.vllm.request_queue.requests_total.v1` counters on one resource and clock: the
@@ -406,8 +408,9 @@ on that server; `server_outcomes` counts each server):
   settings and first and last `created_at`, so a reader can see what else differs.
 - `comparison` is null when the task has no passed or no failed run in that scope and server.
 
-Both read at most the newest 10,000 completed and failed runs and 400,000 step events; `truncated` is true when either
-bound cut the read, and the run the step bound cut mid-way is dropped with every older run.
+Both read at most the newest 10,000 completed and failed runs and 400,000 step events;
+`truncated` is true when either bound cut the read, and the run the step bound cut mid-way is
+dropped with every older run.
 `task` and `model_server` are 1 to 128 characters, not blank and without NUL (`422` otherwise).
 Only the step id, type, state, parent, clock, service id, ticks and reason are read; tool
 arguments are not recorded, so no report names a file.

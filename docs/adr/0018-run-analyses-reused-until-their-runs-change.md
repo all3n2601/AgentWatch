@@ -67,5 +67,6 @@ cleanup for a report that costs about a second to recalculate.
 reuses it; several processes do not share reports. The marker reads every ended run of the
 scope, so it grows with the scope (about 5 ms for the 5,928 runs here) while the report itself is
 bounded to the newest 10,000 runs. Freezing rows (VACUUM) keeps the `xmin` they report
-(checked on PostgreSQL 17), so it does not invalidate reports. A future write path that changes what the analyses read without rewriting the
-run's row must count in the marker, and `test_run_analysis_cache.py` must cover it.
+(checked on PostgreSQL 17), so it does not invalidate reports. A future write path that changes
+what the analyses read without rewriting the run's row must count in the marker, and
+`test_run_analysis_cache.py` must cover it.
