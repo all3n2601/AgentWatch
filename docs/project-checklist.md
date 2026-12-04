@@ -2598,6 +2598,18 @@ view).
   Server load remains volume, not strain.
 - [ ] Not measured: Customer health's cost with many enterprises (bounded by the 2 s run-time
   timeout and the 5 s statement timeout, not measured).
+- [x] `e2e/admin-analysis.spec.ts`, 2026-12-04: the run-times test reads its sentence from the
+  Activity panel (a region named "Activity of companies that have keys or runs"); the page's own
+  answer is about status, so the first version of the test failed.
+- [x] Checks on Windows, 2026-12-04, on this branch: `uv run ruff check .` clean; worker `pytest`
+  979 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only); `pnpm test`
+  694 of 697 (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the
+  base). After the rebase onto the roll-up branch with the Home test fixes, on the final code:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; Playwright 238 of 240. The two failures
+  are the Windows-only clipboard line ending in `sdk.spec.ts:70` and `live-run-page.spec.ts:160`
+  ("polling pauses while the page is hidden"), a test from `main` this branch does not touch,
+  which failed 1 of 15 repeats on its own. The exported contracts match the committed ones apart
+  from line endings.
 - [ ] Still open: CI; the real-stack check above was made before the 2026-12-04 changes.
 
 ### Runs search and filters across the live history — 2026-12-02
