@@ -105,6 +105,30 @@ def test_protocol_failed_experiment_is_stored(tmp_path):
     assert (read.status, read.checks["stable_baseline"], read.passed) == ("completed", False, False)
 
 
+def test_vllm_metric_changes_are_stored_with_the_runs_evidence(tmp_path):
+    exp = experiment(tmp_path)
+    for run in ("source", "replays/01"):
+        (exp / run / "vllm-metrics-changes.jsonl").write_text(
+            '{"metric": "vllm:num_requests_running", "value": 1}\n'
+        )
+    stored = add(exp, tmp_path / "store")
+    entry = tmp_path / "store" / stored.name
+    assert entry_files(entry) == entry_files(exp)
+    _, hashes = read_stored_experiment(entry)
+    assert {"source/vllm-metrics-changes.jsonl", "replays/01/vllm-metrics-changes.jsonl"} <= set(
+        hashes
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["vllm-metrics-changes.jsonl", "injections/vllm-metrics-changes.jsonl", "replays/1/x.jsonl"],
+)
+def test_vllm_metric_changes_are_accepted_only_beside_a_runs_journal(name):
+    assert not EXPERIMENT_FILE.fullmatch(name)
+    assert EXPERIMENT_FILE.fullmatch("replays/07/vllm-metrics-changes.jsonl")
+
+
 def add_extra_file(exp: Path, tmp_path: Path) -> None:
     (exp / "replays" / "01" / "vllm-metrics.txt").write_text("vllm:num_requests_running 1\n")
 

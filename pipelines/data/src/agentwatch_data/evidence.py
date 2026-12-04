@@ -59,10 +59,14 @@ EVIDENCE_FILES = (RESULTS_FILE, SAMPLES_FILE)  # all an entry may hold
 STAGING_PREFIX = ".adding-"  # hidden, and excluded from DVC snapshots by .dvcignore
 REPLAY_PREFIX = "replay"
 # Every file a replay experiment entry may hold, as a POSIX path relative to the entry.
+# vllm-metrics-changes.jsonl is the vLLM server's metric changes a run on the vLLM backend
+# records beside its journal (agentwatch_agent.runner.VLLM_CHANGE_LOG_FILE); it is stored with
+# the run's evidence and read by no feature.
 # [0-9], not \d, which would also match non-ASCII digits.
 EXPERIMENT_FILE = re.compile(
     r"\A(?:experiment\.json"
-    r"|(?:source|replays/[0-9]{2})/(?:agent-evidence\.json|live-journal\.jsonl)"
+    r"|(?:source|replays/[0-9]{2})/"
+    r"(?:agent-evidence\.json|live-journal\.jsonl|vllm-metrics-changes\.jsonl)"
     r"|injections/[0-9]{2}\.json)\Z"
 )
 # The task ID becomes part of a directory name: no separators, no hidden or relative names.
