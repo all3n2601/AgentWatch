@@ -297,8 +297,17 @@ are `not_evaluated`.
 - Joint-only mixed steps are left out of every gate, including the regression error and its
   constant references.
 - Calibration and abstention are left to [M04](model-calibration.md); raw LightGBM probabilities are not calibrated
-  confidence. Unseen tasks, held-out injection methods, overhead and latency are not evaluated,
-  with the same reasons as the rule baseline.
+  confidence.
+- Unseen tasks and held-out injection method (from 2026-12-04, local and unmerged): judged on the
+  split's train, validation and test rows, read generically from `task_group` (or `task_id`)
+  and `injection_method`, with per-test-group and per-method model and rule metrics that are
+  reported, not gated. Rules and outcomes are in
+  [the evaluation contract](evaluation-contract.md#generalization-and-evidence-gates). On data
+  shaped like dataset v1 (one training and one test task group, no row of a held-out method)
+  unseen tasks is `inconclusive` and held-out injection method `fail`, so promotion stays
+  blocked; the pipeline has not been rerun on dataset v1 itself since.
+- Instrumentation overhead and attribution latency are `not_evaluated` here: M04 judges them
+  from declared evidence files.
 
 ## Held-out A06 scoring
 

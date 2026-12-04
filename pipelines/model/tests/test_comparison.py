@@ -98,6 +98,7 @@ def report(contract, rules, test, model_labels, fractions, evaluation=True):
         model_labels,
         fractions,
         rule_labels,
+        validation=[],
         evaluation=evaluation,
         resamples=50,
         seed=0,

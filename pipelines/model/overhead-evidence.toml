@@ -1,0 +1,27 @@
+# Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts.
+# `make calibrate` reads this file (agentwatch_model.evidence_gates); meaning and change policy
+# are in docs/evaluation-contract.md#instrumentation-overhead-evidence.
+# Decision (Benoy, repository owner, 2026-12-04, before any model was scored for promotion):
+# strict. Only a verdict measured within its protocol, with no deviation (no attempt beyond the
+# protocol's limit, no new series after host conditions changed, and no other application on
+# the measured GPU), counts. None of the A07 verdicts recorded so far qualifies: the three
+# within_budget ones (GPU vLLM sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond
+# the attempt limit, and per-step series 2 on the M2 container beyond the attempt limit) each
+# carry a deviation, and the rest are inconclusive. So nothing is accepted, the gate reports
+# not_evaluated, and no model can be promoted until a clean measurement is declared and recorded.
+# Every accepted verdict must be given to `make calibrate` and must be within_budget for the gate
+# to pass. Bump `version` with every change to this file, and record why each verdict counts.
+version = "overhead-evidence-v1"
+# The evaluation contract these verdicts are accepted for; another contract version needs its
+# own declaration.
+evaluation_contract = "eval-contract-v3"
+accepted = []
+
+# Each accepted verdict group replaces `accepted = []` with one table like this:
+# [[accepted]]
+# sha256 = "<SHA-256 of the overhead-verdict.json file>"
+# host_label = "<the group's host_label>"
+# protocol = "<the group's measurement protocol, such as resource-sampling-overhead-v2>"
+# contract_version = "<the optimization contract the verdict was judged under>"
+# contract_sha256 = "<that contract's 8-digit identifier in the verdict>"
+# reason = "<why this verdict counts toward promotion>"

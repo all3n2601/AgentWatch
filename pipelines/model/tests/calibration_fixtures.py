@@ -103,7 +103,12 @@ def write_candidates(
     }
     for name, text in files.values():
         (directory / name).write_text(text)
-    gates = {"regression_error": {"outcome": "pass", "value": 0.05, "threshold": 0.1}} | {
+    gates = {
+        "regression_error": {"outcome": "pass", "value": 0.05, "threshold": 0.1},
+        # Synthetic outcomes as M03 judges them on a split like dataset v1's.
+        "unseen_tasks": {"outcome": "inconclusive", "reason": "synthetic: one test task group"},
+        "held_out_injection_method": {"outcome": "fail", "reason": "synthetic: none in test"},
+    } | {
         name: {"outcome": "not_evaluated", "reason": reason}
         for name, reason in MODEL_NOT_EVALUATED.items()
     }

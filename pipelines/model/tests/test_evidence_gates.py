@@ -1,0 +1,345 @@
+"""The instrumentation-overhead and attribution-latency gates on synthetic evidence files."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
+from agentwatch_model.evidence_gates import (
+    DEFAULT_OVERHEAD_EVIDENCE,
+    LATENCY_REPORT_VERSION,
+    EvidenceError,
+    LatencyEvidence,
+    latency_gate,
+    load_overhead_selection,
+    nearest_rank,
+    overhead_gate,
+)
+from evidence_fixtures import (
+    HOST,
+    OPT_CONTRACT,
+    declaration_text,
+    entry_for,
+    latency_report,
+    sha256_of,
+    verdict_document,
+    write_declaration,
+    write_json,
+)
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+IDENTITY = {
+    "training_version": "training-v1+synthetic",
+    "calibration_version": "calibration-v1+synthetic",
+    "classifier_sha256": "a" * 64,
+    "regressor_sha256": "b" * 64,
+}
+
+
+@pytest.fixture(scope="module")
+def contract():
+    return load_contract(DEFAULT_CONTRACT)
+
+
+def overhead(tmp_path, contract, verdicts, entries=None, given=None):
+    """Write the verdicts, declare them (or `entries`), and judge the given files."""
+    paths = [
+        write_json(tmp_path / f"verdict-{index}" / "overhead-verdict.json", document)
+        for index, document in enumerate(verdicts)
+    ]
+    declared = entries
+    if declared is None:
+        settings = [document["groups"][0]["settings"] for document in verdicts]
+        declared = [
+            entry_for(path, host=group["host_label"], protocol=group["protocol"])
+            for path, group in zip(paths, settings, strict=True)
+        ]
+    selection = load_overhead_selection(
+        write_declaration(
+            tmp_path / "overhead-evidence.toml", declared, evaluation_contract=contract.version
+        )
+    )
+    return overhead_gate(contract, selection, paths if given is None else given)
+
+
+# --- The declaration file --------------------------------------------------------------------
+
+
+def test_the_committed_declaration_accepts_no_verdict_yet(contract):
+    selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
+    assert selection.version == "overhead-evidence-v1" and selection.accepted == ()
+    assert selection.evaluation_contract == contract.version
+    gate = overhead_gate(contract, selection, [])
+    assert gate["outcome"] == "not_evaluated"
+    assert gate["reason"] == "No overhead evidence declared in overhead-evidence-v1"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"protocol": "admission-overhead-v2"}, "protocol must be one of"),
+        ({"protocol": "unknown-protocol"}, "protocol must be one of"),
+        ({"sha256": "ABC"}, "sha256"),
+        ({"host_label": "/home/someone"}, "host_label"),
+        ({"contract_sha256": "0981612"}, "contract_sha256"),
+        ({"reason": ""}, "reason"),
+    ],
+)
+def test_a_malformed_declaration_entry_is_a_configuration_error(tmp_path, change, message):
+    entry = entry_for(tmp_path, sha256="c" * 64) | change
+    path = tmp_path / "declaration.toml"
+    path.write_text(declaration_text([entry], evaluation_contract="eval-contract-v3"))
+    with pytest.raises(EvidenceError, match=message):
+        load_overhead_selection(path)
+
+
+def test_a_declaration_must_name_its_version_keys_and_no_duplicate(tmp_path):
+    entry = entry_for(tmp_path, sha256="c" * 64)
+    path = tmp_path / "declaration.toml"
+    path.write_text(declaration_text([entry, entry], evaluation_contract="eval-contract-v3"))
+    with pytest.raises(EvidenceError, match="more than once"):
+        load_overhead_selection(path)
+    path.write_text(declaration_text([], evaluation_contract="x", version="overhead-v1"))
+    with pytest.raises(EvidenceError, match="version"):
+        load_overhead_selection(path)
+    path.write_text('version = "overhead-evidence-v1"\naccepted = []\n')
+    with pytest.raises(EvidenceError, match="keys must be"):
+        load_overhead_selection(path)
+    with pytest.raises(EvidenceError, match="cannot be read"):
+        load_overhead_selection(tmp_path / "missing.toml")
+
+
+# --- instrumentation_overhead ----------------------------------------------------------------
+
+
+def test_a_declared_within_budget_verdict_passes(tmp_path, contract):
+    gate = overhead(tmp_path, contract, [verdict_document("within_budget")])
+    assert gate["outcome"] == "pass" and gate["threshold"] == 0.05
+    (verdict,) = gate["verdicts"]
+    assert verdict["verdict"] == "within_budget" and verdict["host_label"] == HOST
+    assert verdict["accepted_because"] == "synthetic test verdict"
+    assert len(verdict["attempts"]) == 2
+
+
+def test_an_over_budget_verdict_fails(tmp_path, contract):
+    gate = overhead(tmp_path, contract, [verdict_document("over_budget")])
+    assert gate["outcome"] == "fail" and "over_budget" in gate["reason"]
+
+
+def test_an_inconclusive_verdict_is_inconclusive(tmp_path, contract):
+    gate = overhead(tmp_path, contract, [verdict_document("inconclusive")])
+    assert gate["outcome"] == "inconclusive"
+
+
+def test_every_declared_verdict_must_pass(tmp_path, contract):
+    within = verdict_document("within_budget")
+    inconclusive = verdict_document("inconclusive", host="other-host")
+    gate = overhead(tmp_path, contract, [within, inconclusive])
+    assert gate["outcome"] == "inconclusive" and "other-host" in gate["reason"]
+    failing = verdict_document("over_budget", host="third-host")
+    gate = overhead(tmp_path / "fail", contract, [within, inconclusive, failing])
+    assert gate["outcome"] == "fail"
+
+
+def test_a_declared_verdict_that_was_not_given_blocks(tmp_path, contract):
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", verdict_document())
+    gate = overhead(tmp_path, contract, [], entries=[entry_for(path)], given=[])
+    assert gate["outcome"] == "not_evaluated" and "was not given" in gate["reason"]
+
+
+def test_a_missing_verdict_file_blocks_with_the_read_problem(tmp_path, contract):
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", verdict_document())
+    missing = tmp_path / "absent" / "overhead-verdict.json"
+    gate = overhead(tmp_path, contract, [], entries=[entry_for(path)], given=[missing])
+    assert gate["outcome"] == "not_evaluated"
+    assert "was not given" in gate["reason"] and "regular file" in gate["reason"]
+    assert gate["unreadable_files"]
+
+
+def test_a_verdict_whose_hash_is_not_declared_never_counts(tmp_path, contract):
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", verdict_document())
+    gate = overhead(
+        tmp_path, contract, [], entries=[entry_for(path, sha256="d" * 64)], given=[path]
+    )
+    assert gate["outcome"] == "not_evaluated" and "was not given" in gate["reason"]
+    assert gate["undeclared_files"] == ["overhead-verdict.json"]
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        (verdict_document(contract=("opt-contract-other", "89abcdef")), "judged under"),
+        (verdict_document(host="another-host"), "0 groups"),
+        (verdict_document(protocol="resource-sampling-overhead-v1"), "0 groups"),
+        (verdict_document(budget=0.10), "budget of 0.1"),
+        (verdict_document(method="overhead-verdict-v0"), "is not an overhead-verdict-v1"),
+        (verdict_document(verdict="excellent"), "not a known verdict"),
+    ],
+)
+def test_a_verdict_of_another_identity_blocks(tmp_path, contract, document, message):
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", document)
+    # Declared as the expected group, so only the file's own content disagrees.
+    gate = overhead(tmp_path, contract, [], entries=[entry_for(path)], given=[path])
+    assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
+
+
+def test_a_verdict_that_is_not_json_blocks(tmp_path, contract):
+    path = tmp_path / "overhead-verdict.json"
+    path.write_text("{not json")
+    gate = overhead(tmp_path, contract, [], entries=[entry_for(path)], given=[path])
+    assert gate["outcome"] == "not_evaluated" and "not valid JSON" in gate["reason"]
+
+
+def test_a_declaration_for_another_contract_version_blocks(tmp_path, contract):
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", verdict_document())
+    declaration = write_declaration(
+        tmp_path / "d.toml", [entry_for(path)], evaluation_contract="eval-contract-v0"
+    )
+    gate = overhead_gate(contract, load_overhead_selection(declaration), [path])
+    assert gate["outcome"] == "not_evaluated" and "eval-contract-v0" in gate["reason"]
+
+
+# --- attribution_latency ---------------------------------------------------------------------
+
+
+def latency(tmp_path, contract, report, *, sha256=None, expected=IDENTITY):
+    path = write_json(tmp_path / "latency.json", report)
+    evidence = LatencyEvidence(path, sha256 or sha256_of(path))
+    return latency_gate(contract, evidence, expected)
+
+
+def test_a_latency_report_of_the_evaluated_pair_within_the_limit_passes(tmp_path, contract):
+    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version))
+    assert gate["outcome"] == "pass"
+    assert gate["value_seconds"] == pytest.approx(2.018) and gate["steps_measured"] == 20
+    assert gate["report"]["synthetic_workload"] is True
+
+
+def test_a_latency_report_above_the_limit_fails(tmp_path, contract):
+    slow = [16.0] * 20
+    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version, latencies=slow))
+    assert gate["outcome"] == "fail" and "above the 15.0 s limit" in gate["reason"]
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"never_visible": 1}, "never became visible"),
+        ({"status": "failed"}, "is failed"),
+        ({"serving_key_changed": True}, "changed during the run"),
+    ],
+)
+def test_an_incomplete_latency_run_is_inconclusive(tmp_path, contract, options, message):
+    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version, **options))
+    assert gate["outcome"] == "inconclusive" and message in gate["reason"]
+
+
+def test_a_report_written_before_status_existed_counts_as_completed(tmp_path, contract):
+    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version, status=None))
+    assert gate["outcome"] == "pass"
+
+
+def test_no_latency_report_is_not_evaluated(contract):
+    gate = latency_gate(contract, None, IDENTITY)
+    assert gate["outcome"] == "not_evaluated" and "No attribution-latency report" in gate["reason"]
+
+
+def test_a_missing_latency_report_is_not_evaluated(tmp_path, contract):
+    evidence = LatencyEvidence(tmp_path / "absent.json", "e" * 64)
+    gate = latency_gate(contract, evidence, IDENTITY)
+    assert gate["outcome"] == "not_evaluated" and "regular file" in gate["reason"]
+
+
+def test_a_latency_report_with_another_hash_is_not_evaluated(tmp_path, contract):
+    report = latency_report(IDENTITY, contract.version)
+    gate = latency(tmp_path, contract, report, sha256="e" * 64)
+    assert gate["outcome"] == "not_evaluated" and "not the declared" in gate["reason"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"classifier_sha256": "f" * 64}, "classifier_sha256 differ"),
+        ({"calibration_version": "calibration-v1+other"}, "calibration_version differ"),
+        ({"training_version": "training-v9+other"}, "training_version differ"),
+    ],
+)
+def test_a_latency_report_of_another_model_pair_is_not_evaluated(
+    tmp_path, contract, change, message
+):
+    report = latency_report(IDENTITY | change, contract.version)
+    gate = latency(tmp_path, contract, report)
+    assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
+
+
+@pytest.mark.parametrize(
+    ("report", "message"),
+    [
+        (lambda version: latency_report(IDENTITY, "eval-contract-v0"), "does not name"),
+        (lambda version: latency_report(IDENTITY, version, limit=30.0), "is not the contract's"),
+        (
+            lambda version: latency_report(IDENTITY, version) | {"report_version": "v0"},
+            "report_version",
+        ),
+        (
+            lambda version: latency_report(IDENTITY, version, state="not_configured"),
+            "no model was serving",
+        ),
+        (
+            lambda version: (
+                latency_report(IDENTITY, version) | {"client_latency_seconds": {"p95": 1.0}}
+            ),
+            "recorded p95",
+        ),
+        (lambda version: latency_report(IDENTITY, version) | {"steps": 21}, "every declared step"),
+    ],
+)
+def test_a_latency_report_of_another_identity_or_inconsistent_is_not_evaluated(
+    tmp_path, contract, report, message
+):
+    gate = latency(tmp_path, contract, report(contract.version))
+    assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
+
+
+def test_a_latency_report_with_nan_is_not_evaluated(tmp_path, contract):
+    path = tmp_path / "latency.json"
+    report = latency_report(IDENTITY, contract.version, latencies=[2.5] + [2.0] * 19)
+    text = json.dumps(report).replace(
+        '"client_latency_seconds": 2.5}', '"client_latency_seconds": NaN}'
+    )
+    path.write_text(text)
+    gate = latency_gate(contract, LatencyEvidence(path, sha256_of(path)), IDENTITY)
+    assert gate["outcome"] == "not_evaluated" and "no finite" in gate["reason"]
+
+
+def test_the_worker_report_format_matches_what_the_gate_reads(contract):
+    worker = pytest.importorskip("agentwatch_worker.attribution_latency")
+    assert worker.REPORT_VERSION == LATENCY_REPORT_VERSION
+    assert worker.LIMIT_P95_SECONDS == contract.max_attribution_latency_p95_seconds
+    values = [0.5, 3.0, 1.0, 2.5, 9.0, 0.1, 4.0]
+    assert worker.nearest_rank(sorted(values), 95) == nearest_rank(sorted(values), 95)
+
+
+def test_the_committed_synthetic_pair_latency_reports_count_only_for_that_pair(contract):
+    """docs/attribution-latency holds real tool output for the synthetic test pair (2026-11-18,
+    eval-contract-v3); it passes for that pair and never for any other."""
+    v3 = replace(contract, version="eval-contract-v3")
+    path = REPOSITORY / "docs" / "attribution-latency" / "2026-11-18-run-A.json"
+    served = json.loads(path.read_text())["model_status"]["identity"]
+    pair = {key: served[key] for key in IDENTITY}
+    gate = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), pair)
+    assert gate["outcome"] == "pass" and gate["value_seconds"] < 15.0
+    other = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), IDENTITY)
+    assert other["outcome"] == "not_evaluated"
+
+
+def test_the_overhead_threshold_comes_from_the_contract(tmp_path, contract):
+    stricter = replace(contract, max_median_wall_time_increase=0.02)
+    path = write_json(tmp_path / "v" / "overhead-verdict.json", verdict_document())
+    declaration = write_declaration(
+        tmp_path / "d.toml", [entry_for(path)], evaluation_contract=contract.version
+    )
+    gate = overhead_gate(stricter, load_overhead_selection(declaration), [path])
+    assert gate["outcome"] == "not_evaluated" and "budget of 0.05" in gate["reason"]
+    assert OPT_CONTRACT[0] in gate["verdicts"][0]["contract"]["version"]
