@@ -448,6 +448,19 @@ These can be completed before adding an agent.
   the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
   sustained sampling, and a protocol rule for when a change in host conditions allows a new
   series.
+  2026-12-04 (branch `feature/overhead-protocol-v2`, local, not pushed):
+  [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
+  declared by Benoy before any measurement under it. It keeps v1's budget, decision rule and
+  coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM sampling
+  on the laptop to all be `within_budget`, restarts the attempt count, and declares the host
+  conditions; a deviated attempt cannot count. `overhead_verdict` now records the acceptance
+  protocol. No v2 measurement yet.
+  2026-12-04 (same branch, local, review fixes): `--acceptance-protocol` (`make overhead-verdict
+  ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
+  them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
+  group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
+  passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
+  `feature/evaluate-promotion-gates`, which merges first.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
