@@ -1226,6 +1226,20 @@ frozen evaluation sets without tuning against them.
   real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
   reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
   (adds `fix-config-precedence`).
+  2026-12-04 (combined local branch, not pushed): every promotion gate passes for the first
+  `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
+  `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on
+  that test split). Overhead: the three protocol v2 verdicts measured that day, all
+  `within_budget` and accepted in `overhead-evidence-v5`
+  ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
+  under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
+  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
+  the operator's evidence because it holds host paths). The final `make calibrate` with that
+  evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
+  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
+  `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
+  for GCP). Open: push the branches as PRs in merge order, `dvc push` the `steps-v1.4` release
+  and split, and CI.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
