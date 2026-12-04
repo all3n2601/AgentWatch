@@ -1196,7 +1196,8 @@ frozen evaluation sets without tuning against them.
   held-out data), PostgreSQL tests included; the TFDV gate tests in Docker 86 passed; web lint,
   typecheck, 329 tests and build passed. Open: the bracket width is not bounded (ADR 0020,
   limitations).
-  2026-12-04 (same branch, local; DVC not pushed): first `steps-v1.4` release,
+  2026-12-04 (same branch; versioned in `data/datasets.dvc`, `55855a46…`, 43 files): first
+  `steps-v1.4` release,
   `steps-v1.4+0281b301593d` (build report `20261204T222912499828Z-ea896395.json`), built from
   the same 394-entry evidence store as dataset v3: 36,308 rows and 623 rejections, as for v3.
   The four counter features are present on 84.2% of rows (model calls 90.9%, retrievals 100%,
@@ -1220,13 +1221,14 @@ frozen evaluation sets without tuning against them.
   is carried without the metrics note (`pipelines/model/tests`, 652 passed in WSL Ubuntu; Ruff
   clean). Open: the overhead verdicts themselves (and where those files live), measured under
   protocol v2.
-  The combined local branch declares it as `overhead-evidence-v4`, for `eval-contract-v5`.
-  2026-12-04 (combined local branch `local/integrate-passing-model`, before any real-pair
+  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for
+  `eval-contract-v5`.
+  2026-12-04 (branch `feature/real-pair-attribution-latency`, before any real-pair
   measurement): the latency gate counts only a report with `synthetic_workload: false`, so only
   real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
   reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
   (adds `fix-config-precedence`).
-  2026-12-04 (combined local branch, not pushed): every promotion gate passes for the first
+  2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for the first
   `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on
   that test split). Overhead: the three protocol v2 verdicts measured that day, all
@@ -1238,8 +1240,8 @@ frozen evaluation sets without tuning against them.
   evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
   disparity 0.081 against 0.10). `register-model` registered it as version 1 of
   `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
-  for GCP). Open: push the branches as PRs in merge order, `dvc push` the `steps-v1.4` release
-  and split, and CI.
+  for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  `feature/step-features-v2`.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

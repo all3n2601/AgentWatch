@@ -45,8 +45,8 @@ from replay_fixtures import write_experiment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 # The live contract is eval-contract-v5 (split-v5). split-v4 and split-v3 behavior is tested with
-# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema
-# it was validated against.
+# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and
+# split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema it was validated against.
 CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v2.toml"
 V1 = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v1.toml"
 V3_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v3.toml"
