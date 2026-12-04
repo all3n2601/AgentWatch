@@ -1,6 +1,7 @@
 import http from "node:http";
 import { z } from "zod";
 import {
+  analysisScriptSchema,
   FIXTURE_API_PORT,
   fixtureRunSchema,
   savedRunSchema,
@@ -9,6 +10,7 @@ import {
   type SavedRun,
 } from "./fixture-control";
 import { createIdentityFixture } from "./fixture-identity";
+import { emptyPathReport, emptySlowRunReport } from "./fixtures/analysis";
 
 // A scripted stand-in for the B01 live read API and the saved run history (/v1/runs), used only
 // by the browser tests. Every run it serves is synthetic test data registered by a test through
@@ -42,6 +44,17 @@ let savedHistoryDown = false;
 let liveListDown = false;
 /** While set, the live run state counts answer 503 (the list keeps working). */
 let liveCountsDown = false;
+/**
+ * Scripted run analysis answers by kind, scope key, task and model server; anything not scripted
+ * answers the worker's report for a scope with no runs.
+ */
+const analyses = new Map<string, { status: number; body: unknown }>();
+const analysisKey = (
+  kind: string,
+  scope: string,
+  task: string | null,
+  server: string | null,
+) => JSON.stringify([kind, scope, task, server]);
 
 const send = (res: http.ServerResponse, status: number, body?: unknown) => {
   if (body === undefined) return void res.writeHead(status).end();
@@ -237,6 +250,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       savedHistoryDown = false;
       liveListDown = false;
       liveCountsDown = false;
+      analyses.clear();
+      return send(res, 204);
+    }
+    if (req.method === "PUT" && parts[1] === "analysis") {
+      const script = analysisScriptSchema.safeParse(await bodyOf(req));
+      if (!script.success)
+        return send(res, 400, { detail: script.error.message });
+      const { kind, scope, task, model_server, status, body } = script.data;
+      analyses.set(analysisKey(kind, scope, task, model_server), {
+        status,
+        body,
+      });
       return send(res, 204);
     }
     if (req.method === "GET" && parts[1] === "requests")
@@ -361,6 +386,34 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     return "status" in scope
       ? send(res, scope.status, { detail: "Not allowed" })
       : send(res, 200, countRuns(scope.allows));
+  }
+  if (
+    parts.length === 4 &&
+    parts.slice(0, 3).join("/") === "v1/live/analysis" &&
+    (parts[3] === "slow-runs" || parts[3] === "paths")
+  ) {
+    const scope = identity.scopeKey(
+      req.headers.authorization,
+      url.searchParams.get("enterprise"),
+    );
+    if ("status" in scope)
+      return send(res, scope.status, { detail: "Not allowed" });
+    const task = parts[3] === "paths" ? url.searchParams.get("task") : null;
+    const server =
+      parts[3] === "paths" && task !== null
+        ? url.searchParams.get("model_server")
+        : null;
+    const scripted = analyses.get(
+      analysisKey(parts[3], scope.key, task, server),
+    );
+    if (scripted) return send(res, scripted.status, scripted.body);
+    return send(
+      res,
+      200,
+      parts[3] === "paths"
+        ? emptyPathReport(task, server)
+        : emptySlowRunReport(),
+    );
   }
   if (
     parts.length === 5 &&

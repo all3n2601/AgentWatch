@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  analysisScopeText,
   homeAudience,
   liveHomeQuery,
   liveScopeName,
@@ -93,4 +94,31 @@ test("the scope name is the member's enterprise, or an admin's choice by name wh
     }),
     "Unassigned runs",
   );
+});
+
+test("the Analysis subtitle names whose runs it covers, every enterprise only for an admin", () => {
+  const choices = [{ enterprise_id: SCOPE, name: "Acme" }];
+  const text = (
+    role: "platform_admin" | "enterprise_member",
+    enterprise: string | undefined,
+    memberEnterpriseName?: string,
+  ) => analysisScopeText({ role, enterprise, memberEnterpriseName, choices });
+  assert.equal(text("platform_admin", undefined), "every enterprise's runs");
+  assert.equal(text("platform_admin", "unassigned"), "the unassigned runs");
+  assert.equal(text("platform_admin", SCOPE), "the runs of Acme");
+  assert.equal(
+    analysisScopeText({
+      role: "platform_admin",
+      enterprise: SCOPE,
+      memberEnterpriseName: undefined,
+      choices: null,
+    }),
+    `the runs of enterprise ${SCOPE}`,
+  );
+  // A member is never described as reading every enterprise.
+  assert.equal(
+    text("enterprise_member", undefined, "Review Co"),
+    "the runs of Review Co",
+  );
+  assert.equal(text("enterprise_member", undefined), "your enterprise's runs");
 });

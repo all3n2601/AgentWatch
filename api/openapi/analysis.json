@@ -1,0 +1,1070 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AgentWatch live run analysis API",
+    "description": "Read-only analyses of the caller's live runs: unusually slow runs and where their extra seconds went, and the step paths of passed and failed runs. See docs/live-ingestion.md (Run analyses) for the rules and their limits. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access.",
+    "version": "live-contracts-v1"
+  },
+  "paths": {
+    "/v1/live/analysis/slow-runs": {
+      "get": {
+        "tags": [
+          "live run analysis"
+        ],
+        "summary": "Slow Runs",
+        "description": "Ended runs in the caller's scope that were unusually slow for their group (the same task, model server and limit setting): slower than 95% of the group's runs and more than 2 times its median, in groups of at least 20 timed runs. Each run's time and its parts (waiting for a runner slot, model calls, tools, retrieval, other) are measured from its own step ticks on one clock; runs that cannot be timed are counted by reason, never as zero. Reads the newest 10000 ended runs and lists the 50 with the most extra seconds. `estimated_model_queue` is an estimate from vLLM's server-wide counters, shared by overlapping runs. The worker reuses a report until the scope's ended runs, their applied records or their policy links change, checked on every request; `computed_at` is the database time the report's data was read, so a reused report keeps it.",
+        "operationId": "slow_runs_v1_live_analysis_slow_runs_get",
+        "parameters": [
+          {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlowRunReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement/lock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/live/analysis/paths": {
+      "get": {
+        "tags": [
+          "live run analysis"
+        ],
+        "summary": "Paths",
+        "description": "The scope's tasks with their passed (completed) and failed run counts, and for `task` the most common passed and failed step paths side by side. A path is the run's tool, retrieval and other steps in submission order (model calls left out), each named by its tool or step id, with failed steps marked. `model_server` keeps only runs whose model calls went to that server (`not recorded` for runs that name none). Tool arguments, such as which file a read opened, are not recorded. An observed difference, not a cause. The worker reuses a report until the scope's ended runs, their applied records or their policy links change, checked on every request; `computed_at` is the database time the report's data was read, so a reused report keeps it.",
+        "operationId": "paths_v1_live_analysis_paths_get",
+        "parameters": [
+          {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[^\\x00]*[^\\x00\\s][^\\x00]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task"
+            }
+          },
+          {
+            "name": "model_server",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[^\\x00]*[^\\x00\\s][^\\x00]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Server"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement/lock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AlignedRow": {
+        "properties": {
+          "passed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "passed",
+          "failed"
+        ],
+        "title": "AlignedRow",
+        "description": "One row of the side-by-side comparison: indexes into the passed and failed path's steps,\nor null where that side skipped the step."
+      },
+      "ErrorResponse": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationIssue"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorResponse"
+      },
+      "ModelQueueEstimate": {
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "title": "Seconds"
+          },
+          "typical_seconds": {
+            "type": "number",
+            "title": "Typical Seconds"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seconds",
+          "typical_seconds",
+          "extra_seconds"
+        ],
+        "title": "ModelQueueEstimate",
+        "description": "An estimate, shared by overlapping runs, of how long the run's model calls waited in\nvLLM's queue: the server's mean queue time per finished request while the run's samples\nwere taken, times the run's model calls, capped at its model time. vLLM reports queue time\nonly for the whole server, so runs open at the same time share the same mean. It is part of\nthe measured `model` time, not added to it. `typical_seconds` is the group's median."
+      },
+      "ModelQueueEstimateTotal": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          },
+          "model_extra_seconds": {
+            "type": "number",
+            "title": "Model Extra Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "extra_seconds",
+          "model_extra_seconds"
+        ],
+        "title": "ModelQueueEstimateTotal",
+        "description": "Over the slow runs that have an estimate: how many, the sum of their estimated extra\nqueue seconds, and the sum of their measured extra model seconds it is part of."
+      },
+      "ObservedPath": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed"
+            ],
+            "title": "Outcome"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/PathStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "model_servers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Model Servers"
+          },
+          "limit_settings": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Limit Settings"
+          },
+          "first_created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Created At"
+          },
+          "last_created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "runs",
+          "steps",
+          "model_servers",
+          "limit_settings",
+          "first_created_at",
+          "last_created_at"
+        ],
+        "title": "ObservedPath",
+        "description": "Runs of one outcome that took exactly the same steps in the same order, with the model\nservers and limit settings they ran with and when they were registered."
+      },
+      "PartTotal": {
+        "properties": {
+          "part": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "model",
+              "tools",
+              "retrieval",
+              "other"
+            ],
+            "title": "Part"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part",
+          "extra_seconds"
+        ],
+        "title": "PartTotal"
+      },
+      "PathComparison": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "model_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Server"
+          },
+          "passed_runs": {
+            "type": "integer",
+            "title": "Passed Runs"
+          },
+          "failed_runs": {
+            "type": "integer",
+            "title": "Failed Runs"
+          },
+          "unordered_runs": {
+            "type": "integer",
+            "title": "Unordered Runs"
+          },
+          "passed_path": {
+            "$ref": "#/components/schemas/ObservedPath"
+          },
+          "failed_path": {
+            "$ref": "#/components/schemas/ObservedPath"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AlignedRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "difference_rows": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Difference Rows"
+          },
+          "other_passed_paths": {
+            "items": {
+              "$ref": "#/components/schemas/ObservedPath"
+            },
+            "type": "array",
+            "title": "Other Passed Paths"
+          },
+          "other_failed_paths": {
+            "items": {
+              "$ref": "#/components/schemas/ObservedPath"
+            },
+            "type": "array",
+            "title": "Other Failed Paths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "model_server",
+          "passed_runs",
+          "failed_runs",
+          "unordered_runs",
+          "passed_path",
+          "failed_path",
+          "rows",
+          "difference_rows",
+          "other_passed_paths",
+          "other_failed_paths"
+        ],
+        "title": "PathComparison",
+        "description": "The most common passed path beside the most common failed path, aligned so the same step\nsits on the same row. `difference_rows` are the rows only one side took, empty when both\ntook the same steps. `other_*_paths` are the next most common variants, not drawn.\n`model_server` echoes the requested model server filter, null for every server."
+      },
+      "PathReport": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskOutcomes"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "tasks_truncated": {
+            "type": "boolean",
+            "title": "Tasks Truncated"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "model_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Server"
+          },
+          "server_outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ServerOutcomes"
+            },
+            "type": "array",
+            "title": "Server Outcomes"
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable"
+          },
+          "run_limit": {
+            "type": "integer",
+            "title": "Run Limit"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PathComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tasks",
+          "tasks_truncated",
+          "task_id",
+          "model_server",
+          "server_outcomes",
+          "comparable",
+          "run_limit",
+          "truncated",
+          "comparison"
+        ],
+        "title": "PathReport",
+        "description": "Tasks in the scope with ended runs (those with both a passed and a failed run first) and,\nfor the requested task, its runs per model server and its comparison. `comparison` is null\nwhen no task was requested or the selection lacks a passed or a failed run."
+      },
+      "PathStep": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "step_type": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "retrieval",
+              "other"
+            ],
+            "title": "Step Type"
+          },
+          "occurrence": {
+            "type": "integer",
+            "title": "Occurrence"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "step_type",
+          "occurrence",
+          "failed",
+          "reason"
+        ],
+        "title": "PathStep",
+        "description": "One step of a path. `name` is the tool name from a `tool-<n>-<name>` step id, otherwise\nthe step id without a trailing step number; `occurrence` counts earlier steps of the same\nname in the path (1 for the first). `failed` marks a step that ended failed (the runner\nrefused it or the tool failed); `reason` is the most common recorded failure reason among\nthe path's runs at that step, cut to 200 characters, and null for steps that did not fail.\nTool arguments, such as which file a read opened, are not recorded."
+      },
+      "RunGroup": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "model_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Server"
+          },
+          "limit_setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Setting"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "model_server",
+          "limit_setting",
+          "runs"
+        ],
+        "title": "RunGroup",
+        "description": "Runs compared with each other: the same task, model server and limit setting. A null\n`model_server` or `limit_setting` was not recorded for these runs, so they are grouped\nwithout it."
+      },
+      "ServerOutcomes": {
+        "properties": {
+          "model_server": {
+            "type": "string",
+            "title": "Model Server"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_server",
+          "passed",
+          "failed"
+        ],
+        "title": "ServerOutcomes",
+        "description": "The requested task's passed and failed runs on one model server (\"not recorded\" for runs\nwhose model calls name none)."
+      },
+      "SlowRun": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "group": {
+            "$ref": "#/components/schemas/RunGroup"
+          },
+          "group_median_seconds": {
+            "type": "number",
+            "title": "Group Median Seconds"
+          },
+          "group_percentile_seconds": {
+            "type": "number",
+            "title": "Group Percentile Seconds"
+          },
+          "run_seconds": {
+            "type": "number",
+            "title": "Run Seconds"
+          },
+          "typical_seconds": {
+            "type": "number",
+            "title": "Typical Seconds"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/TimePartSeconds"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "slowest_step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlowestStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_model_queue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelQueueEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "created_at",
+          "group",
+          "group_median_seconds",
+          "group_percentile_seconds",
+          "run_seconds",
+          "typical_seconds",
+          "extra_seconds",
+          "parts",
+          "slowest_step",
+          "estimated_model_queue"
+        ],
+        "title": "SlowRun"
+      },
+      "SlowRunReport": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/SlowRunRule"
+          },
+          "analysed_runs": {
+            "type": "integer",
+            "title": "Analysed Runs"
+          },
+          "run_limit": {
+            "type": "integer",
+            "title": "Run Limit"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "untimed_runs": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "no_single_top_step",
+                "missing_ticks",
+                "several_clocks",
+                "overlapping_steps"
+              ]
+            },
+            "type": "object",
+            "title": "Untimed Runs"
+          },
+          "judged_runs": {
+            "type": "integer",
+            "title": "Judged Runs"
+          },
+          "judged_groups": {
+            "type": "integer",
+            "title": "Judged Groups"
+          },
+          "small_group_runs": {
+            "type": "integer",
+            "title": "Small Group Runs"
+          },
+          "small_groups": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroup"
+            },
+            "type": "array",
+            "title": "Small Groups"
+          },
+          "slow_run_count": {
+            "type": "integer",
+            "title": "Slow Run Count"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          },
+          "extra_by_part": {
+            "items": {
+              "$ref": "#/components/schemas/PartTotal"
+            },
+            "type": "array",
+            "title": "Extra By Part"
+          },
+          "estimated_model_queue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelQueueEstimateTotal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "listed_limit": {
+            "type": "integer",
+            "title": "Listed Limit"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/SlowRun"
+            },
+            "type": "array",
+            "title": "Runs"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "analysed_runs",
+          "run_limit",
+          "truncated",
+          "untimed_runs",
+          "judged_runs",
+          "judged_groups",
+          "small_group_runs",
+          "small_groups",
+          "slow_run_count",
+          "extra_seconds",
+          "extra_by_part",
+          "estimated_model_queue",
+          "listed_limit",
+          "runs"
+        ],
+        "title": "SlowRunReport",
+        "description": "Unusually slow ended runs in the caller's scope and where their extra seconds went.\n\n`analysed_runs` ended runs were read, newest first, at most `run_limit`; `truncated` says\nolder ended runs exist and were not read. Of those, `untimed_runs` (by reason) could not be\ntimed and `small_group_runs` are in groups below the minimum, so neither is judged.\n`extra_by_part` sums every slow run's extra seconds per part; `runs` lists the slowest\n`listed_limit` by extra seconds."
+      },
+      "SlowRunRule": {
+        "properties": {
+          "percentile": {
+            "type": "number",
+            "title": "Percentile"
+          },
+          "median_multiple": {
+            "type": "number",
+            "title": "Median Multiple"
+          },
+          "min_group_runs": {
+            "type": "integer",
+            "title": "Min Group Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "percentile",
+          "median_multiple",
+          "min_group_runs"
+        ],
+        "title": "SlowRunRule",
+        "description": "The declared rule: a run is unusually slow when its time is above the group's\n`percentile` (linear interpolation, as PostgreSQL `percentile_cont`) and more than\n`median_multiple` times the group's median, in a group of at least `min_group_runs`."
+      },
+      "SlowestStep": {
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "title": "Step Id"
+          },
+          "step_type": {
+            "type": "string",
+            "enum": [
+              "model_call",
+              "tool",
+              "retrieval",
+              "other"
+            ],
+            "title": "Step Type"
+          },
+          "seconds": {
+            "type": "number",
+            "title": "Seconds"
+          },
+          "typical_seconds": {
+            "type": "number",
+            "title": "Typical Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_id",
+          "step_type",
+          "seconds",
+          "typical_seconds"
+        ],
+        "title": "SlowestStep",
+        "description": "The step whose time (queue plus execution) was furthest above the group's median for\nthe same step id; a group run without that step counts as 0 s for it."
+      },
+      "TaskOutcomes": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "passed",
+          "failed"
+        ],
+        "title": "TaskOutcomes",
+        "description": "A task's ended runs in the scope: passed (completed) and failed."
+      },
+      "TimePartSeconds": {
+        "properties": {
+          "part": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "model",
+              "tools",
+              "retrieval",
+              "other"
+            ],
+            "title": "Part"
+          },
+          "seconds": {
+            "type": "number",
+            "title": "Seconds"
+          },
+          "typical_seconds": {
+            "type": "number",
+            "title": "Typical Seconds"
+          },
+          "extra_seconds": {
+            "type": "number",
+            "title": "Extra Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part",
+          "seconds",
+          "typical_seconds",
+          "extra_seconds"
+        ],
+        "title": "TimePartSeconds",
+        "description": "One part of a run's time: the run's seconds, the group's median seconds for that part,\nand the difference (negative when the part was quicker than typical)."
+      },
+      "ValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Loc"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Msg"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationIssue"
+      }
+    }
+  }
+}
