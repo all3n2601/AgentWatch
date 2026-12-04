@@ -5,6 +5,13 @@ owner). Protocol version `instrumentation-overhead-acceptance-v2`. Version 1 is
 [`instrumentation-overhead-acceptance-v1`](instrumentation-overhead-protocol.md), kept
 unchanged with its results in [the A07 report](instrumentation-overhead-report.md).
 
+**Depends on `feature/evaluate-promotion-gates`.** The `instrumentation_overhead` promotion gate
+this protocol feeds, its declaration `pipelines/model/overhead-evidence.toml` (the strict
+decision, the required measurements below, and the acceptance protocol a verdict must record)
+and `agentwatch_model.evidence_gates`, which judges the verdicts, are on that branch. Merge order:
+`feature/evaluate-promotion-gates` first, then this branch. That branch does not import this
+one; until this one merges, nothing writes a v2 verdict, so the gate stays `not_evaluated`.
+
 ## Why a second version
 
 Under v1, the three `within_budget` verdicts each carry a protocol deviation:
@@ -36,9 +43,12 @@ thresholds must not be tuned after results are seen:
 - **Identical settings** recorded for each GPU attempt, **shared evidence and redaction**, and
   **outputs**.
 
-The verdict is computed by `python -m agentwatch_data.overhead_verdict`, which records
-`instrumentation-overhead-acceptance-v2` by default. With `--acceptance-protocol
-instrumentation-overhead-acceptance-v1`, it re-judges v1 results under the same rule.
+The verdict is computed by `python -m agentwatch_data.overhead_verdict` (or `make
+overhead-verdict`), which records the acceptance protocol it is given:
+`--acceptance-protocol` (`ACCEPTANCE_PROTOCOL`) is required and has no default. Pass
+`instrumentation-overhead-acceptance-v2` for attempts measured under this protocol, and
+`instrumentation-overhead-acceptance-v1` to re-judge v1 results under the same rule, so they are
+never labeled v2.
 
 ## Measurements the gate requires
 
@@ -96,7 +106,10 @@ If a condition breaks during an attempt, the attempt finishes and is reported, m
 **deviated**, with what changed and when. Examples: a closed application restarts, or the
 laptop leaves AC power. A deviated attempt uses one of the four slots. A combined verdict that
 includes a deviated attempt is reported, but it cannot be accepted as overhead evidence for
-promotion.
+promotion. The verdict records it: `overhead_verdict --deviated <attempt number>=<reason>`
+(repeated for each deviated attempt) stores the reason in that attempt's `deviation` and sets
+the group's `deviated` to `true`. The gate refuses a group marked `deviated`. The operator also
+keeps the deviation in the attempt notes.
 
 ## Limitations
 
