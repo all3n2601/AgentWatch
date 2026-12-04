@@ -2490,6 +2490,12 @@ and 14. No migration: keys already record `created_by`.
   ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
   `pytest` 904 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
   The exported contracts match the committed ones apart from line endings.
+- [x] CI fix, 2026-12-04: the `javascript` job of PR #122 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" in all four layout projects,
+  the failure #120 fixed in `fe5f16a`: under software WebGL each audited Home load takes about
+  2 s. The test is split into one test per Home state in the same way, with the base branch's
+  assertions; `auth-layout.spec.ts` 40 of 40 passed locally. `fix/enterprise-home-and-search`
+  has the same split, so a merge of both branches keeps that branch's version of the test.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
 
 ### Web sign-in and the admin dashboard — 2026-12-02
