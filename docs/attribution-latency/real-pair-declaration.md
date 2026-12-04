@@ -2,7 +2,7 @@
 
 Declared on 2026-12-04 (UTC), committed before any measurement session, as the synthetic
 workload was in `796c38e`. It fixes how the `attribution_latency` promotion gate
-(`eval-contract-v4`, `[overhead] max_attribution_latency_p95_seconds = 15.0`) is measured for
+(`eval-contract-v5`, `[overhead] max_attribution_latency_p95_seconds = 15.0`) is measured for
 the first real model pair: real agent runs on the GPU laptop, the live worker serving that pair,
 and the dashboard's poll interval. The 2026-11-18 reports in this folder measured the synthetic
 test pair and can never count for a real pair. The run procedure is in
@@ -11,7 +11,7 @@ test pair and can never count for a real pair. The run procedure is in
 ## Model pair
 
 - **Which pair.** The first classifier, regressor and calibration trained on `step-features-v2`
-  (18 model inputs) and calibrated under `eval-contract-v4`. It does not exist yet, so its
+  (18 model inputs) and calibrated under `eval-contract-v5`. It does not exist yet, so its
   identity is not written here.
 - **Identity fixed before the session.** The script's `preflight` mode starts the worker with the
   pair folders, checks that the worker serves them and writes `pair-identity.json`
@@ -33,7 +33,9 @@ test pair and can never count for a real pair. The run procedure is in
   promotion until its gates pass. The expected state is `ready_not_promoted`
   (`ready_promoted` if the pair does not block promotion). Before any agent runs, the tool loads
   the folders with the worker's own loader and refuses to start unless the served identity
-  equals them. The report records the pair under `pair` and the served status under
+  equals them. That loader checks the pair's features against the checkout's 18
+  `step-features-v2` model inputs, so the session runs from a checkout that serves
+  `step-features-v2`. The report records the pair under `pair` and the served status under
   `model_status`, whose identity the gate compares with the evaluated pair.
 
 ## Workload
@@ -44,18 +46,23 @@ test pair and can never count for a real pair. The run procedure is in
   at a time. Each run's live steps are attributed by the worker as for any live run.
 - **Backend.** vLLM v0.32.0 serving `Qwen/Qwen3-1.7B@70d244cc86cc` (BF16) through the Compose
   `vllm` profile (`make vllm-up`) on the RTX 5070 Laptop GPU, called with
-  `--model-backend vllm`, the backend of the replay batches the pair is trained on. No DCGM or
-  GPM sampling (`--dcgm-url` and `--gpm-file` not given). Agent `--run-timeout` is 600 s (under
-  the 769 s vLLM sample budget); the tool stops a run still going after 720 s. The concurrency
-  policy is the fresh database's baseline (version 0, no limits).
+  `--model-backend vllm --model Qwen/Qwen3-1.7B@70d244cc86cc`, the backend of the replay
+  batches the pair is trained on; the model is passed explicitly, so `VLLM_MODEL` cannot change
+  it. No DCGM or GPM sampling: the script unsets `AGENTWATCH_DCGM_URL` and
+  `AGENTWATCH_GPM_FILE` for the agent and records the effective values in `session.txt`.
+  Agent `--run-timeout` is 600 s (under the 769 s vLLM sample budget); the tool stops a run
+  still going after 720 s. The concurrency policy is the fresh database's baseline (version 0,
+  no limits).
 - **Client.** The tool's poller plays the dashboard: it reads each registered run's
   `GET .../attributions` with the cursor every 2.0 s (the dashboard's `LIVE_POLL_INTERVAL_MS`)
   on a fixed schedule independent of step completion. The dashboard itself is not open.
 - **Steps measured.** Every step whose terminal event (`completed`, `failed` or `cancelled`) the
-  agent sends, the root `agent-run` and `verify-tests` steps included. Each run has at least
-  three (root, one model call, `verify-tests`); the six tasks had 8 to 11 steps per passing run on
-  Ollama, so about 150 to 200 steps are expected and at least 54 are certain, above the gate's
-  30-step minimum.
+  agent sends, the root `agent-run` and `verify-tests` steps included. Two per run are certain,
+  the root and the first model call, so at least 36 steps; `verify-tests` runs only when the
+  model gives a final answer. The six tasks had 8 to 11 steps per passing run on Ollama, so
+  about 150 to 200 steps are expected. The gate's 30-step minimum (`MIN_LATENCY_STEPS` in
+  `pipelines/model/src/agentwatch_model/evidence_gates.py`, being added on
+  `feature/evaluate-promotion-gates`) makes a report with fewer steps inconclusive.
 - **Worker and database.** One worker process (`uvicorn`, no reload) started by the script in
   WSL Ubuntu on `127.0.0.1:8091`, against a dedicated database `agentwatch_latency` in the
   Compose PostgreSQL on Windows, created empty for the measurement and kept afterwards as
@@ -69,6 +76,11 @@ test pair and can never count for a real pair. The run procedure is in
   delivery retry counts against the latency; the agent's own batching before the first request
   (its periodic flush) is not included. With a fixed-rate poller the figure includes a share of
   one poll interval that depends on when the step finished, at most one interval.
+- **Closing counter reading.** Under `step-features-v2`, while a run is open the worker keeps a
+  step pending until each CPU counter read on its clock has a reading at or after the step's
+  finish (up to about one 250 ms sampling interval later), or until the run closes. Its row is
+  then written by the next poll's read or by the pass after the close. That wait is part of the
+  measured client and server-side latency, as it is for a dashboard user.
 - **Server-side latency**, also reported: `committed_at - step_terminal_received_at`, both from
   the database clock, never compared with the client clock.
 - **Acceptance.** The result is within the limit only if all of these hold for the session:
@@ -86,13 +98,16 @@ test pair and can never count for a real pair. The run procedure is in
 
 - **One session** of the 18 declared runs. The count is fixed: the session never stops early
   on a good or bad number and is never repeated to obtain a better one.
-- **Failures are kept.** An agent run that exits with a code other than 0 (task passed) or 1
-  (task failed, evidence delivered), registers no live run, or is still running after 720 s,
-  and a malformed attributions page, stop the session at once; its report is written with
-  `status: "failed"`, the error and every step seen so far, and is kept and reported. A task the
-  model fails (exit 1) is a real run and is measured, not dropped. A failed poll (network error)
-  is retried at the next tick and counted in `failed_polls`; the affected steps keep their
-  longer latency.
+- **Failures are kept.** These stop the session at once: an agent run that exits with a code
+  other than 0 (task passed) or 1 (task failed or cancelled), registers no live run, or is
+  still running after 720 s; an exit 0 or 1 for which the proxy did not see the API accept a
+  close of the run (a run change to a terminal state) and acknowledge every terminal event
+  `applied`, since an exit code alone does not prove delivery; a malformed attributions page;
+  and SIGTERM or SIGHUP to the tool (the current agent is stopped). The session's report is
+  then written with `status: "failed"`, the error and every step seen so far, and is kept and
+  reported. A task the model fails (exit 1, delivery confirmed) is a real run and is measured,
+  not dropped. A failed poll (network error or cut-off response) is retried at the next tick
+  and counted in `failed_polls`; the affected steps keep their longer latency.
 - **After a failed session.** A new session may follow only after a commit to this file names
   the failure, its cause and the change made. The failed report stays in the record beside the
   new one. A completed session is never repeated.
@@ -123,7 +138,7 @@ checks show other activity is kept and reported as a protocol deviation, not rer
 `report_version` (`attribution-latency-v1`), `status`, `synthetic_workload: false`, the workload
 (tasks, rounds, run order, agent command, poll interval, timeouts), `pair` (folders and the six
 identity values), `model_status` as served, `model_states_seen`, `feature_versions_seen`,
-`limit_p95_seconds` and `limit_source` (naming `eval-contract-v4`), the machine, the git revision
+`limit_p95_seconds` and `limit_source` (naming `eval-contract-v5`), the machine, the git revision
 (tracked files must be unmodified), UTC start and finish, each agent run (task, live run IDs,
 exit code, timeout flag, wall time, log file), `steps`, `per_step` (run, step, task, terminal
 state and acknowledgement, client and server-side latency, model outcome, feature version),

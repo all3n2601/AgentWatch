@@ -21,8 +21,9 @@ SPLIT=<split file>` writes the candidates folder and `make calibrate SPLIT=<the 
 calibration folder (defaults `.data/candidates/` and `.data/calibration/`; see
 [model training](model-training.md) and [model calibration](model-calibration.md)).
 
-The current M03/M04 pair is **not promoted**: its `calibration.json` records
-`blocks_promotion: true` because four `eval-contract-v3` gates are `not_evaluated`. The worker
+The M03/M04 pair is **not promoted**: its `calibration.json` records `blocks_promotion: true`
+because four gates of `eval-contract-v3`, under which it was calibrated, are `not_evaluated`. A
+pair calibrated under the current `eval-contract-v5` is judged on the same gates. The worker
 refuses it (`not_promoted_refused`) unless `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1`, and then labels
 every prediction not promoted. Promotion, rollback and registry loading are M05; the worker reads
 local folders only and never changes a pair's promotion state.
@@ -114,10 +115,11 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 
 - **Statistic and limit.** Nearest-rank p95 of client latency over every step of a run (poll
   interval included), against `max_attribution_latency_p95_seconds = 15.0` from
-  `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the "95th percentile time from
-  step completion to a visible attribution"). A run is within the limit only if p95 is at most
-  15.0 s and every step became visible within the timeout; a step never visible makes the run
-  inconclusive.
+  `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the contract in force on
+  2026-11-18, the "95th percentile time from step completion to a visible attribution"; the
+  current `eval-contract-v5` keeps the same limit, and new reports name it). A run is within
+  the limit only if p95 is at most 15.0 s and every step became visible within the timeout; a
+  step never visible makes the run inconclusive.
 - **Model pair.** The synthetic test pair (`write_synthetic_pair` from
   `packages/attribution/tests/pair_fixtures.py`, `blocks_promotion=True`, versions
   `training-v1+synthetic` and `calibration-v1+synthetic`), served with
@@ -234,18 +236,23 @@ session. The tool runs on Linux (WSL Ubuntu on the GPU laptop):
 - Its poller reads each run's attributions every poll interval on a fixed schedule, as the
   dashboard does, and times each terminal step to the first poll response holding its row.
 - It writes one `attribution-latency-v1` report with `synthetic_workload: false`, the fields the
-  `attribution_latency` gate reads, `pair` and `agent_runs`. A failed session (an agent exit
-  other than 0 or 1, a run with no registration or past its timeout, a malformed page) is written
-  with `status: "failed"` and exit `1`; a failed poll is retried at the next tick and counted.
+  `attribution_latency` gate reads, `pair` and `agent_runs`. A failed session is written with
+  `status: "failed"` and exit `1`: an agent exit other than 0 or 1; an exit 0 or 1 without an
+  accepted close of the run and every terminal event acknowledged `applied`, as seen by the
+  proxy; a run with no registration or past its timeout; a malformed page; or SIGTERM or SIGHUP
+  to the tool, which stops the current agent first. A poll that fails on the network or with a
+  cut-off response is retried at the next tick and counted.
 
-`deploy/diagnostics/real-pair-attribution-latency.sh` wraps it with the declared settings: it
-checks the model server, starts the worker on `127.0.0.1:8091` with the pair and
+`deploy/diagnostics/real-pair-attribution-latency.sh` wraps it with the declared settings
+(the model passed with `--model`, DCGM and GPM sampling unset for the agent): it checks the
+model server, starts the worker on `127.0.0.1:8091` with the pair and
 `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` against a dedicated database, takes the host checks and
 writes everything to `.data/attribution-latency/real-pair-<mode>-<UTC time>/`
 (`session.txt`, `environment-before.txt`, `environment-after.txt`, `worker.log`,
 `model-status.json`, `agent-logs/`, `agent-runs/`, then `pair-identity.json` or `report.json`
-with `report.json.sha256`). It refuses a dev or test database, a busy port 8091, modified tracked
-files (in a session) and existing evidence.
+with `report.json.sha256`). It parses the database URL and refuses a missing database name, a
+`dbname` or `service` parameter, and the dev or test database (decoded, in any case); it also
+refuses a busy port 8091, modified tracked files (in a session) and existing evidence.
 
 **Before the session (Windows, repository root).** Start PostgreSQL and vLLM, and create the
 empty database once:

@@ -1363,13 +1363,18 @@ frozen evaluation sets without tuning against them.
   there after the pre-flight, before the session. `agentwatch_worker.agent_run_latency` times
   real agent runs through a recording proxy and checks that the worker serves the given pair
   folders; `deploy/diagnostics/real-pair-attribution-latency.sh` starts the worker with the pair
-  and records host checks. The latency reports now name `eval-contract-v4` (the worker test that
-  still pinned `eval-contract-v3` failed on this base). Verified with synthetic fixtures only in
+  and records host checks. The latency reports now name `eval-contract-v5`, which
+  `feature/step-features-v2` (merged into this branch) pins. Verified with synthetic fixtures only in
   WSL Ubuntu: `services/worker/tests/test_{agent_run,attribution}_latency.py`,
   `deploy/diagnostics/tests/test_real_pair_attribution_latency.py` and
-  `pipelines/model/tests/test_evidence_gates.py` (101 passed, 1 skipped), including the gate
-  passing a completed real-run report only for the measured pair; Ruff passed. Open: the pair
-  itself (`step-features-v2`), the pre-flight and the session on an idle laptop.
+  `pipelines/model/tests/test_evidence_gates.py` (114 passed, 1 skipped for no test database),
+  including the gate passing a completed real-run report only for the measured pair; Ruff
+  passed. Review fixes (same day, branch renamed `feature/real-pair-attribution-latency`, with
+  `feature/step-features-v2` merged in): an agent exit 0 or 1 counts only when the proxy saw the
+  run's close accepted and every terminal event applied; cut-off responses, SIGTERM and SIGHUP
+  end in a failed report; the pre-flight takes 18-input pairs and refuses 14-input ones; the
+  script parses the database URL, passes the model explicitly and unsets DCGM and GPM sampling.
+  Open: the pair itself (`step-features-v2`), the pre-flight and the session on an idle laptop.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)
