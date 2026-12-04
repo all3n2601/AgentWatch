@@ -12,7 +12,9 @@ under `eval-contract-v3` (`1cab0cbe`, accepted). It is **not promotable**: `cali
 records `blocks_promotion: true`, because four contract gates are `not_evaluated`: held-out
 injection method, unseen tasks, instrumentation overhead and attribution latency. Serve it only
 behind a flag that labels it as not promoted, or not at all, until a pair has
-`blocks_promotion: false`.
+`blocks_promotion: false`. From 2026-12-04 (local, unmerged) the pipeline evaluates those four
+gates ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)); on
+dataset v1 they still cannot all pass, so a recalibrated pair still blocks promotion.
 Promotion checks and rollback are M05.
 
 ## Artifacts

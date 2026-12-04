@@ -77,14 +77,95 @@ maximum of 0.974242 (`queue_seconds`, `retrieval`) against the 0.98 bound. On th
 The clean-step gate is applied to `clean` steps alone because `baseline` steps are the reference
 the label noise threshold is computed from, so they pass almost by construction.
 
-Some gates cannot be evaluated yet and are reported as not evaluated until their evidence exists:
+Some gates cannot pass yet because their evidence does not exist. Each is reported with its
+reason, and any outcome other than pass blocks promotion:
 
 | Gate | Needs |
 |---|---|
-| Unseen tasks, and task-grouped bootstrap intervals | More than one task per split: dataset v1 has one training task group, an empty validation split, and an interim `task_id` on CPU and coding rows |
-| Held-out injection method, as a model gate | A model evaluated on a split where it is held out; `split-v2` holds out `worker_queue_blocker` and records the check, but no model or rule evaluation has run |
-| Mixed-contention gain | At least 30 scored mixed test steps in a split whose test rows share one feature definition; dataset v1's test split mixes two, so evaluation refuses it |
-| Calibration, abstention, and validation-dependent gates | A non-empty validation split; dataset v1 has none, so these are inconclusive |
+| Unseen tasks, and task-grouped bootstrap intervals | More than one task group in test and in training; dataset v1 under `split-v3` has one of each, so the gate cannot pass (`inconclusive`) |
+| Held-out injection method | At least one injection method only in test, with contended labeled test rows of classes training learned from another method; dataset v1 has no row of either held-out method, so the gate cannot pass |
+| Instrumentation overhead | A declared A07 overhead verdict; none is declared yet, so the gate is `not_evaluated` |
+| Attribution latency | A latency report that measured the evaluated model pair; the committed reports measured the synthetic test pair only |
+
+The model pipeline has not yet been rerun on dataset v1 with these gates; the outcomes above are
+what the rules give on data of its shape (`test_dataset_v1_shaped_data_still_blocks_promotion`).
+
+## Generalization and evidence gates
+
+Implemented on 2026-12-04 on branch `feature/evaluate-promotion-gates` (local, not merged).
+The contract's thresholds and this contract version are unchanged: these gates apply the values
+already in `[splits]` and `[overhead]`.
+
+**Unseen tasks** (`agentwatch_model.generalization_gates`, judged by `make train-candidates` and
+carried into the calibration report). Task groups are read from each row's `task_group`, or its
+`task_id` when it has none, for train, validation and test, so the same code serves any split
+method that groups by task:
+
+- `fail` when the test split shares a task group with training or validation
+  (`require_unseen_tasks = true`);
+- `inconclusive` when test or training has fewer than two task groups (the contract's
+  `[splits]` note: evaluating unseen tasks needs more than one task group per split), or test
+  has no rows;
+- `pass` otherwise.
+
+**Held-out injection method** (same module). Injection methods come from each row's
+`injection_method`, a mixed method counting as each of its parts. A method counts when it
+appears only in the test split (in no train or validation row), its test rows carry at least
+one contended label (a class other than `none` or `mixed`), and training learned every one of
+those classes from rows of another injection method:
+
+- `pass` when at least `held_out_injection_methods` (1) methods count;
+- `fail` when fewer methods than that appear only in test at all;
+- `inconclusive` when enough methods appear only in test but too few count (no contended
+  label, or a class training never learned), or when rows do not record `injection_method`.
+
+This is the contract's count. The `split-v3` file's own `held_out` check is stricter: it is
+`met` only when every method its assignment lists has test rows, so the two can disagree; the
+gate follows the contract. Both gates report, for each test task group and each method found
+only in test, the model's and the rules' four-class macro F1 and per-class recall on
+single-class steps (joint-only mixed steps are never scored). These metrics decide nothing: the
+contract sets no per-group or per-method threshold, and adding one needs a new contract
+version. The calibration report carries both gates from the candidates report; their metrics
+there are predictions before abstention.
+
+**Instrumentation overhead** (`agentwatch_model.evidence_gates`, judged by `make calibrate`).
+See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
+
+**Attribution latency** (same module, judged by `make calibrate`). It reads one
+`attribution-latency-v1` report (`make measure-attribution-latency`), given with its SHA-256
+(`LATENCY_REPORT=... LATENCY_SHA256=...`, or `--attribution-latency-report` and
+`--attribution-latency-sha256`). The report counts only when its SHA-256 matches, its
+`limit_source` names this contract version and its `limit_p95_seconds` equals
+`max_attribution_latency_p95_seconds`, a model was serving, and the served identity's
+`training_version`, `calibration_version` and model file SHA-256 values equal the pair being
+calibrated. Otherwise the gate is `not_evaluated` with the reason. A failed run, a served model
+that changed during the run, or any step that never became visible is `inconclusive`. The
+nearest-rank p95 of client latency is recomputed from the report's steps and must match the
+value it records; at most 15.0 s passes, above it fails. Because the calibration version is
+fixed by `calibration.toml`, the report can be measured on the calibrated pair and `make
+calibrate` run again with it. The committed reports in `docs/attribution-latency/` measured the
+synthetic test pair, so they never count for a trained model.
+
+### Instrumentation-overhead evidence
+
+Which A07 verdicts count is the repository owner's decision. It is declared in
+`pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`), committed with no verdict
+accepted, so the gate is `not_evaluated` ("No overhead evidence declared"). Each accepted entry
+names a verdict file by SHA-256, the group's `host_label` and measurement `protocol` (an
+instrumentation protocol, never an admission one), the optimization contract version and
+identifier the verdict was judged under, and the reason it counts. The declaration also names
+the evaluation contract it is for; another contract version needs a new declaration. Change
+`version` with every change to the list.
+
+`make calibrate OVERHEAD_VERDICTS="<file> ..."` (or `--overhead-verdict`, repeated) gives the
+files. A declared verdict counts only when a given file has its SHA-256, the file is an
+`overhead-verdict-v1` report under `instrumentation-overhead-acceptance-v1`, it was judged under
+the declared optimization contract, exactly one group matches the declared host label and
+protocol, and that group's budget equals `max_median_wall_time_increase` (0.05). Its verdict
+maps `within_budget` to pass, `over_budget` to fail, and `inconclusive` and `not_evaluated` to
+themselves. Every declared verdict must pass: any fail fails the gate; otherwise a missing or
+unusable verdict leaves it `not_evaluated`, and an inconclusive one `inconclusive`. Given files
+that are not declared are listed in the gate and never counted.
 
 ## Promotion
 

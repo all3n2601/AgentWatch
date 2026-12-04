@@ -1075,6 +1075,28 @@ frozen evaluation sets without tuning against them.
   mostly missing in train too. The held-out model calls are slower than the train steps (median
   `execution_seconds` 0.71 s against 0.15 s) but almost all lie inside the train range (0.8% above
   its maximum). The effect of either on the held-out misses was not tested.
+  2026-12-04 (branch `feature/evaluate-promotion-gates`, local and unmerged, no PR): the four
+  promotion gates that were always `not_evaluated` are now evaluated
+  ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)); no
+  contract value or version changed. `make train-candidates` judges unseen tasks and the
+  contract's held-out-injection-method count on the split's rows, read generically from
+  `task_group`/`task_id` and `injection_method`, with per-test-group and per-method metrics
+  reported, not gated. `make calibrate` judges instrumentation overhead from the A07 verdicts
+  that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`) accepts, checked by
+  SHA-256, host label, protocol, optimization contract and budget, and attribution latency from
+  one `attribution-latency-v1` report given with its SHA-256 that names this contract and
+  measured the calibrated pair. The declaration is committed empty: which verdicts count is
+  Benoy's open decision, so overhead stays `not_evaluated`. On data shaped like dataset v1 (one
+  training and one test task group, no held-out-method row) unseen tasks is `inconclusive`,
+  held-out method `fail`, and promotion stays blocked
+  (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun on dataset
+  v1 itself. Verified in WSL Ubuntu with synthetic fixtures only:
+  `pipelines/model/tests pipelines/data/tests` 1,939 passed (LightGBM tests included);
+  `tests/contract`, `packages/attribution/tests` and the worker latency tests 180 passed, 5
+  skipped (DVC data not pulled, no test database); Ruff check and format clean. Open: Benoy's
+  choice of overhead verdicts (and where those files live), a latency report of a real
+  calibrated pair, more than one task group in test and in training, and held-out-method rows
+  in a release.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
