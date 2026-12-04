@@ -61,8 +61,11 @@ make calibrate SPLIT=<split.json> \
   LATENCY_REPORT=<attribution-latency-report.json> LATENCY_SHA256=<its SHA-256>
 ```
 
-Only verdicts the declaration accepts count, and a latency report counts only when it measured
-this calibrated pair; the rules are in
+`OVERHEAD_VERDICTS` is split on spaces, so give relative paths without spaces; for a path with
+spaces, run `python -m agentwatch_model.calibrate` with `--overhead-verdict`, repeated. Only
+verdicts the declaration accepts count, the overhead gate needs one for every measurement the
+declaration requires, and a latency report counts only when it measured this calibrated pair
+with at least 30 steps; the rules are in
 [the evaluation contract](evaluation-contract.md#generalization-and-evidence-gates). Without
 them both gates are `not_evaluated` and the calibration blocks promotion.
 
