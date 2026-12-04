@@ -523,11 +523,16 @@ verification passed.
   generation injector of the `inference` condition (and of `mixed`, when it includes
   `inference`) with the prefill flood (`prefill-flood-openai-chat-v1`, ADR 0011):
   `--prefill-concurrency` (2) long-prompt, one-token requests of about
-  `--prefill-prompt-tokens` (2048) tokens, the A06 sweeps' settings. It needs
-  `--model-backend vllm` and is refused before anything runs on any other backend. The label
-  class stays `inference`; the rows' `injection_method` names the flood, so `split-v3` and later
-  keep them on declared test tasks. `experiment.json` records the method under
-  `protocol.injectors.inference`; the default protocol is unchanged.
+  `--prefill-prompt-tokens` (2048, at least 512 so the server's prompt size can fall within the
+  15% the activity check allows) tokens, the A06 sweeps' settings. Each method's settings are
+  refused with the other method. It needs `--model-backend vllm`, and it is refused before
+  anything runs on any other backend and on any task outside the live split assignment's test
+  task groups (`fix-window-count` and `fix-median-even` under `split-v3`): `split-v3` and later
+  refuse to split a release with a held-out-method row on any other task, and the evidence store
+  cannot drop an experiment once added. The label class stays `inference`; the rows'
+  `injection_method` names the flood. `experiment.json` records the method,
+  `prefill-flood-openai-chat-v1`, under `protocol.injectors.inference`; the default protocol is
+  unchanged.
 - **Evidence** in `.data/agent-experiments/<task>-<UTC time>-<id>/`: `experiment.json` (the
   declared protocol, source, every replay's role, condition, run ID, state and step timings,
   baseline variability, per-step comparisons with the baseline, and checks, rewritten after

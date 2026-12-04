@@ -24,6 +24,7 @@ host is not proof that the injector caused it.
 
 import functools
 import math
+import re
 import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ from agentwatch_injectors.injection_set import InjectionCancelled, InjectionSet
 from agentwatch_injectors.prefill import (
     MAX_PREFILL_CONCURRENCY,
     MAX_PROMPT_TOKENS,
+    PREFILL_METHOD,
     PrefillFloodInjector,
 )
 from agentwatch_injectors.retrieval import (
@@ -75,6 +77,29 @@ CONDITIONS = (*INJECTOR_KINDS, "mixed")
 COMPETING, PREFILL_FLOOD = "competing", "prefill-flood"
 INFERENCE_METHODS = (COMPETING, PREFILL_FLOOD)
 PREFILL_BACKEND = "vllm"
+# Each method's own injector settings; the other method's are refused rather than ignored.
+METHOD_OPTIONS = {
+    COMPETING: ("inference_concurrency", "inference_num_predict"),
+    PREFILL_FLOOD: ("prefill_concurrency", "prefill_prompt_tokens"),
+}
+# The A06 capacity sweeps' prefill-flood settings (sweep_protocol.INJECTOR_CONCURRENCY and
+# INJECTOR_PROMPT_TOKENS). sweep_protocol imports this module, so they are repeated here and a
+# test pins them equal.
+DEFAULT_PREFILL_CONCURRENCY = 2
+DEFAULT_PREFILL_PROMPT_TOKENS = 2048
+# Below this, the chat template, nonce line and whole filler lines (about 30 to 50 tokens) could
+# put the server's prompt size outside PREFILL_PROMPT_TOKENS_TOLERANCE of the target, and the
+# flood would never count as active.
+MIN_PREFILL_PROMPT_TOKENS = 512
+# The test task groups of the live split assignment
+# (pipelines/data/src/agentwatch_data/split-assignment-v3.toml, test_task_groups). Every split
+# refuses a release with a held-out-method row on any other task, and an experiment added to the
+# immutable evidence store cannot be taken out, so the flood is refused on other tasks before
+# anything runs. The agent does not depend on agentwatch_data, so the groups are repeated here
+# and a test pins them to the assignment the live evaluation contract selects.
+PREFILL_TEST_TASK_GROUPS = ("fix-window-count", "fix-median-even")
+# A task ID is its group plus `-r<revision>` (agentwatch_data.replay_labels.task_group).
+REVISION_SUFFIX = re.compile(r"-r[0-9]+\Z")
 MIN_BASELINE_REPLAYS = 3
 MAX_REPLAYS_PER_ROLE = 20
 # Declared before measuring: the implementation plan's 10-15% clean-replay variability target,
@@ -102,9 +127,8 @@ class ExperimentSettings:
     inference_num_predict: int = 128
     retrieval_threads: int = 2
     inference_method: str = COMPETING
-    # The A06 capacity sweeps' prefill-flood settings (sweep_protocol.INJECTOR_*).
-    prefill_concurrency: int = 2
-    prefill_prompt_tokens: int = 2048
+    prefill_concurrency: int = DEFAULT_PREFILL_CONCURRENCY
+    prefill_prompt_tokens: int = DEFAULT_PREFILL_PROMPT_TOKENS
 
     def __post_init__(self):
         if not MIN_BASELINE_REPLAYS <= self.baseline_replays <= MAX_REPLAYS_PER_ROLE:
@@ -128,6 +152,8 @@ class ExperimentSettings:
             raise ValueError(f"inference_method must be one of {INFERENCE_METHODS}")
         require_count("prefill_concurrency", self.prefill_concurrency, MAX_PREFILL_CONCURRENCY)
         require_count("prefill_prompt_tokens", self.prefill_prompt_tokens, MAX_PROMPT_TOKENS)
+        if self.prefill_prompt_tokens < MIN_PREFILL_PROMPT_TOKENS:
+            raise ValueError(f"prefill_prompt_tokens must be at least {MIN_PREFILL_PROMPT_TOKENS}")
         for name in ("ramp_seconds", "injection_margin_seconds"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0):
@@ -148,6 +174,20 @@ class ExperimentSettings:
                 f"not {model_backend!r}"
             )
 
+    def require_task(self, task_id: str) -> None:
+        """Refuse a prefill flood on a task the split assignment does not declare as test."""
+        group = REVISION_SUFFIX.sub("", task_id)
+        if (
+            self.inference_method == PREFILL_FLOOD
+            and self.injects_inference()
+            and group not in PREFILL_TEST_TASK_GROUPS
+        ):
+            raise ValueError(
+                f"inference_method {PREFILL_FLOOD!r} is the held-out method, allowed only on the "
+                f"split's test task groups {list(PREFILL_TEST_TASK_GROUPS)}, not {group!r}: on "
+                "any other task its rows would block every split"
+            )
+
     def inference_protocol(self) -> dict:
         # The default protocol is unchanged, so its experiments keep their recorded form.
         if self.inference_method == COMPETING:
@@ -156,7 +196,7 @@ class ExperimentSettings:
                 "num_predict": self.inference_num_predict,
             }
         return {
-            "method": self.inference_method,
+            "method": PREFILL_METHOD,
             "concurrency": self.prefill_concurrency,
             "prompt_tokens": self.prefill_prompt_tokens,
         }
@@ -231,6 +271,7 @@ def build_injectors(
     """The real injectors for one condition, all recording ticks in the replay's clock."""
     injectors: list[BoundedInjector] = []
     settings.require_backend(model_backend)
+    settings.require_task(plan.task_id)
     for kind in kinds:
         if kind == "cpu":
             injectors.append(CpuSpinInjector(clock, bound_seconds, settings.cpu_workers))
@@ -276,6 +317,27 @@ def build_injectors(
         else:
             raise ValueError(f"Unknown injector {kind!r}")
     return injectors
+
+
+def method_options(inference_method: str, given: dict[str, int | None]) -> dict[str, int]:
+    """The injector settings given for the chosen inference method, by setting name.
+
+    `given` maps each method's setting names to a value, or None when it was not given. A value
+    given for the other method's injector is refused: it would be silently ignored.
+    """
+    if inference_method not in METHOD_OPTIONS:
+        raise ValueError(f"inference_method must be one of {INFERENCE_METHODS}")
+    unused = [
+        name
+        for method, names in METHOD_OPTIONS.items()
+        if method != inference_method
+        for name in names
+        if given.get(name) is not None
+    ]
+    if unused:
+        options = ", ".join(f"--{name.replace('_', '-')}" for name in unused)
+        raise ValueError(f"{options} do not apply to --inference-method {inference_method}")
+    return {name: value for name, value in given.items() if value is not None}
 
 
 def step_timings(run_dir: Path) -> dict[str, dict]:

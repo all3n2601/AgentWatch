@@ -92,9 +92,12 @@ from agentwatch_agent.experiment import (
     INFERENCE_METHODS,
     INJECTOR_KINDS,
     MANIFEST_FILE,
+    METHOD_OPTIONS,
+    MIN_PREFILL_PROMPT_TOKENS,
     ExperimentSettings,
     ReplayExperiment,
     build_injectors,
+    method_options,
 )
 from agentwatch_agent.host_identity import host_label
 from agentwatch_agent.model import ChatModel, OllamaChatModel, VllmChatModel
@@ -467,11 +470,17 @@ def parser() -> argparse.ArgumentParser:
         default=defaults.cpu_workers,
         help="Busy CPU processes (at most the CPUs available; default: all of them)",
     )
+    # Each method's injector settings default to None so that one given for the other method
+    # is refused (experiment.method_options); ExperimentSettings supplies the defaults.
     experiment.add_argument(
-        "--inference-concurrency", type=positive_int, default=defaults.inference_concurrency
+        "--inference-concurrency",
+        type=positive_int,
+        help=f"competing method only (default {defaults.inference_concurrency})",
     )
     experiment.add_argument(
-        "--inference-num-predict", type=positive_int, default=defaults.inference_num_predict
+        "--inference-num-predict",
+        type=positive_int,
+        help=f"competing method only (default {defaults.inference_num_predict})",
     )
     experiment.add_argument(
         "--retrieval-threads", type=positive_int, default=defaults.retrieval_threads
@@ -484,10 +493,15 @@ def parser() -> argparse.ArgumentParser:
         "method) needs --model-backend vllm",
     )
     experiment.add_argument(
-        "--prefill-concurrency", type=positive_int, default=defaults.prefill_concurrency
+        "--prefill-concurrency",
+        type=positive_int,
+        help=f"prefill-flood method only (default {defaults.prefill_concurrency})",
     )
     experiment.add_argument(
-        "--prefill-prompt-tokens", type=positive_int, default=defaults.prefill_prompt_tokens
+        "--prefill-prompt-tokens",
+        type=positive_int,
+        help=f"prefill-flood method only (default {defaults.prefill_prompt_tokens}, "
+        f"at least {MIN_PREFILL_PROMPT_TOKENS})",
     )
 
     sweep = commands.add_parser(
@@ -1026,13 +1040,14 @@ def experiment_command(args: argparse.Namespace) -> int:
             mixed=args.mixed,
             ramp_seconds=args.ramp_seconds,
             cpu_workers=args.cpu_workers,
-            inference_concurrency=args.inference_concurrency,
-            inference_num_predict=args.inference_num_predict,
             retrieval_threads=args.retrieval_threads,
             inference_method=args.inference_method,
-            prefill_concurrency=args.prefill_concurrency,
-            prefill_prompt_tokens=args.prefill_prompt_tokens,
+            **method_options(
+                args.inference_method,
+                {name: getattr(args, name) for names in METHOD_OPTIONS.values() for name in names},
+            ),
         )
+        settings.require_task(task.task_id)
         limits = RunLimits(run_timeout_seconds=args.run_timeout)
         settings.injection_bound_seconds(limits.run_timeout_seconds)
         model = build_model(args)
