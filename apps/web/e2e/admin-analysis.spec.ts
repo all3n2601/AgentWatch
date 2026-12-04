@@ -171,7 +171,13 @@ test("run times the worker could not read in time are Unavailable, the rest is s
   await setAnalysisMode(request, "no-run-times");
   await signInAsAdmin(page);
   await page.goto("/admin/health?view=activity");
-  await expect(page.locator('[data-slot="analysis-answer"]')).toContainText(
+  // The page's own answer is about status, not run times; the Activity panel says why its run
+  // times are missing.
+  await expect(
+    page.getByRole("region", {
+      name: "Activity of companies that have keys or runs",
+    }),
+  ).toContainText(
     "Typical run times could not be read in time, so they show as Unavailable; every other figure was read.",
   );
   const cedar = page
