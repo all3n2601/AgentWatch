@@ -27,7 +27,7 @@ export default async function AdminPage() {
         <PageHeader
           title="Platform admin"
           description="Enterprises, their members and their SDK keys"
-          scope="Counts are read from the worker when the page loads"
+          info="Counts are read from the worker when the page loads."
         />
         <AdminSubnav current="enterprises" />
         <AdminSection id="enterprises" title="Enterprises">

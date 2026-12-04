@@ -117,7 +117,7 @@ async function walkFlows(
 
   // Live runs, refresh and reconnect.
   await page.goto(`/live?liveRun=${seeded.live}`);
-  await expect(page.getByText(/records? received for run/)).toBeVisible();
+  await expect(page.getByText(/^[\d,]+ records? received$/)).toBeVisible();
   await shot("live", "status");
   await page.getByRole("tab", { name: "Timeline" }).click();
   await shot("live", "timeline");
@@ -159,7 +159,7 @@ async function walkFlows(
   // Keyboard focus on a filter, as a sighted keyboard user sees it.
   await page.goto("/runs");
   // Tab from the search box, so focus arrives the way a keyboard user's does.
-  await page.getByRole("searchbox", { name: /Search loaded runs/ }).focus();
+  await page.getByRole("searchbox", { name: /Search runs by ID/ }).focus();
   await page.keyboard.press("Tab");
   await expect(
     page.getByRole("combobox", { name: "Source", exact: true }),

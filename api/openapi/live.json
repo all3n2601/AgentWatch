@@ -6,6 +6,97 @@
     "version": "live-contracts-v1"
   },
   "paths": {
+    "/v1/live/runs/counts": {
+      "get": {
+        "tags": [
+          "live lifecycle"
+        ],
+        "summary": "Count Runs",
+        "description": "Every live run in the caller's read scope (the same scope as `GET /v1/live/runs`, including the `enterprise` filter for platform principals) counted by stored state, with the oldest and newest `created_at`. One statement, not one page: use it for all-time totals beside a newest-first page.",
+        "operationId": "count_runs_v1_live_runs_counts_get",
+        "parameters": [
+          {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStateCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request or semantic validation failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement/lock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/live/runs": {
       "post": {
         "tags": [
@@ -141,6 +232,7 @@
           "live lifecycle"
         ],
         "summary": "List Runs",
+        "description": "Runs in the caller's scope, newest first, optionally filtered. `q` matches a run id by prefix (a full id included) or the registered task id or model label by case-insensitive substring; surrounding whitespace is ignored and `%`/`_` match themselves. Repeat `state` to keep any of several recorded states. Continue with `before=<next_cursor>` and the same filters. `include_counts=true` adds `counts`: every run in the scope (`total`) and the runs matching the filters across all pages (`matched`), read in the same snapshot as the page.",
         "operationId": "list_runs_v1_live_runs_get",
         "parameters": [
           {
@@ -188,6 +280,60 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "running",
+                      "completed",
+                      "failed",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 5
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "include_counts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Counts"
             }
           }
         ],
@@ -1581,6 +1727,25 @@
         ],
         "title": "RunChangeSnapshot"
       },
+      "RunCounts": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "matched": {
+            "type": "integer",
+            "title": "Matched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "matched"
+        ],
+        "title": "RunCounts",
+        "description": "Whole-history counts for a filtered list, read in the same snapshot as its page."
+      },
       "RunCreate": {
         "properties": {
           "contract_version": {
@@ -1683,6 +1848,16 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1945,6 +2120,71 @@
           "next_cursor"
         ],
         "title": "RunSnapshot"
+      },
+      "RunStateCounts": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued"
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "first_created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Created At"
+          },
+          "last_created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "queued",
+          "running",
+          "completed",
+          "failed",
+          "cancelled",
+          "first_created_at",
+          "last_created_at"
+        ],
+        "title": "RunStateCounts",
+        "description": "Every live run in the caller's read scope by recorded state, read in one statement.\n\nThe state is the run's stored state, as `RunSummary.state` reports it; the service stores\nonly these five states, so the counts sum to `total`. `first_created_at` and\n`last_created_at` are the oldest and newest registration times in the scope, and are null\nonly when `total` is 0."
       },
       "RunSummary": {
         "properties": {

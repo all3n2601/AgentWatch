@@ -100,7 +100,7 @@ export default async function AuditPage({
         <PageHeader
           title="Audit log"
           description="Account, invite, key and status changes, newest first"
-          scope="Events never include secrets or tokens"
+          info="Events never include secrets or tokens."
         />
         <AdminSubnav current="audit" />
         <Suspense fallback={<SectionLoading label="Loading the audit log" />}>

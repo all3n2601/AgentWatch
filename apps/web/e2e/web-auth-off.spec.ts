@@ -35,6 +35,11 @@ test("Settings explains that the admin pages need a sign-in", async ({
 });
 
 test.describe("Home with a scope", () => {
+  // These tests check figures and navigation, not the campus animation (the 3D campus tests do).
+  // Animated traffic under software WebGL (CI has no GPU) starves the page's main thread, so
+  // link clicks and streamed sections were slow enough to time out; with reduced motion the
+  // scene is drawn only on demand.
+  test.use({ reducedMotion: "reduce" });
   const SCOPE = "00000000-0000-4000-8000-000200000001";
 
   test.beforeEach(async ({ request }) => {
@@ -70,8 +75,14 @@ test.describe("Home with a scope", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Home" }),
     ).toBeVisible();
-    await expect(page.getByTestId("live-home-scope")).toHaveText(
-      `Newest 1 recorded run in Enterprise ${SCOPE}; step figures cover the newest run of off-mode-model.`,
+    // The loading state names the scope too; until React reveals the streamed page its copy is
+    // in the DOM (hidden), so wait for the loaded scope lines first.
+    await expect(page.getByTestId("live-home-scope")).toBeVisible();
+    await expect(
+      page.getByText(`Enterprise ${SCOPE}`, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByTestId("live-home-scope")).toContainText(
+      "the newest run of off-mode-model",
     );
     // The scripted API sends no scope filter without a credential, so this shows only that the
     // page asked for and rendered a scope; tenancy itself is the worker's (required-mode specs).
@@ -80,9 +91,12 @@ test.describe("Home with a scope", () => {
 
   test("the unassigned scope and an unscoped Home", async ({ page }) => {
     await page.goto("/?enterprise=unassigned");
-    await expect(page.getByTestId("live-home-scope")).toContainText(
-      "recorded before accounts (unassigned)",
-    );
+    await expect(page.getByTestId("live-home-scope")).toBeVisible();
+    await expect(
+      page.getByText(
+        "Unassigned runs, recorded before accounts or by the platform",
+      ),
+    ).toBeVisible();
     // No scope or an unusable one: the dataset Home, not the live Home.
     for (const path of ["/", "/?enterprise=garbage"]) {
       await page.goto(path);

@@ -49,7 +49,9 @@ test("a member sees the package facts and downloads exactly the checked wheel", 
   await expect(panel).toContainText(SDK_FIXTURE.version);
   await expect(panel).toContainText(SDK_FIXTURE.requiresPython);
   await expect(panel).toContainText(SDK_FIXTURE.filename);
-  const shown = (await page.getByTestId("sdk-sha256").textContent()) ?? "";
+  // Read inside the tab panel: until React reveals a streamed section, a hidden copy of it can
+  // sit at the end of the document, and a page-wide match would find both.
+  const shown = (await panel.getByTestId("sdk-sha256").textContent()) ?? "";
   expect(shown).toBe(SDK_FIXTURE_SHA256);
 
   const download = page.waitForEvent("download");
@@ -166,9 +168,12 @@ test("with no manifest the tab and route say the package was not built", async (
   await expect(
     page.getByText("The SDK package has not been built on this server."),
   ).toBeVisible();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "has not been built" }),
-  ).toContainText("`make sdk-wheel`");
+  // A member is told who to ask, not the operator's build command.
+  const notBuilt = page
+    .getByRole("alert")
+    .filter({ hasText: "has not been built" });
+  await expect(notBuilt).toContainText("Ask your administrator.");
+  await expect(notBuilt).not.toContainText("make sdk-wheel");
   await expect(page.getByRole("link", { name: /^Download / })).toHaveCount(0);
 });
 

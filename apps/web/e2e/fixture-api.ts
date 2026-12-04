@@ -1,4 +1,5 @@
 import http from "node:http";
+import { z } from "zod";
 import {
   FIXTURE_API_PORT,
   fixtureRunSchema,
@@ -39,6 +40,8 @@ const IDENTITY_ROUTE_ROOTS = new Set(["v1/auth", "v1/admin", "v1/enterprise"]);
 let savedHistoryDown = false;
 /** While set, the live run list answers 503 (sign-in and run reads keep working). */
 let liveListDown = false;
+/** While set, the live run state counts answer 503 (the list keeps working). */
+let liveCountsDown = false;
 
 const send = (res: http.ServerResponse, status: number, body?: unknown) => {
   if (body === undefined) return void res.writeHead(status).end();
@@ -52,18 +55,72 @@ async function bodyOf(req: http.IncomingMessage): Promise<unknown> {
   return text ? JSON.parse(text) : null;
 }
 
+/** The summary fields the worker's list filters read (live_run_filter.py). */
+const filterableSummary = z.looseObject({
+  state: z.string(),
+  registration: z.looseObject({
+    task_id: z.string(),
+    model: z.string().nullish(),
+  }),
+});
+
+/**
+ * The worker's search and state filters: `q` (trimmed) matches a run id by prefix or the task
+ * id or model label by case-insensitive substring; repeated `state` keeps those states.
+ */
+function matchesListFilter(summary: FixtureRun["summary"], url: URL) {
+  const needle = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+  const states = url.searchParams.getAll("state");
+  if (needle === "" && states.length === 0) return true;
+  const parsed = filterableSummary.safeParse(summary);
+  if (!parsed.success) return false;
+  const { state, registration } = parsed.data;
+  const searched =
+    needle === "" ||
+    summary.run_id.startsWith(needle) ||
+    registration.task_id.toLowerCase().includes(needle) ||
+    (registration.model ?? "").toLowerCase().includes(needle);
+  return searched && (states.length === 0 || states.includes(state));
+}
+
 function listRuns(url: URL, allows: (runId: string) => boolean) {
   const limit = Number(url.searchParams.get("limit") ?? 50);
   const before = url.searchParams.get("before");
-  const ordered = [...runs.values()]
+  const inScope = [...runs.values()]
     .map((run) => run.summary)
-    .filter((summary) => allows(summary.run_id))
+    .filter((summary) => allows(summary.run_id));
+  const matching = inScope.filter((summary) => matchesListFilter(summary, url));
+  const ordered = matching
     .filter((summary) => before === null || summary.sequence < Number(before))
     .sort((a, b) => b.sequence - a.sequence);
   const page = ordered.slice(0, limit);
   return {
     runs: page,
     next_cursor: ordered.length > limit ? page[page.length - 1].sequence : null,
+    counts:
+      url.searchParams.get("include_counts") === "true"
+        ? { total: inScope.length, matched: matching.length }
+        : null,
+  };
+}
+
+/** Every run in scope by state, as `GET /v1/live/runs/counts` reads it in one statement. */
+function countRuns(allows: (runId: string) => boolean) {
+  const summaries = [...runs.values()]
+    .map((run) => run.summary)
+    .filter((summary) => allows(summary.run_id));
+  const byState = (state: string) =>
+    summaries.filter((summary) => summary.state === state).length;
+  const created = summaries.map((summary) => summary.created_at).sort();
+  return {
+    total: summaries.length,
+    queued: byState("queued"),
+    running: byState("running"),
+    completed: byState("completed"),
+    failed: byState("failed"),
+    cancelled: byState("cancelled"),
+    first_created_at: created[0] ?? null,
+    last_created_at: created.at(-1) ?? null,
   };
 }
 
@@ -179,6 +236,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       requestLog.length = 0;
       savedHistoryDown = false;
       liveListDown = false;
+      liveCountsDown = false;
       return send(res, 204);
     }
     if (req.method === "GET" && parts[1] === "requests")
@@ -204,6 +262,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     }
     if (req.method === "POST" && parts[1] === "live-list-up") {
       liveListDown = false;
+      return send(res, 204);
+    }
+    if (req.method === "POST" && parts[1] === "live-counts-down") {
+      liveCountsDown = true;
       return send(res, 204);
     }
     const run = runs.get(parts[2] ?? "");
@@ -287,6 +349,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     return "status" in scope
       ? send(res, scope.status, { detail: "Not allowed" })
       : send(res, 200, listRuns(url, scope.allows));
+  }
+  // Before the run snapshot route below, which would read "counts" as a run id.
+  if (parts.join("/") === "v1/live/runs/counts") {
+    if (liveListDown || liveCountsDown)
+      return send(res, 503, { detail: "Database unavailable" });
+    const scope = identity.liveScope(
+      req.headers.authorization,
+      url.searchParams.get("enterprise"),
+    );
+    return "status" in scope
+      ? send(res, scope.status, { detail: "Not allowed" })
+      : send(res, 200, countRuns(scope.allows));
   }
   if (
     parts.length === 5 &&

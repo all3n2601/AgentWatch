@@ -219,24 +219,33 @@ const LEGEND_SWATCHES: Record<BeadKind, string> = {
   failed: "bg-danger-solid",
 };
 
+/** Legend text sizes: `compact` (12 px) for the dataset Overview, `readable` (14 px). */
+export type LegendSize = "compact" | "readable";
+
 function Legend({
   items,
   caption,
+  interactiveCaption,
   interactive,
+  size,
   control,
   className,
 }: {
   items: readonly LegendItem[];
   caption: string;
+  interactiveCaption?: string;
   interactive: boolean;
+  size: LegendSize;
   className?: string;
   /** The play/pause control, when traffic is animated. */
   control?: ReactNode;
 }) {
+  const readable = size === "readable";
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted fit:max-w-[38rem]",
+        "flex flex-wrap items-center gap-x-5 gap-y-2 text-ink-muted fit:max-w-[38rem]",
+        readable ? "text-sm" : "text-xs",
         FLOATING,
         className,
       )}
@@ -246,18 +255,34 @@ function Legend({
         aria-label="Traffic legend"
       >
         {items.map((item) => (
-          <li key={item.id} className="flex items-center gap-1.5 text-ink">
+          <li
+            key={item.id}
+            className={cn(
+              "flex items-center text-ink",
+              readable ? "gap-2 font-medium" : "gap-1.5",
+            )}
+          >
             <i
               aria-hidden
-              className={cn("size-2.5 rounded-full", LEGEND_SWATCHES[item.id])}
+              className={cn(
+                "rounded-full",
+                readable ? "size-3" : "size-2.5",
+                LEGEND_SWATCHES[item.id],
+              )}
             />
             {item.label}
           </li>
         ))}
       </ul>
       <p className="min-w-0">
-        {caption}
-        {interactive && " · select a building to open it"}
+        {interactive && interactiveCaption !== undefined ? (
+          interactiveCaption
+        ) : (
+          <>
+            {caption}
+            {interactive && " · select a building to open it"}
+          </>
+        )}
       </p>
       {control}
     </div>
@@ -276,7 +301,9 @@ export function CampusLiveScene({
   traffic,
   labels,
   caption,
+  interactiveCaption,
   legendItems = DATASET_LEGEND_ITEMS,
+  legendSize = "compact",
   legendClassName,
   overlay,
   header,
@@ -288,8 +315,14 @@ export function CampusLiveScene({
   labels: Record<StageId, string>;
   /** What the traffic is: the legend's sentence about where the figures come from. */
   caption: string;
+  /**
+   * The caption once buildings can be selected, written as one sentence. Without it the
+   * selection hint is appended to `caption` after a "·".
+   */
+  interactiveCaption?: string;
   /** Bead colours the traffic can show; defaults to the dataset Overview's. */
   legendItems?: readonly LegendItem[];
+  legendSize?: LegendSize;
   /**
    * Extra classes for the legend block, which floats over the scene's left in the one-screen
    * layout: a page with a long caption narrows it so the text wraps clear of the stage chips.
@@ -610,7 +643,9 @@ export function CampusLiveScene({
         )}
         items={legendItems}
         caption={caption}
+        interactiveCaption={interactiveCaption}
         interactive={live}
+        size={legendSize}
         control={
           pauseControl && <span className="fit:hidden">{pauseControl}</span>
         }

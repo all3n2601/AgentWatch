@@ -33,7 +33,7 @@ const PAGE_ACTIONS: Record<
   (page: Page, seeded: SeededWorkspace) => Locator[]
 > = {
   runs: (page) => [
-    page.getByRole("searchbox", { name: /Search loaded runs/ }),
+    page.getByRole("searchbox", { name: /Search runs by ID/ }),
     page.getByRole("combobox", { name: "Source", exact: true }),
     page.getByRole("combobox", { name: "State", exact: true }),
     page.getByRole("combobox", { name: "Kind", exact: true }),

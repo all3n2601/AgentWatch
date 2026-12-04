@@ -385,7 +385,9 @@ test.describe("member SDK keys", () => {
     expect(stored).not.toContain(secret);
 
     await page.getByRole("button", { name: "Copy key" }).click();
-    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Copied", exact: true }),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "I have saved the key" }).click();
     await expect(page.getByTestId("new-key-token")).toHaveCount(0);

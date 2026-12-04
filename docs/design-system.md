@@ -67,6 +67,9 @@ reduced transparency, panels become opaque.
 - **Invalid proportions are refused.** `layoutSegments` (`lib/segments.ts`) rejects negative,
   non-finite or duplicate segments and reports an all-zero total as empty instead of drawing it.
 - **Every page states its scope** through `PageHeader`'s `scope` line.
+- **One subtitle line.** How a page gets its data ("Counts are read from the worker when the page
+  loads") goes in `PageHeader`'s `info`, an `InfoTip` at the end of the last subtitle line, not
+  in a second line.
 
 ## Components
 
@@ -75,8 +78,11 @@ Primitives in `components/ui/` (extending the existing shadcn set):
 - `Button` gains `brand`, `brand-soft` and `glass` variants and `pill` / `icon-round` sizes.
 - `Tabs` gains a `glass` list variant (Diagnosis | Timeline | ...).
 - `GlassPanel`, `InsetCard`, `PanelHeader`; `StatusBadge`, `StatusIcon`; `Chip`, `CopyChip`;
-  `FilterSelect` (over the existing Select); `SearchField`; `SegmentedControl` (radio group);
-  `Switch`; `FieldRow`, `FieldSection`, `GlassInput`.
+  `FilterSelect` (over the existing Select; `onClosed` runs once its list has left the page, so
+  a choice that navigates never leaves the list over the next page); `SearchField`;
+  `SegmentedControl` (radio group); `Switch`; `FieldRow`, `FieldSection`, `GlassInput`.
+- `InfoTip` — a 44 px round "i" button over the existing `Tooltip`. It opens on hover and focus,
+  and on click or tap since touch screens have no hover; Escape or a press elsewhere closes it.
 
 Widgets in `components/widgets/`:
 
@@ -95,8 +101,15 @@ Tabs that lay out a main panel beside an evidence column share `components/shell
 Shell in `components/shell/`: `AppShell`, `TopBar` (+ `RoundIconButton`), `NavRail`,
 `AssistantRail`, `PageHeader`, `BrandMark`. `NavRail` is a client component, so its items take
 rendered icon elements (`icon: <House />`), not icon components. Below `xl` the assistant rail
-sits above the content as a collapsed bar; below `md` the nav rail is a scrolling bar under the
-header.
+sits above the content as a collapsed bar; below `md` the nav rail is a five-column grid under the
+header (two rows for an admin), each item a small label under its icon, so every page is in view
+without scrolling; the Collapsed preference applies from `md` up. From `lg` the `TopBar` stays one
+row: the search gives up width, while the workspace name and the action buttons never wrap.
+
+The root layout's theme script is `ThemeScript` (`components/theme-script.tsx`, over
+`InlineScript`): when the browser renders the root layout itself, as a not-found page thrown while
+streaming does, the script is a `text/plain` data block (React does not warn about it) and a
+layout effect applies the stored theme instead.
 
 Not included on purpose: the search microphone and notification bell from the mockups. Neither
 has a backend, and the shell does not show controls that do nothing.

@@ -184,6 +184,21 @@ test("display names that would collide fall back to the quoted raw label", () =>
   assert.ok(names.some((name) => name.includes("Qwen3:1.7b")));
 });
 
+test("the model label is shown exactly as the SDK recorded it, never prettified", () => {
+  // Regression: the Home used the research dataset's friendly names, so "review-model:1b"
+  // read as "Review-model 1B" and "qwen3:1.7b" and "Qwen3:1.7B" were both "Qwen3 1.7B".
+  const labels = ["review-model:1b", "qwen3:1.7b", "Qwen3:1.7B", "gpt-4o"];
+  const { runs: list } = runs(labels.map((model) => ({ model })));
+  const { groups } = selectLiveGroup(list, {})!;
+  for (const label of labels)
+    assert.equal(
+      groups.find((group) => group.label === label)?.displayName,
+      label,
+    );
+  const overview = overviewOf(list);
+  assert.equal(overview.selected.displayName, overview.selected.label);
+});
+
 test("selection falls back to the largest group and ignores an unknown requested label", () => {
   const { runs: list } = runs([
     { model: "alpha", createdSecond: 1 },
@@ -274,6 +289,7 @@ test("scope reports the newest recorded time over the whole list", () => {
     { model: "a", createdSecond: 20 },
   ]);
   assert.equal(overviewOf(list).scope.newestRecordedAt, at(30));
+  assert.equal(overviewOf(list).scope.oldestRecordedAt, at(10));
 });
 
 test("empty list returns null", () => {

@@ -40,7 +40,7 @@ export default async function Page({
       {/* Keyed by the query so a new search or live page remounts the list
           state and shows the loading state while both stores are read. */}
       <Suspense
-        key={`${query.liveBefore ?? "newest"}:${query.query}:${first(params[ENTERPRISE_PARAM])}`}
+        key={`${query.liveBefore ?? "newest"}:${query.group}:${query.query}:${first(params[ENTERPRISE_PARAM])}`}
         fallback={<RunsLoading />}
       >
         <RunsData

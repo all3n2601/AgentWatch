@@ -68,6 +68,8 @@ per-enterprise `request_id` rule are in
    to disposition. Always consume the full `steps` and `gaps` snapshot: older pending records
    can become applied/expired without a new arrival. Reconnect with the selected UUID/cursor.
 5. `GET /v1/live/runs?limit=50&before=...` lists live registrations and current run states.
+   Optional `q`, repeated `state` and `include_counts=true` search and count the whole history
+   in the caller's scope; see [ingestion API](ingestion-api.md#searching-the-live-run-list).
    History cursors decrease; record cursors increase. A missing selected live UUID is `404`.
    Both cursor parameters are bounded by PostgreSQL's signed bigint maximum (`2**63 - 1`);
    out-of-range cursors return `422` and the SDK rejects them before sending a request.
@@ -75,6 +77,14 @@ per-enterprise `request_id` rule are in
 The integration transport is polling, not SSE/WebSocket delivery. Producer instrumentation
 is an A02 follow-up; the dashboard's live consumer (F02) now polls the live read API. Poll
 intervals are caller choices; B01 makes no live-latency or instrumentation-overhead claim.
+
+`GET /v1/live/runs/counts` (2026-12-02) counts every run in the caller's read scope, the same
+scope as the list (members and SDK keys their own enterprise; platform principals everything,
+or one enterprise or `unassigned` with `?enterprise=`), by stored state: `total`, `queued`,
+`running`, `completed`, `failed` and `cancelled`, with the oldest and newest `created_at`
+(`first_created_at`, `last_created_at`, null only when `total` is 0). It is one aggregate
+statement over `live_runs`, not a page, and is bounded by the same 5 s statement timeout; the
+enterprise Home uses it for all-time totals beside its newest-50 page.
 
 ## Bounds, retries and gaps
 

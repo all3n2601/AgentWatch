@@ -2309,7 +2309,8 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   only); behaviour under load (no load test was run, so no latency or connection count is
   claimed); screen readers and browsers other than Chromium.
   Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
-  worker aggregate such as `GET /v1/live/runs/summary` with an expression index); no
+  worker aggregate such as `GET /v1/live/runs/summary` with an expression index; since
+  2026-12-02 `GET /v1/live/runs/counts` gives all-time state totals per scope, not per model); no
   self-refresh; an uncached load makes up to 1 list + 20 snapshot + 20 attribution reads (41
   requests), each request opens its own database connections (the worker has no pool) and
   snapshot reads lock the run row; the per-user limit and the 5 s reuse are per web-server
@@ -2356,6 +2357,41 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   390 px on the dataset Home as well (same anchor, centring and `overflow-x-clip` in the shared
   scene; the live Home adds nothing to it). Not done: beads still move on roads whose stage has
   0 recorded calls.
+  2026-12-02, Home review fixes (branch `fix/enterprise-home-labels-and-window`): model labels
+  are shown exactly as the SDK recorded them (the dataset's `modelDisplayName` is no longer
+  applied, so `review-model:1b` stays `review-model:1b` and `qwen3:1.7b` and `Qwen3:1.7B` stay
+  apart); under the title the Home states the listed window with its UTC dates ("Newest 50 runs ·
+  Nov 26, 2026, 22:38–22:48 UTC"), an all-time line from the new worker route
+  `GET /v1/live/runs/counts` (one aggregate statement in the list's exact scope: member's own
+  enterprise, admin's chosen enterprise or Unassigned; "Unavailable" with the reason when it cannot
+  be read, never zero) and the step-figure sample; the Run states donut repeats its window; the
+  duplicate Run states callout and the Unavailable cards for the slowdown, the learned model and
+  task pass or fail are one "Not measured for live runs" line with a "Why" disclosure; the scope
+  lines are in normal flow above the scene, and the legend and one-sentence caption are 14 px.
+  Shared interfaces: the new route and `RunStateCounts` (Python SDK model and
+  `LiveClient.run_state_counts`, regenerated `api/openapi/live.json` and
+  `packages/sdk-typescript/src/live.ts`), `CampusLiveScene`'s optional `interactiveCaption` and
+  `legendSize` (the dataset Overview keeps its defaults), and the Home loader's required
+  `runCounts` dependency. Verified: `services/worker/tests/test_live_counts.py` (7, PostgreSQL
+  isolated schemas: every state, more runs than one page, empty scope, member and key pinning,
+  platform filters, refused filters and credentials, route order) and the SDK counts test;
+  `tests/live-run-counts.test.ts`, `live-overview` (label regression), `live-home-view`,
+  `live-overview-load` (counts read once per load and shared, failure unavailable and not
+  reused) and `live-campus-status`; `pnpm test` 645 passed with 3 failures that also fail at the
+  branch's base on this Windows machine (`sdk-snippets`, `sdk-wheel`); `pnpm lint`,
+  `pnpm typecheck` and `pnpm build` clean; e2e `home-live.spec.ts` 12 passed, and
+  `web-auth-off.spec.ts` and `auth-layout.spec.ts` passed in the same run (41 tests, the 2
+  `home-live` failures there fixed in the spec and rerun); `uv run ruff check .` clean;
+  `services/worker/tests` 896 passed, 13 failed, all in `test_gpu_probe_script.py` (a shell probe
+  run on Windows; untouched here). Checked by eye in Chromium against a copy of the review
+  database: admin Unassigned (newest 50 from Nov 26; all time 5,928 runs, 5,750 completed, 177
+  failed, 1 cancelled, matching SQL on `live_runs`), admin Review Co and member, at 1366x800 and
+  390 px, plus 1280x800 and 1920x1080 for Unassigned; no sideways scroll. Not verified: CI; the
+  full root `uv run pytest` (on Windows `services/agent`, `tests/contract` and
+  `packages/attribution` fail to import or abort for platform reasons); the count's cost on a
+  large history (no index covers state, so it scans the scope's rows within the 5 s statement
+  timeout); 768 px and 200% zoom by eye (spec only); the scene is shorter in the one-screen
+  layout because the title block no longer floats over it.
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
@@ -2459,3 +2495,167 @@ reviewed or merged). Operator steps and what a member can see:
   `serverActions.allowedOrigins`; per-source login rate limiting is not built.
 - [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
   are built (see above).
+
+### Runs search and filters across the live history — 2026-12-02
+
+Branch `feature/live-runs-server-search` (from `feature/enterprise-home-live-runs`; not yet
+reviewed or merged). Review item B2: Runs search and State covered only the loaded page of live
+runs, so a search that found nothing looked as if the run did not exist.
+
+- [x] `GET /v1/live/runs` takes `q` (run id prefix, task id or model label; at most 200
+  characters, control characters refused), repeated `state` and `include_counts=true`
+  (`counts: {total, matched}` for the caller's whole scope, read in the page's snapshot). The
+  filter is SQL with bound parameters inside the existing tenancy predicate and pages with the
+  existing `sequence` cursor; no migration or index ([ingestion API](ingestion-api.md#searching-the-live-run-list)).
+  OpenAPI, the Python SDK (`list_runs(search=, states=, include_counts=)`) and the TypeScript
+  types are regenerated. Verified by `services/worker/tests/test_live_run_search.py` against
+  PostgreSQL (isolated schema): prefix, full id, task and model search, state mapping, cursor
+  paging under a filter with counts unchanged across pages, isolation between two enterprises
+  (including a member's forged `?enterprise=`), admin enterprise and Unassigned scopes, `%`,
+  `_`, `\` and quote input matched literally, empty results, `422` for overlong, control
+  character, unknown-state and over-repeated input, and the SDK's request and checks.
+- [x] `/runs` asks the worker for each new search or State (typing waits 300 ms; a newer request
+  aborts an older one), keeps `?q=` and `?state=` in the address, drops `?liveBefore=` when a
+  new filter reads the newest page, and says how many live runs match across the whole history.
+  Kind and Top resource stay page-local and say why (every live run is an agent run; the live
+  list records no attribution); saved-run filters say they apply to loaded saved runs. The
+  State labels and groups are unchanged. Verified by `apps/web` unit tests
+  (`tests/runs-live-list.test.ts`, `live-api.test.ts`, `runs-page.test.ts`,
+  `role-loaders.test.ts`) and the browser specs in `e2e/runs-filters.spec.ts` against the
+  scripted worker (search beyond the loaded page, State with Next/Previous and Older live runs,
+  the Kind and Top resource labels).
+- [x] Checks on 2026-12-02 after the final code change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` pass; `pnpm test` 643 of 646 pass, the 3 failures being Windows-only path and
+  symlink assumptions in `sdk-snippets.test.ts` and `sdk-wheel.test.ts`, untouched here;
+  `pnpm test:e2e` 206 passed and 1 failed (`sdk.spec.ts` first-run commands, the same Windows
+  line difference); `uv run ruff check .` clean; `uv run pytest` in a Linux container
+  (`python:3.13-bookworm`, PostgreSQL test database, no database test skipped) 4,560 passed,
+  38 skipped (container isolation without `AGENTWATCH_TEST_DOCKER`, root permissions, DVC
+  data) and 2 failed because `git` cannot read this worktree from the container
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, which passes on Windows, and
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, which fails the
+  same way in WSL). CI must confirm the Linux results.
+- [x] Real-stack check on a copy of the review database (5,929 live runs, 1,835,229 live
+  records; the copy dropped afterwards), worker in `required` mode and `next dev` with web auth
+  `required`, driven with a Playwright script (not committed): the oldest run (21 October, not
+  in the newest 100) found by id prefix and full id; 681 `fix-mean` runs, 178 needing
+  attention, 5,751 done and 0 in progress, each matching SQL counts; Next and Previous and
+  four Older live pages under Needs attention (50 + 50 + 50 + 28, ending with the one cancelled
+  run); the Unassigned scope (178 of 5,928); a Review Co member sees only its own run, also with
+  a forged `?enterprise=unassigned`; no page-level horizontal scroll at 390 px: 35 of 35 checks
+  passed. Timings are in the ingestion API document.
+- [ ] Not verified: the browser checks at 768 px and 200% zoom on the real stack (the scripted
+  specs `responsive.spec.ts` and `a11y.spec.ts` cover all audit viewports); behaviour with far
+  more runs in one scope than the 5,929 measured; screen reader announcement of the match line.
+- [ ] Known limits: Kind and Top resource are applied in the browser (a kind other than agent
+  excludes every live run, and Top resource leaves live runs out); saved-run search and filters still cover loaded saved runs only; a run whose
+  state changes while it is paged can be missed or repeated under a State filter; live search
+  does not match the workload or a substring inside a run id.
+
+### Workspace UI cleanup — 2026-12-02
+
+Branch `fix/workspace-ui-cleanup` (from `feature/enterprise-home-live-runs`; not yet reviewed or
+merged). Review items U1, U2, U6–U9, S3, S4 and S5 (404 script).
+
+- [x] Top bar stays on one row from 1024 px with the enterprise selector shown: the search
+  shrinks and the workspace name and buttons do not wrap (`components/shell/top-bar.tsx`).
+- [x] Admin, Audit log, Live and Settings headers have one subtitle line; the how-it-works
+  sentence moved into an info tooltip (`components/ui/info-tip.tsx`, `PageHeader`'s `info`),
+  opened by hover, focus or tap and closed by Escape or an outside tap.
+- [x] Members whose server has no SDK package built see only "Ask your administrator"; the
+  operator hint travels only in a platform admin's `/api/sdk/wheel` 503 body (`operatorHint`).
+- [x] Below 768 px the navigation is a labelled grid with every page in view (two rows for a
+  platform admin, one for a member); the Collapsed preference applies from 768 px.
+- [x] Settings has one subtitle line and a full-width member Account card.
+- [x] The live run header reads "N records received" with the full ID kept in the copy chip.
+- [x] "Check for late evidence" shows when it checked and what the response reported (no new
+  records, N new records, or the failure).
+- [x] The enterprise selector's list closes before navigation starts (checked with the CPU
+  throttled 6×).
+- [x] The 404 theme script no longer warns when `notFound()` re-renders the root layout on the
+  client, and the stored theme is re-applied, so a light-theme user stays light on 404 pages
+  (`components/theme-script.tsx`, `lib/theme.ts`).
+- [ ] Not reproduced, so not fixed: the hydration mismatches reported on the enterprise page
+  after Suspend and on admin Settings (tried suspend and reactivate, de-DE with Asia/Tokyo,
+  non-default saved preferences).
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 634 of 637 pass, the 3 failures being the Windows-only `sdk-snippets` and
+  `sdk-wheel` path, symlink and line-ending assumptions, which also fail at the branch base;
+  Playwright `live-feed`, `live-smoke`, `a11y` and `responsive` 31 of 31 passed.
+
+### Combined review of the four enterprise branches — 2026-12-03
+
+Branch `fix/enterprise-home-and-search` (base `feature/enterprise-home-live-runs` at `d97a79c`;
+not yet reviewed or merged). Split on 2026-12-04 from `fix/enterprise-review-fixes` (PR #120),
+which merged `fix/account-sessions-and-keys`, `fix/workspace-ui-cleanup`,
+`fix/enterprise-home-labels-and-window` and `feature/live-runs-server-search`: this branch keeps
+the Home, search and workspace changes, and the account changes are on
+`fix/enterprise-account-controls`, which merges independently of this one.
+
+- [x] The enterprise selector switches scope when a scope is chosen by typing on the closed
+  selector (Radix typeahead): it used to wait for a list close that never came, then applied the
+  stale choice on the next Escape (`components/shell/enterprise-selector.tsx`,
+  `home-live.spec.ts` "typing a scope's first letter").
+- [x] When no attribution row could be read, the learned model reads "Unavailable — <reason>" in
+  its own section beside Host telemetry and Rule baseline instead of being listed as "Not measured
+  for live runs" (`learnedModelPlacement` in `lib/live-home-view.ts`).
+- [x] `live-scenarios.spec.ts` checks the Live subtitle the page now shows, and
+  `home-live.spec.ts` and `web-auth-off.spec.ts` wait for the streamed Home before reading its
+  scope sentence:
+  the loading state shares that sentence, and React keeps the streamed copy hidden in the DOM
+  until it reveals it, so only one copy is ever visible.
+- [x] Real-stack smoke pass on a scratch copy of the review database (5,928 unassigned runs),
+  admin and member at 1366 and 390 px: raw label `review-model:1b`, window, all-time and step
+  lines, one scope sentence and no hidden copy after load; Runs search of the oldest run, State
+  counts 178 / 5,750 / 0 matching SQL, paging under a filter; Live header and late-evidence
+  check; member Settings (full-width Account card, SDK tab "not built" with no operator hint);
+  404 page keeps the light theme; no page-level overflow at 390 px. (The account checks of the
+  same pass are recorded with the account changes, now on `fix/enterprise-account-controls`.)
+- [ ] Not fixed, explained: the hydration warnings reported on the enterprise page and Settings
+  were reproduced only when the script clicked during hydration (a Radix dialog's
+  `aria-hidden` on a not-yet-hydrated sibling, and a Radix radio bubble input's style); not seen
+  on an idle load. Pre-existing component behaviour, not changed by these branches.
+- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 669 of 672 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
+  ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel, so a hidden streamed copy of the
+  panel never matches too (the same change as on `fix/enterprise-account-controls`, where
+  `sdk.spec.ts:39` failed without it).
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 657 of 660 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 224 of 225 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 928 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings. Not yet run: CI.
+- [x] CI fix, 2026-12-03: the `javascript` job of PR #120 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" at 1280 px and 200% zoom. Under
+  software WebGL (no GPU, as on CI) the animated campus keeps the page's main thread busy, so each
+  page evaluation took about 2 s and the test's five audited loads ran 28–32 s; the same test
+  timed out at the base `d97a79c` too (3 of 4 viewports in a 4-CPU Linux Playwright 1.64.1
+  container). The test is now one test per Home state with the same assertions; in that container
+  `--repeat-each=3` of the spec passed 120 of 120, the slowest Home state 20.7 s.
+- [x] CI fix, 2026-12-04: after the per-state split, the `javascript` job of PR #123 still
+  timed out (30 s) in `auth-layout.spec.ts` "with coverage notes" at 200% zoom, and on PR #124
+  `home-live.spec.ts` (switching models; the admin's Home) and `web-auth-off.spec.ts` (the
+  unassigned scope) timed out or missed a navigation or a streamed section.
+  The cause is the animated campus: under software WebGL it starves the page's main thread, so
+  sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
+  took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
+  the Home tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced motion,
+  which still draws the scene, only on demand; the layout tests then turn motion back on and
+  pause it with a dispatched click, so the audits still check the pause control. Assertions are
+  unchanged. The animated 3D campus test in `home-live.spec.ts` also timed out once (39.5 s) in
+  that container, so it loads with reduced motion too. The forged-address test in
+  `home-live.spec.ts` loaded Home seven times (16–23 s on CI), so each forged address is now its
+  own test. In that container, on the final commit: `pnpm lint` and `pnpm typecheck` clean;
+  `home-live.spec.ts` and `web-auth-off.spec.ts` with `--repeat-each=3` passed 66 of 66, the
+  slowest 15.7 s (switching models, which took up to 27.2 s before the change); the Home
+  layout tests with `--repeat-each=2` passed 48 of 48, 200% zoom at most 13.2 s (31.5 s
+  and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
+  is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
+  and counts as passed.
+- [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
+  in the same way; whether the product should draw it only on demand there is not decided.
