@@ -31,8 +31,8 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v3`: the frozen assignment file, grouped by `task_group` so test shares no task with training, with whole experiments of the training task in validation and only `step-features-v1` rows split (`split-v2` is kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
-| Current coverage | All four classes and `mixed` from agent replays of two tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
+| Split | `split-v4`: `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2` and `split-v3` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)
 
@@ -306,6 +306,49 @@ still loads (train 175, validation 0, test 175) with the v1 contract file and `s
 - **Drift against v1.2 is unavailable** (see Quality gate).
 - **Two agent tasks on one host.** All replays come from one GPU laptop and one model; the test
   task differs from the training task, so held-out results will have wide uncertainty.
+
+## Dataset v2 (`steps-v1.3+ad7d56dd4344`)
+
+Built 2026-12-04 from the evidence store alone, after `make add-evidence` added the 270
+experiments of `replay-batch-20261115` (144) and `replay-batch-20261117` (126) to the 104
+committed experiments (270 added, none refused). Benoy recorded both batches on the GPU laptop
+(Ollama `qwen3:1.7b`, protocol `agent-replay-experiment-v1`) on three new tasks:
+`fix-config-precedence`, `fix-fahrenheit-offset` and `fix-slug-case`. Each batch's declaration
+(targets, grid, order and a count-only stop rule) was written before recording. The batches
+were validated on 2026-11-16 and 2026-11-18 against scratch copies of the store, and that
+validation built the same release name, so this build reproduces it.
+
+- **Rows:** 34,514, with 437 rejections. 411 are dataset v1's. 26 are whole experiments that
+  failed the blocking `stable_baseline` check (9 from the first batch, 17 from the second); they
+  stay in the store and add no rows.
+- **Quality gate:** passed (`validations/steps-v1.3+ad7d56dd4344/20261204T185454865331Z-c4bbc025`,
+  schema `steps-v1.3.pbtxt`).
+- **Build report:** `builds/20261204T185100101881Z-e826c5a4.json`.
+
+`split-v4+5d63eb1143b5` under `eval-contract-v4`:
+
+| Split | Rows | Runs | Task groups | `none` | `cpu_sandbox` | `inference` | `retrieval` | `mixed` |
+|---|---|---|---|---|---|---|---|---|
+| train | 19,045 | 1,963 | 3 | 15,365 | 547 | 917 | 1,623 | 593 |
+| validation | 4,173 | 429 | 3 | 3,388 | 117 | 207 | 339 | 122 |
+| test | 10,946 | 1,378 | 2 | 8,930 | 310 | 524 | 865 | 317 |
+
+- Train: `fix-mean-empty`, `fix-fahrenheit-offset` and `fix-slug-case`. Validation: 33 whole
+  experiments of those tasks. Test: `fix-window-count` and `fix-config-precedence`.
+- **Class balance: met.** `clean` test steps 3,368; steps labeled `mixed` 317; rows under the
+  `mixed` condition 842.
+- **Leakage: passed, close to the bound.** Highest single-feature training AUC 0.976469
+  (`queue_seconds`, `retrieval`) against 0.98, then `duration_seconds` 0.974206 and
+  `execution_seconds` 0.973648 for `inference`.
+- **Independence: passed.** Mixed in test: met.
+- **Held-out methods: `not_met`.** No `step-features-v1` row of `prefill-flood-openai-chat-v1` or
+  `worker_queue_blocker` exists yet. The 350 `steps-v1.2` rows are left out; the held-out
+  evaluation set is empty.
+- Per-split `rows_sha256`: train `436236cc…`, validation `02cc8d8c…`, test `e3692ce1…`.
+
+Limitations: every replay is from one laptop and one model; the test tasks' plan shapes differ
+(`fix-config-precedence` runs 8 steps, the others 11); timing features still nearly separate
+`inference` and `retrieval` in training.
 
 ## Held-out A06 evidence (in no release)
 
@@ -951,6 +994,16 @@ was fixed before any label of the split was seen
 
 The `split-v2` checks and gates apply unchanged. Changing the file requires `split-v4` and a new
 test split.
+
+## Frozen split assignment (`split-v4`)
+
+`split-v4` is used when the evaluation contract selects it: `eval-contract-v4` does
+(2026-12-04). It keeps every `split-v3` rule, and `make_split` and `load_split` call
+`split_assignment.partition_v3` for it. The assignment file `split-assignment-v4.toml` differs
+from `split-v3`'s only in `test_task_groups`, which adds `fix-config-precedence`
+([ADR 0019](adr/0019-split-v4-second-test-task.md)). Validation experiments keep their
+`split-v3:<experiment>` hash positions. The split file records its checks under
+`split_v4_checks`. Changing the file requires `split-v5` and a new test split.
 
 ## Versioning
 

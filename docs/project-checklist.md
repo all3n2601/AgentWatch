@@ -967,6 +967,19 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Open: no
   replay batch is recorded on the new tasks, and their train or test assignment needs
   `split-v4`, approved by Rohit and the owner, before any batch is recorded.
+  2026-12-04 (branch `feature/dataset-v2-split-v4`, local, not pushed): `split-v4` and
+  `eval-contract-v4`, decided by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
+  keep every `split-v3` rule and add `fix-config-precedence` as a second test task.
+  `eval-contract-v3` is kept as `evaluation-contract-v3.toml` (`1cab0cbe`). Dataset v2
+  (`steps-v1.3+ad7d56dd4344`) adds the 270 experiments of `replay-batch-20261115` and
+  `replay-batch-20261117` to the store; the quality gate passed and
+  `split-v4+5d63eb1143b5` trains on three task groups and tests on two, with class balance,
+  leakage (0.976469 against 0.98) and independence passed
+  ([data card](data-card.md#dataset-v2-steps-v13ad7d56dd4344);
+  `pipelines/data/tests/test_split_v4.py`, `test_split_v3.py`, `test_dataset_splits.py`;
+  `uv run pytest pipelines/data/tests` 1,331 passed). Unseen tasks can now be evaluated. Open:
+  the held-out method is still `not_met` (no prefill-flood or `worker_queue_blocker` rows), and
+  the split's held-out check asks for every listed method while the contract asks for one.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
