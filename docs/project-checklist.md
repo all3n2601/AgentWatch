@@ -1228,8 +1228,8 @@ frozen evaluation sets without tuning against them.
   real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
   reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
   (adds `fix-config-precedence`).
-  2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for the first
-  `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
+  2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for
+  the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on
   that test split). Overhead: the three protocol v2 verdicts measured that day, all
   `within_budget` and accepted in `overhead-evidence-v5`
