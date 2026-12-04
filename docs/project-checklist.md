@@ -2620,6 +2620,16 @@ the Home, search and workspace changes, and the account changes are on
   failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
   ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
   `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel, so a hidden streamed copy of the
+  panel never matches too (the same change as on `fix/enterprise-account-controls`, where
+  `sdk.spec.ts:39` failed without it).
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 657 of 660 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 224 of 225 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 928 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings. Not yet run: CI.
 - [x] CI fix, 2026-12-03: the `javascript` job of PR #120 timed out (30 s) in
   `auth-layout.spec.ts` "the enterprise Home fits in every state" at 1280 px and 200% zoom. Under
   software WebGL (no GPU, as on CI) the animated campus keeps the page's main thread busy, so each
