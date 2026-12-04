@@ -980,6 +980,16 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   `uv run pytest pipelines/data/tests` 1,331 passed). Unseen tasks can now be evaluated. Open:
   the held-out method is still `not_met` (no prefill-flood or `worker_queue_blocker` rows), and
   the split's held-out check asks for every listed method while the contract asks for one.
+  2026-12-04 (same branch, local): dataset v3 (`steps-v1.3+9e9fc3e93ff8`) adds
+  `prefill-batch-20261204`: 20 vLLM replay experiments on `fix-median-even` with the
+  prefill-flood inference injector (`feature/prefill-flood-agent-experiment`, local), recorded
+  under a declaration fixed before recording. It adds 84 `inference` rows of the held-out method,
+  only in test. The evidence store now keeps vLLM runs' `vllm-metrics-changes.jsonl`
+  (`test_replay_store.py`). Quality gate passed; `split-v4+4191d0481638` has three test task
+  groups; integrity verified
+  ([data card](data-card.md#dataset-v3-steps-v139e9fc3e93ff8)). Open: the split's check reports
+  `not_met` for want of `worker_queue_blocker` rows, so the promotion gate must count methods as
+  the contract does. Every held-out row is from one task on vLLM.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.

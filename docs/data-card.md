@@ -350,6 +350,37 @@ Limitations: every replay is from one laptop and one model; the test tasks' plan
 (`fix-config-precedence` runs 8 steps, the others 11); timing features still nearly separate
 `inference` and `retrieval` in training.
 
+## Dataset v3 (`steps-v1.3+9e9fc3e93ff8`)
+
+Built 2026-12-04: dataset v2's store plus the 20 experiments of `prefill-batch-20261204`, the
+first `step-features-v1` rows of a held-out injection method. Benoy recorded them on the GPU laptop
+against vLLM (`Qwen/Qwen3-1.7B@70d244cc86cc`, `max-num-seqs` 2, GPU memory 0.6) with
+`--inference-method prefill-flood` (`prefill-flood-openai-chat-v1`), conditions `inference` and
+`mixed` (cpu + prefill flood), on `fix-median-even` only. The batch was declared before recording,
+with a count-only stop rule. Its declaration, three set-aside attempts (none recorded a batch
+experiment), host check and results are kept with the batch. `fix-median-even` was chosen because
+it passed 15 of 15 vLLM runs in the O06 pilot, while the declared test tasks rarely pass on vLLM
+(`fix-window-count` 0 of 82, `fix-config-precedence` 9 of 82).
+
+- **Rows:** 36,308, with 623 rejections (dataset v2's 437, plus 139
+  `mixed_solo_evidence_missing` and 47 `output_differs_from_source` from the batch). The batch
+  ran `mixed` without a solo `cpu` condition, so `labels-v2` can confirm no mixed step from it.
+- **Quality gate:** passed (`20261204T202736801342Z-1a90b614`). Build report
+  `20261204T202348308825Z-5fcd44d6.json`. Integrity: verified, with the release rebuilt from
+  evidence.
+- **`split-v4+4191d0481638`:** train and validation are unchanged from dataset v2 (19,045 and
+  4,173 rows). Test has 12,740 rows from 1,558 runs in three task groups (`fix-window-count`,
+  `fix-config-precedence`, `fix-median-even`): `none` 10,640, `cpu_sandbox` 310, `inference` 608,
+  `retrieval` 865, `mixed` 317. Class balance met, leakage passed (0.976469), independence passed,
+  mixed in test met.
+- **Held-out method rows:** 84 `inference` and 117 `none` rows of `prefill-flood-openai-chat-v1`
+  alone, all on `fix-median-even`, only in test. The split's held-out check still reports
+  `not_met`, because it asks for every listed method and `worker_queue_blocker` has no rows
+  (see [ADR 0019](adr/0019-split-v4-second-test-task.md)).
+- **Limitation:** every held-out-method row is from one task on vLLM, while every training replay
+  is from Ollama, so a held-out result cannot separate the injection method from the model server
+  or the task.
+
 ## Held-out A06 evidence (in no release)
 
 The A06 natural-overload sweeps of 2026-11-11 ([capacity record](capacity-record.md)) are
