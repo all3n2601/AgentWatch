@@ -2825,3 +2825,15 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
 - [ ] Still open from the review: a slow run's "normal" time is the sum of its group's per-part
   medians, which can differ from the group median the rule uses, so "N times normal" can read
   below 2 for a run the rule judged more than twice the median.
+- [x] `e2e/analysis.spec.ts`, 2026-12-04: the slow-runs test expects the new rule wording
+  ("slower than 95% of the completed runs …") and the sentence that cancelled runs are left out;
+  the first local run after the baseline fix still expected the old wording.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 684 of 687 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 242 of 244, the two failures being the
+  Windows-only clipboard line ending in `sdk.spec.ts:70` (also failing at the base) and the
+  slow-runs wording test above, which then passed with the whole `analysis.spec.ts` (11 of 11);
+  `uv run ruff check .` clean; worker `pytest` 990 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
+  committed ones apart from line endings.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
