@@ -155,7 +155,9 @@ CALIBRATION_OUTPUT ?= .data/calibration
 
 # Evidence for the overhead and latency gates (docs/evaluation-contract.md): OVERHEAD_VERDICTS is a
 # space-separated list of overhead-verdict.json files the overhead-evidence.toml declaration accepts;
-# LATENCY_REPORT and LATENCY_SHA256 name an attribution-latency report of the calibrated pair.
+# it is split on spaces, so give relative paths without spaces (for other paths, run the module with
+# --overhead-verdict). LATENCY_REPORT and LATENCY_SHA256 name an attribution-latency report of the
+# calibrated pair.
 OVERHEAD_VERDICTS ?=
 LATENCY_REPORT ?=
 LATENCY_SHA256 ?=

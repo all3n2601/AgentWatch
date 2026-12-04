@@ -162,7 +162,8 @@ def test_a_blocked_split_reports_the_reason_and_no_metrics(rules, contract):
         ('"retrieval"]', '"gpu"]', "dataset's classes"),
         ('"retrieval"]', '"retrieval", "none"]', "dataset's classes"),
         ("[clean_runs]", "clean_runs = 1\n[unused]", r"\[clean_runs\] table"),
-        ("held_out_injection_methods = 1", "held_out_injection_methods = -1", "non-negative"),
+        ("held_out_injection_methods = 1", "held_out_injection_methods = -1", "positive integer"),
+        ("held_out_injection_methods = 1", "held_out_injection_methods = 0", "positive integer"),
         ("require_unseen_tasks = true", "require_unseen_tasks = false", "must be true"),
         ("max_median_wall_time_increase = 0.05", "max_median_wall_time_increase = 2", "0 to 1"),
         (

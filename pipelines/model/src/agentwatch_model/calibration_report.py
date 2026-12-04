@@ -270,10 +270,18 @@ def abstention_gate(rates: dict, contract: Contract, fit: Fit, below: list[str])
 
 def carried_gates(candidate_gates: dict) -> dict:
     return {
-        name: gate | {"source": CARRIED_SOURCES[name]} if name in CARRIED_SOURCES else gate
+        name: gate | {"source": CARRIED_SOURCES[name]} if judged_carry(name, gate) else gate
         for name, gate in candidate_gates.items()
         if name not in COMPUTED_GATES
     }
+
+
+def judged_carry(name: str, gate: dict) -> bool:
+    """Whether a carried gate gets its source note: the generalization note describes metrics
+    of a judged gate, so a not_evaluated generalization gate is carried without it."""
+    if name not in CARRIED_SOURCES:
+        return False
+    return CARRIED_SOURCES[name] != GENERALIZATION_SOURCE or gate.get("outcome") != "not_evaluated"
 
 
 def fit_summary(fit: Fit) -> dict:
