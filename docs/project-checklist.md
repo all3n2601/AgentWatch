@@ -1120,6 +1120,43 @@ frozen evaluation sets without tuning against them.
   choice of overhead verdicts (and where those files live), a latency report of a real
   calibrated pair, more than one task group in test and in training, and held-out-method rows
   in a release.
+  2026-12-04 (branch `feature/step-features-v2`, local and unmerged, no PR): evaluation 1 on
+  dataset v3 (`steps-v1.3+9e9fc3e93ff8`, `split-v4+4191d0481638`) passed nine contract gates but
+  failed the bias check. The `cpu_sandbox` weakness was first seen on test (test recall 0.27,
+  mostly predicted `none`; single-class contention correct 0.816 against 0.954 overall) and then
+  confirmed on validation (0.828 against 0.954, disparity 0.126 > 0.10). Cause: the
+  `step-features-v1` CPU features are missing on most training rows. The `step-features-v2`
+  design was fixed before evaluation 2 and before any model was trained or scored on its rows
+  ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)): every v1 feature
+  unchanged plus four CPU counter features from the readings that bracket each step, matched by
+  clock and metric only, computed from counters every journal since October 25 already
+  records. Added `steps-v1.4` (four FEATURE columns, `contracts/steps-v1.4.json`,
+  `steps-v1.4.pbtxt` frozen from the golden fixture release), `split-v5` and `eval-contract-v5`
+  (`eval-contract-v4` kept, `cea1ed2a`), `overhead-evidence-v3` (still empty), 18
+  `MODEL_INPUTS`, and worker serving of `step-features-v2` rows only (a 14-input pair is
+  refused). Verified in WSL Ubuntu with synthetic fixtures (targeted: features, attribution,
+  `pipelines/data/tests`, the touched model and worker tests): 1,883 passed, none skipped,
+  PostgreSQL tests included; the TFDV gate tests in Docker 85 passed; web lint, typecheck and
+  326 tests passed. Read-only on the recorded replay evidence (756 journals, 8,568 steps): v1
+  values unchanged on every row, counter features present on 3,547 of 3,780 model calls, all 756
+  retrievals and 2,044 of 3,276 tool steps. Open: no `steps-v1.4` release, split or model yet
+  (evaluation 2); re-freeze `steps-v1.4.pbtxt` from the first real release.
+  2026-12-04 (same branch, review fixes, local): the worker keeps a step pending until each
+  counter metric on its clock has a reading at or after its finish, or the run closes, so no
+  row is stored with counter inputs null only because the closing reading was late; a clock
+  without counters never waits (`test_attribution_store.py`). `eval-contract-v5` pins
+  `steps-v1.4`, and a split of a release with no row of the assignment's feature definitions
+  is refused by name. A step whose counter features fail validation is isolated per step in
+  the worker, release rows and held-out rows. The quality gate refuses a release checked
+  against a frozen schema of another schema version, naming both (the `make validate-dataset`
+  default is now `steps-v1.4.pbtxt` while only `steps-v1.3` releases exist; pass
+  `VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt` for those). The web view reads
+  stored `step-features-v1` rows with the v1 definition, in their own group, and checks the v2
+  counter lineage. Verified in WSL Ubuntu: the full Python suite 4,266 passed, 32 skipped (28
+  Docker container tests without `AGENTWATCH_TEST_DOCKER`, 4 contract tests without the DVC
+  held-out data), PostgreSQL tests included; the TFDV gate tests in Docker 86 passed; web lint,
+  typecheck, 329 tests and build passed. Open: the bracket width is not bounded (ADR 0020,
+  limitations).
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

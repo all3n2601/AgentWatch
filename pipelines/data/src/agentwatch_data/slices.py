@@ -94,8 +94,8 @@ UNASSIGNED = "unassigned"  # rows whose task the split file does not place
 # feature definition or of the held-out natural-overload set.
 EXCLUDED = "excluded"
 SPLIT_V3_CHECKS = "split_v3_checks"
-# split-v4 keeps split-v3's placement rules, so its checks are read the same way.
-SPLIT_V3_RULES_CHECKS = (SPLIT_V3_CHECKS, "split_v4_checks")
+# split-v4 and split-v5 keep split-v3's placement rules, so their checks are read the same way.
+SPLIT_V3_RULES_CHECKS = (SPLIT_V3_CHECKS, "split_v4_checks", "split_v5_checks")
 # Read when the release has them, so a split-v3 split places rows as make_split did.
 SPLIT_V3_COLUMNS = ("experiment", "feature_version", "protocol_sha256")
 
@@ -217,7 +217,7 @@ def load_assignment(split: Path, release: Path) -> Assignment:
 
 
 def v3_rules_checks(document: dict) -> object:
-    """The split-v3 or split-v4 checks of a split document; None for earlier methods."""
+    """The split-v3, v4 or v5 checks of a split document; None for earlier methods."""
     present = [key for key in SPLIT_V3_RULES_CHECKS if key in document]
     if len(present) > 1:
         raise ValueError(f"split file has more than one of {present}")
@@ -225,7 +225,7 @@ def v3_rules_checks(document: dict) -> object:
 
 
 def split_v3_placement(checks: object) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
-    """Validation experiments, left-out feature definitions and held-out hashes (split-v3/v4)."""
+    """Validation experiments, left-out feature definitions and held-out hashes (split-v3+)."""
     if checks is None:
         return frozenset(), frozenset(), frozenset()
     if not isinstance(checks, dict):

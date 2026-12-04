@@ -60,7 +60,7 @@ REPORT_VERSION = "attribution-latency-v1"
 # The current contract's [overhead] max_attribution_latency_p95_seconds; a test pins the version
 # and the value to pipelines/model/evaluation-contract.toml. The attribution_latency promotion
 # gate counts a report only if its limit_source names the contract the pair is evaluated under.
-CONTRACT_VERSION = "eval-contract-v4"
+CONTRACT_VERSION = "eval-contract-v5"
 LIMIT_P95_SECONDS = 15.0
 LIMIT_SOURCE = (
     f"pipelines/model/evaluation-contract.toml ({CONTRACT_VERSION}) "

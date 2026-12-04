@@ -68,11 +68,11 @@ def overhead(tmp_path, contract, verdicts, entries=None, given=None):
 
 def test_the_committed_declaration_accepts_no_verdict_yet(contract):
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v2" and selection.accepted == ()
+    assert selection.version == "overhead-evidence-v3" and selection.accepted == ()
     assert selection.evaluation_contract == contract.version
     gate = overhead_gate(contract, selection, [])
     assert gate["outcome"] == "not_evaluated"
-    assert gate["reason"] == "No overhead evidence declared in overhead-evidence-v2"
+    assert gate["reason"] == "No overhead evidence declared in overhead-evidence-v3"
 
 
 @pytest.mark.parametrize(

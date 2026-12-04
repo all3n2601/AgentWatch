@@ -1,8 +1,9 @@
-"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v1.
+"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v2.
 
 Each labeled step is joined, on (run_id, step_id), to the feature row computed from its own
 replay's `live-journal.jsonl`. The join is refused, rejecting only the affected steps, when the
-journal belongs to another run or has no terminal row for the step, and when the feature row's
+journal belongs to another run or has no terminal row for the step (including a step whose own
+evidence fails validation, such as a counter gain with no finite rate), and when the feature row's
 timings differ from the `experiment.json` timings the label used: the label and the features
 would then describe different windows. Readings the journal lacks stay null.
 
@@ -29,7 +30,7 @@ from itertools import groupby
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
-from agentwatch_features import FEATURE_VERSION, FeatureRow, compute_feature_rows
+from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2, compute_feature_rows_v2
 
 from agentwatch_data.extract import Rejection, canonical_sha256, parse_json
 from agentwatch_data.files import file_sha256
@@ -80,11 +81,13 @@ class ReplayFeatures:
 
     # Terminal feature rows by step_id. The journal's run is checked against the manifest's
     # before these are kept, so step_id alone is the (run_id, step_id) join key.
-    by_step: dict[str, FeatureRow]
+    by_step: dict[str, FeatureRowV2]
     declared_interval_seconds: float | None
     configuration_sha256: str | None
     recorded_at: datetime | None  # earliest observed_at of the replay's step events
     source_sha256: str
+    # Terminal steps whose own evidence failed validation; only they are rejected.
+    invalid_step_ids: frozenset[str] = frozenset()
 
 
 def replay_source_sha256(directory: Path, evidence_dir: str) -> str:
@@ -183,8 +186,10 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
             f"{JOURNAL_FILE} records run_id {records[0].run_id}, the manifest names {run_id}",
         )
     try:
-        computed = compute_feature_rows(journal.events, journal.samples, declared)
-    except ValueError as error:
+        computed = compute_feature_rows_v2(
+            journal.events, journal.samples, declared, isolate_invalid_steps=True
+        )
+    except ValueError as error:  # evidence every step shares, such as the run's samples
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
         ) from error
@@ -194,15 +199,21 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
         configuration_sha256=journal.configuration_sha256,
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=replay_source_sha256(directory, evidence_dir),
+        invalid_step_ids=frozenset(computed.invalid_step_ids),
     )
 
 
-def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRow:
+def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV2:
     """The step's feature row, refused when its timings differ from the label's."""
+    if label["step_id"] in features.invalid_step_ids:
+        raise FeatureJoinError(
+            FEATURE_ROW_MISSING,
+            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V2} validation",
+        )
     feature = features.by_step.get(label["step_id"])
     if feature is None:
         raise FeatureJoinError(
-            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION} row"
+            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION_V2} row"
         )
     for name in JOINED_TIMINGS:
         labeled, measured = label[name], getattr(feature.timings, name)
@@ -225,8 +236,12 @@ def counter_delta(value: float | None) -> int | float | None:
     return int(value) if value is not None and value.is_integer() else value
 
 
-def feature_values(feature: FeatureRow) -> dict[str, object]:
-    """The steps feature columns of a release row; replay evidence lacks the workload ones."""
+def feature_values(feature: FeatureRowV2) -> dict[str, object]:
+    """The steps feature columns of a release row; replay evidence lacks the workload ones.
+
+    The step-features-v1 values keep their steps-v1.3 columns; the four step-features-v2
+    counter features fill the columns steps-v1.4 appended.
+    """
     values = feature.features
     return {
         "queue_seconds": values.queue_seconds,
@@ -243,11 +258,15 @@ def feature_values(feature: FeatureRow) -> dict[str, object]:
         "cgroup_available": values.cgroup_available,
         "telemetry_sample_count": values.telemetry_sample_count,
         "telemetry_coverage": values.telemetry_coverage,
+        "cpu_psi_stall_fraction": values.cpu_psi_stall_fraction,
+        "cgroup_psi_stall_fraction": values.cgroup_psi_stall_fraction,
+        "cgroup_cpu_usage_rate": values.cgroup_cpu_usage_rate,
+        "cpu_window_seconds": values.cpu_window_seconds,
     }
 
 
 def release_row(
-    experiment: Experiment, label: dict, feature: FeatureRow, features: ReplayFeatures
+    experiment: Experiment, label: dict, feature: FeatureRowV2, features: ReplayFeatures
 ) -> dict:
     return {
         "run_id": label["run_id"],
@@ -276,7 +295,7 @@ def release_row(
         "label_version": label["label_version"],
         "schema_version": SCHEMA_VERSION,
         "source_sha256": features.source_sha256,
-        "feature_version": FEATURE_VERSION,
+        "feature_version": FEATURE_VERSION_V2,
         "task_group": label["task_group"],
         "experiment": label["experiment"],
         "plan_sha256": label["plan_sha256"],
