@@ -519,6 +519,15 @@ verification passed.
   `--conditions`, `--mixed`, `--ramp-seconds`, `--cpu-workers` (default: every available CPU),
   `--inference-concurrency` (2), `--inference-num-predict` (128) and `--retrieval-threads`
   (2) adjust it; the [injectors](../injectors/README.md) refuse values beyond their bounds.
+- **Held-out inference method.** `--inference-method prefill-flood` replaces the competing
+  generation injector of the `inference` condition (and of `mixed`, when it includes
+  `inference`) with the prefill flood (`prefill-flood-openai-chat-v1`, ADR 0011):
+  `--prefill-concurrency` (2) long-prompt, one-token requests of about
+  `--prefill-prompt-tokens` (2048) tokens, the A06 sweeps' settings. It needs
+  `--model-backend vllm` and is refused before anything runs on any other backend. The label
+  class stays `inference`; the rows' `injection_method` names the flood, so `split-v3` and later
+  keep them on declared test tasks. `experiment.json` records the method under
+  `protocol.injectors.inference`; the default protocol is unchanged.
 - **Evidence** in `.data/agent-experiments/<task>-<UTC time>-<id>/`: `experiment.json` (the
   declared protocol, source, every replay's role, condition, run ID, state and step timings,
   baseline variability, per-step comparisons with the baseline, and checks, rewritten after

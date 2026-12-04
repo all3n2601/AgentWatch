@@ -43,6 +43,11 @@ from agentwatch_injectors.inference import (
     CompetingInferenceInjector,
 )
 from agentwatch_injectors.injection_set import InjectionCancelled, InjectionSet
+from agentwatch_injectors.prefill import (
+    MAX_PREFILL_CONCURRENCY,
+    MAX_PROMPT_TOKENS,
+    PrefillFloodInjector,
+)
 from agentwatch_injectors.retrieval import (
     MAX_QUERIES,
     MAX_QUERY_CHARS,
@@ -64,6 +69,12 @@ PROTOCOL_VERSION = "agent-replay-experiment-v1"
 MANIFEST_FILE = "experiment.json"
 INJECTOR_KINDS = ("cpu", "inference", "retrieval")
 CONDITIONS = (*INJECTOR_KINDS, "mixed")
+# How the `inference` injector loads the model server. `competing` (the default) runs
+# generation-heavy requests; `prefill-flood` runs long-prompt, one-token requests
+# (prefill-flood-openai-chat-v1, ADR 0011), the held-out method, which needs the vLLM backend.
+COMPETING, PREFILL_FLOOD = "competing", "prefill-flood"
+INFERENCE_METHODS = (COMPETING, PREFILL_FLOOD)
+PREFILL_BACKEND = "vllm"
 MIN_BASELINE_REPLAYS = 3
 MAX_REPLAYS_PER_ROLE = 20
 # Declared before measuring: the implementation plan's 10-15% clean-replay variability target,
@@ -90,6 +101,10 @@ class ExperimentSettings:
     inference_concurrency: int = 2
     inference_num_predict: int = 128
     retrieval_threads: int = 2
+    inference_method: str = COMPETING
+    # The A06 capacity sweeps' prefill-flood settings (sweep_protocol.INJECTOR_*).
+    prefill_concurrency: int = 2
+    prefill_prompt_tokens: int = 2048
 
     def __post_init__(self):
         if not MIN_BASELINE_REPLAYS <= self.baseline_replays <= MAX_REPLAYS_PER_ROLE:
@@ -109,10 +124,42 @@ class ExperimentSettings:
         require_count("inference_concurrency", self.inference_concurrency, MAX_CONCURRENCY)
         require_count("inference_num_predict", self.inference_num_predict, MAX_NUM_PREDICT)
         require_count("retrieval_threads", self.retrieval_threads, MAX_THREADS)
+        if self.inference_method not in INFERENCE_METHODS:
+            raise ValueError(f"inference_method must be one of {INFERENCE_METHODS}")
+        require_count("prefill_concurrency", self.prefill_concurrency, MAX_PREFILL_CONCURRENCY)
+        require_count("prefill_prompt_tokens", self.prefill_prompt_tokens, MAX_PROMPT_TOKENS)
         for name in ("ramp_seconds", "injection_margin_seconds"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0):
                 raise ValueError(f"{name} must be finite and nonnegative")
+
+    def injects_inference(self) -> bool:
+        return any("inference" in self.kinds(condition) for condition in self.conditions)
+
+    def require_backend(self, model_backend: str) -> None:
+        """Refuse a prefill flood against any server but vLLM, before anything runs."""
+        if (
+            self.inference_method == PREFILL_FLOOD
+            and self.injects_inference()
+            and model_backend != PREFILL_BACKEND
+        ):
+            raise ValueError(
+                f"inference_method {PREFILL_FLOOD!r} needs the {PREFILL_BACKEND} model backend, "
+                f"not {model_backend!r}"
+            )
+
+    def inference_protocol(self) -> dict:
+        # The default protocol is unchanged, so its experiments keep their recorded form.
+        if self.inference_method == COMPETING:
+            return {
+                "concurrency": self.inference_concurrency,
+                "num_predict": self.inference_num_predict,
+            }
+        return {
+            "method": self.inference_method,
+            "concurrency": self.prefill_concurrency,
+            "prompt_tokens": self.prefill_prompt_tokens,
+        }
 
     def kinds(self, condition: str) -> tuple[str, ...]:
         if condition == "clean":
@@ -155,10 +202,7 @@ class ExperimentSettings:
             "injection_bound_seconds": self.injection_bound_seconds(run_timeout_seconds),
             "injectors": {
                 "cpu": {"workers": self.cpu_workers},
-                "inference": {
-                    "concurrency": self.inference_concurrency,
-                    "num_predict": self.inference_num_predict,
-                },
+                "inference": self.inference_protocol(),
                 "retrieval": {"threads": self.retrieval_threads},
             },
             "variability": {
@@ -186,9 +230,21 @@ def build_injectors(
 ) -> list[BoundedInjector]:
     """The real injectors for one condition, all recording ticks in the replay's clock."""
     injectors: list[BoundedInjector] = []
+    settings.require_backend(model_backend)
     for kind in kinds:
         if kind == "cpu":
             injectors.append(CpuSpinInjector(clock, bound_seconds, settings.cpu_workers))
+        elif kind == "inference" and settings.inference_method == PREFILL_FLOOD:
+            injectors.append(
+                PrefillFloodInjector(
+                    clock,
+                    bound_seconds,
+                    url=model_url,
+                    model=plan.model,
+                    concurrency=settings.prefill_concurrency,
+                    prompt_tokens=settings.prefill_prompt_tokens,
+                )
+            )
         elif kind == "inference":
             injectors.append(
                 CompetingInferenceInjector(

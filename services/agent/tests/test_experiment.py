@@ -315,6 +315,10 @@ def test_real_injectors_are_built_with_the_replays_settings(mean_task, plan):
         {"inference_concurrency": 5},
         {"retrieval_threads": 5},
         {"ramp_seconds": math.inf},
+        {"inference_method": "other"},
+        {"prefill_concurrency": 5},
+        {"prefill_prompt_tokens": 3073},
+        {"prefill_prompt_tokens": 0},
     ],
 )
 def test_invalid_settings_are_refused_before_anything_runs(settings):
@@ -618,3 +622,87 @@ def test_a_prefill_flood_without_a_numeric_completion_count_is_not_active(missin
     # A count that is absent or malformed is unknown, never a TypeError and never active.
     injection = prefill_injection(requests_completed=missing)
     assert injection_active({"injections": [injection]}) is False
+
+
+VLLM_URL = "http://127.0.0.1:8000"
+
+
+def test_a_prefill_flood_replaces_the_competing_injector_on_vllm(mean_task, plan):
+    from agentwatch_agent.clock import MonotonicClock
+    from agentwatch_injectors.prefill import PREFILL_METHOD, PrefillFloodInjector
+
+    clock = MonotonicClock()
+    settings = ExperimentSettings(
+        cpu_workers=1,
+        inference_method="prefill-flood",
+        prefill_concurrency=3,
+        prefill_prompt_tokens=1024,
+    )
+    cpu, inference = build_injectors(
+        ("cpu", "inference"),
+        clock,
+        90.0,
+        settings=settings,
+        plan=plan,
+        task=mean_task,
+        model_url=VLLM_URL,
+        model_backend="vllm",
+    )
+    assert isinstance(cpu, CpuSpinInjector)
+    assert isinstance(inference, PrefillFloodInjector)
+    assert inference.method == PREFILL_METHOD and inference.resource_class == "inference"
+    assert (inference.model, inference.concurrency, inference.prompt_tokens) == (
+        plan.model,
+        3,
+        1024,
+    )
+    assert inference.max_duration_seconds == 90.0 and inference.clock is clock
+
+
+def test_a_prefill_flood_is_refused_on_any_backend_but_vllm(mean_task, plan):
+    from agentwatch_agent.clock import MonotonicClock
+
+    settings = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood")
+    with pytest.raises(ValueError, match="needs the vllm model backend"):
+        settings.require_backend("ollama")
+    with pytest.raises(ValueError, match="needs the vllm model backend"):
+        build_injectors(
+            ("inference",),
+            MonotonicClock(),
+            90.0,
+            settings=settings,
+            plan=plan,
+            task=mean_task,
+            model_url="http://127.0.0.1:11435",
+            model_backend="ollama",
+        )
+    # Without an inference condition the method injects nothing, so any backend is accepted.
+    no_inference = ExperimentSettings(
+        cpu_workers=1,
+        inference_method="prefill-flood",
+        conditions=("cpu",),
+        mixed=("cpu", "retrieval"),
+    )
+    no_inference.require_backend("ollama")
+
+
+def test_the_competing_protocol_is_unchanged_and_prefill_is_recorded():
+    competing = ExperimentSettings(cpu_workers=1).protocol(300)["injectors"]["inference"]
+    # Recorded experiments keep this exact form; a new key would change their protocol.
+    assert competing == {"concurrency": 2, "num_predict": 128}
+    prefill = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood").protocol(300)
+    assert prefill["injectors"]["inference"] == {
+        "method": "prefill-flood",
+        "concurrency": 2,
+        "prompt_tokens": 2048,
+    }
+
+
+def test_experiment_cli_refuses_a_prefill_flood_on_ollama(tmp_path, capsys):
+    base = ["experiment", "--task", "fix-mean-empty", "--output-dir", str(tmp_path)]
+    assert cli.main([*base, "--inference-method", "prefill-flood"]) == 2
+    assert "needs the vllm model backend" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main([*base, "--inference-method", "generate"])
+    assert exit_info.value.code == 2
+    assert list(tmp_path.iterdir()) == []

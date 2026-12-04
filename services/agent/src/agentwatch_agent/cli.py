@@ -89,6 +89,7 @@ from agentwatch_agent.delivery import (
 from agentwatch_agent.errors import RunNotStarted
 from agentwatch_agent.experiment import (
     CONDITIONS,
+    INFERENCE_METHODS,
     INJECTOR_KINDS,
     MANIFEST_FILE,
     ExperimentSettings,
@@ -474,6 +475,19 @@ def parser() -> argparse.ArgumentParser:
     )
     experiment.add_argument(
         "--retrieval-threads", type=positive_int, default=defaults.retrieval_threads
+    )
+    experiment.add_argument(
+        "--inference-method",
+        choices=INFERENCE_METHODS,
+        default=defaults.inference_method,
+        help="How the inference injector loads the model server; prefill-flood (the held-out "
+        "method) needs --model-backend vllm",
+    )
+    experiment.add_argument(
+        "--prefill-concurrency", type=positive_int, default=defaults.prefill_concurrency
+    )
+    experiment.add_argument(
+        "--prefill-prompt-tokens", type=positive_int, default=defaults.prefill_prompt_tokens
     )
 
     sweep = commands.add_parser(
@@ -1015,11 +1029,15 @@ def experiment_command(args: argparse.Namespace) -> int:
             inference_concurrency=args.inference_concurrency,
             inference_num_predict=args.inference_num_predict,
             retrieval_threads=args.retrieval_threads,
+            inference_method=args.inference_method,
+            prefill_concurrency=args.prefill_concurrency,
+            prefill_prompt_tokens=args.prefill_prompt_tokens,
         )
         limits = RunLimits(run_timeout_seconds=args.run_timeout)
         settings.injection_bound_seconds(limits.run_timeout_seconds)
         model = build_model(args)
-        if any("inference" in settings.kinds(c) for c in settings.conditions):
+        settings.require_backend(model.backend)
+        if settings.injects_inference():
             loopback_url(model.endpoint)  # contention only ever targets local capacity
     except (TaskDefinitionError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
