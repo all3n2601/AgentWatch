@@ -1,4 +1,5 @@
-"""Overhead verdicts (instrumentation-overhead-acceptance-v1) from saved overhead commands.
+"""Overhead verdicts (instrumentation-overhead-acceptance-v1 and -v2, which share one decision
+rule) from saved overhead commands.
 
 Every attempt document here is a synthetic fixture shaped like the `overhead` and
 `sampling-overhead` outputs; none is recorded evidence.
@@ -23,6 +24,9 @@ from optimization_fixtures import CONTRACT_PATH
 
 CONTRACT = load_optimization_contract(CONTRACT_PATH)
 HOST = "test-host"
+V1, V2 = "instrumentation-overhead-acceptance-v1", "instrumentation-overhead-acceptance-v2"
+# --acceptance-protocol has no default, so every command line here names one.
+ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
 # Baseline walls with about 1% spread: stable under the 15% CV gate.
 STABLE = [1.0 + 0.01 * ((i % 5) - 2) for i in range(30)]
@@ -279,6 +283,7 @@ def test_main_writes_the_report_and_prints_each_verdict(tmp_path, capsys):
             str(CONTRACT_PATH),
             "--host-label",
             HOST,
+            *ACCEPTANCE,
             "--output",
             str(output),
         ]
@@ -293,7 +298,7 @@ def test_main_writes_the_report_and_prints_each_verdict(tmp_path, capsys):
 def test_main_exits_1_on_a_malformed_attempt(tmp_path, capsys):
     path = write(tmp_path / "overhead.json", {"protocol": {"version": "unknown-v9"}})
     code = main(
-        [str(path), "--contract", str(CONTRACT_PATH), "--host-label", HOST]
+        [str(path), "--contract", str(CONTRACT_PATH), "--host-label", HOST, *ACCEPTANCE]
         + ["--output", str(tmp_path / "r")]
     )
     assert code == 1
@@ -376,7 +381,7 @@ def test_main_exits_1_instead_of_crashing_on_a_non_finite_setting(tmp_path, caps
     path = tmp_path / "a/overhead.json"
     path.parent.mkdir()
     path.write_text(json.dumps(document, allow_nan=True), encoding="utf-8")
-    code = main([str(path), "--contract", str(CONTRACT_PATH), "--host-label", HOST])
+    code = main([str(path), "--contract", str(CONTRACT_PATH), "--host-label", HOST, *ACCEPTANCE])
     assert code == 1
     assert "sampling_interval_seconds" in capsys.readouterr().err
 
@@ -405,7 +410,7 @@ def test_an_over_budget_verdict_still_exits_0_with_the_report_written(tmp_path):
     ]
     output = tmp_path / "report"
     args = [*map(str, paths), "--contract", str(CONTRACT_PATH), "--host-label", HOST]
-    assert main([*args, "--output", str(output)]) == 0
+    assert main([*args, *ACCEPTANCE, "--output", str(output)]) == 0
     report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
     assert report["groups"][0]["verdict"] == "over_budget"
 
@@ -535,9 +540,9 @@ def stable_attempts(tmp_path):
     ]
 
 
-def test_the_report_names_acceptance_protocol_v2_by_default(tmp_path):
+def test_evaluate_names_acceptance_protocol_v2_unless_told_otherwise(tmp_path):
     report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
-    assert report["protocol"] == "instrumentation-overhead-acceptance-v2"
+    assert report["protocol"] == V2
 
 
 def test_v1_results_are_rejudged_under_v1_by_the_same_rule(tmp_path):
@@ -558,8 +563,66 @@ def test_main_records_the_chosen_acceptance_protocol(tmp_path):
     output = tmp_path / "report"
     arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
     arguments += ["--host-label", HOST, "--output", str(output)]
-    assert (
-        main([*arguments, "--acceptance-protocol", "instrumentation-overhead-acceptance-v1"]) == 0
-    )
+    assert main([*arguments, "--acceptance-protocol", V1]) == 0
     report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
-    assert report["protocol"] == "instrumentation-overhead-acceptance-v1"
+    assert report["protocol"] == V1
+
+
+def test_main_requires_the_acceptance_protocol(tmp_path, capsys):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    with pytest.raises(SystemExit) as stopped:
+        main(arguments)
+    assert stopped.value.code == 2
+    assert "--acceptance-protocol" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_no_attempt_or_group_is_deviated_unless_marked(tmp_path):
+    (group,) = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)["groups"]
+    assert group["deviated"] is False
+    assert [entry["deviation"] for entry in group["attempts"]] == [None, None]
+
+
+def test_a_deviated_attempt_is_recorded_and_marks_its_group(tmp_path, capsys):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, *ACCEPTANCE, "--output", str(output)]
+    reason = "laptop left AC power at 14:05 UTC"
+    assert main([*arguments, "--deviated", f"2={reason}"]) == 0
+    (group,) = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))["groups"]
+    assert [entry["deviation"] for entry in group["attempts"]] == [None, reason]
+    # The verdict is still reported; only the flag says it cannot count for protocol v2.
+    assert group["deviated"] is True and group["verdict"] == "within_budget"
+    printed = capsys.readouterr().out
+    assert "within_budget (deviated)" in printed and f"deviated: {reason}" in printed
+
+
+def test_only_the_group_holding_a_deviated_attempt_is_marked(tmp_path):
+    gpu = write(tmp_path / "gpu/sampling-overhead.json", sampled(GPU_METRICS))
+    cpu = write(tmp_path / "cpu/sampling-overhead.json", sampled(CPU_METRICS))
+    groups = evaluate([gpu, cpu], CONTRACT, HOST, deviations={1: "browser open"})["groups"]
+    assert sorted(group["deviated"] for group in groups) == [False, True]
+
+
+@pytest.mark.parametrize("value", ["2", "x=reason", "2=", "=reason", "2.5=reason"])
+def test_a_malformed_deviation_is_a_usage_error(tmp_path, capsys, value):
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, *ACCEPTANCE, "--output", str(tmp_path / "r")]
+    with pytest.raises(SystemExit) as stopped:
+        main([*arguments, "--deviated", value])
+    assert stopped.value.code == 2 and "attempt number" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("deviated", "message"),
+    [(["3=late"], "not one of the 2 attempts"), (["1=a", "1=b"], "named once")],
+)
+def test_a_deviation_must_name_one_given_attempt_once(tmp_path, capsys, deviated, message):
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, *ACCEPTANCE, "--output", str(tmp_path / "r")]
+    flags = [part for value in deviated for part in ("--deviated", value)]
+    assert main([*arguments, *flags]) == 1
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "r").exists()
