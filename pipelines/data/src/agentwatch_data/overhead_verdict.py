@@ -1,7 +1,9 @@
 """Judge saved overhead measurements against the instrumentation overhead budget (A07).
 
-Applies protocol `instrumentation-overhead-acceptance-v1`
-(docs/instrumentation-overhead-protocol.md) to the JSON that the agent's `overhead`
+Applies protocol `instrumentation-overhead-acceptance-v2`
+(docs/instrumentation-overhead-protocol-v2.md), or `-v1` (docs/instrumentation-overhead-protocol.md)
+when re-judging results recorded under it; both use the same decision rule, which this module
+implements, and the report names the one applied. It reads the JSON that the agent's `overhead`
 (`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1`/`-v2`)
 commands write. It reads their saved output only and never reruns a measurement.
 
@@ -48,7 +50,11 @@ from agentwatch_data.optimization_manifest import (
     load_optimization_contract,
 )
 
-PROTOCOL = "instrumentation-overhead-acceptance-v1"
+PROTOCOL_V1 = "instrumentation-overhead-acceptance-v1"
+# v2 (declared 2026-12-04) keeps v1's budget, decision rule and coverage limits; it restarts the
+# attempt count and declares the host conditions an attempt must meet.
+PROTOCOL = "instrumentation-overhead-acceptance-v2"
+PROTOCOLS = (PROTOCOL_V1, PROTOCOL)
 METHOD = "overhead-verdict-v1"
 REPORT_FILE = "overhead-verdict.json"
 DEFAULT_REPORTS = Path(".data/reports/overhead")
@@ -329,9 +335,15 @@ def _grouped(attempts: list[Attempt], host_label: str) -> list[tuple[dict, list[
 
 
 def evaluate(
-    paths: list[Path], contract: OptimizationContract, host_label: str, seed: int = DEFAULT_SEED
+    paths: list[Path],
+    contract: OptimizationContract,
+    host_label: str,
+    seed: int = DEFAULT_SEED,
+    protocol: str = PROTOCOL,
 ) -> dict:
-    """Judge attempts all measured on the host named `host_label`."""
+    """Judge attempts all measured on the host named `host_label`, under `protocol`."""
+    if protocol not in PROTOCOLS:
+        raise AttemptError(f"acceptance protocol must be one of {PROTOCOLS}, got {protocol!r}")
     if not HOST_LABEL.fullmatch(host_label):
         raise AttemptError(
             f"host label {host_label!r} must be 1-64 letters, digits, '.', '_' or '-'"
@@ -358,7 +370,7 @@ def evaluate(
             }
         )
     return {
-        "protocol": PROTOCOL,
+        "protocol": protocol,
         "method": METHOD,
         "contract": {
             "version": contract.version,
@@ -414,11 +426,19 @@ def main(argv: list[str] | None = None) -> int:
         help="short name of the host every attempt was measured on (not a path or host name)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="bootstrap seed (recorded)")
+    parser.add_argument(
+        "--acceptance-protocol",
+        choices=PROTOCOLS,
+        default=PROTOCOL,
+        help=f"acceptance protocol the attempts were measured under (default {PROTOCOL})",
+    )
     parser.add_argument("--output", type=Path, help=f"report directory (default {DEFAULT_REPORTS})")
     args = parser.parse_args(argv)
     try:
         contract = load_optimization_contract(args.contract)
-        report = evaluate(args.attempts, contract, args.host_label, args.seed)
+        report = evaluate(
+            args.attempts, contract, args.host_label, args.seed, args.acceptance_protocol
+        )
     except (ManifestError, AttemptError) as error:
         print(f"Overhead verdict failed: {error}", file=sys.stderr)
         return 1

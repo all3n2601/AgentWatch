@@ -526,3 +526,40 @@ def test_malformed_admission_settings_are_rejected(tmp_path, policy, message):
     document = admission_attempt({}, False) | {"policy": policy}
     with pytest.raises(AttemptError, match=message):
         read_attempt(write(tmp_path / "a" / "admission.json", document))
+
+
+def stable_attempts(tmp_path):
+    return [
+        write(tmp_path / f"{name}/overhead.json", attempt_document(STABLE, scaled(1.01)))
+        for name in ("first", "second")
+    ]
+
+
+def test_the_report_names_acceptance_protocol_v2_by_default(tmp_path):
+    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
+    assert report["protocol"] == "instrumentation-overhead-acceptance-v2"
+
+
+def test_v1_results_are_rejudged_under_v1_by_the_same_rule(tmp_path):
+    paths = stable_attempts(tmp_path)
+    v1 = evaluate(paths, CONTRACT, HOST, protocol="instrumentation-overhead-acceptance-v1")
+    v2 = evaluate(paths, CONTRACT, HOST)
+    assert v1["protocol"] == "instrumentation-overhead-acceptance-v1"
+    # Only the protocol name differs: v2 keeps v1's budget and decision rule.
+    assert {**v1, "protocol": None} == {**v2, "protocol": None}
+
+
+def test_an_unknown_acceptance_protocol_is_refused(tmp_path):
+    with pytest.raises(AttemptError, match="acceptance protocol"):
+        evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol="acceptance-v9")
+
+
+def test_main_records_the_chosen_acceptance_protocol(tmp_path):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    assert (
+        main([*arguments, "--acceptance-protocol", "instrumentation-overhead-acceptance-v1"]) == 0
+    )
+    report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
+    assert report["protocol"] == "instrumentation-overhead-acceptance-v1"
