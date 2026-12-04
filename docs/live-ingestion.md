@@ -388,6 +388,44 @@ The populated-0002 upgrade preserves evidence and retry/conflict behavior. Exist
 files remain unchanged. For migrations before `0007`, an application rollback needs no index
 restoration because the unique index remains available to both application versions.
 
+### Per-minute record totals (migration 0009)
+
+Migration `0009_live_record_minutes.sql` adds `live_record_minutes`: per run and UTC minute of
+`received_at`, the number of step events and resource samples stored, their payload sizes
+(`pg_column_size(payload)`, an approximation of disk use) and the number of accepted batches. It
+is kept for the platform-admin Server load analysis, which reads only this table. Ingestion adds
+a batch's newly inserted records to it in the same transaction (`ingest_rollup.count_inserted`),
+so a duplicate or retried record is never counted twice and a rejected batch (`409`, `422`)
+rolls its counts back with its records. `received_at` is the transaction's start time, so one
+batch always lands in one minute and counts as one batch.
+
+The migration locks `live_records` in `SHARE` mode (ingestion waits; reads continue) and
+backfills from every existing record in the same transaction. On a copy with 1,835,811 records
+(2.2 GB) the migration and backfill took 8.1 s; the roll-up has 6,289 rows (896 kB). Plan for
+that pause when deploying to a large history; it grows with the number of records.
+
+Choice of roll-up over an index on `received_at`, measured with `EXPLAIN ANALYZE` on that copy:
+the preview's full analysis took 11.0 s; a day by hour count and payload-size scan took 1.6 s
+cold (a parallel sequential scan with a 750 MB sort on disk). A temporary `received_at` index
+(0.4 s to build, 14 MB) made an hourly count an index-only scan of 152 ms, but adding payload
+sizes still read the heap (963 ms), because `pg_column_size` needs the row; index-only scans also
+depend on the visibility map, and both costs grow with every record. The whole analysis over the
+roll-up takes 0.07 s. The cost is one upsert per accepted batch per run.
+
+Check and repair: `uv run --package agentwatch-worker python -m agentwatch_worker.ingest_rollup
+verify` compares the roll-up with a fresh count from `live_records` and exits `1` listing up to
+20 differing rows (2.6 s on that copy); `... ingest_rollup rebuild` locks `live_records`, then
+replaces the roll-up from the records in one transaction. Both read `DATABASE_URL`. Rebuild after
+restoring `live_records` from a backup taken without the roll-up, or if a version without this
+change wrote records after `0009` was applied (a rolling deploy, or an application rollback: the
+older application ignores the table and does not count, so `verify` reports the gap). Rolling the
+application back is otherwise safe; the table and its migration record stay. The roll-up keeps
+each run's enterprise as it was when its records were counted; no API moves a run to another
+enterprise, but a run moved by hand in SQL keeps its old enterprise in the roll-up until
+`rebuild`, which reads the run's current enterprise. Counting and `rebuild` write only
+`live_record_minutes`: the foreign key takes a key-share lock on the run's `live_runs` row and
+never rewrites it (`test_ingest_rollup.py`).
+
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,
 rollback, cancellation, gaps, late evidence, availability, pagination, concurrent creation

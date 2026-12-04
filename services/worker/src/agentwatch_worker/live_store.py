@@ -20,6 +20,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from agentwatch_worker.auth import Scope
+from agentwatch_worker.ingest_rollup import count_inserted
 from agentwatch_worker.live_run_filter import NO_FILTER, RunFilter
 from agentwatch_worker.store import ConflictError, RunStore
 
@@ -256,6 +257,7 @@ class LiveStore:
             added = 0
             applied_steps = self.steps(conn, run_id)
             ids = []
+            inserted_ids = []
             touched_steps = set()
             for record_index, record in enumerate(batch.records):
                 try:
@@ -317,6 +319,7 @@ class LiveStore:
                 if not inserted:
                     raise ConflictError("Record identity/revision/reading already exists")
                 ids.append(record_id)
+                inserted_ids.append(record_id)
                 added += 1
                 if is_step:
                     touched_steps.add(record.step_id)
@@ -332,6 +335,9 @@ class LiveStore:
                 raise ValueError("Run record/pending-buffer limit exceeded")
             if added:
                 conn.execute("UPDATE live_runs SET updated_at=now() WHERE run_id=%s", (run_id,))
+                # Same transaction as the inserts: a batch that fails anywhere above or below
+                # leaves no count behind, and skipped duplicates were never added.
+                count_inserted(conn, run_id, inserted_ids)
             acknowledgements = conn.execute(
                 "SELECT record_id,disposition FROM live_records WHERE run_id=%s AND record_id=ANY(%s)",
                 (run_id, ids),
