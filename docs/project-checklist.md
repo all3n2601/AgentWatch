@@ -2585,10 +2585,12 @@ merged). Review items U1, U2, U6–U9, S3, S4 and S5 (404 script).
 
 ### Combined review of the four enterprise branches — 2026-12-03
 
-Branch `fix/enterprise-review-fixes` (base `feature/enterprise-home-live-runs` at `d97a79c`, with
-`fix/account-sessions-and-keys`, `fix/workspace-ui-cleanup`,
-`fix/enterprise-home-labels-and-window` and `feature/live-runs-server-search` merged; not yet
-reviewed or merged).
+Branch `fix/enterprise-home-and-search` (base `feature/enterprise-home-live-runs` at `d97a79c`;
+not yet reviewed or merged). Split on 2026-12-04 from `fix/enterprise-review-fixes` (PR #120),
+which merged `fix/account-sessions-and-keys`, `fix/workspace-ui-cleanup`,
+`fix/enterprise-home-labels-and-window` and `feature/live-runs-server-search`: this branch keeps
+the Home, search and workspace changes, and the account changes are on
+`fix/enterprise-account-controls`, which merges independently of this one.
 
 - [x] The enterprise selector switches scope when a scope is chosen by typing on the closed
   selector (Radix typeahead): it used to wait for a list close that never came, then applied the
