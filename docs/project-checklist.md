@@ -2644,13 +2644,17 @@ the Home, search and workspace changes, and the account changes are on
   The cause is the animated campus: under software WebGL it starves the page's main thread, so
   sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
   took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
-  the Home figure tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced
-  motion, which draws the scene only on demand; the layout tests then turn motion back on and
+  the Home tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced motion,
+  which still draws the scene, only on demand; the layout tests then turn motion back on and
   pause it with a dispatched click, so the audits still check the pause control. Assertions are
-  unchanged, and the 3D campus tests still run animated. In that container, `--repeat-each=3`:
-  the Home layout tests passed 72 of 72 (slowest 14.8 s, 200% zoom 12.6 s, was 31.5 s on CI);
-  `home-live.spec.ts` and `web-auth-off.spec.ts` passed 54 of 54, with switching models at most
-  11.9 s (27.2 s before the change in the same container). `keyboard.spec.ts:94` is not flaky: it
+  unchanged. The animated 3D campus test in `home-live.spec.ts` also timed out once (39.5 s) in
+  that container, so it loads with reduced motion too. The forged-address test in
+  `home-live.spec.ts` loaded Home seven times (16–23 s on CI), so each forged address is now its
+  own test. In that container, on the final commit: `pnpm lint` and `pnpm typecheck` clean;
+  `home-live.spec.ts` and `web-auth-off.spec.ts` with `--repeat-each=3` passed 66 of 66, the
+  slowest 15.7 s (switching models, which took up to 27.2 s before the change); the Home
+  layout tests with `--repeat-each=2` passed 48 of 48, 200% zoom at most 13.2 s (31.5 s
+  and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
   is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
   and counts as passed.
 - [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
