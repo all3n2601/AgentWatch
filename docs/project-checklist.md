@@ -1196,7 +1196,7 @@ frozen evaluation sets without tuning against them.
   held-out data), PostgreSQL tests included; the TFDV gate tests in Docker 86 passed; web lint,
   typecheck, 329 tests and build passed. Open: the bracket width is not bounded (ADR 0020,
   limitations).
-  2026-12-04 (same branch, local; DVC not pushed): first `steps-v1.4` release,
+  2026-12-04 (same branch; versioned in `data/datasets.dvc`, `55855a46…`, 43 files): first `steps-v1.4` release,
   `steps-v1.4+0281b301593d` (build report `20261204T222912499828Z-ea896395.json`), built from
   the same 394-entry evidence store as dataset v3: 36,308 rows and 623 rejections, as for v3.
   The four counter features are present on 84.2% of rows (model calls 90.9%, retrievals 100%,
