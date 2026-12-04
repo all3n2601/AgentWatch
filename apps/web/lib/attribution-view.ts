@@ -275,6 +275,11 @@ function featureContradictions(
     (features.cgroup_throttled_usec_delta !== null)
   )
     reasons.push("cgroup availability contradicts its value.");
+  if (
+    (features.cpu_window_seconds === null) !==
+    (features.cpu_psi_stall_fraction === null)
+  )
+    reasons.push("The CPU counter window contradicts its stall fraction.");
   reasons.push(...telemetryContradictions(telemetry));
   const expectedFraction = expectedQueueFraction(
     features.queue_seconds,
@@ -292,7 +297,7 @@ function featureContradictions(
 }
 
 /**
- * The share of the step spent queued, as `step-features-v1` defines it: null when either
+ * The share of the step spent queued, as `step-features-v1` (and so v2) defines it: null when either
  * timing is missing or the duration is zero.
  */
 function expectedQueueFraction(

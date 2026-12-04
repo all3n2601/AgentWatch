@@ -527,7 +527,7 @@ def test_without_evidence_both_evidence_gates_block_promotion(tmp_path):
     gates = read(tmp_path / "out" / "report.json")["gates"]
     overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
     assert overhead["outcome"] == "not_evaluated"
-    assert overhead["reason"] == "No overhead evidence declared in overhead-evidence-v2"
+    assert overhead["reason"] == "No overhead evidence declared in overhead-evidence-v3"
     assert latency["outcome"] == "not_evaluated"
     assert latency["expected_model"] == served_pair()
     assert read(tmp_path / "out" / "calibration.json")["blocks_promotion"] is True

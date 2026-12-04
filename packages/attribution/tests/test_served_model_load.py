@@ -305,6 +305,23 @@ def test_reordered_feature_list_is_features_mismatch(pair: Pair) -> None:
     assert PREPROCESSING in str(error) and "features" in str(error)
 
 
+def test_a_pair_trained_on_the_step_features_v1_inputs_is_features_mismatch(
+    tmp_path: Path,
+) -> None:
+    v1_inputs = MODEL_INPUTS[:14]  # the inputs before step-features-v2 (ADR 0020)
+    error = refusal(write_synthetic_pair(tmp_path, inputs=v1_inputs))
+    assert error.check == "features_mismatch"
+    assert "cpu_psi_stall_fraction" in str(error)
+
+
+def test_a_v1_booster_behind_a_v2_feature_list_is_model_load_failed(tmp_path: Path) -> None:
+    pair = write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS[:14])
+    rewrite(pair[0] / PREPROCESSING, lambda document: document.update(features=list(MODEL_INPUTS)))
+    error = refusal(pair)
+    assert error.check == "model_load_failed"
+    assert f"takes 14 features, expected {len(MODEL_INPUTS)}" in str(error)
+
+
 @pytest.mark.parametrize("key", ["classifier", "regressor"])
 def test_corrupt_model_text_is_model_load_failed(pair: Pair, key: str) -> None:
     (pair[0] / MODEL_FILES[key]).write_text("not a LightGBM model\n")

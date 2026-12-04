@@ -3,24 +3,26 @@
 # Never edit a threshold after seeing test-split results; change the version instead.
 # Reports identify this file by SHA-256 of its parsed contents as canonical JSON, so line
 # endings and comments do not change the identifier.
-# Earlier versions are kept unchanged beside this file (evaluation-contract-v1.toml,
-# evaluation-contract-v2.toml and evaluation-contract-v3.toml), so splits and results made
-# under them still rebuild.
-# v4 changes only the split: [splits] selects split-v4 and its assignment file
-# (split-assignment-v4.toml, ADR 0019). It keeps every split-v3 rule and adds
-# fix-config-precedence to the test task groups, so test holds two tasks and training three.
-# Every threshold and every other value is eval-contract-v3's (and so eval-contract-v2's).
-version = "eval-contract-v4"
+# Earlier versions are kept unchanged beside this file (evaluation-contract-v1.toml to
+# evaluation-contract-v4.toml), so splits and results made under them still rebuild.
+# v5 changes only the split: [splits] selects split-v5 and its assignment file
+# (split-assignment-v5.toml, ADR 0020). split-v5 is split-v4 splitting step-features-v2 rows
+# (steps-v1.4) instead of step-features-v1 rows, so the same tasks, experiments and methods land
+# in the same splits. Every threshold and every other value is eval-contract-v4's (and so
+# eval-contract-v2's).
+version = "eval-contract-v5"
 # The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05. The
-# split change was decided by Benoy on 2026-12-04, before any model was trained or scored on
-# the rows it places, and set to accepted in the pull request that adds this file, so the
-# identifier that results record does not move at merge. The approvals of that pull request,
+# split change was decided by Benoy on 2026-12-04, with the step-features-v2 design fixed
+# before any model was trained or scored on step-features-v2 rows, and set to accepted in the
+# pull request that adds this file, so the identifier that results record does not move at
+# merge. The approvals of that pull request,
 # on this version, are the acceptance record. Values marked "proposed" below still have no
 # supporting data.
 status = "accepted"
 
 [dataset]
-# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted.
+# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. split-v5
+# splits only step-features-v2 rows, which steps-v1.4 and later releases hold.
 schema_version = "steps-v1.3"
 accept_compatible_minor_versions = true
 # Each rule is pinned exactly: a label-rule change can change labels, so schema compatibility
@@ -36,20 +38,20 @@ regression_target = "label_excess_fraction"
 test_sources = ["measured"]
 
 [splits]
-# split-v4 partitions by the frozen assignment file, resolved against this file's directory,
-# with split-v3's rules; changing that file requires split-v5 and a new test split.
-method = "split-v4"
+# split-v5 partitions by the frozen assignment file, resolved against this file's directory,
+# with split-v3's rules; changing that file requires split-v6 and a new test split.
+method = "split-v5"
 group_key = "task_group"
-assignment = "../data/src/agentwatch_data/split-assignment-v4.toml"
+assignment = "../data/src/agentwatch_data/split-assignment-v5.toml"
 train_fraction = 0.70
 validation_fraction = 0.15
 test_fraction = 0.15
 # At least this many injection methods, from the injection_method lineage column, appear
-# only in the test split. split-v4 holds out worker_queue_blocker and
-# prefill-flood-openai-chat-v1 through the assignment file, as split-v3 did; until a release has
-# step-features-v1 rows of one of them on a test task, this check is recorded as not met.
+# only in the test split. split-v5 holds out worker_queue_blocker and
+# prefill-flood-openai-chat-v1 through the assignment file, as split-v3 and split-v4 did; until a
+# release has step-features-v2 rows of one of them on a test task, this check is not met.
 held_out_injection_methods = 1
-# split-v4 groups by task_group, so test shares no task with training; validation takes whole
+# split-v5 groups by task_group, so test shares no task with training; validation takes whole
 # experiments of training tasks. With the 2026-11-15 and 2026-11-17 replay batches, training
 # holds three task groups and test two.
 require_unseen_tasks = true

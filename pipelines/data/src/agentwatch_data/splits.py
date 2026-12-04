@@ -60,7 +60,7 @@ from agentwatch_data.build import (
 from agentwatch_data.extract import canonical_sha256
 from agentwatch_data.files import file_sha256, json_text, write_atomic
 from agentwatch_data.labels import NO_INJECTION
-from agentwatch_data.schema import RESOURCE_CLASSES, SOURCES, feature_columns
+from agentwatch_data.schema import RESOURCE_CLASSES, SOURCES, Role, columns_from, feature_columns
 from agentwatch_data.split_assignment import (
     MIXED,
     Assignment,
@@ -74,18 +74,27 @@ from agentwatch_data.split_assignment import (
 from agentwatch_data.split_assignment import VERSION as SPLIT_V2
 from agentwatch_data.split_assignment import VERSION_V3 as SPLIT_V3
 from agentwatch_data.split_assignment import VERSION_V4 as SPLIT_V4
+from agentwatch_data.split_assignment import VERSION_V5 as SPLIT_V5
 from agentwatch_data.split_positions import HASH_METHOD, SPLITS, assign
 
 SPLIT_METHOD = HASH_METHOD  # split-v1: groups are assigned by their hash position alone
-# split-v2, split-v3 and split-v4 partition by a frozen assignment file instead of hashing
-# alone (split_assignment); split-v4 keeps split-v3's rules with another assignment file.
-METHODS = (SPLIT_METHOD, SPLIT_V2, SPLIT_V3, SPLIT_V4)
-PARTITIONS = {SPLIT_V2: partition_v2, SPLIT_V3: partition_v3, SPLIT_V4: partition_v3}
+# split-v2 to split-v5 partition by a frozen assignment file instead of hashing alone
+# (split_assignment); split-v4 and split-v5 keep split-v3's rules with other assignment files.
+METHODS = (SPLIT_METHOD, SPLIT_V2, SPLIT_V3, SPLIT_V4, SPLIT_V5)
+PARTITIONS = {
+    SPLIT_V2: partition_v2,
+    SPLIT_V3: partition_v3,
+    SPLIT_V4: partition_v3,
+    SPLIT_V5: partition_v3,
+}
 NO_RESOURCE = RESOURCE_CLASSES[0]  # "none": the class of a step no resource slowed
 # Replay roles the design-encoding report contrasts: injected load against its clean control.
 CONTENDED_ROLE, CONTROL_ROLE = "contended", "clean_control"
 SPLITS_DIR, VALIDATIONS_DIR, RESULT_FILE = "splits", "validations", "result.json"
-FEATURES = tuple(feature_columns())  # the schema decides what may be a model input
+# The schema decides what may be a model input. A release is checked on the FEATURE columns of
+# its own shipped contract (release_features), so an older release (steps-v1.3, 14 features)
+# still rebuilds the split it had; FEATURES is the current schema's list.
+FEATURES = tuple(feature_columns())
 # Grouping must keep a task's baselines and replays together, so only task-level keys qualify.
 GROUP_KEYS = ("task_id", "task_group")
 VERSION = re.compile(r"(?P<name>[a-z]+)-v(?P<major>\d+)\.(?P<minor>\d+)")
@@ -461,13 +470,29 @@ def rows_sha256(dataset_version: str, rows: list[dict]) -> str:
     return canonical_sha256({"dataset_version": dataset_version, "rows": keys})
 
 
-def missing_features(rows: list[dict]) -> dict[str, dict[str, int]]:
+def release_features(release: Path) -> tuple[str, ...]:
+    """The FEATURE columns of the release's own column contract (schema.json), in order.
+
+    verify_release has already matched the file to the manifest's schema_sha256.
+    """
+    try:
+        columns = columns_from(read_object(release / SCHEMA_FILE, "Schema"))
+    except (KeyError, TypeError, ValueError) as error:
+        raise SplitError(
+            f"Release {release.name}: {SCHEMA_FILE} is not a column contract"
+        ) from error
+    return tuple(column.name for column in columns if column.role == Role.FEATURE)
+
+
+def missing_features(
+    rows: list[dict], features: tuple[str, ...] = FEATURES
+) -> dict[str, dict[str, int]]:
     """Null count of each feature per feature_version: the definitions differ, so not pooled."""
     versions = sorted({row["feature_version"] for row in rows})
     return {
         version: {
             feature: sum(row[feature] is None for row in rows if row["feature_version"] == version)
-            for feature in FEATURES
+            for feature in features
         }
         for version in versions
     }
@@ -528,7 +553,9 @@ def is_member(row: dict, name: str) -> bool:
     return name in resources.split(",")
 
 
-def leakage_check(train: list[dict], contract: Contract) -> dict:
+def leakage_check(
+    train: list[dict], contract: Contract, features: tuple[str, ...] = FEATURES
+) -> dict:
     """The contract's check: no single feature may nearly separate a class on training data.
 
     Each class is one-vs-rest on membership (is_member), so a mixed step is a positive for
@@ -542,7 +569,7 @@ def leakage_check(train: list[dict], contract: Contract) -> dict:
         reason = "the training split is empty" if not train else "it has only one class"
         return check | {"status": INCONCLUSIVE, "reason": reason}
     leaking = []
-    for feature in FEATURES:
+    for feature in features:
         values = [row[feature] for row in train]
         scores = {name: separation(values, membership[name]) for name in classes}
         worst = max(classes, key=lambda name: scores[name])
@@ -615,7 +642,7 @@ def class_balance(test: list[dict], contract: Contract) -> dict:
     }
 
 
-def design_encoding(train: list[dict]) -> dict:
+def design_encoding(train: list[dict], features: tuple[str, ...] = FEATURES) -> dict:
     """Report-only: how well each feature tells contended from clean-control replay steps.
 
     Only training replay steps labeled none are compared, so a high AUC means a feature encodes
@@ -636,12 +663,12 @@ def design_encoding(train: list[dict]) -> dict:
             "reason": "training has no contended and clean-control replay steps labeled none "
             "to compare",
         }
-    features = [
+    report = [
         {"feature": feature, "auc": round(separation([row[feature] for row in rows], contended), 6)}
-        for feature in FEATURES
+        for feature in features
     ]
-    features.sort(key=lambda item: (-item["auc"], item["feature"]))
-    return {"status": "report_only", "rows": len(rows), "features": features}
+    report.sort(key=lambda item: (-item["auc"], item["feature"]))
+    return {"status": "report_only", "rows": len(rows), "features": report}
 
 
 def checks_key(method: str) -> str:
@@ -656,8 +683,12 @@ def describe(
     contract: Contract,
     schema_sha256: str,
     assignment: Assignment | None = None,
+    features: tuple[str, ...] = FEATURES,
 ) -> dict:
-    """The split document; split-v2 and later read the contract's assignment unless given one."""
+    """The split document; split-v2 and later read the contract's assignment unless given one.
+
+    `features` are the release's FEATURE columns (release_features).
+    """
     assignment = assignment or assignment_for(contract)
     groups, members, excluded, assignment_checks = members_for(rows, contract, assignment)
     version = manifest["dataset_version"]
@@ -682,13 +713,13 @@ def describe(
         "splits": {
             name: summary(members[name], contract.group_key)
             | {"rows_sha256": rows_sha256(version, members[name])}
-            | ({"missing": missing_features(members[name])} if by_assignment else {})
+            | ({"missing": missing_features(members[name], features)} if by_assignment else {})
             for name in SPLITS
         },
         "held_out_injection_methods": held_out_methods(
             members, contract.held_out_injection_methods
         ),
-        "leakage": leakage_check(members["train"], contract),
+        "leakage": leakage_check(members["train"], contract, features),
     }
     if by_assignment:
         # The assignment file is outside the contract's hash, so its own hash is recorded:
@@ -697,7 +728,7 @@ def describe(
             "assignment": {"version": assignment.version, "sha256": assignment.sha256},
             checks_key(contract.method): assignment_checks,
             "class_balance": class_balance(members["test"], contract),
-            "design_encoding": design_encoding(members["train"]),
+            "design_encoding": design_encoding(members["train"], features),
         }
     split_id = f"{contract.method}+{canonical_sha256(document)[:12]}"
     return {"split_id": split_id} | document
@@ -709,7 +740,14 @@ def make_split(release: Path, contract_path: Path, frozen_schema: Path) -> Split
     manifest, rows = load_release(release)
     check_compatibility(contract, manifest)
     require_passing_verdict(release, manifest, frozen_schema)
-    split = describe(release, manifest, rows, contract, text_sha256(frozen_schema))
+    split = describe(
+        release,
+        manifest,
+        rows,
+        contract,
+        text_sha256(frozen_schema),
+        features=release_features(release),
+    )
     path = release.parent / SPLITS_DIR / release.name / f"{split['split_id']}.json"
     text = json_text(split)
     if path.exists():
@@ -774,7 +812,15 @@ def load_split(
     require_passing_verdict(release, manifest, frozen_schema)
     # Read once, so the rows returned are partitioned by the assignment the rebuild verified.
     assignment = assignment_for(contract)
-    expected = describe(release, manifest, rows, contract, text_sha256(frozen_schema), assignment)
+    expected = describe(
+        release,
+        manifest,
+        rows,
+        contract,
+        text_sha256(frozen_schema),
+        assignment,
+        release_features(release),
+    )
     if json.loads(json_text(expected)) != split:
         raise SplitError(
             f"Split {path.name} is not what {release.name}, {contract.version}, and "
@@ -813,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--frozen-schema",
         type=Path,
-        default=Path("pipelines/validation/schema/steps-v1.3.pbtxt"),
+        default=Path("pipelines/validation/schema/steps-v1.4.pbtxt"),
     )
     args = parser.parse_args(argv)
     try:

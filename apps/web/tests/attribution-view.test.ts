@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attributionPageSchema } from "../lib/attribution-schema";
+import {
+  attributionPageSchema,
+  FEATURE_VERSION,
+} from "../lib/attribution-schema";
 import {
   attributionRow,
   comparisonDisplay,
@@ -252,6 +255,45 @@ test("a feature row that disagrees with its record is malformed", () => {
       cpu_seconds: 1,
     },
   });
+  malformed(
+    attributionItem(
+      1,
+      attributionRecord(RUN_ID, "step-1", { feature: negative }),
+    ),
+  );
+});
+
+test("only step-features-v2 rows are read; a stored v1 row is malformed", () => {
+  assert.equal(FEATURE_VERSION, "step-features-v2");
+  const v1Feature = featureRow(RUN_ID, "step-1", { counters: false });
+  v1Feature.feature_version = "step-features-v1";
+  const v1Record = attributionRecord(RUN_ID, "step-1", { feature: v1Feature });
+  v1Record.feature_version = "step-features-v1";
+  assert.match(
+    malformed(attributionItem(1, v1Record)).reasons.join(" "),
+    /step-features-v1 is not step-features-v2/,
+  );
+});
+
+test("missing counter brackets stay null, and a window without its stall fraction is malformed", () => {
+  const missing = featureRow(RUN_ID, "step-1", { counters: false });
+  valid(
+    attributionItem(
+      1,
+      attributionRecord(RUN_ID, "step-1", { feature: missing }),
+    ),
+  );
+
+  const feature = featureRow(RUN_ID, "step-1");
+  (feature.features as Record<string, unknown>).cpu_psi_stall_fraction = null;
+  assert.match(
+    malformed(
+      attributionItem(1, attributionRecord(RUN_ID, "step-1", { feature })),
+    ).reasons.join(" "),
+    /CPU counter window/,
+  );
+  const negative = featureRow(RUN_ID, "step-1");
+  (negative.features as Record<string, unknown>).cgroup_cpu_usage_rate = -0.5;
   malformed(
     attributionItem(
       1,

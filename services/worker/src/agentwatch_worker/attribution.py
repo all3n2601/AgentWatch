@@ -4,7 +4,7 @@ No database, files or clock. The record follows docs/model-serving-contract.md (
 and "What the dashboard must show") and attributes the resource the step likely waited on; it
 does not establish a cause.
 
-- The model inputs are the row's `step-features-v1` features plus the three inputs that no live
+- The model inputs are the row's `step-features-v2` features plus the three inputs that no live
   feature measures, passed as missing (NaN to the model, never 0) and listed in
   `missing_inputs`, as on the replay rows the pair was trained on. A measured zero or a `False`
   flag is a value, not a missing input.
@@ -31,11 +31,11 @@ from collections.abc import Mapping, Sequence
 from agentwatch_attribution.inputs import MODEL_INPUTS
 from agentwatch_attribution.rules import Rules
 from agentwatch_attribution.served_model import ModelIdentity, ModelPrediction, ServedModel
-from agentwatch_features import FeatureRow
+from agentwatch_features import FeatureRow, FeatureRowV2
 
 from agentwatch_worker.attribution_model import ModelStatus
 
-# Model inputs with no live step-features-v1 counterpart; always passed as missing.
+# Model inputs with no live step-features-v2 counterpart; always passed as missing.
 NOT_LIVE_INPUTS: tuple[str, ...] = ("workload_iterations", "tests_per_step", "worker_capacity")
 SCORED_STEP_STATE = "completed"
 STEP_STATES = frozenset({"completed", "failed", "cancelled"})
@@ -59,7 +59,11 @@ PREDICTION_FIELDS = (
 
 
 def model_input_row(row: FeatureRow) -> dict[str, object]:
-    """The row's model inputs in MODEL_INPUTS order; inputs no live feature measures are None."""
+    """The row's model inputs in MODEL_INPUTS order; inputs no live feature measures are None.
+
+    Only a step-features-v2 row has every live input: a row of another feature version (such
+    as a step-features-v1 row, without the counter features) raises ValueError.
+    """
     values: dict[str, object] = {**row.features.model_dump(), **dict.fromkeys(NOT_LIVE_INPUTS)}
     if set(values) != set(MODEL_INPUTS) or len(values) != len(MODEL_INPUTS):
         raise ValueError(
@@ -70,7 +74,7 @@ def model_input_row(row: FeatureRow) -> dict[str, object]:
 
 
 def build_attribution(
-    row: FeatureRow,
+    row: FeatureRowV2,
     step_state: str,
     rules: Rules,
     status: ModelStatus,
@@ -141,7 +145,7 @@ def model_attribution(
     }
 
 
-def predict_batch(model: ServedModel, rows: Sequence[FeatureRow]) -> dict[str, ModelPrediction]:
+def predict_batch(model: ServedModel, rows: Sequence[FeatureRowV2]) -> dict[str, ModelPrediction]:
     """One model call for many rows, by step id; empty when the call raises.
 
     A batch costs one LightGBM call instead of one per step. If it raises, no prediction is

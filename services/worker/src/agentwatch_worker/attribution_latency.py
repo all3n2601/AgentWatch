@@ -8,7 +8,7 @@ One `time.monotonic()` clock times each step, from just before the request that 
 terminal record to the poll response that contains its attribution. The first poll is sent one
 poll interval after that request starts, as for a dashboard whose previous poll had just
 returned, so the figure includes a whole poll interval. That figure's nearest-rank p95 is
-compared with eval-contract-v3's limit. The server-side figure, `committed_at -
+compared with eval-contract-v5's limit. The server-side figure, `committed_at -
 step_terminal_received_at`, comes from the database clock and is reported separately; client
 and server clocks are never compared. A step that never becomes visible within the declared
 timeout is a failure and makes the gate inconclusive (`null`), never a pass. The report does not
@@ -57,10 +57,10 @@ from agentwatch_sdk.live import (
 from pydantic import ValidationError
 
 REPORT_VERSION = "attribution-latency-v1"
-# eval-contract-v3, [overhead] max_attribution_latency_p95_seconds; a test pins the two equal.
+# eval-contract-v5, [overhead] max_attribution_latency_p95_seconds; a test pins the two equal.
 LIMIT_P95_SECONDS = 15.0
 LIMIT_SOURCE = (
-    "pipelines/model/evaluation-contract.toml (eval-contract-v3) "
+    "pipelines/model/evaluation-contract.toml (eval-contract-v5) "
     "[overhead] max_attribution_latency_p95_seconds"
 )
 LIMIT_PERCENT = 95
@@ -82,7 +82,7 @@ SYNTHETIC_PRESSURE_PERCENT = 5.0
 SYNTHETIC_THROTTLED_USEC_PER_SAMPLE = 100
 NOTE = (
     "Synthetic workload through the real live API on one machine. This report is one input to "
-    "the eval-contract-v3 attribution-latency gate and does not change any promotion state; "
+    "the eval-contract-v5 attribution-latency gate and does not change any promotion state; "
     "model_status is copied as the worker reported it."
 )
 FAILED_NOTE = (

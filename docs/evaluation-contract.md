@@ -1,13 +1,23 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v4`, accepted. Benoy decided it on 2026-12-04; `status = "accepted"` is
-set in the pull request that adds it, so the identifier that results record does not move at
-merge. That pull request's approvals, on this version, are the acceptance record. It changes
-only the split: `[splits]` selects `split-v4` and its assignment file `split-assignment-v4.toml`,
-which keeps every `split-v3` rule and adds `fix-config-precedence` as a second recorded test task
-([ADR 0019](adr/0019-split-v4-second-test-task.md)). Every threshold and every other value is
-`eval-contract-v3`'s, and so `eval-contract-v2`'s. Thresholds live in
+Status: `eval-contract-v5`, accepted. Benoy decided it on 2026-12-04, with the
+`step-features-v2` design fixed before evaluation 2 and before any model was trained or scored
+on `step-features-v2` rows; `status = "accepted"` is set in the pull request that adds it, so the
+identifier that results record does not move at merge. That pull request's approvals, on this
+version, are the acceptance record. It changes only the split: `[splits]` selects `split-v5` and
+its assignment file `split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting
+`step-features-v2` rows (`steps-v1.4`) instead of `step-features-v1` rows
+([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). Every threshold and every
+other value is `eval-contract-v4`'s, and so `eval-contract-v2`'s. Thresholds live in
 `pipelines/model/evaluation-contract.toml`.
+
+`eval-contract-v4` (identifier `cea1ed2a`) is kept unchanged as
+`pipelines/model/evaluation-contract-v4.toml`. Benoy decided it on 2026-12-04. It selects
+`split-v4` and `split-assignment-v4.toml`, which keeps every `split-v3` rule and adds
+`fix-config-precedence` as a second recorded test task
+([ADR 0019](adr/0019-split-v4-second-test-task.md)); evaluation 1 on dataset v3 was recorded
+under it. A `steps-v1.4` release has no `step-features-v1` row, so `split-v4` splits none of its
+rows; results under `eval-contract-v4` and `eval-contract-v5` are not comparable.
 
 `eval-contract-v3` (identifier `1cab0cbe`) is kept unchanged as
 `pipelines/model/evaluation-contract-v3.toml`. Rohit proposed it with Benoy on 2026-11-11 and it
@@ -36,14 +46,16 @@ must be accepted or changed before first use).
 Uses `steps-v1.3` or a later compatible minor version (`steps-v1.x`, which only adds columns),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
-`split-v4` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
-assignment file `split-assignment-v4.toml` declaring the test task groups (`fix-window-count`,
+`split-v5` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
+assignment file `split-assignment-v5.toml` declaring the test task groups (`fix-window-count`,
 `fix-median-even` and `fix-config-precedence`), the held-out injection
-methods, the feature definition split (`step-features-v1`) and the natural-overload sweeps held
-out of every split; other groups keep their `split-v1` hash position under the 70/15/15
-fractions, and whole experiments of a training task go to validation by their `split-v3` hash
-position, kept under `split-v4` ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
-[ADR 0019](adr/0019-split-v4-second-test-task.md)). `mixed`
+methods, the feature definition split (`step-features-v2`, so `steps-v1.4` or later in
+practice) and the natural-overload sweeps held out of every split; other groups keep their
+`split-v1` hash position under the 70/15/15 fractions, and whole experiments of a training task
+go to validation by their `split-v3` hash position, kept under `split-v4` and `split-v5`
+([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
+[ADR 0019](adr/0019-split-v4-second-test-task.md),
+[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). `mixed`
 is a `labels-v2` label value outside the four prediction classes. The test split contains
 `measured` runs only and is frozen, with its hash recorded, before any tuning. Label versions do
 not follow the schema's compatible-minor rule: any other label version needs a contract change.
@@ -158,7 +170,8 @@ synthetic test pair, so they never count for a trained model.
 ### Instrumentation-overhead evidence
 
 Which A07 verdicts count is the repository owner's decision. It is declared in
-`pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`), committed with no verdict
+`pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`, for `eval-contract-v5`;
+v1 was for `eval-contract-v3` and v2 for `eval-contract-v4`), committed with no verdict
 accepted, so the gate is `not_evaluated` ("No overhead evidence declared"). Each accepted entry
 names a verdict file by SHA-256, the group's `host_label` and measurement `protocol` (an
 instrumentation protocol, never an admission one), the optimization contract version and

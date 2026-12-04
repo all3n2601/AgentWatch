@@ -46,8 +46,12 @@ export const TELEMETRY_STATUSES = [
 ] as const;
 export type TelemetryStatus = (typeof TELEMETRY_STATUSES)[number];
 
-/** The only feature definition this view reads; another version is shown as malformed. */
-export const FEATURE_VERSION = "step-features-v1";
+/**
+ * The only feature definition this view reads; another version is shown as malformed. The
+ * worker serves `step-features-v2` rows since steps-v1.4 (ADR 0020); rows stored before then are
+ * `step-features-v1` and are shown as malformed rather than read with the wrong definition.
+ */
+export const FEATURE_VERSION = "step-features-v2";
 
 export const modelIdentitySchema = z.looseObject({
   training_version: z.string(),
@@ -91,9 +95,10 @@ const modelPredictionSchema = z.looseObject({
 }) satisfies z.ZodType<ModelPredictionView>;
 
 /**
- * The web app's copy of a `step-features-v1` FeatureRow (packages/features, `live.py`). The
+ * The web app's copy of a `step-features-v2` FeatureRow (packages/features, `live_v2.py`). The
  * API leaves `feature_row` untyped; ranges follow the Python model so an out-of-range value is
- * reported as malformed rather than displayed.
+ * reported as malformed rather than displayed. The counter rates have no upper bound: a CPU
+ * usage rate counts cores, and a stall fraction is kept as measured.
  */
 export const featureRowSchema = z.looseObject({
   run_id: z.uuid(),
@@ -124,7 +129,12 @@ export const featureRowSchema = z.looseObject({
     cgroup_available: z.boolean(),
     telemetry_sample_count: z.number().int().nonnegative(),
     telemetry_coverage: fraction.nullable(),
+    cpu_psi_stall_fraction: finite.min(0).nullable(),
+    cgroup_psi_stall_fraction: finite.min(0).nullable(),
+    cgroup_cpu_usage_rate: finite.min(0).nullable(),
+    cpu_window_seconds: finite.positive().nullable(),
   }),
+  counter_sample_ids: z.array(z.uuid()),
 });
 export type FeatureRow = z.infer<typeof featureRowSchema>;
 

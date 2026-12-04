@@ -11,12 +11,12 @@
 # not_evaluated, and no model can be promoted until a clean measurement is declared and recorded.
 # Every accepted verdict must be given to `make calibrate` and must be within_budget for the gate
 # to pass. Bump `version` with every change to this file, and record why each verdict counts.
-# v1 declared the same strict selection for eval-contract-v3; v2 declares it for
-# eval-contract-v4, the live contract.
-version = "overhead-evidence-v2"
+# v1 declared the same strict selection for eval-contract-v3 and v2 for eval-contract-v4; v3
+# declares it, unchanged and still empty, for eval-contract-v5, the live contract.
+version = "overhead-evidence-v3"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
-evaluation_contract = "eval-contract-v4"
+evaluation_contract = "eval-contract-v5"
 accepted = []
 
 # Each accepted verdict group replaces `accepted = []` with one table like this:
