@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Real-pair attribution latency (declared in docs/attribution-latency/real-pair-declaration.md):
+# start a worker that serves the given model pair, run the declared real agent runs through
+# `agentwatch_worker.agent_run_latency`, and write its attribution-latency-v1 report beside a
+# host check taken before and after. For WSL Ubuntu (or Linux) on the GPU laptop; the model
+# server (vLLM or Ollama) and PostgreSQL must already be running. Nothing is overwritten, and a
+# failed session keeps its report. Runbook: docs/attribution-serving.md.
+#
+# Usage:
+#   AGENTWATCH_LATENCY_DATABASE_URL=postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency \
+#     deploy/diagnostics/real-pair-attribution-latency.sh CANDIDATES_DIR CALIBRATION_DIR BACKEND [preflight]
+#
+# BACKEND is vllm (VLLM_URL, default http://127.0.0.1:8000) or ollama (OLLAMA_URL, required).
+# `preflight` starts the worker, checks that it serves the pair, writes pair-identity.json and a
+# host check, and runs no agent. Evidence goes to .data/attribution-latency/real-pair-<mode>-<UTC>/.
+set -u
+
+usage() {
+  echo "Usage: AGENTWATCH_LATENCY_DATABASE_URL=... $0 CANDIDATES_DIR CALIBRATION_DIR vllm|ollama [preflight]" >&2
+  exit 2
+}
+[ $# -eq 3 ] || [ $# -eq 4 ] || usage
+backend=$3
+mode=${4:-measure}
+case "$backend" in vllm | ollama) ;; *) echo "BACKEND must be vllm or ollama, got '$backend'" >&2; usage ;; esac
+case "$mode" in measure | preflight) ;; *) echo "The fourth argument may only be 'preflight'" >&2; usage ;; esac
+if [ ! -d "$1" ] || [ ! -d "$2" ]; then
+  echo "CANDIDATES_DIR and CALIBRATION_DIR must be existing folders" >&2
+  exit 2
+fi
+candidates=$(cd "$1" && pwd)
+calibration=$(cd "$2" && pwd)
+
+# A dedicated database keeps the measurement's runs out of everyone's development history.
+database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
+database_name=${database_url##*/}
+database_name=${database_name%%\?*}
+case "$database_url" in postgres://* | postgresql://*) ;; *)
+  echo "Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database (see the runbook)" >&2
+  exit 2
+  ;;
+esac
+case "$database_name" in
+  "" | agentwatch | agentwatch_test)
+    echo "Use a dedicated database for the measurement, not '$database_name'" >&2
+    exit 2
+    ;;
+esac
+
+# Declared settings; changing any of them needs a new declaration commit first.
+tasks=(fix-mean-empty fix-window-count fix-median-even fix-config-precedence fix-fahrenheit-offset fix-slug-case)
+runs_per_task=3
+poll_interval_seconds=2.0 # the dashboard's LIVE_POLL_INTERVAL_MS
+visible_timeout_seconds=60
+agent_run_timeout_seconds=600 # under the vLLM sample budget (769 s at 250 ms)
+agent_timeout_seconds=720     # the agent's own limit plus time to close the run and clean up
+worker_port=8091
+worker_ready_timeout_seconds=120
+api_url="http://127.0.0.1:$worker_port"
+
+if [ "$backend" = vllm ]; then
+  model_url="${VLLM_URL:-http://127.0.0.1:8000}"
+  model_probe="$model_url/health"
+else
+  model_url="${OLLAMA_URL:-}"
+  [ -n "$model_url" ] || { echo "Set OLLAMA_URL for the Ollama backend" >&2; exit 2; }
+  model_probe="$model_url/api/tags"
+fi
+if ! curl -fsS --max-time 5 "$model_probe" >/dev/null 2>&1; then
+  echo "The $backend server at $model_url is not answering ($model_probe); start it first." >&2
+  exit 2
+fi
+if curl -fsS --max-time 2 "$api_url/readyz" >/dev/null 2>&1; then
+  echo "Something already serves $api_url; stop it so this script starts the worker with the pair." >&2
+  exit 2
+fi
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo" || exit 1
+if ! revision=$(git rev-parse HEAD 2>/dev/null); then
+  echo "Run from a git checkout, so the report records its code revision" >&2
+  exit 2
+fi
+if [ "$mode" = measure ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Tracked files are modified; the declared session runs from a clean checkout" >&2
+  exit 2
+fi
+on_wsl=$(grep -qi microsoft /proc/version 2>/dev/null && echo yes || echo no)
+if [ "$on_wsl" = yes ] && [ -z "${UV_PROJECT_ENVIRONMENT:-}" ]; then
+  # On a Windows checkout mounted in WSL, uv would otherwise replace the Windows .venv.
+  export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/agentwatch" UV_LINK_MODE=copy
+fi
+python_bin="${UV_PROJECT_ENVIRONMENT:-$repo/.venv}/bin/python"
+smi=$(command -v nvidia-smi || true)
+[ -z "$smi" ] && [ -x /usr/lib/wsl/lib/nvidia-smi ] && smi=/usr/lib/wsl/lib/nvidia-smi
+
+mkdir -p "$repo/.data/attribution-latency"
+out="$repo/.data/attribution-latency/real-pair-$mode-$(date -u +%Y%m%dT%H%M%SZ)"
+# mkdir without -p fails if a session started in the same second already owns this folder.
+if ! mkdir "$out" 2>/dev/null; then
+  echo "Refusing to overwrite existing evidence: $out" >&2
+  exit 2
+fi
+
+# Process names only, never window titles, which can name private documents.
+windows_conditions='
+$battery = Get-CimInstance Win32_Battery
+$status = if ($battery) { $battery.BatteryStatus } else { "no battery" }
+"windows_battery_status=$status (2 = on AC power, 1 = discharging)"
+"windows_power_scheme=$(powercfg /getactivescheme)"
+$readings = 1..3 | ForEach-Object {
+  (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Where-Object { $_.Name -eq "_Total" }).PercentProcessorTime
+  Start-Sleep -Seconds 1
+}
+"windows_cpu_percent_3s_mean={0:N1}" -f ($readings | Measure-Object -Average).Average
+"windows_processes_with_a_window:"
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object ProcessName |
+  ForEach-Object { "  {0} pid={1}" -f $_.ProcessName, $_.Id }
+"windows_busiest_processes (percent of one core, now):"
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
+  Where-Object { $_.Name -ne "_Total" -and $_.Name -ne "Idle" -and $_.PercentProcessorTime -gt 0 } |
+  Sort-Object PercentProcessorTime -Descending | Select-Object -First 15 |
+  ForEach-Object { "  {0} pid={1} cpu={2}" -f $_.Name, $_.IDProcess, $_.PercentProcessorTime }
+"windows_gpu_engine_use_by_process (nonzero percent):"
+Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
+  Where-Object { $_.UtilizationPercentage -gt 0 -and $_.Name -match "pid_(\d+)_.*engtype_(.+)$" } |
+  ForEach-Object {
+    $owner = Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue
+    $name = if ($owner) { $owner.ProcessName } else { "exited" }
+    "  {0} pid={1} engine={2} percent={3}" -f $name, $Matches[1], $Matches[2], $_.UtilizationPercentage
+  }'
+
+host_check() {
+  {
+    echo "observed_utc=$(date -u +%FT%T.%NZ)"
+    echo "wsl_loadavg=$(cut -d' ' -f1-3 /proc/loadavg)"
+    echo "wsl_cpu_pressure=$(head -1 /proc/pressure/cpu 2>/dev/null || echo unavailable)"
+    echo "wsl_busiest_processes:"
+    ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -16
+    if [ -n "$smi" ]; then
+      echo "gpu:"
+      "$smi" --query-gpu=name,pstate,utilization.gpu,memory.used,memory.total,power.draw --format=csv
+      echo "gpu_compute_processes:"
+      "$smi" --query-compute-apps=pid,process_name,used_memory --format=csv
+    else
+      echo "gpu=unavailable (no nvidia-smi)"
+    fi
+    if [ "$on_wsl" = yes ] && command -v powershell.exe >/dev/null; then
+      timeout 90 powershell.exe -NoProfile -NonInteractive -Command "$windows_conditions" | tr -d '\r'
+    else
+      echo "windows_conditions=unavailable (not WSL)"
+    fi
+  } >"$1" 2>&1
+}
+
+{
+  echo "mode=$mode"
+  echo "started_utc=$(date -u +%FT%T.%NZ)"
+  echo "code_revision=$revision"
+  echo "backend=$backend"
+  echo "model_url=$model_url"
+  echo "candidates_dir=$candidates"
+  echo "calibration_dir=$calibration"
+  echo "database=$database_name"
+  echo "api_url=$api_url"
+  echo "tasks=${tasks[*]}"
+  echo "runs_per_task=$runs_per_task"
+  echo "poll_interval_seconds=$poll_interval_seconds"
+  echo "visible_timeout_seconds=$visible_timeout_seconds"
+  echo "agent_run_timeout_seconds=$agent_run_timeout_seconds"
+  echo "agent_timeout_seconds=$agent_timeout_seconds"
+  echo "kernel=$(uname -r)"
+} >"$out/session.txt"
+if [ "$backend" = vllm ]; then
+  curl -fsS --max-time 5 "$model_url/v1/models" >"$out/model-server.json" 2>&1
+else
+  curl -fsS --max-time 5 "$model_url/api/tags" >"$out/model-server.json" 2>&1
+fi
+
+# Sync once before anything is timed, so no step waits on an install.
+if ! uv sync --frozen --all-packages >"$out/uv-sync.log" 2>&1; then
+  echo "uv sync failed; see $out/uv-sync.log" >&2
+  exit 2
+fi
+
+worker_pid=
+stop_worker() {
+  if [ -n "$worker_pid" ] && kill -0 "$worker_pid" 2>/dev/null; then
+    kill "$worker_pid"
+    wait "$worker_pid" 2>/dev/null
+  fi
+  worker_pid=
+}
+trap stop_worker EXIT
+AGENTWATCH_MODEL_CANDIDATES_DIR="$candidates" \
+  AGENTWATCH_MODEL_CALIBRATION_DIR="$calibration" \
+  AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1 \
+  DATABASE_URL="$database_url" \
+  "$python_bin" -m uvicorn agentwatch_worker.app:app --host 127.0.0.1 --port "$worker_port" \
+  >"$out/worker.log" 2>&1 &
+worker_pid=$!
+ready=no
+for _ in $(seq "$worker_ready_timeout_seconds"); do
+  if curl -fsS --max-time 2 "$api_url/readyz" >/dev/null 2>&1; then
+    ready=yes
+    break
+  fi
+  kill -0 "$worker_pid" 2>/dev/null || break
+  sleep 1
+done
+if [ "$ready" != yes ]; then
+  echo "The worker did not become ready; see $out/worker.log" >&2
+  exit 2
+fi
+curl -fsS --max-time 5 "$api_url/v1/live/attribution/model" >"$out/model-status.json"
+
+agent_command=("$python_bin" -m agentwatch_agent run --model-backend "$backend"
+  --run-timeout "$agent_run_timeout_seconds" --output-dir "$out/agent-runs")
+[ "$backend" = ollama ] && agent_command+=(--ollama-url "$model_url")
+[ "$backend" = vllm ] && agent_command+=(--vllm-url "$model_url")
+task_arguments=()
+for task in "${tasks[@]}"; do task_arguments+=(--task "$task"); done
+tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibration-dir "$calibration"
+  "${task_arguments[@]}" --runs-per-task "$runs_per_task"
+  --poll-interval-seconds "$poll_interval_seconds" --visible-timeout-seconds "$visible_timeout_seconds"
+  --agent-timeout-seconds "$agent_timeout_seconds" --output "$out/report.json"
+  --agent-log-dir "$out/agent-logs")
+
+host_check "$out/environment-before.txt"
+if [ "$mode" = preflight ]; then
+  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" --preflight-only \
+    -- "${agent_command[@]}" >"$out/pair-identity.json"
+  status=$?
+  [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
+else
+  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}"
+  status=$?
+fi
+host_check "$out/environment-after.txt"
+stop_worker
+if [ -f "$out/report.json" ]; then
+  (cd "$out" && sha256sum report.json >report.json.sha256)
+fi
+{
+  echo "finished_utc=$(date -u +%FT%T.%NZ)"
+  echo "tool_exit_status=$status"
+} >>"$out/session.txt"
+echo "Evidence: $out (exit status $status)"
+exit "$status"
