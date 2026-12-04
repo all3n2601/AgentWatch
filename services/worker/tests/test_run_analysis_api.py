@@ -181,7 +181,7 @@ def record_run(
             "change_id": str(uuid4()),
             "state": next_state,
             "expected_revision": revision,
-            "reason": "Fixture failure" if next_state == "failed" else None,
+            "reason": "Fixture failure" if next_state in ("failed", "cancelled") else None,
         }
         response = client.post(f"{RUNS}/{run_id}/state", json=change, headers=bearer(token))
         assert response.status_code == 200, response.text
@@ -190,13 +190,15 @@ def record_run(
 
 def queue_counters(queue_seconds, requests):
     """vLLM queue counter readings at the start and end of a run (the server's totals)."""
+    return counter_readings([(10 * SECOND, 0.0, 0.0), (12 * SECOND, queue_seconds, requests)])
+
+
+def counter_readings(points):
+    """vLLM queue counter readings at `(tick, queue seconds total, requests total)` points."""
 
     def build(run_id, task_id):
         readings = []
-        for tick, seconds, count in (
-            (10 * SECOND, 0.0, 0.0),
-            (12 * SECOND, queue_seconds, requests),
-        ):
+        for tick, seconds, count in points:
             for metric, value in (("seconds_total", seconds), ("requests_total", count)):
                 readings.append(
                     {
@@ -272,6 +274,43 @@ def test_slow_runs_are_judged_per_group_with_parts_from_ticks(auth_client, tenan
     assert slow.estimated_model_queue.seconds == 0.25
     assert [(g.task_id, g.runs) for g in body.small_groups] == [("fix-small", 3)]
     assert body.small_group_runs == 3
+
+
+def test_cancelled_runs_are_not_read_and_failed_runs_do_not_set_the_baseline(auth_client, tenants):
+    token = tenants.first.member_token
+    # Completed runs of 1.5 s; quick failures and slow cancellations around them.
+    record_group(auth_client, token, "fix-a", MIN_GROUP_RUNS)
+    for _ in range(3):
+        record_run(auth_client, token, "fix-a", model_s=0.1, state="failed")
+    record_run(auth_client, token, "fix-a", model_s=30.0, state="cancelled")
+    slow_failure = record_run(auth_client, token, "fix-a", model_s=9.0, state="failed")
+
+    body = SlowRunReport.model_validate(get(auth_client, SLOW, token))
+
+    assert body.analysed_runs == MIN_GROUP_RUNS + 4  # the cancelled run is not read
+    assert [str(run.run_id) for run in body.runs] == [slow_failure]
+    assert body.runs[0].group_median_seconds == 1.5
+    assert (body.runs[0].group.runs, body.runs[0].group.baseline_runs) == (
+        MIN_GROUP_RUNS + 4,
+        MIN_GROUP_RUNS,
+    )
+
+
+def test_a_queue_counter_that_went_down_during_the_run_gives_no_estimate(auth_client, tenants):
+    token = tenants.first.member_token
+    record_group(auth_client, token, "fix-a", MIN_GROUP_RUNS, samples=queue_counters(1.0, 4.0))
+    # The server restarted between the first and last reading, so its totals began again; last
+    # minus first (20 s over 15 requests) would look like a valid estimate.
+    restarted = counter_readings(
+        [(10 * SECOND, 10.0, 5.0), (11 * SECOND, 0.5, 1.0), (12 * SECOND, 30.0, 20.0)]
+    )
+    slow = record_run(auth_client, token, "fix-a", model_s=9.0, samples=restarted)
+
+    body = SlowRunReport.model_validate(get(auth_client, SLOW, token))
+
+    assert [str(run.run_id) for run in body.runs] == [slow]
+    assert body.runs[0].estimated_model_queue is None
+    assert body.estimated_model_queue is None
 
 
 def test_unfinished_steps_are_untimed_not_zero(auth_client, tenants):

@@ -38,7 +38,10 @@ const runGroup = z.looseObject({
   task_id: z.string(),
   model_server: z.string().nullable(),
   limit_setting: z.string().nullable(),
+  /** Timed completed and failed runs of the group. */
   runs: count,
+  /** Timed completed runs: the only ones that set the group's median and percentile. */
+  baseline_runs: count,
 });
 
 const slowRun = z.looseObject({

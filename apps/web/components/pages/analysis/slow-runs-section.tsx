@@ -186,9 +186,9 @@ function SlowRunsBody({
             </h3>
             <HowToRead>
               each bar is one run, all on one scale. &ldquo;Normal&rdquo; is its
-              task&apos;s normal (median) run: each part&apos;s median over runs
-              on the same model server and limit setting, added up.
-              &ldquo;Extra&rdquo; is the time beyond it, coloured by part as
+              task&apos;s normal (median) run: each part&apos;s median over the
+              completed runs on the same model server and limit setting, added
+              up. &ldquo;Extra&rdquo; is the time beyond it, coloured by part as
               above.
             </HowToRead>
             <ol className="divide-y divide-line" aria-label="The slowest runs">

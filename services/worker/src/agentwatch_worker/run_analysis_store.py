@@ -19,6 +19,7 @@ from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_store import LiveStore
 from agentwatch_worker.run_analysis import (
     MAX_REASON_CHARACTERS,
+    SLOW_RUN_STATES,
     RunRecord,
     StepRecord,
     path_comparison,
@@ -71,21 +72,30 @@ VLLM_QUEUE_METRICS = [
     "inference.vllm.request_queue.requests_total.v1",
 ]
 # First and last measured reading of each vLLM queue counter per run, resource and clock, by
-# tick on that clock; a run with readings on several resources or clocks gets no estimate.
+# tick on that clock, and whether any reading was lower than the one before it; a run with
+# readings on several resources or clocks gets no estimate. The counters only grow while the
+# server runs, so a lower reading means the server restarted or reset them inside the run's
+# window, and last minus first is then not the run's share: such a run gets no estimate either.
 VLLM_COUNTERS_SQL = (
+    "SELECT run_id,resource_id,clock_id,metric,"
+    "(array_agg(value ORDER BY tick_ns))[1] AS first,"
+    "(array_agg(value ORDER BY tick_ns DESC))[1] AS last,"
+    "COALESCE(bool_or(value<previous),false) AS decreased FROM ("
     "SELECT run_id,payload->>'resource_id' AS resource_id,payload->>'clock_id' AS clock_id,"
-    "payload->>'metric' AS metric,"
-    "(array_agg((payload->>'value')::float8 ORDER BY (payload->>'tick_ns')::bigint))[1] AS first,"
-    "(array_agg((payload->>'value')::float8 ORDER BY (payload->>'tick_ns')::bigint DESC))[1] "
-    "AS last FROM live_records WHERE run_id=ANY(%s) AND record_type='resource_sample' "
-    "AND payload->>'metric'=ANY(%s) AND payload->>'availability'='measured' "
-    "GROUP BY 1,2,3,4"
+    "payload->>'metric' AS metric,(payload->>'tick_ns')::bigint AS tick_ns,"
+    "(payload->>'value')::float8 AS value,lag((payload->>'value')::float8) OVER ("
+    "PARTITION BY run_id,payload->>'resource_id',payload->>'clock_id',payload->>'metric' "
+    "ORDER BY (payload->>'tick_ns')::bigint) AS previous "
+    "FROM live_records WHERE run_id=ANY(%s) AND record_type='resource_sample' "
+    "AND payload->>'metric'=ANY(%s) AND payload->>'availability'='measured'"
+    ") readings GROUP BY 1,2,3,4"
 )
 # The scope's change marker: what the analyses read can only change when one of these values
 # does. Only ended runs are read, and every write the analyses depend on rewrites an ended
 # run's row in the same transaction: a state change (`LiveStore.change`), late records
 # (`LiveStore.ingest` sets `updated_at` whenever it adds one, and pending step events are only
-# applied in such a batch) and an enterprise reassignment. A rewritten row has a new `xmin`
+# applied in such a batch); no API moves a run between enterprises, and a run moved by hand in
+# SQL is an UPDATE of its row too. A rewritten row has a new `xmin`
 # (the writing transaction), so the sum of a hash of (run_id, xmin) over the scope's ended
 # runs changes with any of them, and a run entering or leaving the scope changes it too; the
 # count and newest sequence make a new run visible at a glance. Policy links are rows of their
@@ -242,17 +252,22 @@ class RunAnalysisStore:
 
     @staticmethod
     def vllm_queue_counters(conn: Connection, run_ids: list) -> dict[object, tuple[float, float]]:
-        """Per run, the increase of vLLM's queue seconds and requests over its readings."""
+        """Per run, the increase of vLLM's queue seconds and requests over its readings. A run
+        whose counters went down in its window (a server restart or reset) is left out, so its
+        estimate is unavailable rather than a wrong number."""
         readings: dict = defaultdict(dict)
         sources: dict = defaultdict(set)
+        reset: set = set()
         for row in conn.execute(VLLM_COUNTERS_SQL, (run_ids, VLLM_QUEUE_METRICS)).fetchall():
             sources[row["run_id"]].add((row["resource_id"], row["clock_id"]))
             readings[row["run_id"]][row["metric"]] = row["last"] - row["first"]
+            if row["decreased"]:
+                reset.add(row["run_id"])
         seconds_metric, requests_metric = VLLM_QUEUE_METRICS
         return {
             run_id: (values[seconds_metric], values[requests_metric])
             for run_id, values in readings.items()
-            if len(sources[run_id]) == 1 and len(values) == 2
+            if len(sources[run_id]) == 1 and len(values) == 2 and run_id not in reset
         }
 
     def snapshot(self, conn: Connection) -> None:
@@ -262,7 +277,7 @@ class RunAnalysisStore:
         with self.live.connect() as conn:
             self.snapshot(conn)
             marker, read_at = self.read_marker(conn, scope)
-            runs, truncated = self.read_runs(conn, scope, ENDED_STATES)
+            runs, truncated = self.read_runs(conn, scope, list(SLOW_RUN_STATES))
             counters = self.vllm_queue_counters(conn, [run.run_id for run in runs])
         runs = [replace(run, vllm_queue_counters=counters.get(run.run_id)) for run in runs]
         report = slow_run_report(

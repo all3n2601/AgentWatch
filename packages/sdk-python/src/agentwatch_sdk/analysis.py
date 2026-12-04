@@ -29,9 +29,11 @@ PathOutcome = Literal["passed", "failed"]
 
 
 class SlowRunRule(ResponseModel):
-    """The declared rule: a run is unusually slow when its time is above the group's
-    `percentile` (linear interpolation, as PostgreSQL `percentile_cont`) and more than
-    `median_multiple` times the group's median, in a group of at least `min_group_runs`."""
+    """The declared rule: a completed or failed run is unusually slow when its time is above
+    the `percentile` of its group's completed runs (linear interpolation, as PostgreSQL
+    `percentile_cont`) and more than `median_multiple` times their median, in a group with at
+    least `min_group_runs` completed runs. Only completed runs set the baseline, so quick
+    failures cannot lower it; cancelled runs are not read."""
 
     percentile: float
     median_multiple: float
@@ -61,12 +63,14 @@ class SlowestStep(ResponseModel):
 class RunGroup(ResponseModel):
     """Runs compared with each other: the same task, model server and limit setting. A null
     `model_server` or `limit_setting` was not recorded for these runs, so they are grouped
-    without it."""
+    without it. `runs` counts the group's timed completed and failed runs; `baseline_runs`
+    counts its timed completed runs, whose times set the median and percentile."""
 
     task_id: str
     model_server: str | None
     limit_setting: str | None
     runs: int
+    baseline_runs: int
 
 
 class ModelQueueEstimate(ResponseModel):
@@ -82,6 +86,9 @@ class ModelQueueEstimate(ResponseModel):
 
 
 class SlowRun(ResponseModel):
+    """One unusually slow run. `group_median_seconds`, `group_percentile_seconds` and every
+    `typical_seconds` come from the group's completed runs."""
+
     run_id: UUID
     state: State
     created_at: datetime
@@ -114,11 +121,13 @@ class ModelQueueEstimateTotal(ResponseModel):
 
 
 class SlowRunReport(ResponseModel):
-    """Unusually slow ended runs in the caller's scope and where their extra seconds went.
+    """Unusually slow completed and failed runs in the caller's scope and where their extra
+    seconds went.
 
-    `analysed_runs` ended runs were read, newest first, at most `run_limit`; `truncated` says
-    older ended runs exist and were not read. Of those, `untimed_runs` (by reason) could not be
-    timed and `small_group_runs` are in groups below the minimum, so neither is judged.
+    `analysed_runs` completed and failed runs were read, newest first, at most `run_limit`
+    (cancelled runs are not read); `truncated` says older ones exist and were not read. Of
+    those, `untimed_runs` (by reason) could not be timed and `small_group_runs` are in groups
+    with fewer than the minimum of completed runs, so neither is judged.
     `extra_by_part` sums every slow run's extra seconds per part; `runs` lists the slowest
     `listed_limit` by extra seconds.
     """

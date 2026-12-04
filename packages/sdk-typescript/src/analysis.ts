@@ -73,6 +73,7 @@ export interface RunGroup {
   model_server: string | null;
   limit_setting: string | null;
   runs: number;
+  baseline_runs: number;
 }
 
 export interface ServerOutcomes {

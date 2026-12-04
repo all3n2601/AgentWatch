@@ -183,6 +183,7 @@ def test_a_run_above_the_95th_percentile_and_twice_the_median_is_unusually_slow(
         "model_server": "vllm",
         "limit_setting": "No limit set",
         "runs": MIN_GROUP_RUNS,
+        "baseline_runs": MIN_GROUP_RUNS,
     }
     assert slow.slowest_step is not None
     assert slow.slowest_step.step_id == "model-call-1"
@@ -204,6 +205,51 @@ def test_groups_below_the_minimum_are_too_small_to_judge():
     assert body.judged_runs == 0
     assert body.small_group_runs == MIN_GROUP_RUNS - 1
     assert [g.runs for g in body.small_groups] == [MIN_GROUP_RUNS - 1]
+
+
+def quick_failures(count, task="fix-a"):
+    """`count` failed runs of 0.25 s, such as runs that gave up early."""
+    steps = timed_steps(model_s=0.1, tool_s=0.05, retrieval_s=0.05, gap_s=0.05)
+    return [run(steps, task=task, state="failed", day=i) for i in range(count)]
+
+
+def test_quick_failures_do_not_lower_the_baseline_that_completed_runs_are_judged_against():
+    # 3.5 s against completed runs of 2 s is not twice their median. With the 20 quick
+    # failures in the baseline the median would be 1.125 s, and this run would be called slow.
+    runs = slow_group(slow_model_s=2.5) + quick_failures(MIN_GROUP_RUNS)
+    body = report(runs)
+
+    assert body.slow_run_count == 0
+    assert body.judged_runs == 2 * MIN_GROUP_RUNS
+    assert body.judged_groups == 1
+
+
+def test_a_failed_run_is_judged_against_the_completed_runs_of_its_group():
+    slow_failure = run(timed_steps(model_s=9.0), state="failed")
+    body = report(slow_group() + quick_failures(5) + [slow_failure])
+
+    assert body.slow_run_count == 1
+    slow = body.runs[0]
+    assert (slow.run_id, slow.state) == (slow_failure.run_id, "failed")
+    assert slow.group_median_seconds == pytest.approx(2.0)
+    assert slow.typical_seconds == pytest.approx(2.0)
+    assert (slow.group.runs, slow.group.baseline_runs) == (MIN_GROUP_RUNS + 6, MIN_GROUP_RUNS)
+
+
+def test_a_group_needs_the_minimum_of_completed_runs_however_many_failed():
+    runs = slow_group(count=MIN_GROUP_RUNS - 1, slow_model_s=50.0) + quick_failures(10)
+    body = report(runs)
+
+    assert body.judged_runs == 0
+    assert body.small_group_runs == MIN_GROUP_RUNS - 1 + 10
+    assert [(g.runs, g.baseline_runs) for g in body.small_groups] == [
+        (MIN_GROUP_RUNS + 9, MIN_GROUP_RUNS - 1)
+    ]
+
+
+def test_cancelled_runs_are_not_given_to_the_slow_run_report():
+    with pytest.raises(ValueError, match="cancelled"):
+        report(slow_group() + [run(timed_steps(), state="cancelled")])
 
 
 def test_groups_split_by_limit_setting_and_unrecorded_settings_group_by_task():

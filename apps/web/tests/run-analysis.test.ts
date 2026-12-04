@@ -57,7 +57,7 @@ test("durations and shares are written in words, and a tiny share is never 0%", 
 test("the declared rule is said in words from the worker's constants", () => {
   assert.equal(
     slowRuleText({ percentile: 0.95, median_multiple: 2, min_group_runs: 20 }),
-    "Unusually slow means slower than 95% of runs of the same task, on the same model server with the same limit setting, and more than twice their typical (median) time. Tasks with fewer than 20 such runs are not judged.",
+    "Unusually slow means slower than 95% of the completed runs of the same task, on the same model server with the same limit setting, and more than twice their typical (median) time. Completed and failed runs are judged against them; cancelled runs are left out, so a quick failure or a cancellation never lowers the typical time. Tasks with fewer than 20 completed runs are not judged.",
   );
 });
 
@@ -126,7 +126,7 @@ test("no runs, too few runs and no slow run each lead with their own sentence", 
     slowRunReport({ judged_runs: 0, slow_run_count: 0, runs: [] }),
   );
   assert.equal(tooFew.kind, "too-few");
-  assert.match(tooFew.lead, /at least 20 timed runs/);
+  assert.match(tooFew.lead, /at least 20 timed completed runs/);
   const none = slowRunsSummary(slowRunReport({ slow_run_count: 0, runs: [] }));
   assert.equal(
     none.lead,
@@ -233,15 +233,27 @@ test("the vLLM estimate is labelled as shared and absent when no slow run has on
 test("untimed runs, cut history and small groups are reported, never counted as zero", () => {
   assert.deepEqual(slowRunsCoverage(slowRunReport({ truncated: true })), [
     "1 run could not be timed from their step ticks and is left out, not counted as zero: 1 without one top-level step with a start and a finish.",
-    "Only the newest 10,000 ended runs were read; older runs are not judged.",
+    "Only the newest 10,000 completed and failed runs were read; older runs are not judged.",
   ]);
   assert.equal(
     smallGroupsText(slowRunReport()),
-    "Not enough runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 runs).",
+    "Not enough completed runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 runs, 3 completed).",
   );
   assert.equal(
     smallGroupsText(slowRunReport({ small_groups: [], small_group_runs: 0 })),
     null,
+  );
+  // A group whose runs all completed names them once.
+  const completedOnly = slowRunReport();
+  assert.equal(
+    smallGroupsText({
+      ...completedOnly,
+      small_groups: completedOnly.small_groups.map((group) => ({
+        ...group,
+        baseline_runs: group.runs,
+      })),
+    }),
+    "Not enough completed runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 completed runs).",
   );
 });
 

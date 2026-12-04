@@ -159,7 +159,7 @@ export function AnalysisPage({
         <PageHeader
           title="Analysis"
           description={`Unusually slow runs and passed vs failed paths in ${scopeText}`}
-          info="Read from the recorded runs when the page loads, over the newest 10,000 ended runs of this scope (each section says when it was cut). Times are measured from each run's own step timings; the vLLM queue time is the one estimate, and it is labelled as one. Reload to read again."
+          info="Read from the recorded runs when the page loads, over the newest 10,000 completed and failed runs of this scope (cancelled runs are left out) (each section says when it was cut). Times are measured from each run's own step timings; the vLLM queue time is the one estimate, and it is labelled as one. Reload to read again."
         />
         <div className="grid gap-4 lg:grid-cols-2">
           <Suspense

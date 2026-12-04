@@ -59,13 +59,15 @@ def analyses(request: Request) -> CachedRunAnalyses:
 @router.get(
     "/slow-runs",
     response_model=SlowRunReport,
-    description="Ended runs in the caller's scope that were unusually slow for their group "
-    "(the same task, model server and limit setting): slower than "
-    f"{SLOW_RUN_PERCENTILE:.0%} of the group's runs and more than {SLOW_RUN_MEDIAN_MULTIPLE:g} "
-    f"times its median, in groups of at least {MIN_GROUP_RUNS} timed runs. Each run's time and "
+    description="Completed and failed runs in the caller's scope that were unusually slow for "
+    "their group (the same task, model server and limit setting): slower than "
+    f"{SLOW_RUN_PERCENTILE:.0%} of the group's completed runs and more than "
+    f"{SLOW_RUN_MEDIAN_MULTIPLE:g} times their median, in groups of at least {MIN_GROUP_RUNS} "
+    "timed completed runs. Only completed runs set that baseline, so quick failures cannot lower "
+    "it; cancelled runs are not read. Each run's time and "
     "its parts (waiting for a runner slot, model calls, tools, retrieval, other) are measured "
     "from its own step ticks on one clock; runs that cannot be timed are counted by reason, "
-    f"never as zero. Reads the newest {MAX_ANALYSED_RUNS} ended runs and lists the "
+    f"never as zero. Reads the newest {MAX_ANALYSED_RUNS} completed and failed runs and lists the "
     f"{MAX_LISTED_SLOW_RUNS} with the most extra seconds. `estimated_model_queue` is an "
     "estimate from vLLM's server-wide counters, shared by overlapping runs." + REUSE_NOTE,
 )

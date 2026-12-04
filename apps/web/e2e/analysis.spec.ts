@@ -133,7 +133,7 @@ test.describe("the Analysis page for a member", () => {
     ).toBeVisible();
     await page.getByRole("button", { name: "About this page" }).click();
     await expect(page.getByRole("tooltip")).toContainText(
-      "newest 10,000 ended runs",
+      "newest 10,000 completed and failed runs",
     );
   });
 
@@ -248,7 +248,7 @@ test.describe("the Analysis page for a member", () => {
       "Estimate, shared by overlapping runs",
     );
     await expect(section.getByTestId("slow-runs-small-groups")).toHaveText(
-      "Not enough runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 runs).",
+      "Not enough completed runs of these tasks to judge: fix-retry-delay, on ollama, no limit set (4 runs, 3 completed).",
     );
 
     // The timeline link is reachable from the keyboard.
@@ -286,7 +286,7 @@ test.describe("the Analysis page for a member", () => {
   }) => {
     await openAsMember(page, request);
     await expect(slowRuns(page).getByTestId("slow-runs-lead")).toHaveText(
-      "No run has ended in this scope yet, so there is nothing to judge.",
+      "No run has completed or failed in this scope yet, so there is nothing to judge.",
     );
     await expect(
       runPaths(page).getByText("Nothing to compare yet"),
@@ -334,7 +334,7 @@ test.describe("the Analysis page for a member", () => {
       await expect(page.getByTestId(digest)).toContainText("Could not be read");
     // Unavailable is never shown as an empty analysis.
     await expect(
-      page.getByText("No run has ended in this scope yet"),
+      page.getByText("No run has completed or failed in this scope yet"),
     ).toHaveCount(0);
     await expect(page.getByText("Nothing to compare yet")).toHaveCount(0);
   });
@@ -514,7 +514,7 @@ test.describe("the Analysis page in an admin's chosen scope", () => {
       page.getByText(/passed vs failed paths in the unassigned runs/),
     ).toBeVisible();
     await expect(slowRuns(page).getByTestId("slow-runs-lead")).toHaveText(
-      "No run has ended in this scope yet, so there is nothing to judge.",
+      "No run has completed or failed in this scope yet, so there is nothing to judge.",
     );
     await expect(
       runPaths(page).getByText("Nothing to compare yet"),

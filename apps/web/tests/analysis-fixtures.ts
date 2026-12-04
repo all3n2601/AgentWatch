@@ -42,6 +42,7 @@ export function slowRun(
       model_server: "ollama",
       limit_setting: "No limit set",
       runs: 40,
+      baseline_runs: 36,
     },
     group_median_seconds: typical,
     group_percentile_seconds: typical * 1.5,
@@ -74,6 +75,7 @@ export function slowRunReport(
           model_server: "vllm",
           limit_setting: null,
           runs: 25,
+          baseline_runs: 22,
         },
         estimated_model_queue: {
           seconds: 2,
@@ -113,6 +115,7 @@ export function slowRunReport(
         model_server: "ollama",
         limit_setting: "No limit set",
         runs: 4,
+        baseline_runs: 3,
       },
     ],
     slow_run_count: runs.length,

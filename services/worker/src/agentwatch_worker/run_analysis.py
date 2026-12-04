@@ -20,11 +20,16 @@ from uuid import UUID
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
 # The declared slow-run rule (M11). A run is unusually slow when its time is above the 95th
-# percentile of its group and more than twice the group's median, and the group has at least
-# 20 timed runs; smaller groups are reported as too small to judge, never as having outliers.
+# percentile of its group's completed runs and more than twice their median, and the group has
+# at least 20 timed completed runs; smaller groups are reported as too small to judge, never as
+# having outliers. Completed and failed runs are judged against that baseline. Only completed
+# runs set it, so quick failures cannot lower it; cancelled runs are not read (as in the
+# paths report).
 SLOW_RUN_PERCENTILE = 0.95
 SLOW_RUN_MEDIAN_MULTIPLE = 2.0
 MIN_GROUP_RUNS = 20
+SLOW_RUN_STATES = ("completed", "failed")
+BASELINE_STATE = "completed"
 
 TIME_PARTS = ("queue", "model", "tools", "retrieval", "other")
 EXECUTION_PART = {"model_call": "model", "tool": "tools", "retrieval": "retrieval"}
@@ -167,9 +172,15 @@ def model_queue_estimate_ns(run: RunRecord, timing: RunTiming) -> float | None:
 GroupKey = tuple[str, str | None, str | None]
 
 
-def group_view(key: GroupKey, runs: int) -> dict:
+def group_view(key: GroupKey, runs: int, baseline_runs: int) -> dict:
     task_id, server, limit = key
-    return {"task_id": task_id, "model_server": server, "limit_setting": limit, "runs": runs}
+    return {
+        "task_id": task_id,
+        "model_server": server,
+        "limit_setting": limit,
+        "runs": runs,
+        "baseline_runs": baseline_runs,
+    }
 
 
 def slowest_step(timing: RunTiming, typical_step_ns: dict[str, float]) -> dict | None:
@@ -197,10 +208,16 @@ def slow_run_report(
 ) -> dict:
     """The M11 report: runs unusually slow for their own group and where the extra time went.
 
-    A group is the runs of one task with the same model server and limit setting (either is
-    None when not recorded). Typical is the group's median of each part, so a slow run's extra
-    seconds split exactly into per-part differences (a part quicker than typical is negative).
+    `runs` are the completed and failed runs to judge (`SLOW_RUN_STATES`); a run in any other
+    state is a caller error. A group is the runs of one task with the same model server and
+    limit setting (either is None when not recorded). Its baseline is its completed runs only:
+    their median and percentile decide which of the group's runs are unusually slow, and typical
+    is their median of each part, so a slow run's extra seconds split exactly into per-part
+    differences (a part quicker than typical is negative).
     """
+    unexpected = {run.state for run in runs} - set(SLOW_RUN_STATES)
+    if unexpected:
+        raise ValueError(f"slow-run report given runs in states {sorted(unexpected)}")
     untimed = dict.fromkeys(UNTIMED_REASONS, 0)
     groups: dict[GroupKey, list[tuple[RunRecord, RunTiming]]] = defaultdict(list)
     for run in runs:
@@ -210,19 +227,28 @@ def slow_run_report(
             continue
         groups[(run.task_id, model_server(run.steps), run.limit_setting)].append((run, timing))
 
+    baselines = {
+        key: [(run, timing) for run, timing in members if run.state == BASELINE_STATE]
+        for key, members in groups.items()
+    }
     small = sorted(
-        ((key, len(members)) for key, members in groups.items() if len(members) < MIN_GROUP_RUNS),
+        (
+            (key, len(members), len(baselines[key]))
+            for key, members in groups.items()
+            if len(baselines[key]) < MIN_GROUP_RUNS
+        ),
         key=lambda item: (-item[1], item[0][0], str(item[0][1]), str(item[0][2])),
     )
     slow: list[dict] = []
     judged_runs = 0
     judged_groups = 0
     for key, members in groups.items():
-        if len(members) < MIN_GROUP_RUNS:
+        baseline = baselines[key]
+        if len(baseline) < MIN_GROUP_RUNS:
             continue
         judged_groups += 1
         judged_runs += len(members)
-        times = [timing.run_ns for _, timing in members]
+        times = [timing.run_ns for _, timing in baseline]
         group_median = median(times)
         group_percentile = percentile(times, SLOW_RUN_PERCENTILE)
         outliers = [
@@ -234,17 +260,17 @@ def slow_run_report(
         if not outliers:
             continue
         typical_parts = {
-            part: median(timing.parts_ns[part] for _, timing in members) for part in TIME_PARTS
+            part: median(timing.parts_ns[part] for _, timing in baseline) for part in TIME_PARTS
         }
         step_ids = {step_id for _, timing in outliers for step_id in timing.steps_ns}
         typical_step_ns = {
             step_id: median(
                 timing.steps_ns[step_id][1] if step_id in timing.steps_ns else 0
-                for _, timing in members
+                for _, timing in baseline
             )
             for step_id in step_ids
         }
-        estimates = [model_queue_estimate_ns(run, timing) for run, timing in members]
+        estimates = [model_queue_estimate_ns(run, timing) for run, timing in baseline]
         known = [value for value in estimates if value is not None]
         # Like the outlier rule, a typical estimate needs enough runs that report one.
         typical_estimate = median(known) if len(known) >= MIN_GROUP_RUNS else None
@@ -256,7 +282,7 @@ def slow_run_report(
                     "run_id": run.run_id,
                     "state": run.state,
                     "created_at": run.created_at,
-                    "group": group_view(key, len(members)),
+                    "group": group_view(key, len(members), len(baseline)),
                     "group_median_seconds": seconds(group_median),
                     "group_percentile_seconds": seconds(group_percentile),
                     "run_seconds": seconds(timing.run_ns),
@@ -299,8 +325,11 @@ def slow_run_report(
         "untimed_runs": untimed,
         "judged_runs": judged_runs,
         "judged_groups": judged_groups,
-        "small_group_runs": sum(count for _, count in small),
-        "small_groups": [group_view(key, count) for key, count in small[:small_group_limit]],
+        "small_group_runs": sum(count for _, count, _ in small),
+        "small_groups": [
+            group_view(key, count, baseline_count)
+            for key, count, baseline_count in small[:small_group_limit]
+        ],
         "slow_run_count": len(slow),
         "extra_seconds": sum(row["extra_seconds"] for row in slow),
         "extra_by_part": [

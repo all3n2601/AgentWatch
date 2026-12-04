@@ -81,7 +81,7 @@ export function slowRuleText(rule: SlowRunReportData["rule"]): string {
     rule.median_multiple === 2
       ? "twice"
       : `${formatCount(rule.median_multiple)} times`;
-  return `Unusually slow means slower than ${Math.round(rule.percentile * 100)}% of runs of the same task, on the same model server with the same limit setting, and more than ${multiple} their typical (median) time. Tasks with fewer than ${formatCount(rule.min_group_runs)} such runs are not judged.`;
+  return `Unusually slow means slower than ${Math.round(rule.percentile * 100)}% of the completed runs of the same task, on the same model server with the same limit setting, and more than ${multiple} their typical (median) time. Completed and failed runs are judged against them; cancelled runs are left out, so a quick failure or a cancellation never lowers the typical time. Tasks with fewer than ${formatCount(rule.min_group_runs)} completed runs are not judged.`;
 }
 
 export type BarSegment = {
@@ -164,12 +164,12 @@ export function slowRunsSummary(report: SlowRunReportData): SlowRunsSummary {
   if (report.analysed_runs === 0)
     return {
       kind: "no-runs",
-      lead: "No run has ended in this scope yet, so there is nothing to judge.",
+      lead: "No run has completed or failed in this scope yet, so there is nothing to judge.",
     };
   if (report.judged_runs === 0)
     return {
       kind: "too-few",
-      lead: `Not enough runs of any task to judge yet: each task needs at least ${formatCount(report.rule.min_group_runs)} timed runs on the same model server with the same limit setting.`,
+      lead: `Not enough runs of any task to judge yet: each task needs at least ${formatCount(report.rule.min_group_runs)} timed completed runs on the same model server with the same limit setting.`,
     };
   if (report.slow_run_count === 0)
     return {
@@ -299,7 +299,7 @@ export function slowRunsCoverage(report: SlowRunReportData): string[] {
   }
   if (report.truncated)
     notes.push(
-      `Only the newest ${formatCount(report.run_limit)} ended runs were read; older runs are not judged.`,
+      `Only the newest ${formatCount(report.run_limit)} completed and failed runs were read; older runs are not judged.`,
     );
   return notes;
 }
@@ -335,14 +335,21 @@ export function groupText(group: SlowRunData["group"]): string {
 export function smallGroupsText(report: SlowRunReportData): string | null {
   if (report.small_groups.length === 0) return null;
   const listed = report.small_groups
-    .map((group) => `${groupText(group)} (${plural(group.runs, "run")})`)
+    .map(
+      (group) =>
+        `${groupText(group)} (${
+          group.baseline_runs === group.runs
+            ? plural(group.runs, "completed run")
+            : `${plural(group.runs, "run")}, ${formatCount(group.baseline_runs)} completed`
+        })`,
+    )
     .join("; ");
   const more =
     report.small_group_runs >
     report.small_groups.reduce((sum, group) => sum + group.runs, 0)
       ? "; and more"
       : "";
-  return `Not enough runs of these tasks to judge: ${listed}${more}.`;
+  return `Not enough completed runs of these tasks to judge: ${listed}${more}.`;
 }
 
 /** Plain words for a step id: "Model call 5", "Run the tests (step 4)". */
