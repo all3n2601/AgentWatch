@@ -964,9 +964,11 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   two 11 steps, and the model read one file in every run. `fix-retry-delay`, whose fix needed two
   documents, failed 0 of 5 in revision 1 (its `retry_policy` query matched nothing) and 0 of 5 in
   revision 2 (both sections retrieved, wrong patch chosen); it was dropped before merge. Run
-  evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Open: no
-  replay batch is recorded on the new tasks, and their train or test assignment needs
-  `split-v4`, approved by Rohit and the owner, before any batch is recorded.
+  evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Planned
+  then: their train or test assignment would get `split-v4`, approved by Rohit and the owner,
+  before any batch was recorded. That is not what happened: `replay-batch-20261115`,
+  `replay-batch-20261117` and `prefill-batch-20261204` were recorded first, and `split-v4` was
+  decided by Benoy, the owner, on 2026-12-04, after them. Rohit's approval was not obtained.
   2026-12-04 (branch `feature/dataset-v2-split-v4`, local, not pushed): `split-v4` and
   `eval-contract-v4`, decided by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
   keep every `split-v3` rule and add `fix-config-precedence` as a second test task.
@@ -990,6 +992,14 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   ([data card](data-card.md#dataset-v3-steps-v139e9fc3e93ff8)). Open: the split's check reports
   `not_met` for want of `worker_queue_blocker` rows, so the promotion gate must count methods as
   the contract does. Every held-out row is from one task on vLLM.
+  2026-12-04 (same branch, local, review fixes): the live contract's identifier `cea1ed2a`, which
+  both `split-v4` files record, is pinned by `test_split_v4.py` and recorded in
+  [the evaluation contract](evaluation-contract.md); `split-v4` is made and read end to end with
+  the live contract, and a `split-v3` file read with it is refused (`test_dataset_splits.py`); a
+  stored `vllm-metrics-changes.jsonl` must hold one JSON object per line
+  (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
+  for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
+  is v4 ([model training](model-training.md#running-it)).
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.

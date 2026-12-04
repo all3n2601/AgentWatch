@@ -114,8 +114,9 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 
 - **Statistic and limit.** Nearest-rank p95 of client latency over every step of a run (poll
   interval included), against `max_attribution_latency_p95_seconds = 15.0` from
-  `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the "95th percentile time from
-  step completion to a visible attribution"). A run is within the limit only if p95 is at most
+  `pipelines/model/evaluation-contract.toml` (now `eval-contract-v4`; `eval-contract-v3` when
+  this was declared, with the same 15.0 s value; the "95th percentile time from step completion
+  to a visible attribution"). A run is within the limit only if p95 is at most
   15.0 s and every step became visible within the timeout; a step never visible makes the run
   inconclusive.
 - **Model pair.** The synthetic test pair (`write_synthetic_pair` from
