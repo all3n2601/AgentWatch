@@ -325,7 +325,16 @@ def test_a_latency_report_of_the_evaluated_pair_within_the_limit_passes(tmp_path
     gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version))
     assert gate["outcome"] == "pass"
     assert gate["value_seconds"] == pytest.approx(2.028) and gate["steps_measured"] == 30
-    assert gate["report"]["synthetic_workload"] is True
+    assert gate["report"]["synthetic_workload"] is False
+
+
+@pytest.mark.parametrize("synthetic", [True, None])
+def test_a_latency_report_of_a_synthetic_workload_is_not_evaluated(tmp_path, contract, synthetic):
+    report = latency_report(IDENTITY, contract.version, synthetic_workload=synthetic)
+    if synthetic is None:
+        del report["synthetic_workload"]
+    gate = latency(tmp_path, contract, report)
+    assert gate["outcome"] == "not_evaluated" and "real agent runs" in gate["reason"]
 
 
 @pytest.mark.parametrize(("steps", "outcome"), [(29, "inconclusive"), (30, "pass")])
@@ -470,15 +479,15 @@ def test_the_worker_report_format_matches_what_the_gate_reads(contract):
     assert worker.nearest_rank(sorted(values), 95) == nearest_rank(sorted(values), 95)
 
 
-def test_the_committed_synthetic_pair_latency_reports_count_only_for_that_pair(contract):
-    """docs/attribution-latency holds real tool output for the synthetic test pair (2026-11-18,
-    eval-contract-v3); it passes for that pair and never for any other."""
+def test_the_committed_synthetic_pair_latency_reports_never_count(contract):
+    """docs/attribution-latency holds real tool output for the synthetic test pair on a synthetic
+    workload (2026-11-18, eval-contract-v3); it counts for no pair, not even its own."""
     v3 = replace(contract, version="eval-contract-v3")
     path = REPOSITORY / "docs" / "attribution-latency" / "2026-11-18-run-A.json"
     served = json.loads(path.read_text())["model_status"]["identity"]
     pair = {key: served[key] for key in IDENTITY}
     gate = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), pair)
-    assert gate["outcome"] == "pass" and gate["value_seconds"] < 15.0
+    assert gate["outcome"] == "not_evaluated" and "real agent runs" in gate["reason"]
     other = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), IDENTITY)
     assert other["outcome"] == "not_evaluated"
 

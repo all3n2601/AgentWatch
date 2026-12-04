@@ -161,7 +161,9 @@ See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
 `limit_source` names this contract version and its `limit_p95_seconds` equals
 `max_attribution_latency_p95_seconds`, a model was serving, and the served identity's
 `training_version`, `calibration_version` and model file SHA-256 values equal the pair being
-calibrated. Otherwise the gate is `not_evaluated` with the reason, as it is when the report's
+calibrated, and its `synthetic_workload` is `false`: only real agent runs
+(`agentwatch_worker.agent_run_latency`) count, decided on 2026-12-04 before any real-pair
+measurement. Otherwise the gate is `not_evaluated` with the reason, as it is when the report's
 `model_states_seen`, `serving_key_changed` or `steps_never_visible` count is malformed. A
 failed run, a run that saw any model state other than the final ready one
 (`model_states_seen` must be exactly that state) or a changed serving key, or any step that
@@ -173,7 +175,7 @@ pair was measured, and equals `bias-v1`'s minimum slice size (`min_slice_steps`)
 30 steps, a p95 of at most 15.0 s passes and above it fails. Because the calibration version is
 fixed by `calibration.toml`, the report can be measured on the calibrated pair and `make
 calibrate` run again with it. The committed reports in `docs/attribution-latency/` measured the
-synthetic test pair, so they never count for a trained model.
+synthetic test pair on a synthetic workload, so they never count.
 
 ### Instrumentation-overhead evidence
 

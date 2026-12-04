@@ -1221,6 +1221,11 @@ frozen evaluation sets without tuning against them.
   clean). Open: the overhead verdicts themselves (and where those files live), measured under
   protocol v2.
   The combined local branch declares it as `overhead-evidence-v4`, for `eval-contract-v5`.
+  2026-12-04 (combined local branch `local/integrate-passing-model`, before any real-pair
+  measurement): the latency gate counts only a report with `synthetic_workload: false`, so only
+  real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
+  reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
+  (adds `fix-config-precedence`).
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

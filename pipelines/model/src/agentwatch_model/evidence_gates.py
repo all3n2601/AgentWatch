@@ -494,6 +494,13 @@ def latency_gate(
         check_latency_identity(report, contract, expected_model)
     except EvidenceUnusable as error:
         return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
+    # Only real agent runs measure the latency a served step sees; a synthetic workload never counts.
+    if report.get("synthetic_workload") is not False:
+        reason = (
+            f"{evidence.path.name}: synthetic_workload is "
+            f"{report.get('synthetic_workload')!r}; the gate needs a report of real agent runs"
+        )
+        return gate_outcome(gate, "not_evaluated", reason)
     # A report written before `status` existed is a completed run.
     if gate["report"]["status"] != "completed":
         reason = f"The measurement run is {gate['report']['status']}, not completed"
