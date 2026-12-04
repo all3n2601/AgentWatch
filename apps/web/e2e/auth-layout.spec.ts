@@ -218,87 +218,101 @@ async function expectHeaderClearOfStageChips(page: Page, name: string) {
   ).toEqual([]);
 }
 
-test("the enterprise Home fits in every state and passes the accessibility scan", async ({
-  page,
-  request,
-}) => {
+// Each Home state is its own test. The animated campus keeps the browser's main thread busy, so
+// under software WebGL (CI has no GPU) every page evaluation waits about two seconds and five
+// audited loads in one test overran the 30 s test timeout; per state, each test stays well inside.
+test.describe("the enterprise Home fits and passes the accessibility scan", () => {
   const longLabel =
     "Mödel 模型 with spaces — a deliberately very long label that must wrap at every width";
   const unbrokenLabel = "ünbröken".repeat(16);
-  for (const [model, sequence] of [
-    ["qwen3:1.7b", 1],
-    ["qwen3:1.7b", 2],
-    ["llama3:8b", 3],
-    ["none", 4],
-    [longLabel, 5],
-    [null, 6],
-    // The longest label the SDK accepts (128 characters), with nowhere to break.
-    [unbrokenLabel, 7],
-  ] as const)
-    await registerHomeRun(request, SEEDED_ENTERPRISE.enterpriseId, {
-      model,
-      sequence,
-      state: sequence === 2 ? "failed" : "completed",
-      steps: [
-        { type: "tool", queueSeconds: 1, executionSeconds: 2 },
-        { type: "model_call", queueSeconds: 0.25, executionSeconds: 3 },
-      ],
-      // A truncated attribution page on one run gives the page its coverage notes.
-      attributionRows: sequence === 1 ? 257 : sequence === 2 ? 3 : undefined,
-    });
-  await signUpMember(
-    page,
-    request,
-    "member-with-a-long-address@acme-research.test",
-  );
 
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Home" }),
-  ).toBeVisible();
-  await expect(page.getByTestId("live-home-scope")).toBeVisible();
-  // The 3D campus (or its static picture) is part of every layout checked here.
-  await expect(
-    page.getByRole("list", { name: "Pipeline stages" }),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/excess wait is not measured for live runs\./),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Coverage notes" }),
-  ).toBeVisible();
-  await expectFits(page, "home with coverage notes");
-  await expectHeaderClearOfStageChips(page, "home");
-  await expectTargetsAtLeast44(page, "home");
+  test.beforeEach(async ({ page, request }) => {
+    for (const [model, sequence] of [
+      ["qwen3:1.7b", 1],
+      ["qwen3:1.7b", 2],
+      ["llama3:8b", 3],
+      ["none", 4],
+      [longLabel, 5],
+      [null, 6],
+      // The longest label the SDK accepts (128 characters), with nowhere to break.
+      [unbrokenLabel, 7],
+    ] as const)
+      await registerHomeRun(request, SEEDED_ENTERPRISE.enterpriseId, {
+        model,
+        sequence,
+        state: sequence === 2 ? "failed" : "completed",
+        steps: [
+          { type: "tool", queueSeconds: 1, executionSeconds: 2 },
+          { type: "model_call", queueSeconds: 0.25, executionSeconds: 3 },
+        ],
+        // A truncated attribution page on one run gives the page its coverage notes.
+        attributionRows: sequence === 1 ? 257 : sequence === 2 ? 3 : undefined,
+      });
+    await signUpMember(
+      page,
+      request,
+      "member-with-a-long-address@acme-research.test",
+    );
+  });
 
-  // The unlabelled group and the long label are the switcher's widest links.
-  await page.goto("/?unlabelled=1");
-  await expect(page.getByTestId("live-home-scope")).toContainText(
-    "no model recorded",
-  );
-  await expectFits(page, "home, no model recorded");
-  await page.goto(`/?model=${encodeURIComponent(longLabel)}`);
-  await expect(page.getByTestId("live-home-scope")).toContainText(
-    "deliberately",
-  );
-  await expectFits(page, "home, long model label");
-  await expectHeaderClearOfStageChips(page, "home, long model label");
-  await expectTargetsAtLeast44(page, "home, long model label");
-  await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
-  await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
-  await expectFits(page, "home, unbroken 128-character label");
-  await expectHeaderClearOfStageChips(
-    page,
-    "home, unbroken 128-character label",
-  );
+  test("with coverage notes", async ({ page }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Home" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("live-home-scope")).toBeVisible();
+    // The 3D campus (or its static picture) is part of every layout checked here.
+    await expect(
+      page.getByRole("list", { name: "Pipeline stages" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/excess wait is not measured for live runs\./),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Coverage notes" }),
+    ).toBeVisible();
+    await expectFits(page, "home with coverage notes");
+    await expectHeaderClearOfStageChips(page, "home");
+    await expectTargetsAtLeast44(page, "home");
+  });
 
-  // Worker down: the unavailable page.
-  await takeAuthLiveListDown(request);
-  await page.goto("/");
-  await expect(
-    page.getByText("Your recorded runs could not be read"),
-  ).toBeVisible();
-  await expectFits(page, "home unavailable");
+  // The unlabelled group and the long labels are the switcher's widest links.
+  test("with no model recorded", async ({ page }) => {
+    await page.goto("/?unlabelled=1");
+    await expect(page.getByTestId("live-home-scope")).toContainText(
+      "no model recorded",
+    );
+    await expectFits(page, "home, no model recorded");
+  });
+
+  test("with a long model label", async ({ page }) => {
+    await page.goto(`/?model=${encodeURIComponent(longLabel)}`);
+    await expect(page.getByTestId("live-home-scope")).toContainText(
+      "deliberately",
+    );
+    await expectFits(page, "home, long model label");
+    await expectHeaderClearOfStageChips(page, "home, long model label");
+    await expectTargetsAtLeast44(page, "home, long model label");
+  });
+
+  test("with an unbroken 128-character model label", async ({ page }) => {
+    await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
+    await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
+    await expectFits(page, "home, unbroken 128-character label");
+    await expectHeaderClearOfStageChips(
+      page,
+      "home, unbroken 128-character label",
+    );
+  });
+
+  test("when the worker cannot list runs", async ({ page, request }) => {
+    await takeAuthLiveListDown(request);
+    await page.goto("/");
+    await expect(
+      page.getByText("Your recorded runs could not be read"),
+    ).toBeVisible();
+    await expectFits(page, "home unavailable");
+  });
 });
 
 test("the empty enterprise Home and an admin's scoped Home fit", async ({
