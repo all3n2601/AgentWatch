@@ -2496,6 +2496,23 @@ and 14. No migration: keys already record `created_by`.
   2 s. The test is split into one test per Home state in the same way, with the base branch's
   assertions; `auth-layout.spec.ts` 40 of 40 passed locally. `fix/enterprise-home-and-search`
   has the same split, so a merge of both branches keeps that branch's version of the test.
+- [x] CI fix, 2026-12-04: after the per-state split, the `javascript` job of PR #122 still
+  timed out (30 s) in `auth-layout.spec.ts` "with coverage notes" and "with a long model
+  label" at 200% zoom.
+  The cause is the animated campus: under software WebGL it starves the page's main thread, so
+  sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
+  took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
+  the Home figure tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced
+  motion, which draws the scene only on demand; the layout tests then turn motion back on and
+  pause it with a dispatched click, so the audits still check the pause control. Assertions are
+  unchanged, and the 3D campus tests still run animated. In that container, `--repeat-each=3`:
+  the Home layout tests passed 72 of 72 (slowest 14.8 s, 200% zoom 12.6 s, was 31.5 s on CI);
+  `home-live.spec.ts` and `web-auth-off.spec.ts` passed 54 of 54, with switching models at most
+  11.9 s (27.2 s before the change in the same container). `keyboard.spec.ts:94` is not flaky: it
+  is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
+  and counts as passed.
+- [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
+  in the same way; whether the product should draw it only on demand there is not decided.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
 
 ### Web sign-in and the admin dashboard — 2026-12-02
