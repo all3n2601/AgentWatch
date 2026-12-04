@@ -4,11 +4,15 @@ import { cn } from "@/lib/utils";
 
 const ITEMS = [
   { id: "enterprises", label: "Enterprises", href: ADMIN_PATHS.admin },
+  { id: "health", label: "Customer health", href: ADMIN_PATHS.health },
+  { id: "load", label: "Server load", href: ADMIN_PATHS.load },
   { id: "audit", label: "Audit log", href: ADMIN_PATHS.audit },
 ] as const;
 
+export type AdminSection = (typeof ITEMS)[number]["id"];
+
 /** Links between the admin area's top-level pages; `current` marks the open one. */
-export function AdminSubnav({ current }: { current: "enterprises" | "audit" }) {
+export function AdminSubnav({ current }: { current: AdminSection }) {
   return (
     <nav aria-label="Admin sections">
       <ul className="flex flex-wrap gap-2">

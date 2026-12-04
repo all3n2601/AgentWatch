@@ -29,6 +29,7 @@ to Tailwind colours:
 | Brand | `bg-brand`, `bg-brand-strong` (white text, 5.3:1), `bg-brand-soft`, `text-brand-ink` |
 | Tones | `{success,warning,caution,danger,info}` plus `-soft`, `-line`, `-solid` |
 | Bars | `bg-bar`, `bg-bar-track`, `hatch` (waiting time) |
+| Data series | `series-step`, `series-sample`, `series-volume`, `series-volume-soft`, `series-earlier` |
 | Elevation | `shadow-panel`, `shadow-raised`, `shadow-glow` |
 
 Layout: every workspace page lives in the `app/(workspace)/` route group, whose layout renders
@@ -70,6 +71,27 @@ reduced transparency, panels become opaque.
 - **One subtitle line.** How a page gets its data ("Counts are read from the worker when the page
   loads") goes in `PageHeader`'s `info`, an `InfoTip` at the end of the last subtitle line, not
   in a second line.
+
+### Data series and status colours in the admin analyses
+
+The Customer health and Server load pages (`components/pages/admin/analysis/`) keep one meaning
+per colour on every chart, light and dark:
+
+| Token | Meaning |
+|---|---|
+| `series-sample` (teal) | resource samples |
+| `series-step` (violet) | step events |
+| `series-volume` (blue) | a count or size of something measured (runs this week, reports, stored payload); `series-volume-soft` is its fill and the light end of the heat grid |
+| `series-earlier` (grey) | the period before (last week) |
+
+Customer health statuses use the tones: `danger` needs help now, `warning` is worth watching,
+`success` is healthy and `info` (grey-blue) has nothing to do yet or is inactive, always beside the
+status name (`HEALTH_TONE` in `lib/customer-health-view.ts`). An estimate is drawn dotted, and an
+estimated figure has a dashed border and an "estimate" tag. Each chart is one tab stop: the
+arrow keys move between its marks, Home and End jump to the ends, and a polite readout line says
+the focused or hovered mark in a full sentence (`use-roving-readout.ts`); a details table under
+the chart holds every number. Each view starts with a one-sentence answer that carries the real
+number and ends with a "How to read this" line.
 
 ## Components
 

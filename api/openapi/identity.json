@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch identity API",
-    "description": "Sign-in, invites, password resets, platform administration and enterprise SDK keys. `POST /v1/auth/login`, `POST /v1/auth/accept-invite` and `POST /v1/auth/reset-password` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` of a session: `/v1/admin/*` a platform-admin session, `/v1/enterprise/keys*` an enterprise member session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See docs/ingestion-api.md for principals, modes and route access.",
+    "description": "Sign-in, invites, password resets, platform administration and enterprise SDK keys. `POST /v1/auth/login`, `POST /v1/auth/accept-invite` and `POST /v1/auth/reset-password` need no credential and return a session token; every other route needs `Authorization: Bearer <token>` of a session: `/v1/admin/*` (including the read-only `/v1/admin/analysis/*`) a platform-admin session, `/v1/enterprise/keys*` an enterprise member session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See docs/ingestion-api.md for principals, modes and route access.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -1633,6 +1633,166 @@
         }
       }
     },
+    "/v1/admin/analysis/customer-health": {
+      "get": {
+        "tags": [
+          "platform admin"
+        ],
+        "summary": "Customer Health",
+        "description": "One status per enterprise from explicit rules, plus the unassigned producers' activity.",
+        "operationId": "customer_health_v1_admin_analysis_customer_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerHealthOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/analysis/server-load": {
+      "get": {
+        "tags": [
+          "platform admin"
+        ],
+        "summary": "Server Load",
+        "description": "Records the server stored, by time, sender and type, from live_record_minutes.",
+        "operationId": "server_load_v1_admin_analysis_server_load_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 366,
+              "minimum": 1,
+              "description": "Whole UTC days ending today; storage figures are always all-time",
+              "default": 90,
+              "title": "Days"
+            },
+            "description": "Whole UTC days ending today; storage figures are always all-time"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerLoadOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/enterprise/keys": {
       "get": {
         "tags": [
@@ -1972,6 +2132,160 @@
         ],
         "title": "AcceptInviteRequest"
       },
+      "ActivityJudgementOut": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "R1 to R11, or F for a healthy company with a key risk"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "gone_quiet",
+              "inactive",
+              "failing_more_than_usual",
+              "activity_dropped",
+              "new",
+              "healthy"
+            ],
+            "title": "Code"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "help",
+              "watch",
+              "ok",
+              "wait"
+            ],
+            "title": "Tone"
+          },
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/FlagOut"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "more_flagged_keys": {
+            "type": "integer",
+            "title": "More Flagged Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "code",
+          "tone",
+          "flags",
+          "more_flagged_keys"
+        ],
+        "title": "ActivityJudgementOut"
+      },
+      "ActivityOut": {
+        "properties": {
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekOut"
+            },
+            "type": "array",
+            "title": "Weeks",
+            "description": "Runs created this week (the 7 days ending at as_of) first, then each of the 4 weeks before it"
+          },
+          "total_runs": {
+            "type": "integer",
+            "title": "Total Runs"
+          },
+          "runs_before_this_week": {
+            "type": "integer",
+            "title": "Runs Before This Week"
+          },
+          "first_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Run At"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "failed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Share",
+            "description": "Failed / finished this week; null when no run finished this week"
+          },
+          "usual_failed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usual Failed Share",
+            "description": "Pooled over the 4 weeks before this one; null with fewer than usual_min_finished_runs finished runs (unknown, not 0)"
+          },
+          "usual_finished_runs": {
+            "type": "integer",
+            "title": "Usual Finished Runs"
+          },
+          "typical_run_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Run Seconds",
+            "description": "Median duration of completed runs this week on each run's own monotonic clock (first step submitted to last step finished); null when none could be timed"
+          },
+          "timed_runs": {
+            "type": "integer",
+            "title": "Timed Runs",
+            "description": "Runs the median covers (at most run_time_max_runs)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "weeks",
+          "total_runs",
+          "runs_before_this_week",
+          "first_run_at",
+          "last_run_at",
+          "failed_share",
+          "usual_failed_share",
+          "usual_finished_runs",
+          "typical_run_seconds",
+          "timed_runs"
+        ],
+        "title": "ActivityOut"
+      },
       "AdminUserOut": {
         "properties": {
           "user_id": {
@@ -2124,6 +2438,109 @@
         ],
         "title": "AuditPageOut"
       },
+      "BusyMinuteOut": {
+        "properties": {
+          "minute": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Minute"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "batches": {
+            "type": "integer",
+            "title": "Batches"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BusyTaskOut"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "task_count": {
+            "type": "integer",
+            "title": "Task Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minute",
+          "records",
+          "batches",
+          "runs",
+          "tasks",
+          "task_count"
+        ],
+        "title": "BusyMinuteOut"
+      },
+      "BusyTaskOut": {
+        "properties": {
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "runs",
+          "records"
+        ],
+        "title": "BusyTaskOut"
+      },
+      "CustomerHealthOut": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "The server instant every rule and window is judged at"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/HealthThresholdsOut"
+          },
+          "enterprises": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseHealthOut"
+            },
+            "type": "array",
+            "title": "Enterprises"
+          },
+          "unassigned": {
+            "$ref": "#/components/schemas/UnassignedHealthOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "thresholds",
+          "enterprises",
+          "unassigned"
+        ],
+        "title": "CustomerHealthOut"
+      },
       "EnterpriseCreate": {
         "properties": {
           "name": {
@@ -2145,6 +2562,69 @@
           "slug"
         ],
         "title": "EnterpriseCreate"
+      },
+      "EnterpriseHealthOut": {
+        "properties": {
+          "enterprise_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Enterprise Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "journey": {
+            "$ref": "#/components/schemas/JourneyOut"
+          },
+          "people": {
+            "$ref": "#/components/schemas/PeopleOut"
+          },
+          "invites": {
+            "$ref": "#/components/schemas/InvitesOut"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/KeysOut"
+          },
+          "activity": {
+            "$ref": "#/components/schemas/ActivityOut"
+          },
+          "judgement": {
+            "$ref": "#/components/schemas/JudgementOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enterprise_id",
+          "name",
+          "slug",
+          "status",
+          "created_at",
+          "journey",
+          "people",
+          "invites",
+          "keys",
+          "activity",
+          "judgement"
+        ],
+        "title": "EnterpriseHealthOut"
       },
       "EnterpriseListOut": {
         "properties": {
@@ -2337,6 +2817,123 @@
         ],
         "title": "ErrorResponse"
       },
+      "FlagOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "key_creator_deactivated",
+              "key_never_used",
+              "no_recent_sign_in"
+            ],
+            "title": "Code"
+          },
+          "key_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Name"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "The key's latest use (deactivated creator) or creation (never used), or the latest sign-in (null when nobody active has signed in)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "key_name",
+          "since"
+        ],
+        "title": "FlagOut"
+      },
+      "HealthThresholdsOut": {
+        "properties": {
+          "stuck_days": {
+            "type": "integer",
+            "title": "Stuck Days"
+          },
+          "unused_key_days": {
+            "type": "integer",
+            "title": "Unused Key Days"
+          },
+          "quiet_sign_in_days": {
+            "type": "integer",
+            "title": "Quiet Sign In Days"
+          },
+          "week_days": {
+            "type": "integer",
+            "title": "Week Days"
+          },
+          "usual_weeks": {
+            "type": "integer",
+            "title": "Usual Weeks"
+          },
+          "usual_min_finished_runs": {
+            "type": "integer",
+            "title": "Usual Min Finished Runs"
+          },
+          "failing_min_finished_runs": {
+            "type": "integer",
+            "title": "Failing Min Finished Runs"
+          },
+          "failing_min_points_above": {
+            "type": "number",
+            "title": "Failing Min Points Above"
+          },
+          "failing_min_times_usual": {
+            "type": "integer",
+            "title": "Failing Min Times Usual"
+          },
+          "drop_min_last_week_runs": {
+            "type": "integer",
+            "title": "Drop Min Last Week Runs"
+          },
+          "drop_below_share": {
+            "type": "number",
+            "title": "Drop Below Share"
+          },
+          "run_time_max_runs": {
+            "type": "integer",
+            "title": "Run Time Max Runs"
+          },
+          "key_used_update_seconds": {
+            "type": "integer",
+            "title": "Key Used Update Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stuck_days",
+          "unused_key_days",
+          "quiet_sign_in_days",
+          "week_days",
+          "usual_weeks",
+          "usual_min_finished_runs",
+          "failing_min_finished_runs",
+          "failing_min_points_above",
+          "failing_min_times_usual",
+          "drop_min_last_week_runs",
+          "drop_below_share",
+          "run_time_max_runs",
+          "key_used_update_seconds"
+        ],
+        "title": "HealthThresholdsOut"
+      },
       "InviteCreate": {
         "properties": {
           "email": {
@@ -2397,6 +2994,167 @@
           "expires_at"
         ],
         "title": "InviteOut"
+      },
+      "InvitesOut": {
+        "properties": {
+          "open": {
+            "type": "integer",
+            "title": "Open"
+          },
+          "oldest_open_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Open At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "open",
+          "oldest_open_at"
+        ],
+        "title": "InvitesOut"
+      },
+      "JourneyOut": {
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "first_invited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Invited At"
+          },
+          "first_accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Accepted At"
+          },
+          "first_key_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Key At"
+          },
+          "first_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Run At"
+          },
+          "runs_every_week": {
+            "type": "boolean",
+            "title": "Runs Every Week",
+            "description": "Runs this week and last week"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "first_invited_at",
+          "first_accepted_at",
+          "first_key_at",
+          "first_run_at",
+          "runs_every_week"
+        ],
+        "title": "JourneyOut"
+      },
+      "JudgementOut": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "R1 to R11, or F for a healthy company with a key risk"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "suspended",
+              "not_started",
+              "just_created",
+              "invite_expired",
+              "stuck_before_sign_up",
+              "invited_waiting",
+              "nobody_active",
+              "stuck_after_sign_up",
+              "setting_up_key",
+              "stuck_before_first_run",
+              "setting_up_first_run",
+              "gone_quiet",
+              "inactive",
+              "failing_more_than_usual",
+              "activity_dropped",
+              "new",
+              "healthy",
+              "healthy_key_risk"
+            ],
+            "title": "Code"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "help",
+              "watch",
+              "ok",
+              "wait"
+            ],
+            "title": "Tone"
+          },
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/FlagOut"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "more_flagged_keys": {
+            "type": "integer",
+            "title": "More Flagged Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "code",
+          "tone",
+          "flags",
+          "more_flagged_keys"
+        ],
+        "title": "JudgementOut"
       },
       "KeyCreate": {
         "properties": {
@@ -2534,6 +3292,228 @@
         ],
         "title": "KeyOut"
       },
+      "KeysOut": {
+        "properties": {
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "revoked": {
+            "type": "integer",
+            "title": "Revoked"
+          },
+          "used_this_week": {
+            "type": "integer",
+            "title": "Used This Week",
+            "description": "Working keys whose latest use is within 7 days; the latest use is refreshed at most every key_used_update_seconds"
+          },
+          "first_active_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Active At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active",
+          "revoked",
+          "used_this_week",
+          "first_active_at",
+          "last_used_at"
+        ],
+        "title": "KeysOut"
+      },
+      "LoadDayOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "step_events": {
+            "type": "integer",
+            "title": "Step Events"
+          },
+          "resource_samples": {
+            "type": "integer",
+            "title": "Resource Samples"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "step_events",
+          "resource_samples",
+          "runs"
+        ],
+        "title": "LoadDayOut"
+      },
+      "LoadHourOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "hour": {
+            "type": "integer",
+            "title": "Hour"
+          },
+          "step_events": {
+            "type": "integer",
+            "title": "Step Events"
+          },
+          "resource_samples": {
+            "type": "integer",
+            "title": "Resource Samples"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "hour",
+          "step_events",
+          "resource_samples"
+        ],
+        "title": "LoadHourOut"
+      },
+      "LoadTotalsOut": {
+        "properties": {
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "step_events": {
+            "type": "integer",
+            "title": "Step Events"
+          },
+          "resource_samples": {
+            "type": "integer",
+            "title": "Resource Samples"
+          },
+          "step_payload_bytes": {
+            "type": "integer",
+            "title": "Step Payload Bytes"
+          },
+          "sample_payload_bytes": {
+            "type": "integer",
+            "title": "Sample Payload Bytes"
+          },
+          "batches": {
+            "type": "integer",
+            "title": "Batches",
+            "description": "Accepting transactions that stored at least one record"
+          },
+          "runs_with_records": {
+            "type": "integer",
+            "title": "Runs With Records"
+          },
+          "runs_registered": {
+            "type": "integer",
+            "title": "Runs Registered",
+            "description": "Every registered live run, all time"
+          },
+          "first_minute": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Minute"
+          },
+          "last_minute": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Minute"
+          },
+          "active_minutes": {
+            "type": "integer",
+            "title": "Active Minutes"
+          },
+          "typical_minute_records": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Minute Records",
+            "description": "Median records over minutes that received any"
+          }
+        },
+        "type": "object",
+        "required": [
+          "records",
+          "step_events",
+          "resource_samples",
+          "step_payload_bytes",
+          "sample_payload_bytes",
+          "batches",
+          "runs_with_records",
+          "runs_registered",
+          "first_minute",
+          "last_minute",
+          "active_minutes",
+          "typical_minute_records"
+        ],
+        "title": "LoadTotalsOut"
+      },
+      "LoadWindowOut": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start",
+            "description": "Midnight UTC of the window's first day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "start"
+        ],
+        "title": "LoadWindowOut"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -2580,6 +3560,88 @@
         ],
         "title": "MeOut"
       },
+      "PeopleOut": {
+        "properties": {
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "deactivated": {
+            "type": "integer",
+            "title": "Deactivated"
+          },
+          "signed_in_this_week": {
+            "type": "integer",
+            "title": "Signed In This Week",
+            "description": "Active people with a sign-in in 7 days"
+          },
+          "last_sign_in_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sign In At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active",
+          "deactivated",
+          "signed_in_this_week",
+          "last_sign_in_at"
+        ],
+        "title": "PeopleOut"
+      },
+      "ProjectionOut": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "const": "repeats_recent_weekly_pace",
+            "title": "Method"
+          },
+          "pace_weeks": {
+            "type": "integer",
+            "title": "Pace Weeks"
+          },
+          "pace_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Pace From"
+          },
+          "horizon_weeks": {
+            "type": "integer",
+            "title": "Horizon Weeks"
+          },
+          "low_weekly_bytes": {
+            "type": "integer",
+            "title": "Low Weekly Bytes"
+          },
+          "typical_weekly_bytes": {
+            "type": "number",
+            "title": "Typical Weekly Bytes"
+          },
+          "high_weekly_bytes": {
+            "type": "integer",
+            "title": "High Weekly Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "pace_weeks",
+          "pace_from",
+          "horizon_weeks",
+          "low_weekly_bytes",
+          "typical_weekly_bytes",
+          "high_weekly_bytes"
+        ],
+        "title": "ProjectionOut"
+      },
       "ResetPasswordRequest": {
         "properties": {
           "token": {
@@ -2604,6 +3666,126 @@
         "title": "ResetPasswordRequest",
         "description": "Same shape as accepting an invite; a separate model keeps the contracts distinct."
       },
+      "SenderOut": {
+        "properties": {
+          "enterprise_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enterprise Id",
+            "description": "Null for unassigned (platform) runs"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "runs_registered": {
+            "type": "integer",
+            "title": "Runs Registered"
+          },
+          "runs_with_records": {
+            "type": "integer",
+            "title": "Runs With Records"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "payload_bytes": {
+            "type": "integer",
+            "title": "Payload Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enterprise_id",
+          "name",
+          "runs_registered",
+          "runs_with_records",
+          "records",
+          "payload_bytes"
+        ],
+        "title": "SenderOut"
+      },
+      "ServerLoadOut": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "window": {
+            "$ref": "#/components/schemas/LoadWindowOut"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LoadTotalsOut"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/LoadDayOut"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "hours": {
+            "items": {
+              "$ref": "#/components/schemas/LoadHourOut"
+            },
+            "type": "array",
+            "title": "Hours"
+          },
+          "busiest_minutes": {
+            "items": {
+              "$ref": "#/components/schemas/BusyMinuteOut"
+            },
+            "type": "array",
+            "title": "Busiest Minutes"
+          },
+          "senders": {
+            "items": {
+              "$ref": "#/components/schemas/SenderOut"
+            },
+            "type": "array",
+            "title": "Senders"
+          },
+          "weight": {
+            "items": {
+              "$ref": "#/components/schemas/WeightOut"
+            },
+            "type": "array",
+            "title": "Weight"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/StorageOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "window",
+          "totals",
+          "days",
+          "hours",
+          "busiest_minutes",
+          "senders",
+          "weight",
+          "storage"
+        ],
+        "title": "ServerLoadOut"
+      },
       "SessionOut": {
         "properties": {
           "session_token": {
@@ -2626,6 +3808,107 @@
           "user"
         ],
         "title": "SessionOut"
+      },
+      "StorageOut": {
+        "properties": {
+          "payload_bytes": {
+            "type": "integer",
+            "title": "Payload Bytes",
+            "description": "All-time sum of pg_column_size(payload)"
+          },
+          "earlier_payload_bytes": {
+            "type": "integer",
+            "title": "Earlier Payload Bytes",
+            "description": "Payload of weeks older than `weeks`"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/StorageWeekOut"
+            },
+            "type": "array",
+            "title": "Weeks"
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An estimate, not a reading; null without a complete week of history"
+          },
+          "records_table_bytes": {
+            "type": "integer",
+            "title": "Records Table Bytes"
+          },
+          "records_heap_bytes": {
+            "type": "integer",
+            "title": "Records Heap Bytes"
+          },
+          "records_index_bytes": {
+            "type": "integer",
+            "title": "Records Index Bytes"
+          },
+          "minutes_table_bytes": {
+            "type": "integer",
+            "title": "Minutes Table Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payload_bytes",
+          "earlier_payload_bytes",
+          "weeks",
+          "projection",
+          "records_table_bytes",
+          "records_heap_bytes",
+          "records_index_bytes",
+          "minutes_table_bytes"
+        ],
+        "title": "StorageOut"
+      },
+      "StorageWeekOut": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start",
+            "description": "Monday, UTC"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "payload_bytes": {
+            "type": "integer",
+            "title": "Payload Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "records",
+          "payload_bytes"
+        ],
+        "title": "StorageWeekOut"
+      },
+      "UnassignedHealthOut": {
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/ActivityOut"
+          },
+          "judgement": {
+            "$ref": "#/components/schemas/ActivityJudgementOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "activity",
+          "judgement"
+        ],
+        "title": "UnassignedHealthOut"
       },
       "UserListOut": {
         "properties": {
@@ -2730,6 +4013,76 @@
           "type"
         ],
         "title": "ValidationIssue"
+      },
+      "WeekOut": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs that completed or failed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "failed"
+        ],
+        "title": "WeekOut"
+      },
+      "WeightOut": {
+        "properties": {
+          "sampling_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampling Interval Seconds",
+            "description": "As declared at registration; null when the run declared none"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "median_step_events": {
+            "type": "number",
+            "title": "Median Step Events"
+          },
+          "median_resource_samples": {
+            "type": "number",
+            "title": "Median Resource Samples"
+          },
+          "median_step_payload_bytes": {
+            "type": "number",
+            "title": "Median Step Payload Bytes"
+          },
+          "median_sample_payload_bytes": {
+            "type": "number",
+            "title": "Median Sample Payload Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sampling_interval_seconds",
+          "runs",
+          "median_step_events",
+          "median_resource_samples",
+          "median_step_payload_bytes",
+          "median_sample_payload_bytes"
+        ],
+        "title": "WeightOut"
       }
     }
   }
