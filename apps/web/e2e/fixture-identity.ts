@@ -344,6 +344,46 @@ export function createIdentityFixture() {
       record(target, "password.reset", { enterpriseId: target.enterprise_id });
       return respond(201, newSession(target));
     }
+    if (method === "POST" && action === "change-password") {
+      const found = principalOf(authorization);
+      if (found.kind === "unauthenticated")
+        return respond(401, { detail: "Not authenticated" });
+      if (found.kind === "suspended")
+        return respond(403, { detail: "Account suspended" });
+      const { user } = found.principal;
+      const next = text(body, "new_password") ?? "";
+      if (next.length < 12)
+        return respond(422, {
+          detail: [
+            {
+              loc: ["body", "new_password"],
+              msg: "String should have at least 12 characters",
+            },
+          ],
+        });
+      if (text(body, "current_password") !== user.password) {
+        record(user, "login.failed", {
+          enterpriseId: user.enterprise_id,
+          detail: { via: "change_password" },
+        });
+        return respond(400, { detail: "Current password is incorrect" });
+      }
+      user.password = next;
+      // The caller's session stays; every other session of the user ends, as the worker does.
+      const current = bearerOf(authorization);
+      let ended = 0;
+      for (const [token, session] of sessions)
+        if (session.user_id === user.user_id && token !== current) {
+          sessions.delete(token);
+          ended += 1;
+        }
+      record(user, "password.changed", {
+        enterpriseId: user.enterprise_id,
+        target: user.user_id,
+        detail: { other_sessions_revoked: ended },
+      });
+      return respond(200, { other_sessions_revoked: ended });
+    }
     if (method === "POST" && action === "logout") {
       const token = bearerOf(authorization);
       if (!token || !sessions.has(token))
@@ -444,15 +484,61 @@ export function createIdentityFixture() {
       const status = text(body, "status");
       if (status !== "active" && status !== "deactivated")
         return respond(422, { detail: "status must be active or deactivated" });
+      const revokeKeys = isObject(body) && body.revoke_keys === true;
+      if (revokeKeys && status !== "deactivated")
+        return respond(422, {
+          detail: "revoke_keys applies only when deactivating a user",
+        });
       if (target.user_id === actor.user_id && status === "deactivated")
         return respond(409, { detail: "You cannot deactivate yourself" });
       target.status = status;
+      // The worker revokes the active keys this user created, one audit event each.
+      let keysRevoked = 0;
+      if (revokeKeys)
+        for (const key of keys.values())
+          if (key.created_by === target.user_id && key.revoked_at === null) {
+            key.revoked_at = isoNow();
+            keysRevoked += 1;
+            record(actor, "key.revoked", {
+              enterpriseId: key.enterprise_id,
+              target: key.key_id,
+              detail: { name: key.name, reason: "creator_deactivated" },
+            });
+          }
       record(actor, "user.status_changed", {
         enterpriseId: target.enterprise_id,
         target: target.user_id,
-        detail: { status },
+        detail: { status, ...(revokeKeys && { keys_revoked: keysRevoked }) },
       });
-      return respond(200, adminUserView(target));
+      return respond(200, {
+        ...adminUserView(target),
+        keys_revoked: keysRevoked,
+      });
+    }
+    if (
+      resource === "users" &&
+      id &&
+      sub === "sessions" &&
+      parts[3] === "revoke" &&
+      method === "POST"
+    ) {
+      const target = users.get(id);
+      if (!target) return respond(404, { detail: "Not found" });
+      let ended = 0;
+      for (const [token, session] of sessions)
+        if (session.user_id === target.user_id) {
+          sessions.delete(token);
+          ended += 1;
+        }
+      record(actor, "user.sessions_revoked", {
+        enterpriseId: target.enterprise_id,
+        target: target.user_id,
+        detail: { sessions_revoked: ended },
+      });
+      return respond(200, {
+        ...adminUserView(target),
+        sessions_revoked: ended,
+      });
     }
     if (
       resource === "users" &&
