@@ -1,4 +1,5 @@
 import { inviteUrl, resetUrl, type LinkOrigin } from "./admin-links";
+import { characterCount } from "./character-count";
 import type { IdentityApi, IdentityFailure } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -8,7 +9,10 @@ import { WorkerUnavailableError, type Session } from "./session-core";
 // call when the session is not a platform admin. An invite or reset token is returned to the
 // caller once, inside a link, and is never logged, stored or put in a message.
 
-/** Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate). */
+/**
+ * Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate), in code points as the
+ * worker counts them (`characterCount`).
+ */
 export const ENTERPRISE_NAME_MAX_LENGTH = 80;
 export const ENTERPRISE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}$/;
 export const ENTERPRISE_SLUG_HINT =
@@ -150,7 +154,7 @@ export function createAdminActions({
 
     const name = text(form, "name");
     const slug = text(form, "slug").toLowerCase();
-    if (!name || name.length > ENTERPRISE_NAME_MAX_LENGTH)
+    if (!name || characterCount(name) > ENTERPRISE_NAME_MAX_LENGTH)
       return {
         status: "error",
         field: "name",
@@ -307,8 +311,8 @@ export function createAdminActions({
 
     const email = text(form, "email");
     if (
-      email.length < INVITE_EMAIL_MIN_LENGTH ||
-      email.length > INVITE_EMAIL_MAX_LENGTH ||
+      characterCount(email) < INVITE_EMAIL_MIN_LENGTH ||
+      characterCount(email) > INVITE_EMAIL_MAX_LENGTH ||
       !EMAIL_SHAPE.test(email)
     )
       return {

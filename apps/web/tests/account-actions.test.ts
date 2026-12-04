@@ -131,6 +131,40 @@ test("the form is checked before any worker call, each problem naming its field"
   }
 });
 
+test("new password lengths count code points, as the worker's Python len() does", async () => {
+  // Each key emoji is one code point but two UTF-16 code units (JavaScript's `length`).
+  const emoji = (count: number) => "\u{1F511}".repeat(count);
+  const attempt = async (newPassword: string) => {
+    const { actions, calls } = harness();
+    const state = await actions.changePassword(
+      IDLE,
+      filled({ newPassword, confirmPassword: newPassword }),
+    );
+    return { state, calls };
+  };
+
+  // 130 code points (260 code units) is within the worker's 256 and is sent.
+  const long = await attempt(emoji(130));
+  assert.equal(long.state.status, "changed");
+  assert.equal(long.calls.length, 1);
+  assert.equal((await attempt(emoji(MAX_NEW_PASSWORD_LENGTH))).calls.length, 1);
+
+  // 257 code points is over the limit; 6 code points (12 code units) is under the minimum.
+  for (const [password, pattern] of [
+    [emoji(MAX_NEW_PASSWORD_LENGTH + 1), /at most 256/],
+    [emoji(6), /at least 12/],
+  ] as const) {
+    const { state, calls } = await attempt(password);
+    assert.equal(state.status, "error");
+    if (state.status === "error") {
+      assert.equal(state.field, "newPassword");
+      assert.match(state.message, pattern);
+    }
+    assert.deepEqual(calls, []);
+  }
+  assert.equal((await attempt(emoji(12))).calls.length, 1);
+});
+
 test("a wrong current password marks that field and says how to recover", async () => {
   const { actions } = harness({
     outcome: {

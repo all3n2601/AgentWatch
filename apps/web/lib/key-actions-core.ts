@@ -1,3 +1,4 @@
+import { characterCount } from "./character-count";
 import type { IdentityApi, IdentityFailure } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -6,7 +7,10 @@ import { WorkerUnavailableError, type Session } from "./session-core";
 // A new key's token is returned to the caller once and is never logged, stored or put in a
 // message; later loads of the key list carry the visible prefix only.
 
-/** The key name length the worker enforces (api/openapi/identity.json, KeyCreate). */
+/**
+ * The key name length the worker enforces (api/openapi/identity.json, KeyCreate), in code points
+ * as the worker counts them (`characterCount`).
+ */
 export const KEY_NAME_MAX_LENGTH = 80;
 
 /** The shape `useActionState` carries between submissions of the create form. */
@@ -98,7 +102,7 @@ export function createKeyActions({ identity, requireSession, refresh }: Deps) {
         message:
           "Enter a name for the key, such as the service that will use it.",
       };
-    if (name.length > KEY_NAME_MAX_LENGTH)
+    if (characterCount(name) > KEY_NAME_MAX_LENGTH)
       return {
         status: "error",
         field: "name",

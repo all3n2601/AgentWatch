@@ -182,6 +182,17 @@ test("a blank or over-long name is rejected before the worker is called", async 
   assert.equal((await h.actions.create(IDLE, new FormData())).status, "error");
 });
 
+test("the key name limit counts code points, as the worker does", async () => {
+  const h = harness();
+  // 80 emoji are 160 UTF-16 code units but 80 characters to the worker.
+  const emoji = (count: number) => "\u{1F511}".repeat(count);
+  assert.equal((await create(h, emoji(KEY_NAME_MAX_LENGTH))).status, "created");
+  const long = await create(h, emoji(KEY_NAME_MAX_LENGTH + 1));
+  assert.equal(long.status, "error");
+  assert.equal((long as { field?: string }).field, "name");
+  assert.equal(h.calls.length, 1);
+});
+
 test("create failures read as text and never contain a token", async () => {
   for (const kind of [
     "unauthenticated",

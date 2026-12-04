@@ -1,4 +1,5 @@
 import { MIN_NEW_PASSWORD_LENGTH } from "./auth-actions-core";
+import { characterCount } from "./character-count";
 import type { IdentityApi } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -7,7 +8,10 @@ import { WorkerUnavailableError, type Session } from "./session-core";
 // binds the real ones. Passwords are only passed to the worker: never logged, returned, kept in
 // state or put into a message.
 
-/** The longest password the worker accepts (api/openapi/identity.json, ChangePasswordRequest). */
+/**
+ * The longest password the worker accepts (api/openapi/identity.json, ChangePasswordRequest), in
+ * code points as Python `len()` counts them (`characterCount`).
+ */
 export const MAX_NEW_PASSWORD_LENGTH = 256;
 /**
  * The worker's `400` detail for a wrong current password (identity.json, change-password). A
@@ -88,12 +92,13 @@ export function createAccountActions({ identity, requireSession }: Deps) {
     const next = fieldText(form, "newPassword");
     if (!current)
       return error("Enter your current password.", "currentPassword");
-    if (next.length < MIN_NEW_PASSWORD_LENGTH)
+    const nextCharacters = characterCount(next);
+    if (nextCharacters < MIN_NEW_PASSWORD_LENGTH)
       return error(
         `Use at least ${MIN_NEW_PASSWORD_LENGTH} characters for your new password.`,
         "newPassword",
       );
-    if (next.length > MAX_NEW_PASSWORD_LENGTH)
+    if (nextCharacters > MAX_NEW_PASSWORD_LENGTH)
       return error(
         `Use at most ${MAX_NEW_PASSWORD_LENGTH} characters for your new password.`,
         "newPassword",

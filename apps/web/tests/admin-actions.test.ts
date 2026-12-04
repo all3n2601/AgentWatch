@@ -246,6 +246,42 @@ test("create enterprise trims, lowercases the slug, sends it and refreshes", asy
   assert.equal(refreshes.length, 1);
 });
 
+test("enterprise name and invite email limits count code points, as the worker does", async () => {
+  // Each emoji is one code point but two UTF-16 code units.
+  const emoji = (count: number) => "\u{1F3E2}".repeat(count);
+  const { actions, calls } = harness();
+  const fits = await actions.createEnterprise(
+    IDLE,
+    form({ name: emoji(80), slug: "acme" }),
+  );
+  assert.equal(fits.status, "ok");
+  const over = await actions.createEnterprise(
+    IDLE,
+    form({ name: emoji(81), slug: "acme" }),
+  );
+  assert.equal(over.status === "error" && over.field, "name");
+
+  // 203 code points (403 code units) is within the 254 characters the worker accepts.
+  const email = `${emoji(1)}@${emoji(200)}x`;
+  const invite = await actions.createInvite(
+    ENTERPRISE_ID,
+    IDLE,
+    form({ email }),
+  );
+  assert.equal(invite.status, "ok");
+  // Two code points is under the minimum of 3, although it is 4 code units.
+  const tiny = await actions.createInvite(
+    ENTERPRISE_ID,
+    IDLE,
+    form({ email: emoji(2) }),
+  );
+  assert.equal(tiny.status === "error" && tiny.field, "email");
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["createEnterprise", "createInvite"],
+  );
+});
+
 test("create enterprise keeps what was typed on a conflict", async () => {
   const { actions, refreshes } = harness({
     identity: {
