@@ -1,0 +1,135 @@
+# Real-pair attribution latency: declared workload and acceptance
+
+Declared on 2026-12-04 (UTC), committed before any measurement session, as the synthetic
+workload was in `796c38e`. It fixes how the `attribution_latency` promotion gate
+(`eval-contract-v4`, `[overhead] max_attribution_latency_p95_seconds = 15.0`) is measured for
+the first real model pair: real agent runs on the GPU laptop, the live worker serving that pair,
+and the dashboard's poll interval. The 2026-11-18 reports in this folder measured the synthetic
+test pair and can never count for a real pair. The run procedure is in
+[attribution serving](../attribution-serving.md#measuring-a-real-pair-on-real-agent-runs).
+
+## Model pair
+
+- **Which pair.** The first classifier, regressor and calibration trained on `step-features-v2`
+  (18 model inputs) and calibrated under `eval-contract-v4`. It does not exist yet, so its
+  identity is not written here.
+- **Identity fixed before the session.** The script's `preflight` mode starts the worker with the
+  pair folders, checks that the worker serves them and writes `pair-identity.json`
+  (`training_version`, `calibration_version` and the SHA-256 of the classifier, regressor,
+  preprocessing and calibration files). Those six values are added to the table below in a
+  commit before the measurement session starts. That commit changes nothing else in this file.
+
+  | Field | Value |
+  | --- | --- |
+  | `training_version` | to be committed before the session |
+  | `calibration_version` | to be committed before the session |
+  | `classifier_sha256` | to be committed before the session |
+  | `regressor_sha256` | to be committed before the session |
+  | `preprocessing_sha256` | to be committed before the session |
+  | `calibration_sha256` | to be committed before the session |
+
+- **Served as.** `AGENTWATCH_MODEL_CANDIDATES_DIR` and `AGENTWATCH_MODEL_CALIBRATION_DIR` name the
+  pair's folders and `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` is set, because the pair blocks
+  promotion until its gates pass. The expected state is `ready_not_promoted`
+  (`ready_promoted` if the pair does not block promotion). Before any agent runs, the tool loads
+  the folders with the worker's own loader and refuses to start unless the served identity
+  equals them. The report records the pair under `pair` and the served status under
+  `model_status`, whose identity the gate compares with the evaluated pair.
+
+## Workload
+
+- **Agent runs.** 18 real runs of the instrumented coding agent (`agentwatch_agent run`): the six
+  tasks `fix-mean-empty`, `fix-window-count`, `fix-median-even`, `fix-config-precedence`,
+  `fix-fahrenheit-offset` and `fix-slug-case`, in that order, for 3 rounds (round-robin), one run
+  at a time. Each run's live steps are attributed by the worker as for any live run.
+- **Backend.** vLLM v0.32.0 serving `Qwen/Qwen3-1.7B@70d244cc86cc` (BF16) through the Compose
+  `vllm` profile (`make vllm-up`) on the RTX 5070 Laptop GPU, called with
+  `--model-backend vllm`, the backend of the replay batches the pair is trained on. No DCGM or
+  GPM sampling (`--dcgm-url` and `--gpm-file` not given). Agent `--run-timeout` is 600 s (under
+  the 769 s vLLM sample budget); the tool stops a run still going after 720 s. The concurrency
+  policy is the fresh database's baseline (version 0, no limits).
+- **Client.** The tool's poller plays the dashboard: it reads each registered run's
+  `GET .../attributions` with the cursor every 2.0 s (the dashboard's `LIVE_POLL_INTERVAL_MS`)
+  on a fixed schedule independent of step completion. The dashboard itself is not open.
+- **Steps measured.** Every step whose terminal event (`completed`, `failed` or `cancelled`) the
+  agent sends, the root `agent-run` and `verify-tests` steps included. Each run has at least
+  three (root, one model call, `verify-tests`); the six tasks had 8 to 11 steps per passing run on
+  Ollama, so about 150 to 200 steps are expected and at least 54 are certain, above the gate's
+  30-step minimum.
+- **Worker and database.** One worker process (`uvicorn`, no reload) started by the script in
+  WSL Ubuntu on `127.0.0.1:8091`, against a dedicated database `agentwatch_latency` in the
+  Compose PostgreSQL on Windows, created empty for the measurement and kept afterwards as
+  evidence. The client, worker, agent, model server and database run on the one laptop.
+
+## Statistic and acceptance
+
+- **Client latency** (the gated figure): on one `time.monotonic()` clock in the measurement
+  process, from just before its recording proxy forwards the request carrying a step's first
+  terminal event to the arrival of the first poll response holding that step's attribution. A
+  delivery retry counts against the latency; the agent's own batching before the first request
+  (its periodic flush) is not included. With a fixed-rate poller the figure includes a share of
+  one poll interval that depends on when the step finished, at most one interval.
+- **Server-side latency**, also reported: `committed_at - step_terminal_received_at`, both from
+  the database clock, never compared with the client clock.
+- **Acceptance.** The result is within the limit only if all of these hold for the session:
+  the report's `status` is `completed`; the nearest-rank p95 of client latency over every
+  measured step is at most 15.0 s; every step's attribution was visible within the 60 s visible
+  timeout (`steps_never_visible.count` is 0); at least 30 steps were measured; the served model
+  state was one ready state throughout (`model_states_seen` has exactly that state) and the
+  serving key did not change. A step never visible makes the result inconclusive, never a pass.
+  Server-side p50, p95 and maximum are reported whatever they show and decide nothing.
+- **Gate input.** The session's `report.json`, with the SHA-256 in `report.json.sha256`, is the
+  one report given to `make calibrate` as `LATENCY_REPORT` and `LATENCY_SHA256`, whatever its
+  result.
+
+## Session count and stop rule
+
+- **One session** of the 18 declared runs. The count is fixed: the session never stops early
+  on a good or bad number and is never repeated to obtain a better one.
+- **Failures are kept.** An agent run that exits with a code other than 0 (task passed) or 1
+  (task failed, evidence delivered), registers no live run, or is still running after 720 s,
+  and a malformed attributions page, stop the session at once; its report is written with
+  `status: "failed"`, the error and every step seen so far, and is kept and reported. A task the
+  model fails (exit 1) is a real run and is measured, not dropped. A failed poll (network error)
+  is retried at the next tick and counted in `failed_polls`; the affected steps keep their
+  longer latency.
+- **After a failed session.** A new session may follow only after a commit to this file names
+  the failure, its cause and the change made. The failed report stays in the record beside the
+  new one. A completed session is never repeated.
+- **Refused before measuring.** A pre-flight refusal (pair folders unloadable, worker serving
+  another pair or none, model server not answering, modified tracked files, a shared database)
+  runs no agent and writes no report: nothing was measured.
+
+## Host conditions
+
+The laptop is idle apart from the measurement:
+
+- On AC power, with the power mode unchanged from the pre-flight and sleep disabled.
+- Running only the Windows display compositor (`dwm`), one idle editor (VS Code) and one idle
+  terminal, besides the measurement itself: Docker Desktop with the `vllm`, `otel-collector` and
+  `postgres` containers, WSL with the worker, the measurement tool and the agent.
+- Closed: browsers, video, calls, games and launchers, Phone Link, Jupyter kernels, file sync
+  (OneDrive) and any other CPU, disk or GPU work.
+
+The script records a host check before the first agent run (`environment-before.txt`) and after
+the last (`environment-after.txt`): WSL load and CPU pressure, the busiest WSL and Windows
+processes, the processes with a window (names only), per-process GPU engine use, the GPU's
+compute processes, power state and Windows CPU load. The operator starts the session only after
+reading a fresh pre-flight host check that shows the conditions above. A session whose recorded
+checks show other activity is kept and reported as a protocol deviation, not rerun.
+
+## Recorded in each report
+
+`report_version` (`attribution-latency-v1`), `status`, `synthetic_workload: false`, the workload
+(tasks, rounds, run order, agent command, poll interval, timeouts), `pair` (folders and the six
+identity values), `model_status` as served, `model_states_seen`, `feature_versions_seen`,
+`limit_p95_seconds` and `limit_source` (naming `eval-contract-v4`), the machine, the git revision
+(tracked files must be unmodified), UTC start and finish, each agent run (task, live run IDs,
+exit code, timeout flag, wall time, log file), `steps`, `per_step` (run, step, task, terminal
+state and acknowledgement, client and server-side latency, model outcome, feature version),
+client and server-side count/p50/p95/max, poll spacing, never-visible steps, failed polls and
+proxy counters. It changes no promotion state.
+
+## Results
+
+Not measured yet.

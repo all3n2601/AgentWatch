@@ -216,6 +216,75 @@ prediction quality.
   pass; the other steps are attributed. Evidence shared by every step, such as a malformed
   sample window, fails the whole pass, so no step of that run gets a new row until it is fixed.
 
+### Measuring a real pair on real agent runs
+
+The synthetic reports above cannot count for a real pair. For a real pair,
+`agentwatch_worker.agent_run_latency` times real agent runs instead, under the workload,
+acceptance and stop rule declared in
+[the real-pair declaration](attribution-latency/real-pair-declaration.md), committed before any
+session. The tool runs on Linux (WSL Ubuntu on the GPU laptop):
+
+- It loads the pair folders with the worker's own loader and refuses to start unless the
+  worker serves exactly that pair (`GET /v1/live/attribution/model`). Refusals write no report
+  and exit `2`.
+- It starts the agent command given after `--` once per task and round, one run at a time,
+  appending `--task <task> --api-url <proxy>`. The agent reports to a loopback proxy in the tool,
+  which forwards every request unchanged and reads the tool's monotonic clock just before
+  forwarding the request that carries each step's first terminal event.
+- Its poller reads each run's attributions every poll interval on a fixed schedule, as the
+  dashboard does, and times each terminal step to the first poll response holding its row.
+- It writes one `attribution-latency-v1` report with `synthetic_workload: false`, the fields the
+  `attribution_latency` gate reads, `pair` and `agent_runs`. A failed session (an agent exit
+  other than 0 or 1, a run with no registration or past its timeout, a malformed page) is written
+  with `status: "failed"` and exit `1`; a failed poll is retried at the next tick and counted.
+
+`deploy/diagnostics/real-pair-attribution-latency.sh` wraps it with the declared settings: it
+checks the model server, starts the worker on `127.0.0.1:8091` with the pair and
+`AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` against a dedicated database, takes the host checks and
+writes everything to `.data/attribution-latency/real-pair-<mode>-<UTC time>/`
+(`session.txt`, `environment-before.txt`, `environment-after.txt`, `worker.log`,
+`model-status.json`, `agent-logs/`, `agent-runs/`, then `pair-identity.json` or `report.json`
+with `report.json.sha256`). It refuses a dev or test database, a busy port 8091, modified tracked
+files (in a session) and existing evidence.
+
+**Before the session (Windows, repository root).** Start PostgreSQL and vLLM, and create the
+empty database once:
+
+```bash
+make infra-up
+docker compose -f deploy/compose/compose.yaml exec -T postgres createdb -U agentwatch agentwatch_latency
+make llm-down && make vllm-up
+```
+
+**In WSL Ubuntu**, from a clean clone on WSL's own disk at the commit to measure (a `/mnt/c`
+checkout works but is slow). LightGBM needs `libgomp.so.1` in both the worker and the tool
+(`sudo apt install libgomp1`, or `LD_LIBRARY_PATH` naming a local copy); without it the
+pre-flight refuses with `lightgbm_unavailable`. Copy the pair's candidates and calibration
+folders next to the clone, then:
+
+```bash
+export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/agentwatch-latency UV_PYTHON=3.13 UV_LINK_MODE=copy
+export AGENTWATCH_LATENCY_DATABASE_URL=postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency
+# The Compose collector writes vLLM spans into the Windows checkout's .data folder.
+export AGENTWATCH_VLLM_TRACES_FILE="/mnt/c/<Windows checkout>/.data/otel/vllm-traces.jsonl"
+deploy/diagnostics/real-pair-attribution-latency.sh <pair>/candidates <pair>/calibration vllm preflight
+```
+
+The pre-flight runs no agent. Commit the six values of its `pair-identity.json` to the
+declaration's pair table, read its `environment-before.txt`, and make the laptop idle (below).
+Then run the session once with the same command without `preflight`, and give its report to
+`make calibrate` as `LATENCY_REPORT=<folder>/report.json` with `LATENCY_SHA256` set to the hash
+in `<folder>/report.json.sha256`.
+
+**Idle** means: on AC power with the power mode unchanged and sleep disabled; only the Windows
+display compositor, one idle editor and one idle terminal open besides Docker Desktop (vLLM,
+collector, PostgreSQL) and the WSL processes of the measurement; no browser, video, calls,
+games or launchers, Phone Link, Jupyter kernels, file sync or other CPU, disk or GPU work. The
+host checks record WSL load and CPU pressure, the busiest WSL and Windows processes, the
+processes with a window (names only, never titles), per-process GPU engine use, GPU compute
+processes, power state and Windows CPU load. A session whose checks show other activity is kept
+and reported as a deviation, never rerun to replace it.
+
 ## Dashboard handoff (F03)
 
 The dashboard reads `GET /v1/live/runs/{UUID}/attributions` for the selected run only, drains

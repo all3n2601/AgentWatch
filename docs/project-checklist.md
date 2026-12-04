@@ -1318,6 +1318,21 @@ frozen evaluation sets without tuning against them.
   permanent `prediction_failed` row. Tests in `test_attribution_store.py` (failed audit
   retried, invalid step isolated, deferred prediction) and `test_live_features.py`. Synthetic
   fixtures only; the audit still misses a sample that arrives after a row was audited.
+  2026-12-04 (branch `test/real-pair-attribution-latency`, local, not pushed): the real-pair
+  latency measurement is prepared, not run. The workload, acceptance and stop rule are declared
+  first in [the real-pair declaration](attribution-latency/real-pair-declaration.md) (18 real
+  vLLM agent runs, six tasks in three rounds, 2.0 s fixed-rate poll, p95 client latency at most
+  15.0 s, server-side p95 reported, one session, failures kept); the pair's identity is committed
+  there after the pre-flight, before the session. `agentwatch_worker.agent_run_latency` times
+  real agent runs through a recording proxy and checks that the worker serves the given pair
+  folders; `deploy/diagnostics/real-pair-attribution-latency.sh` starts the worker with the pair
+  and records host checks. The latency reports now name `eval-contract-v4` (the worker test that
+  still pinned `eval-contract-v3` failed on this base). Verified with synthetic fixtures only in
+  WSL Ubuntu: `services/worker/tests/test_{agent_run,attribution}_latency.py`,
+  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py` and
+  `pipelines/model/tests/test_evidence_gates.py` (101 passed, 1 skipped), including the gate
+  passing a completed real-run report only for the measured pair; Ruff passed. Open: the pair
+  itself (`step-features-v2`), the pre-flight and the session on an idle laptop.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)
