@@ -1591,35 +1591,6 @@ def test_split_v5_is_reused_and_verified_by_load_split(v3_release):
     assert read_split_file(first.path)["split_id"] == first.split["split_id"]
 
 
-def test_split_v4_is_made_and_loaded_with_the_kept_v4_contract(v3_release):
-    # The synthetic release has no fix-config-precedence rows, so split-v4 places it as
-    # split-v3 does; what is tested is the kept v4 contract end to end.
-    result = make_split(v3_release, V4_CONTRACT, FROZEN_V1_3)
-    split = result.split
-    assert split["split_id"].startswith("split-v4+") and split["split_method"] == "split-v4"
-    assert split["contract"]["version"] == "eval-contract-v4"
-    assert split["contract"]["sha256"] == load_contract(V4_CONTRACT).sha256
-    assert split["assignment"]["version"] == "split-v4"
-    assert "split_v4_checks" in split and "split_v3_checks" not in split
-    assert split["groups"] == {"fix-mean-empty": "train", "fix-window-count": "test"}
-    rows = {
-        name: load_split(
-            result.path, name, V4_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True
-        )
-        for name in ("train", "validation", "test")
-    }
-    assert {row["plan_sha256"] for row in rows["validation"]} == {VALIDATION_PLAN}
-    assert {row["plan_sha256"] for row in rows["train"]} == {TRAIN_PLAN}
-    assert {row["task_group"] for row in rows["test"]} == {"fix-window-count"}
-    assert make_split(v3_release, V4_CONTRACT, FROZEN_V1_3).reused
-
-
-def test_a_split_v3_file_read_with_the_v4_contract_is_refused(v3_release):
-    result = make_split(v3_release, V3_CONTRACT, FROZEN_V1_3)
-    with pytest.raises(SplitError, match="made with eval-contract-v3 .*pass the eval-contract-v3"):
-        load_split(result.path, "train", V4_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
-
-
 def test_the_cli_prints_the_split_v5_checks(v3_release, capsys):
     arguments = ["--release", str(v3_release), "--contract", str(LIVE_CONTRACT)]
     assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0

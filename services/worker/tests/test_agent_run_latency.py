@@ -385,6 +385,9 @@ def test_each_terminal_step_is_timed_from_its_forwarded_request_to_the_poll_show
     json.dumps(report, allow_nan=False)
 
 
+RUNS_FOR_GATE = 8  # 2 tasks x 8 runs x 2 terminal steps = 32
+
+
 def test_the_promotion_gate_counts_a_completed_report_only_for_the_measured_pair(
     tmp_path: Path,
 ) -> None:
@@ -392,7 +395,9 @@ def test_the_promotion_gate_counts_a_completed_report_only_for_the_measured_pair
     contract_module = pytest.importorskip("agentwatch_model.contract")
     contract = contract_module.load_contract(contract_module.DEFAULT_CONTRACT)
     path = tmp_path / "latency.json"
-    path.write_text(json.dumps(measure(StubLiveApi(), FakeLauncher()), indent=2))
+    # Enough runs for the gate's minimum of 30 measured steps.
+    report = measure(StubLiveApi(), FakeLauncher(), runs_per_task=RUNS_FOR_GATE)
+    path.write_text(json.dumps(report, indent=2))
     evidence = gates.LatencyEvidence(path, hashlib.sha256(path.read_bytes()).hexdigest())
     # The served-identity fields the gate compares with the evaluated pair.
     gated_fields = (
@@ -407,7 +412,7 @@ def test_the_promotion_gate_counts_a_completed_report_only_for_the_measured_pair
     other = gates.latency_gate(contract, evidence, gated | {"regressor_sha256": "f" * 64})
 
     assert passed["outcome"] == "pass", passed.get("reason")
-    assert passed["steps_measured"] == 8
+    assert passed["steps_measured"] == report["steps"] >= gates.MIN_LATENCY_STEPS
     assert other["outcome"] == "not_evaluated"
 
 
