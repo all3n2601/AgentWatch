@@ -254,7 +254,9 @@ workflow artifact.
 
 ```sh
 make pull-dataset TARGET=data/datasets
-uv run --package agentwatch-data python -m agentwatch_data.splits --release data/datasets/steps-v1.3+aafae73eb211
+uv run --package agentwatch-data python -m agentwatch_data.splits --release data/datasets/steps-v1.3+aafae73eb211 \
+  --contract pipelines/model/evaluation-contract-v3.toml
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 ```

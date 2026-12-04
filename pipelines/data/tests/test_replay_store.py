@@ -129,6 +129,36 @@ def test_vllm_metric_changes_are_accepted_only_beside_a_runs_journal(name):
     assert EXPERIMENT_FILE.fullmatch("replays/07/vllm-metrics-changes.jsonl")
 
 
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b'{"tick_ns": 1}\n{"tick_ns": \n', "line 2"),
+        (b'{"tick_ns": 1}\n[1, 2]\n', "line 2: must be a JSON object"),
+        (b'{"tick_ns": 1}\n\n{"tick_ns": 2}\n', "line 2"),
+        (b'{"tick_ns": 1, "tick_ns": 2}\n', "line 1"),
+        (b"\xff\n", "is not UTF-8"),
+    ],
+    ids=["truncated", "array", "blank-line", "repeated-key", "not-utf8"],
+)
+def test_a_vllm_metric_change_line_that_is_not_a_json_object_is_refused(tmp_path, content, message):
+    exp = experiment(tmp_path)
+    (exp / "replays" / "01" / "vllm-metrics-changes.jsonl").write_bytes(content)
+    store = tmp_path / "store"
+    with pytest.raises(EvidenceError, match=f"vllm-metrics-changes.jsonl {message}"):
+        add(exp, store)
+    assert not store.exists() or list(store.iterdir()) == []
+
+
+def test_a_damaged_stored_vllm_metric_change_log_is_reported_as_unreadable(tmp_path):
+    exp = experiment(tmp_path)
+    (exp / "source" / "vllm-metrics-changes.jsonl").write_bytes(b'{"tick_ns": 1}\n')
+    stored = add(exp, tmp_path / "store")
+    entry = tmp_path / "store" / stored.name
+    (entry / "source" / "vllm-metrics-changes.jsonl").write_bytes(b"not json\n")
+    with pytest.raises(EvidenceError, match=f"Stored evidence {stored.name} is unreadable"):
+        read_stored_experiment(entry)
+
+
 def add_extra_file(exp: Path, tmp_path: Path) -> None:
     (exp / "replays" / "01" / "vllm-metrics.txt").write_text("vllm:num_requests_running 1\n")
 

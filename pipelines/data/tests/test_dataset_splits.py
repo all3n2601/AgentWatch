@@ -44,8 +44,8 @@ from dataset_fixtures import make_result, write_run
 from replay_fixtures import write_experiment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-# The live contract is eval-contract-v5 (split-v5). split-v2 behavior is tested with the kept
-# eval-contract-v2 file, and split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema
+# The live contract is eval-contract-v5 (split-v5). split-v4 and split-v3 behavior is tested with
+# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema
 # it was validated against.
 CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v2.toml"
 V1 = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v1.toml"
@@ -1440,8 +1440,8 @@ def test_import_order_has_no_cycle():
         subprocess.run([sys.executable, "-I", "-c", f"import {modules}"], check=True, timeout=60)
 
 
-# split-v3 under eval-contract-v3, the live contract. The release adds a second synthetic
-# fix-mean-empty experiment with plan "6" * 64: the store names it
+# split-v3 under the kept eval-contract-v3, which the M02-M04 results were recorded under. The
+# release adds a second synthetic fix-mean-empty experiment with plan "6" * 64: the store names it
 # replay-fix-mean-empty-r1-20261105T000000Z-de5eba, whose split-v3 hash position (0.165) is
 # below the validation share (0.176); the first one's (0.329) is above it. Every replay value
 # is invented.
@@ -1589,6 +1589,35 @@ def test_split_v5_is_reused_and_verified_by_load_split(v3_release):
     again = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
     assert again.reused and again.path == first.path
     assert read_split_file(first.path)["split_id"] == first.split["split_id"]
+
+
+def test_split_v4_is_made_and_loaded_with_the_kept_v4_contract(v3_release):
+    # The synthetic release has no fix-config-precedence rows, so split-v4 places it as
+    # split-v3 does; what is tested is the kept v4 contract end to end.
+    result = make_split(v3_release, V4_CONTRACT, FROZEN_V1_3)
+    split = result.split
+    assert split["split_id"].startswith("split-v4+") and split["split_method"] == "split-v4"
+    assert split["contract"]["version"] == "eval-contract-v4"
+    assert split["contract"]["sha256"] == load_contract(V4_CONTRACT).sha256
+    assert split["assignment"]["version"] == "split-v4"
+    assert "split_v4_checks" in split and "split_v3_checks" not in split
+    assert split["groups"] == {"fix-mean-empty": "train", "fix-window-count": "test"}
+    rows = {
+        name: load_split(
+            result.path, name, V4_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True
+        )
+        for name in ("train", "validation", "test")
+    }
+    assert {row["plan_sha256"] for row in rows["validation"]} == {VALIDATION_PLAN}
+    assert {row["plan_sha256"] for row in rows["train"]} == {TRAIN_PLAN}
+    assert {row["task_group"] for row in rows["test"]} == {"fix-window-count"}
+    assert make_split(v3_release, V4_CONTRACT, FROZEN_V1_3).reused
+
+
+def test_a_split_v3_file_read_with_the_v4_contract_is_refused(v3_release):
+    result = make_split(v3_release, V3_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(SplitError, match="made with eval-contract-v3 .*pass the eval-contract-v3"):
+        load_split(result.path, "train", V4_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
 def test_the_cli_prints_the_split_v5_checks(v3_release, capsys):
