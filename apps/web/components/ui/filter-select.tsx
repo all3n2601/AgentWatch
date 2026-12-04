@@ -92,4 +92,31 @@ function FilterSelect({
   );
 }
 
-export { FilterSelect };
+/**
+ * Handlers for a FilterSelect whose choice navigates. A choice made in the open list waits
+ * until the list has left the page: navigating at once let the new page's render hold the
+ * closing list on screen until it finished loading. A choice made by typing on the closed
+ * trigger has no list to wait for and is passed on at once. Escape chooses nothing.
+ */
+function useNavigatingChoice(onChoose: (value: string) => void) {
+  const chosen = React.useRef<string | null>(null);
+  const listOpen = React.useRef(false);
+  return {
+    onValueChange: (value: string) => {
+      if (listOpen.current) chosen.current = value;
+      else onChoose(value);
+    },
+    onOpenChange: (open: boolean) => {
+      listOpen.current = open;
+      // A new list starts with no choice; Escape then leaves the value as it is.
+      if (open) chosen.current = null;
+    },
+    onClosed: () => {
+      const value = chosen.current;
+      chosen.current = null;
+      if (value !== null) onChoose(value);
+    },
+  };
+}
+
+export { FilterSelect, useNavigatingChoice };

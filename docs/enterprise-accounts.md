@@ -300,6 +300,120 @@ may wrap long unbroken text. The scope lines sit under the title in normal flow 
 the remaining height of the first screen. The scope lines and the campus cards share
 `stepCoverageText` (`lib/live-home-view.ts`).
 
+### Unusually slow runs and passed vs failed paths
+
+The run analyses have their own page, **Analysis** (`/analysis`, 2026-12-03), listed after
+Runs in the side navigation and in the mobile navigation grid for members and platform admins.
+They were first built as two sections at the foot of the live Home; Home no longer reads them,
+which takes about 1.2 s of worker database time off every Home view on the review copy (the
+measured 970 ms slow-run read, 28 ms task list and 230 ms task comparison below).
+
+The page covers every completed and failed run of the scope up to the worker's bounds, not the newest-50 page,
+from the worker's `GET /v1/live/analysis/slow-runs` and `GET /v1/live/analysis/paths`
+([Run analyses](live-ingestion.md#run-analyses)), scoped like the run list. A member always gets
+their own enterprise: a `?enterprise=` they send is not forwarded, and the worker pins them
+anyway. A platform admin picks the scope with the header's Enterprise selector, as on Home, Runs
+and Live: an enterprise, `unassigned`, or none, which reads every enterprise's runs (unlike
+Home, where no scope means the research dataset). Changing the scope drops `?task=` and
+`?server=`, whose tasks belong to the previous scope. The subtitle names the scope ("in the
+runs of Acme Research", "in the unassigned runs", "in every enterprise's runs"), and its info
+tooltip says what the page reads.
+
+At the top, a summary answers "Which runs were unusually slow?" ("292 of 5,863 runs judged were
+unusually slow", with the largest part's share of the extra time) and "How do failed runs differ
+from passed ones?" ("94 of 601 runs of fix-window-count-r1 failed", with the steps the failed
+path skipped or added), each with a link to its section. Each summary card and each section is
+read under its own loading state, and a summary and its section share one worker read per page
+view (React `cache`), so the page makes the same reads as one section each. An analysis that
+cannot be read says "Could not be read" in the summary and "Unusually slow runs could not be
+read" or "Passed and failed paths could not be read" with the reason in its section, and is never
+shown as an empty analysis.
+
+Colours keep one meaning across the page: hatched amber is waiting for a runner slot, green is
+working (model, tools, retrieval in three shades), filled grey is time outside the steps and an
+empty outline is the time up to a normal (median) run; red marks only a failed step and orange only a step one path took
+and the other skipped. Each chart leads with a sentence that holds the real number and has a
+"How to read this" line; units are written in words.
+
+**Unusually slow runs** compares each completed or failed run with the completed runs of the
+same task, on the same model server with the same limit setting, as recorded. A run is
+unusually slow when it is slower than 95% of those completed runs and more than twice their
+median. Only completed runs set that baseline, so quick failures cannot lower it; cancelled runs
+are left out, as in Passed vs failed paths (2026-12-04, review of #121). A group needs at least
+20 timed completed runs to be judged ("Not enough completed runs of these tasks to judge" names
+the ones that have fewer, with their run and completed counts). Groups use the task id exactly
+as registered, so `fix-window-count-r1` and `fix-window-count` are two tasks. When no limit setting was linked to a run, its group says "limit setting not recorded"
+and groups by task and model server alone.
+
+- One sentence leads with the real numbers ("292 runs were unusually slow; 93% of the 3,337
+  seconds of extra time the slower parts added was the model working longer."), then the rule
+  in words.
+- **Where the extra time went** draws one labelled bar per part that added time, largest first:
+  **waiting for a runner slot** (the steps' submitted-to-started time), **model working**,
+  **tools**, **retrieval** and **outside the steps** (run time outside those steps), each with
+  its seconds in words and its share of the extra time the drawn parts added, the same
+  denominator as the lead sentence and the chart's accessible name, so the drawn shares add up
+  to 100%. A part that was quicker than typical makes the net extra time smaller than that sum;
+  it is not used as the denominator, which would give the drawn parts more than 100%. The
+  largest part is drawn at full strength and in bold; the rest are lighter in their own
+  colours. A part that was quicker than typical is said in a line, not drawn as a negative.
+- **The slowest runs** follow, most extra time first: five shown and the rest of the worker's
+  list (at most 50) behind "Show N more slow runs", separated by thin dividers. Each row has
+  the rank and task as its title, one muted line of model server, limit setting, state and date,
+  and an **Open timeline** link to `/runs/<uuid>?tab=timeline`. Its headline is the run time
+  ("74.1 seconds") with "51.1 seconds extra · 3.2× normal" beside it; screen readers get the
+  same as one sentence ("Took 74.1 seconds: a normal run of this task takes 23.1 seconds, so 51.1
+  seconds were extra (about 3.2 times normal)."). One bar of the run time follows, on one scale
+  for every listed run, under two brackets that meet edge to edge and cover the bar: "normal 23.1
+  seconds" over the empty outline and, larger and bolder, "extra 51.1 seconds" over the coloured
+  parts. A bracket label too long for its bracket moves to its own line above, with a leader
+  line down to the bracket, and a part is labelled on the bar only where its label fits (both
+  decided by container queries), so labels never overlap. A normal run adds up the median of
+  each part over the group's runs, so the extra splits exactly into parts; "How to read this"
+  says "normal (median)" once. Under the bar a key names the parts largest first, each with a
+  swatch of its colour or hatch; parts under 1% of the extra are added into "Other parts" with
+  their swatches. The bar adds up to the run time: when a part was quicker than normal, the
+  outline is shorter than a normal run and the coloured parts add up to more than the extra, by
+  the time saved. A **Details** disclosure keeps the quieter notes: the slowest step against its
+  normal time, any quicker part with that effect on the bar, the vLLM queue estimate, and the
+  exact seconds of every part when some were added into "Other parts".
+- Run time and parts come from each run's own step ticks on its own monotonic clock (only ticks
+  on one clock are subtracted). A run with no single top-level step that has a start and finish,
+  missing ticks, steps on several clocks or overlapping steps is not timed; how many were left
+  out and why is listed, never counted as zero.
+- **Model work is the model server's measured time for each call, so it includes any waiting
+  inside the server.** For vLLM runs that recorded the server's queue counters, a separate line
+  gives an estimate of that queue time ("Estimate, shared by overlapping runs: …"): the
+  server-wide queue-seconds per request over the run's window, times the run's model calls,
+  capped at its model time. It is server-wide and overlapping runs share it, so it is shown
+  beside the measured parts and never added to or taken out of them. When the server's counters
+  went down during the run (a restart), the run has no estimate.
+
+**Passed vs failed paths** sets, for one task, the most common ordered step path of passed runs
+beside the most common path of failed runs, the same step on the same row ("Passed" means the run
+ended `completed` and "failed" that it ended `failed`, as the runner recorded; a live run records
+no separate task result, and cancelled runs are left out).
+
+- Steps are named in plain words from the tool name in the step id (`tool-3-read_file` is "Read
+  file", its second use "Read file 2"; an unknown tool is quoted). Model calls between steps are
+  left out. A step the runner refused or the tool failed is marked in red with its recorded
+  reason. Tool arguments are not recorded, so no file name is ever shown or guessed.
+- Rows are aligned (longest common subsequence); a step one side never took reads "(skipped)",
+  and each differing row is highlighted in orange with a label in words ("The difference: failed
+  runs never read file 2"). Headers give each path's run count; rarer paths are counted in a
+  footnote.
+- "What it doesn't prove" lists what else differs between the two paths' runs (model servers,
+  limit settings, registration dates) and that the comparison is observed, not causal.
+- The **Task** menu (`?task=`, the existing `FilterSelect`) lists only tasks with at least one
+  passed and one failed run, most failed runs first, each with its counts
+  ("fix-window-count-r1: 507 passed, 94 failed"), and the first is shown when none is chosen; a
+  requested task that is not comparable is still offered, so the menu never claims another
+  task. With no comparable task the section says "Nothing to compare yet". When a task's runs
+  span model servers, the **Model server** menu (`?server=`) offers "Every model server" and
+  "Only <server>: N passed, M failed" for each; choosing a new task drops the server. Each
+  option's value is the page URL it opens, so the choice survives a reload or a shared link and
+  keeps the admin's scope. The menus work by pointer, typing and arrow keys.
+
 ### What a Home view costs and how it is limited
 
 An uncached view makes up to 1 list + 1 count + 20 snapshot + 20 attribution reads (42
@@ -332,6 +446,16 @@ count is claimed.
   is at most the 5 s reuse window older than that.
 - The loads of different users are independent: one user's load never blocks, or is shared with,
   another's.
+
+- **Home makes no run analysis read** (2026-12-03): the analyses are on the Analysis page.
+  Every Analysis view makes one slow-runs read and one or two paths reads (two when no task is
+  chosen: the task list, then the first task), shared between the summary and the sections, and
+  nothing is reused between views; these reads are outside the per-user load limit and the 5 s
+  reuse above. On the 1.8M-record review copy (5,928 runs) the store took a median 970 ms for
+  slow runs and 230 ms for one task's paths, 28 ms for the task list alone (5 runs each, warm
+  cache); the step and vLLM counter statements are sequential scans of `live_records` of about
+  250 ms each at that size, bounded by the worker's 5 s statement timeout. They are read-only
+  (one repeatable-read transaction each) and lock no rows.
 
 
 ## Suspending, deactivating and revoking
@@ -479,6 +603,12 @@ Read these before exposing the app to an enterprise.
   [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
   process, there is no worker-side rate limit, and no load test has been run. It has no pass or
   fail figure, and its 3D campus does not judge excess wait (not measured for live runs).
+- The Analysis page's run analyses (2026-12-03) read at most the newest 10,000 completed and failed runs and 400,000
+  step events per scope, and say so when cut. Their "passed" is a run that ended `completed`,
+  not a recorded task result. Tool names come only from the `tool-<n>-<name>` step id
+  convention and tool arguments are not recorded, so paths never name files. The vLLM queue
+  estimate is server-wide and shared by overlapping runs. Their reads are outside the per-user
+  load limit and the reuse window (see above).
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the

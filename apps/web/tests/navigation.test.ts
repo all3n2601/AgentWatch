@@ -6,8 +6,9 @@ import { ADMIN_PATHS, SECTION_PATHS } from "../lib/routes";
 const labels = (role: Parameters<typeof navigationFor>[0]) =>
   navigationFor(role).map((item) => item.label);
 
-test("a member sees exactly Home, Runs, Live, Compare and Settings", () => {
+test("a member sees exactly Home, Runs, Analysis, Live, Compare and Settings", () => {
   assert.deepEqual([...labels("enterprise_member")].sort(), [
+    "Analysis",
     "Compare",
     "Home",
     "Live",
@@ -19,6 +20,7 @@ test("a member sees exactly Home, Runs, Live, Compare and Settings", () => {
 test("a platform admin sees every workspace page and the Admin area", () => {
   assert.deepEqual([...labels("platform_admin")].sort(), [
     "Admin",
+    "Analysis",
     "Compare",
     "Controls",
     "Data quality",
@@ -74,4 +76,12 @@ test("with web auth off the Admin item is left out but every other page stays", 
     navigationFor("enterprise_member", "off").map((item) => item.label),
     labels("enterprise_member"),
   );
+});
+
+test("the Analysis item opens the analysis page for both roles", () => {
+  for (const role of ["platform_admin", "enterprise_member"] as const)
+    assert.equal(
+      navigationFor(role).find((item) => item.label === "Analysis")?.href,
+      SECTION_PATHS.analysis,
+    );
 });

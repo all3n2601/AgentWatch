@@ -10,9 +10,11 @@ import {
   signInAsAdmin,
   signUpMember,
 } from "./auth-helpers";
+import { pathReport, slowRunReport } from "./fixtures/analysis";
 import {
   registerHomeRun,
   resetAuthFixture,
+  scriptAnalysis,
   SEEDED_ENTERPRISE,
   seedEnterprise,
   takeAuthLiveListDown,
@@ -375,4 +377,51 @@ test("the empty enterprise Home and an admin's scoped Home fit", async ({
   await showPausedCampus(page);
   await expectFits(page, "admin scoped home");
   await expectTargetsAtLeast44(page, "admin scoped home");
+});
+
+test("the Analysis page fits with both analyses, empty and unreadable", async ({
+  page,
+  request,
+}) => {
+  const acme = SEEDED_ENTERPRISE.enterpriseId;
+  await scriptAnalysis(request, {
+    kind: "slow-runs",
+    scope: acme,
+    body: slowRunReport(),
+  });
+  for (const task of [null, "fix-window-count"])
+    await scriptAnalysis(request, {
+      kind: "paths",
+      scope: acme,
+      task,
+      body: pathReport(),
+    });
+  await signUpMember(page, request, "member-with-a-long-address@acme.test");
+  await page.goto("/analysis");
+  await expect(page.getByTestId("run-paths-lead")).toBeVisible();
+  await expect(page.getByTestId("slow-runs-lead")).toBeVisible();
+  // The navigation offers Analysis at every width, the mobile grid included.
+  await expect(
+    mainNavigation(page).getByRole("link", { name: "Analysis", exact: true }),
+  ).toBeVisible();
+  await expectFits(page, "analysis");
+  await expectTargetsAtLeast44(page, "analysis");
+
+  await page.context().clearCookies();
+  await signInAsAdmin(page);
+  await page.goto("/analysis?enterprise=unassigned");
+  await expect(page.getByText("Nothing to compare yet").first()).toBeVisible();
+  await expectFits(page, "analysis empty");
+
+  await scriptAnalysis(request, {
+    kind: "slow-runs",
+    scope: "unassigned",
+    status: 503,
+    body: { detail: "Database unavailable" },
+  });
+  await page.reload();
+  await expect(
+    page.getByText("Unusually slow runs could not be read"),
+  ).toBeVisible();
+  await expectFits(page, "analysis unavailable");
 });
