@@ -4,7 +4,8 @@ Status: `eval-contract-v5`, accepted. Benoy decided it on 2026-12-04, with the
 `step-features-v2` design fixed before evaluation 2 and before any model was trained or scored
 on `step-features-v2` rows; `status = "accepted"` is set in the pull request that adds it, so the
 identifier that results record does not move at merge. That pull request's approvals, on this
-version, are the acceptance record. It changes only the split: `[splits]` selects `split-v5` and
+version, are the acceptance record. It changes the split and pins the schema it reads:
+`[dataset]` `schema_version` is `steps-v1.4`, and `[splits]` selects `split-v5` and
 its assignment file `split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting
 `step-features-v2` rows (`steps-v1.4`) instead of `step-features-v1` rows
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). Every threshold and every
@@ -43,7 +44,8 @@ must be accepted or changed before first use).
 
 ## Dataset and splits
 
-Uses `steps-v1.3` or a later compatible minor version (`steps-v1.x`, which only adds columns),
+Uses `steps-v1.4` or a later compatible minor version (`steps-v1.x`, which only adds columns;
+`eval-contract-v4` and earlier name `steps-v1.3`),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
 `split-v5` split from [the data card](data-card.md): grouped by `task_group`, with the frozen

@@ -5,11 +5,11 @@
 # endings and comments do not change the identifier.
 # Earlier versions are kept unchanged beside this file (evaluation-contract-v1.toml to
 # evaluation-contract-v4.toml), so splits and results made under them still rebuild.
-# v5 changes only the split: [splits] selects split-v5 and its assignment file
-# (split-assignment-v5.toml, ADR 0020). split-v5 is split-v4 splitting step-features-v2 rows
-# (steps-v1.4) instead of step-features-v1 rows, so the same tasks, experiments and methods land
-# in the same splits. Every threshold and every other value is eval-contract-v4's (and so
-# eval-contract-v2's).
+# v5 changes the split and the schema it reads: [splits] selects split-v5 and its assignment file
+# (split-assignment-v5.toml, ADR 0020), and [dataset] schema_version is steps-v1.4. split-v5 is
+# split-v4 splitting step-features-v2 rows (steps-v1.4) instead of step-features-v1 rows, so the
+# same tasks, experiments and methods land in the same splits. Every threshold and every other
+# value is eval-contract-v4's (and so eval-contract-v2's).
 version = "eval-contract-v5"
 # The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05. The
 # split change was decided by Benoy on 2026-12-04, with the step-features-v2 design fixed
@@ -21,9 +21,10 @@ version = "eval-contract-v5"
 status = "accepted"
 
 [dataset]
-# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. split-v5
-# splits only step-features-v2 rows, which steps-v1.4 and later releases hold.
-schema_version = "steps-v1.3"
+# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. v5 pins
+# steps-v1.4, the first schema whose replay rows follow step-features-v2, the only rows split-v5
+# splits; a release of another feature definition is refused, not split empty.
+schema_version = "steps-v1.4"
 accept_compatible_minor_versions = true
 # Each rule is pinned exactly: a label-rule change can change labels, so schema compatibility
 # never permits a different label version. A release is accepted when every label version it

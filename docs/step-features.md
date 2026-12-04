@@ -136,8 +136,13 @@ domain gives null there (its readings are not one counter). Values are finite an
 no upper bound is asserted. The kernel's `some` total grows at most at wall-clock rate, so a
 stall fraction above 1 can only come from the counter or from the microseconds between a
 sample's tick and its read, and is kept as measured. A usage rate above 1 is several cores.
-The bracket covers the whole step and can extend up to about one sampling interval past each
-end, so these are rates around the step, not step-exclusive load.
+The bracket covers the whole step and normally extends up to about one sampling interval past
+each end, so these are rates around the step, not step-exclusive load. Its width is not
+bounded: a sampler gap widens the bracket, and the rate then averages over time outside the
+step. `cpu_window_seconds` records the width; no maximum is enforced (ADR 0020, limitations).
+A step whose counter features fail validation (such as a gain with no finite rate) is invalid
+evidence for that step only: `compute_feature_rows_v2(..., isolate_invalid_steps=True)` lists
+it in `invalid_step_ids`.
 
 `FeatureRowV2` keeps every v1 envelope field and meaning (`source_sample_ids` are still the
 samples inside the window) and adds `counter_sample_ids`: the start and end reading of each
@@ -145,8 +150,10 @@ counter with a value, in the metric order above. It rejects a window without its
 a counter feature without its two readings, and counter features on a step that never started.
 
 Live serving sees a closing reading only after it arrives, up to one interval after the step
-finishes; a step scored earlier has null counter features, and the after-close audit marks its
-stored attribution `evidence_changed` when the bracket completes.
+finishes. `FeatureRowsV2.open_bracket_step_ids` lists the steps for which a counter metric read
+on their clock has no reading at or after their finish yet. The worker keeps those steps
+pending until the reading arrives or the run closes, so it never stores counter inputs that are
+null only because the closing reading was late; a clock without counter readings never waits.
 
 ## Verification and limitations
 

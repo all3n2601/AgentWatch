@@ -1217,9 +1217,9 @@ def test_a_split_v2_file_read_with_the_v3_contract_names_the_contract_to_pass(v1
         load_split(result.path, "train", V3_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
-def test_a_split_v3_file_read_with_the_v2_contract_is_refused(v3_release):
-    result = make_split(v3_release, V3_CONTRACT, FROZEN_V1_3)
-    with pytest.raises(SplitError, match="made with eval-contract-v3 .*pass the eval-contract-v3"):
+def test_a_split_v5_file_read_with_the_v2_contract_is_refused(v3_release):
+    result = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(SplitError, match="made with eval-contract-v5 .*pass the eval-contract-v5"):
         load_split(result.path, "train", CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
@@ -1563,12 +1563,25 @@ def test_split_v5_fills_validation_and_leaves_out_other_features(v3_release):
 
 
 @pytest.mark.parametrize("contract", [V3_CONTRACT, V4_CONTRACT])
-def test_split_v3_and_v4_split_no_step_features_v2_row(v3_release, contract):
-    """Both name step-features-v1, so a steps-v1.4 release leaves every row out of them."""
-    split = make_split(v3_release, contract, FROZEN_V1_3).split
-    checks = split[f"{split['split_method'].replace('-', '_')}_checks"]
-    assert set(checks["excluded_feature_versions"]) == {"steps-v1.2", "step-features-v2"}
-    assert all(split["splits"][name]["rows"] == 0 for name in SPLITS)
+def test_split_v3_and_v4_refuse_a_release_without_step_features_v1_rows(v3_release, contract):
+    """Both split only step-features-v1 rows, which a steps-v1.4 release does not hold."""
+    method = load_contract(contract).method
+    with pytest.raises(SplitError, match=f"{method} splits only step-features-v1 rows"):
+        make_split(v3_release, contract, FROZEN_V1_3)
+    assert not (v3_release.parent / "splits").exists()
+
+
+def test_split_v5_refuses_a_steps_v1_3_release(tmp_path):
+    """The stored steps-v1.3 release fails the contract's schema check before any split."""
+    release = stored_release(tmp_path, V1_3_GOLDEN)
+    with pytest.raises(SplitError, match="Schema steps-v1.3 is not accepted by eval-contract-v5"):
+        make_split(release, LIVE_CONTRACT, FROZEN)
+
+
+def test_a_release_without_split_feature_rows_is_refused_by_name():
+    rows = [{"feature_version": "steps-v1.2", "task_group": "t", "run_id": "r"}]
+    with pytest.raises(SplitError, match=r"split-v5 splits only step-features-v2 rows"):
+        members_for(rows, load_contract(LIVE_CONTRACT))
 
 
 def test_split_v5_is_reused_and_verified_by_load_split(v3_release):

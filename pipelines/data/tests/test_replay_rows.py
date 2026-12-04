@@ -283,6 +283,29 @@ def test_missing_feature_row_rejects_only_that_step(tmp_path, config):
     assert rejection.reason.startswith("feature_row_missing:")
 
 
+def test_an_overflowing_counter_rejects_only_the_step_it_brackets(tmp_path, config):
+    directory = experiment(tmp_path, counters=True)
+    path = journal_path(directory, CONTENDED)
+    lines = read_lines(path)
+    host = [
+        line["payload"]
+        for line in lines
+        if line["kind"] == "record"
+        and line["payload"].get("metric") == "cpu.psi.some.total_usec.v1"
+    ]
+    # The last reading closes the last step's bracket (tool-call-1); its gain has no finite rate.
+    max(host, key=lambda payload: payload["tick_ns"])["value"] = 1e308
+    write_lines(path, lines)
+
+    rows, rejections = experiment_rows(directory, config)
+    assert len(rows) == 2 * len(LABELED_REPLAYS) - 1
+    assert (CONTENDED, "model-call-1") in {(r["replay_index"], r["step_id"]) for r in rows}
+    (rejection,) = rejections["replay_features"]
+    assert rejection.origin == origin(CONTENDED, "tool-call-1")
+    assert rejection.reason.startswith("feature_row_missing:")
+    assert "step-features-v2 validation" in rejection.reason
+
+
 def test_swapped_journals_never_attribute_features_to_the_wrong_replay(tmp_path, config):
     directory = experiment(tmp_path)
     contended, control = journal_path(directory, CONTENDED), journal_path(directory, CONTROL)

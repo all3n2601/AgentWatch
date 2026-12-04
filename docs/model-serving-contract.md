@@ -93,9 +93,11 @@ Encoding (`packages/attribution/src/agentwatch_attribution/inputs.py`, `encode` 
   (`pipelines/data/src/agentwatch_data/schema.py`); a server computing them from live spans
   must use the same windows, brackets and clocks as `step-features-v2`
   ([step features](step-features.md)); the worker computes them with the same function.
-- Live, a step scored before the counter reading after its finish arrives (up to one sampling
-  interval) has its four counter inputs missing, where training rows from whole journals had
-  them; the after-close audit marks such a stored attribution `evidence_changed`.
+- Live, the worker keeps a step pending until each counter metric read on its clock has a
+  reading at or after its finish (up to one sampling interval later), or until the run closes,
+  so a served step does not lack counter inputs that its training rows had only because the
+  closing reading was late. After the run closes, a still-unbracketed step is scored with
+  those inputs missing.
 
 The current pair was trained only on `step-features-v1` rows (agent replays, mostly on Ollama).
 On the held-out A06 vLLM sweeps its timing inputs were present but shifted: median

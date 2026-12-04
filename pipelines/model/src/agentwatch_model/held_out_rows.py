@@ -263,7 +263,9 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
             FEATURE_EVIDENCE_UNREADABLE, f"{run_dir.name}: evidence cannot be read: {error}"
         ) from error
     try:
-        computed = compute_feature_rows_v2(journal.events, journal.samples, declared)
+        computed = compute_feature_rows_v2(
+            journal.events, journal.samples, declared, isolate_invalid_steps=True
+        )
     except ValueError as error:
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
@@ -275,6 +277,7 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
         configuration_sha256=journal.configuration_sha256,
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=source_sha256,
+        invalid_step_ids=frozenset(computed.invalid_step_ids),
     )
     return features, records[0].run_id if records else None
 

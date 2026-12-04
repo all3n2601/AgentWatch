@@ -2,7 +2,8 @@
 
 Each labeled step is joined, on (run_id, step_id), to the feature row computed from its own
 replay's `live-journal.jsonl`. The join is refused, rejecting only the affected steps, when the
-journal belongs to another run or has no terminal row for the step, and when the feature row's
+journal belongs to another run or has no terminal row for the step (including a step whose own
+evidence fails validation, such as a counter gain with no finite rate), and when the feature row's
 timings differ from the `experiment.json` timings the label used: the label and the features
 would then describe different windows. Readings the journal lacks stay null.
 
@@ -85,6 +86,8 @@ class ReplayFeatures:
     configuration_sha256: str | None
     recorded_at: datetime | None  # earliest observed_at of the replay's step events
     source_sha256: str
+    # Terminal steps whose own evidence failed validation; only they are rejected.
+    invalid_step_ids: frozenset[str] = frozenset()
 
 
 def replay_source_sha256(directory: Path, evidence_dir: str) -> str:
@@ -183,8 +186,10 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
             f"{JOURNAL_FILE} records run_id {records[0].run_id}, the manifest names {run_id}",
         )
     try:
-        computed = compute_feature_rows_v2(journal.events, journal.samples, declared)
-    except ValueError as error:
+        computed = compute_feature_rows_v2(
+            journal.events, journal.samples, declared, isolate_invalid_steps=True
+        )
+    except ValueError as error:  # evidence every step shares, such as the run's samples
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
         ) from error
@@ -194,11 +199,17 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
         configuration_sha256=journal.configuration_sha256,
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=replay_source_sha256(directory, evidence_dir),
+        invalid_step_ids=frozenset(computed.invalid_step_ids),
     )
 
 
 def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV2:
     """The step's feature row, refused when its timings differ from the label's."""
+    if label["step_id"] in features.invalid_step_ids:
+        raise FeatureJoinError(
+            FEATURE_ROW_MISSING,
+            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V2} validation",
+        )
     feature = features.by_step.get(label["step_id"])
     if feature is None:
         raise FeatureJoinError(

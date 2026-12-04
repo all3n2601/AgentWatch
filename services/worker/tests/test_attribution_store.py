@@ -287,29 +287,62 @@ def test_late_sample_sets_evidence_changed_and_keeps_the_stored_row(
     assert served["evidence_changed"] is True
 
 
-def test_a_late_closing_counter_reading_sets_evidence_changed(
+PSI_TOTAL = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
+
+
+def test_a_step_waits_for_its_closing_counter_reading(
     client: TestClient, live: str, rules: Rules, unavailable: ModelService
 ) -> None:
-    """A step scored before the counter reading after its finish arrived has no counter
-    features; the audit after the run closes sees the completed bracket and flags the row."""
+    """Scored before the reading after its finish arrives, the step would have null counter
+    inputs that its training rows had; it stays pending until that reading arrives."""
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0
+    assert stored(client, live) == []
+    assert attribution.has_attribution_work(UUID(live))
+
+    closing = sample(live, tick_ns=25, value=100.004, **PSI_TOTAL)
+    assert post(client, live, closing).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    record = row["record"]
+    assert record["feature_row"]["features"]["cpu_psi_stall_fraction"] == pytest.approx(0.2)
+    assert closing["sample_id"] in record["feature_row"]["counter_sample_ids"]
+    assert "cpu_psi_stall_fraction" not in record["missing_inputs"]
+    assert row["evidence_changed"] is False
+
+
+def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
     finish_step(client, live)
-    psi_total = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
-    assert post(client, live, sample(live, tick_ns=5, value=100, **psi_total)).status_code == 200
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     assert change(client, live, "running", 0).status_code == 200
     attribution = attribution_for(client, rules, unavailable)
-    assert attribution.attribute_run(UUID(live)) == 1
-    [before] = stored(client, live)
-    assert before["record"]["feature_row"]["counter_sample_ids"] == []
-    assert "cpu_psi_stall_fraction" in before["record"]["missing_inputs"]
+    assert attribution.attribute_run(UUID(live)) == 0  # open run: still waiting
 
-    closing = sample(live, tick_ns=25, value=100.004, **psi_total)
-    assert post(client, live, closing).status_code == 200
     assert change(client, live, "completed", 1).status_code == 200
-    assert attribution.attribute_run(UUID(live)) == 0
+    assert attribution.attribute_run(UUID(live)) == 1
 
-    [after] = stored(client, live)
-    assert after["evidence_changed"] is True
-    assert after["record"] == before["record"]  # the stored record is never rewritten
+    [row] = stored(client, live)
+    feature_row = row["record"]["feature_row"]
+    assert feature_row["features"]["cpu_psi_stall_fraction"] is None
+    assert feature_row["counter_sample_ids"] == []
+    assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is True
+
+
+def test_a_clock_without_counter_readings_is_scored_at_once(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=12, value=7)).status_code == 200  # PSI avg10
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 1
+    [row] = stored(client, live)
+    assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
 
 
 def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(

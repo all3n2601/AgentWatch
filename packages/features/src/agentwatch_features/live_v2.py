@@ -137,6 +137,19 @@ class CounterIndex:
             if len(sources[key]) == 1
         }
         self.ticks = {key: [s.tick_ns for s in stream] for key, stream in self.streams.items()}
+        # Latest reading of each counter metric on each clock, of any source and availability.
+        self.latest_tick: dict[str, dict[str, int]] = defaultdict(dict)
+        for (clock_id, metric), stream in streams.items():
+            self.latest_tick[clock_id][metric] = max(s.tick_ns for s in stream)
+
+    def awaits_closing_reading(self, clock_id: str, finished_tick_ns: int) -> bool:
+        """Whether a counter metric read on this clock has no reading at or after the finish yet.
+
+        Such a step's bracket can still close: a reading taken after the finish may not have
+        arrived. A clock with no counter readings never waits.
+        """
+        latest = self.latest_tick.get(clock_id, {})
+        return any(tick < finished_tick_ns for tick in latest.values())
 
     def bracket(
         self, clock_id: str, metric: str, started_tick_ns: int, finished_tick_ns: int
@@ -208,11 +221,19 @@ def extend_row(row: FeatureRow, index: CounterIndex) -> FeatureRowV2:
 
 @dataclass(frozen=True)
 class FeatureRowsV2:
-    """As `FeatureRows`, with step-features-v2 rows."""
+    """As `FeatureRows`, with step-features-v2 rows.
+
+    `open_bracket_step_ids` lists the rows whose counter brackets may still close: a counter
+    metric is read on the step's clock, but no reading at or after the step's finish has
+    arrived yet, so the row's counter features may be null only for now. A live scorer waits
+    for those steps until the run closes; an offline reader of a whole journal has every
+    reading there will ever be.
+    """
 
     rows: list[FeatureRowV2]
     incomplete_step_ids: list[str]
     invalid_step_ids: list[str] = field(default_factory=list)
+    open_bracket_step_ids: list[str] = field(default_factory=list)
 
 
 def compute_feature_row_v2(
@@ -236,6 +257,9 @@ def compute_feature_rows_v2(
     """Rows for every terminal step of one run; arguments and errors as `compute_feature_rows`.
 
     The v1 rows are computed first, so every v1 feature, lineage and status is exactly v1's.
+    A row whose counter features fail validation (such as a counter gain too large for a
+    finite rate) raises `ValueError`, or with `isolate_invalid_steps` is listed in
+    `invalid_step_ids` like any other step with invalid evidence.
     """
     samples = list(samples)
     base = compute_feature_rows(
@@ -244,8 +268,16 @@ def compute_feature_rows_v2(
     if not base.rows:
         return FeatureRowsV2([], base.incomplete_step_ids, base.invalid_step_ids)
     index = CounterIndex(distinct_samples(samples, base.rows[0].run_id))
-    return FeatureRowsV2(
-        [extend_row(row, index) for row in base.rows],
-        base.incomplete_step_ids,
-        base.invalid_step_ids,
-    )
+    rows, invalid, open_brackets = [], list(base.invalid_step_ids), []
+    for row in base.rows:
+        try:
+            rows.append(extend_row(row, index))
+        except ValueError:
+            if not isolate_invalid_steps:
+                raise
+            invalid.append(row.step_id)
+            continue
+        finished = row.window.finished_tick_ns
+        if finished is not None and index.awaits_closing_reading(row.window.clock_id, finished):
+            open_brackets.append(row.step_id)
+    return FeatureRowsV2(rows, base.incomplete_step_ids, sorted(invalid), open_brackets)

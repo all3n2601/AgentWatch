@@ -383,3 +383,46 @@ def test_v2_row_round_trips_and_rejects_inconsistent_counters():
     for change in broken:
         with pytest.raises(ValidationError):
             FeatureRowV2.model_validate(payload | change)
+
+
+def test_steps_whose_bracket_can_still_close_are_listed():
+    events = completed("a-done", finished=2 * SECOND_NS) + completed(
+        "b-open", started=2 * SECOND_NS, finished=FINISH_NS
+    )
+    samples = [
+        counter(START_NS, 0.0),
+        counter(2 * SECOND_NS, 10.0),
+        counter(2 * SECOND_NS, 5.0, USAGE),
+    ]
+    result = compute_feature_rows_v2(events, samples, 0.25)
+    assert result.open_bracket_step_ids == ["b-open"]
+    # A reading exactly at the finish closes the bracket; an unmeasured one closes it too.
+    closing = counter(FINISH_NS, None, HOST, "unavailable")
+    assert compute_feature_rows_v2(events, samples + [closing], 0.25).open_bracket_step_ids == [
+        "b-open"  # cpu.cgroup.usage_usec.v1 still has no reading at or after 3 s
+    ]
+    closed = samples + [closing, counter(FINISH_NS, 9.0, USAGE)]
+    assert compute_feature_rows_v2(events, closed, 0.25).open_bracket_step_ids == []
+
+
+def test_a_clock_without_counters_and_an_unstarted_step_never_wait():
+    v1_only = series(V1_PSI, (10.0, 20.0))
+    assert compute_feature_rows_v2(completed(), v1_only, 0.25).open_bracket_step_ids == []
+    other_clock = [counter(START_NS, 0.0, clock_id="clock-2")]
+    assert compute_feature_rows_v2(completed(), other_clock, 0.25).open_bracket_step_ids == []
+    cancelled = [event("tool-1", 0, "queued"), event("tool-1", 1, "cancelled")]
+    early = [counter(0, 0.0)]
+    assert compute_feature_rows_v2(cancelled, early, 0.25).open_bracket_step_ids == []
+
+
+def test_an_overflowing_counter_rate_is_invalid_evidence_for_its_step_only():
+    # A 1e308 us gain over 2 s has no finite rate; the row cannot be built.
+    samples = [counter(START_NS, 0.0), counter(FINISH_NS, 1e308)]
+    events = completed("a-overflow") + completed("b-fine", clock="clock-2")
+    with pytest.raises(ValueError):
+        compute_feature_rows_v2(events, samples, 0.25)
+    with pytest.raises(ValueError):
+        compute_feature_row_v2(completed("a-overflow"), samples, 0.25)
+    result = compute_feature_rows_v2(events, samples, 0.25, isolate_invalid_steps=True)
+    assert [row.step_id for row in result.rows] == ["b-fine"]
+    assert result.invalid_step_ids == ["a-overflow"]

@@ -535,6 +535,14 @@ def test_missing_or_broken_frozen_schema_is_refused(release, tmp_path, content):
         validate(release, path)
 
 
+def test_a_frozen_schema_of_another_schema_version_is_refused_by_name(release, schema, tmp_path):
+    other = tmp_path / "steps-v1.3.pbtxt"
+    write_schema(tfdv.load_schema_text(str(schema)), other, "steps-v1.3")
+    with pytest.raises(GateError, match="is a steps-v1.4 release, but steps-v1.3.pbtxt is frozen"):
+        validate(release, other)
+    assert not (release.parent / VALIDATIONS_DIR).exists()  # no attempt was committed
+
+
 def test_freezing_rejects_columns_outside_the_contract(release):
     loaded = load_release(release)
     contract = dict(loaded.contract, columns=loaded.contract["columns"][1:])

@@ -27,8 +27,8 @@ def live_feature_rows(
     coverage: a run registered without one has no coverage figure, never a guessed one.
 
     `step_ids` limits the rows to those steps; every resource sample is still read, since a
-    window or a counter bracket can reach any of them. With `lock` (the default) the read holds the run row lock and
-    first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
+    window or a counter bracket can reach any of them. With `lock` (the default) the read holds
+    the run row lock and first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
     statement, so one consistent snapshot, without delaying ingest: expiry only turns pending
     records into expired ones, so it cannot change applied evidence.
 

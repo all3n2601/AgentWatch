@@ -61,15 +61,17 @@ def test_the_live_contract_selects_split_v5_and_keeps_v4_beside_it():
     assert (live.version, live.status, live.method) == ("eval-contract-v5", "accepted", "split-v5")
     assert (v4.version, v4.method) == ("eval-contract-v4", "split-v4")
     assert v4.sha256 == V4_SHA256
+    assert (v4.schema_version, live.schema_version) == ("steps-v1.3", "steps-v1.4")
     assert live.assignment == PACKAGED_V5.resolve()
     assert v4.assignment == PACKAGED_V4.resolve()
 
 
-def test_v5_changes_only_the_split_selection():
+def test_v5_changes_only_the_split_selection_and_its_schema():
     v4 = tomllib.loads(V4_CONTRACT.read_text(encoding="utf-8"))
     v5 = tomllib.loads(LIVE_CONTRACT.read_text(encoding="utf-8"))
     changed = {
         ("version",): ("eval-contract-v4", "eval-contract-v5"),
+        ("dataset", "schema_version"): ("steps-v1.3", "steps-v1.4"),
         ("splits", "method"): ("split-v4", "split-v5"),
         ("splits", "assignment"): (
             "../data/src/agentwatch_data/split-assignment-v4.toml",

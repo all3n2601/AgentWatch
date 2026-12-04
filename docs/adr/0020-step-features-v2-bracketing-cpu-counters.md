@@ -70,7 +70,10 @@ was trained or scored on `step-features-v2` rows.
   own shipped contract, so a `steps-v1.3` release still splits as before.
 - `split-v5` is `split-v4` with `feature_versions = ["step-features-v2"]`: the same tasks,
   experiments, methods and sweeps are placed by the same rules. `eval-contract-v5` differs from
-  `eval-contract-v4` only in `[splits]` `method` and `assignment`. Results under
+  `eval-contract-v4` only in `[splits]` `method` and `assignment` and in `[dataset]`
+  `schema_version`, which it pins to `steps-v1.4` (v5 was new and unused when this was
+  changed in review). A split of a release with no row of the assignment's feature definitions
+  is refused by name instead of being made empty. Results under
   `eval-contract-v4` are not comparable with `eval-contract-v5` results: the rows and features
   differ. `overhead-evidence-v3` declares the same strict, empty selection for
   `eval-contract-v5`.
@@ -79,12 +82,26 @@ was trained or scored on `step-features-v2` rows.
   and stores `step-features-v2` rows only. Rows stored as `step-features-v1` stay in the
   database; the API returns them, and the web view shows them as another feature version.
 - Live serving sees the closing reading only after it arrives, up to one sampling interval after
-  the step finishes. A step scored before then has null counter features where training, from
-  whole journals, had values; the after-close audit marks its row `evidence_changed` when the
-  bracket later completes. Whether to wait for the closing reading before scoring is open.
+  the step finishes; scored before then, a step would have null counter features where its
+  training rows, read from whole journals, had values. **Decision (review, 2026-12-04):** while
+  the run is open, the worker keeps a step pending until every counter metric read on the
+  step's clock has a reading at or after the step's finish (`open_bracket_step_ids`). A clock
+  without counter readings never waits. Once the run closes, a still-waiting step is stored
+  with whatever brackets closed, so its counter inputs can be null. No row is stored with null
+  counter inputs only because the closing reading had not arrived yet. A waiting step is
+  scored by the next attribution read (poll) or the pass that follows the run's close, which
+  adds up to one sampling interval plus a poll interval to its attribution latency.
+- A step whose own evidence fails validation (for example a counter gain too large for a finite
+  rate) is isolated like any other invalid step: the worker leaves it pending and a release
+  rejects only that step (`feature_row_missing`).
 - On the recorded replay evidence in the store (756 journals, 8,568 steps, read-only check on
   2026-12-04), the v2 counter features are present on 3,547 of 3,780 model calls, 756 of 756
   retrievals, 2,044 of 3,276 tool steps (the rest never started, 504, or finished after the
   run's last sample, 728) and 14 of 756 root steps; no stall fraction exceeded 1; every
   v1 value was identical to `step-features-v1`'s.
+- **Limitation: the bracket width is unbounded.** The bracket runs from the last reading at or
+  before the start to the first at or after the finish, however far apart they are. A sampler
+  gap (late or lost rounds) widens it, so the rate averages over time outside the step.
+  `cpu_window_seconds` records the width, but no maximum is enforced and wide brackets are
+  not refused.
 - A change to the bracket rule, the metrics or the null rules needs `step-features-v3`.

@@ -455,6 +455,7 @@ def members_for(
     if contract.method == SPLIT_METHOD:
         return *partition(rows, contract), None
     assignment = assignment or assignment_for(contract)
+    require_split_feature_versions(rows, contract, assignment)
     try:
         groups, members, checks = PARTITIONS[contract.method](rows, assignment, contract.fractions)
     except AssignmentError as error:
@@ -462,6 +463,25 @@ def members_for(
     excluded = exclude_untested(members, contract)
     # Recomputed after untested sources are excluded; these, not the partition's, are recorded.
     return groups, members, excluded, checks | split_checks(members, assignment)
+
+
+def require_split_feature_versions(
+    rows: list[dict], contract: Contract, assignment: Assignment
+) -> None:
+    """Refuse a split that would hold no row: none follows a feature definition it splits.
+
+    split-v3 and later split only rows of the assignment's `feature_versions`; a release
+    without such rows (a steps-v1.3 release under split-v5, say) would give empty splits.
+    """
+    wanted = assignment.feature_versions
+    if not wanted or any(row.get("feature_version") in wanted for row in rows):
+        return
+    found = sorted({str(row.get("feature_version")) for row in rows})
+    raise SplitError(
+        f"{contract.method} splits only {', '.join(wanted)} rows, and this release holds none "
+        f"(it holds {', '.join(found) or 'no rows'}); split it with the contract of its feature "
+        "definitions (pipelines/model/evaluation-contract-v<N>.toml)"
+    )
 
 
 def rows_sha256(dataset_version: str, rows: list[dict]) -> str:

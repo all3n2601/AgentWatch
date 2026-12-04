@@ -138,11 +138,15 @@ def test_a_late_closing_reading_completes_the_bracket(client, live):
     opening = sample(live, tick_ns=10, value=1000, **HOST_PSI_TOTAL)
     assert post(client, live, *steps, opening).status_code == 200
     # Scored now, the step has no closing reading yet: the counter features are missing.
-    [early] = rows_for(client, live).rows
+    early_rows = rows_for(client, live)
+    [early] = early_rows.rows
     assert early.features.cpu_psi_stall_fraction is None and early.counter_sample_ids == []
+    assert early_rows.open_bracket_step_ids == ["tool-1"]  # its bracket can still close
 
     assert post(client, live, sample(live, tick_ns=25, value=1000.003, **HOST_PSI_TOTAL)).json()
 
-    [late] = rows_for(client, live).rows
+    late_rows = rows_for(client, live)
+    assert late_rows.open_bracket_step_ids == []
+    [late] = late_rows.rows
     assert late.features.cpu_psi_stall_fraction == pytest.approx(0.2)
     assert late.features.cpu_window_seconds == pytest.approx(1.5e-8)

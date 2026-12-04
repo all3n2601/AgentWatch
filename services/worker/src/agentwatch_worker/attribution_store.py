@@ -118,7 +118,10 @@ class AttributionStore:
         the run is closed, those whose stored row is not yet audited, so a late sample inside a
         stored step's window is noticed. Every pass on a closed run audits what is left, so a
         failed pass is retried by the next one. While the run is open a pass costs only the
-        pending steps. The feature read takes no lock on the run row
+        pending steps. A step is also left pending, while the run is open, until every counter
+        metric read on its clock has a reading at or after its finish (`open_bracket_step_ids`);
+        a clock without counter readings never waits, and once the run closes the step is
+        stored with whatever brackets closed. The feature read takes no lock on the run row
         (`live_feature_rows(lock=False)`), so neither a long pass nor a poll delays ingest.
 
         All pending rows are scored in one model call, outside any transaction. They are then
@@ -161,10 +164,15 @@ class AttributionStore:
                     len(features.invalid_step_ids),
                 )
             new_rows, changed, unchanged = [], [], []
+            # Until the run closes, a step whose counter brackets may still close stays pending:
+            # its counter inputs would be null only because the reading after its finish has not
+            # arrived, where the training rows, read from whole journals, had them.
+            waiting = set() if closed else set(features.open_bracket_step_ids)
             for row in features.rows:
                 known = stored.get(row.step_id)
                 if known is None:
-                    new_rows.append(row)
+                    if row.step_id not in waiting:
+                        new_rows.append(row)
                 elif row.step_id in unaudited:
                     (unchanged if known.same_evidence(row) else changed).append(row.step_id)
             if changed or unchanged:
