@@ -90,7 +90,7 @@ test("an admin creates an enterprise and invites a member whose link is shown on
   );
 
   await notice.getByRole("button", { name: "Copy link" }).click();
-  await expect(notice.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(notice.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
 
   // Shown once: dismissing or reloading loses it for good.
