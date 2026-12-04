@@ -22,6 +22,13 @@ const FOREIGN_MODEL = "globex-secret-model";
 
 test.beforeEach(async ({ request }) => resetAuthFixture(request));
 
+// Every Home here loads with reduced motion: the tests check figures, navigation and the scene's
+// chips and cards, not the animation. Animated traffic under software WebGL (CI has no GPU)
+// starves the page's main thread, so link clicks and streamed sections were slow enough to time
+// out. With reduced motion the scene is still drawn, only on demand; auth-layout.spec.ts turns
+// motion on and pauses it.
+test.use({ reducedMotion: "reduce" });
+
 /**
  * Acme: two runs of one model (one failed), one of another and one with no model; Globex: two
  * runs of a model Acme never used. Returns Globex's id and run ids.
@@ -85,11 +92,6 @@ const homeHeading = (page: Page) =>
   page.getByRole("heading", { level: 1, name: "Home" });
 
 test.describe("a member's Home", () => {
-  // These tests check figures and navigation, not the campus animation (the 3D campus tests do).
-  // Animated traffic under software WebGL (CI has no GPU) starves the page's main thread, so
-  // link clicks and streamed sections were slow enough to time out; with reduced motion the
-  // scene is drawn only on demand.
-  test.use({ reducedMotion: "reduce" });
   test("groups only their enterprise's runs by model, with the unlabelled group first-class", async ({
     page,
     request,
@@ -451,11 +453,6 @@ test.describe("the 3D campus on a member's Home", () => {
 });
 
 test.describe("an admin's Home", () => {
-  // These tests check figures and navigation, not the campus animation (the 3D campus tests do).
-  // Animated traffic under software WebGL (CI has no GPU) starves the page's main thread, so
-  // link clicks and streamed sections were slow enough to time out; with reduced motion the
-  // scene is drawn only on demand.
-  test.use({ reducedMotion: "reduce" });
   test("shows the dataset Home without a scope and the enterprise's live Home with one", async ({
     page,
     request,
