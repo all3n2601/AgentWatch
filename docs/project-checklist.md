@@ -2480,6 +2480,17 @@ and 14. No migration: keys already record `created_by`.
   `key-actions.test.ts`. The inputs' HTML `maxLength` still counts UTF-16 units, so the browser
   stops typing earlier for names or emails made of astral characters (stricter, never looser,
   than the worker).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel. On this branch alone
+  `sdk.spec.ts:39` failed in 5 of 8 runs because a hidden streamed copy of the panel also
+  matched the page-wide test id; after the change it passed in all 5 runs.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 651 of 654 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 206 of 207 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 904 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
 
 ### Web sign-in and the admin dashboard — 2026-12-02
 
