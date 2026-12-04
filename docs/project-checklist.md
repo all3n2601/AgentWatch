@@ -1118,18 +1118,19 @@ frozen evaluation sets without tuning against them.
   that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`) accepts, checked by
   SHA-256, host label, protocol, optimization contract and budget, and attribution latency from
   one `attribution-latency-v1` report given with its SHA-256 that names this contract and
-  measured the calibrated pair. The declaration is committed empty: which verdicts count is
-  Benoy's open decision, so overhead stays `not_evaluated`. On data shaped like dataset v1 (one
+  measured the calibrated pair. The declaration is committed empty: which verdicts count was
+  Benoy's open decision, and he decided it on 2026-12-04 (`b3c5055`): strict, so only a verdict
+  measured within its protocol with no deviation counts; none recorded so far qualifies, and
+  overhead stays `not_evaluated`. On data shaped like dataset v1 (one
   training and one test task group, no held-out-method row) unseen tasks is `inconclusive`,
   held-out method `fail`, and promotion stays blocked
   (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun on dataset
   v1 itself. Verified in WSL Ubuntu with synthetic fixtures only:
   `pipelines/model/tests pipelines/data/tests` 1,939 passed (LightGBM tests included);
   `tests/contract`, `packages/attribution/tests` and the worker latency tests 180 passed, 5
-  skipped (DVC data not pulled, no test database); Ruff check and format clean. Open: Benoy's
-  choice of overhead verdicts (and where those files live), a latency report of a real
-  calibrated pair, more than one task group in test and in training, and held-out-method rows
-  in a release.
+  skipped (DVC data not pulled, no test database); Ruff check and format clean. Open: a latency
+  report of a real calibrated pair, more than one task group in test and in training, and
+  held-out-method rows in a release.
   2026-12-04 (branch `feature/step-features-v2`, local and unmerged, no PR): evaluation 1 on
   dataset v3 (`steps-v1.3+9e9fc3e93ff8`, `split-v4+4191d0481638`) passed nine contract gates but
   failed the bias check. The `cpu_sandbox` weakness was first seen on test (test recall 0.27,
@@ -1177,6 +1178,21 @@ frozen evaluation sets without tuning against them.
   `split-v5+c98bdd1fd1b1`: train 19,045, validation 4,173, test 12,740 rows; leakage, class
   balance and independence passed; held-out methods `not_met` because no test row holds
   `worker_queue_blocker` (the contract's one held-out method is met by prefill-flood rows).
+  2026-12-04 (branch `feature/evaluate-promotion-gates`, local, review fixes): the declaration is `overhead-evidence-v2`. It
+  names the acceptance protocol verdicts must record (`instrumentation-overhead-acceptance-v2`,
+  written by `feature/overhead-protocol-v2`) and `required`, protocol v2's three measurements on
+  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
+  `within_budget` with no deviated attempt, fails on any `over_budget`, and lists what is
+  missing otherwise; a declaration that requires nothing never passes. The latency gate is
+  `inconclusive` below `MIN_LATENCY_STEPS` = 30 measured steps (decided 2026-12-04 before any
+  real-pair measurement; `bias-v1`'s minimum slice size) and requires `model_states_seen` to be
+  exactly the final ready state. Malformed `groups`, `model_states_seen`, `serving_key_changed`
+  or never-visible counts (including `false`) give `not_evaluated` with the reason instead of a
+  crash; `held_out_injection_methods` must be at least 1; a `not_evaluated` generalization gate
+  is carried without the metrics note (`pipelines/model/tests`, 652 passed in WSL Ubuntu; Ruff
+  clean). Open: the overhead verdicts themselves (and where those files live), measured under
+  protocol v2.
+  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for `eval-contract-v5`.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

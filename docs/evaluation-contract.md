@@ -161,35 +161,66 @@ See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
 `limit_source` names this contract version and its `limit_p95_seconds` equals
 `max_attribution_latency_p95_seconds`, a model was serving, and the served identity's
 `training_version`, `calibration_version` and model file SHA-256 values equal the pair being
-calibrated. Otherwise the gate is `not_evaluated` with the reason. A failed run, a served model
-that changed during the run, or any step that never became visible is `inconclusive`. The
-nearest-rank p95 of client latency is recomputed from the report's steps and must match the
-value it records; at most 15.0 s passes, above it fails. Because the calibration version is
+calibrated. Otherwise the gate is `not_evaluated` with the reason, as it is when the report's
+`model_states_seen`, `serving_key_changed` or `steps_never_visible` count is malformed. A
+failed run, a run that saw any model state other than the final ready one
+(`model_states_seen` must be exactly that state) or a changed serving key, or any step that
+never became visible is `inconclusive`. The nearest-rank p95 of client latency is recomputed
+from the report's steps and must match the value it records. **Minimum steps:** a report with
+fewer than `MIN_LATENCY_STEPS` = 30 measured steps is `inconclusive`, whatever its p95. This
+floor is part of the gate rule; it was decided on 2026-12-04, before any report of a real model
+pair was measured, and equals `bias-v1`'s minimum slice size (`min_slice_steps`). With at least
+30 steps, a p95 of at most 15.0 s passes and above it fails. Because the calibration version is
 fixed by `calibration.toml`, the report can be measured on the calibrated pair and `make
 calibrate` run again with it. The committed reports in `docs/attribution-latency/` measured the
 synthetic test pair, so they never count for a trained model.
 
 ### Instrumentation-overhead evidence
 
-Which A07 verdicts count is the repository owner's decision. It is declared in
-`pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`, for `eval-contract-v5`;
-v1 was for `eval-contract-v3` and v2 for `eval-contract-v4`), committed with no verdict
-accepted, so the gate is `not_evaluated` ("No overhead evidence declared"). Each accepted entry
-names a verdict file by SHA-256, the group's `host_label` and measurement `protocol` (an
-instrumentation protocol, never an admission one), the optimization contract version and
-identifier the verdict was judged under, and the reason it counts. The declaration also names
-the evaluation contract it is for; another contract version needs a new declaration. Change
-`version` with every change to the list.
+Which A07 verdicts count is the repository owner's decision, declared in
+`pipelines/model/overhead-evidence.toml`. Benoy decided on 2026-12-04 to be strict: only a
+verdict measured within its protocol, with no deviation, counts. No A07 verdict recorded so far
+qualifies, so the file accepts none and the gate is `not_evaluated`. The declaration
+(`overhead-evidence-v4`, for `eval-contract-v5`; v1 was for `eval-contract-v3`, v2 for
+`eval-contract-v4` and v3 for `eval-contract-v5` before it named the required measurements)
+names:
+
+- the evaluation contract it is for; another contract version needs a new declaration;
+- `acceptance_protocol`, the acceptance protocol every accepted verdict must record
+  (`instrumentation-overhead-acceptance-v2`); a verdict judged under another version, such as
+  a v1 result re-judged without the v2 rules, never counts;
+- `required`, the measurements the gate needs, each a measurement `protocol` (an
+  instrumentation protocol, never an admission one) and `host_label`. These are the
+  three measurements acceptance protocol v2 requires
+  (`docs/instrumentation-overhead-protocol-v2.md`) on `rtx5070-laptop-wsl2`: `agent-overhead-v1`,
+  `resource-sampling-overhead-v1` (GPU Ollama) and `resource-sampling-overhead-v2` (vLLM);
+- `accepted`, at most one verdict per required measurement, each naming the verdict file by
+  SHA-256, the group's `host_label` and `protocol`, the optimization contract version and
+  identifier it was judged under, and the reason it counts. An entry for a measurement that is
+  not required is a configuration error.
+
+Change `version` with every change to the file.
 
 `make calibrate OVERHEAD_VERDICTS="<file> ..."` (or `--overhead-verdict`, repeated) gives the
-files. A declared verdict counts only when a given file has its SHA-256, the file is an
-`overhead-verdict-v1` report under `instrumentation-overhead-acceptance-v1`, it was judged under
-the declared optimization contract, exactly one group matches the declared host label and
-protocol, and that group's budget equals `max_median_wall_time_increase` (0.05). Its verdict
-maps `within_budget` to pass, `over_budget` to fail, and `inconclusive` and `not_evaluated` to
-themselves. Every declared verdict must pass: any fail fails the gate; otherwise a missing or
-unusable verdict leaves it `not_evaluated`, and an inconclusive one `inconclusive`. Given files
-that are not declared are listed in the gate and never counted.
+files. `OVERHEAD_VERDICTS` is split on spaces, so give relative paths without spaces; for a
+path with spaces, run `python -m agentwatch_model.calibrate` with `--overhead-verdict`. An
+accepted verdict counts only when a given file has its SHA-256, the file is an
+`overhead-verdict-v1` report under the declared acceptance protocol, it was judged under the
+declared optimization contract, its `groups` is a list in which exactly one group matches the
+declared host label and protocol, that group's budget equals `max_median_wall_time_increase`
+(0.05), and the group is not marked `deviated`. `overhead_verdict` writes one combined group
+per set of matching settings, so a verdict file must hold exactly one group for its
+(`host_label`, `protocol`): one that combined attempts under differing settings (another task
+or model) is refused. Its verdict maps `within_budget` to pass, `over_budget` to fail, and
+`inconclusive` and `not_evaluated` to themselves.
+
+**Gate rule** (protocol v2): the gate passes only when every required measurement has an
+accepted verdict that passes. Any accepted verdict that is `over_budget` fails it. Otherwise a
+required measurement with no accepted verdict (listed in the gate's `missing`), or whose
+accepted verdict was not given or cannot be used, leaves it `not_evaluated`, and an
+inconclusive verdict leaves it `inconclusive`. A declaration that requires nothing is
+`not_evaluated` and can never pass. Given files that are not declared
+are listed in the gate and never counted.
 
 ## Promotion
 

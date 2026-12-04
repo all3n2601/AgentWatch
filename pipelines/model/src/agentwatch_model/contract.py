@@ -152,7 +152,7 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
         max_abstention_rate=share(parsed, "calibration", "max_abstention_rate"),
         abstention_rate_scopes=abstention_scopes(parsed),
         min_gain_over_rules_mixed=share(parsed, "classification", "min_gain_over_rules_mixed"),
-        held_out_injection_methods=count(parsed, "splits", "held_out_injection_methods"),
+        held_out_injection_methods=positive_count(parsed, "splits", "held_out_injection_methods"),
         max_median_wall_time_increase=share(parsed, "overhead", "max_median_wall_time_increase"),
         max_attribution_latency_p95_seconds=positive_number(
             parsed, "overhead", "max_attribution_latency_p95_seconds"
