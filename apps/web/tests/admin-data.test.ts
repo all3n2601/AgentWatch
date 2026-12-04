@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  scriptedCustomerHealth,
+  scriptedServerLoad,
+} from "../e2e/fixtures/admin-analysis";
+import {
   AUDIT_PAGE_LIMIT,
   RECENT_RUN_LIMIT,
   formatAuditDetail,
@@ -15,10 +19,6 @@ import {
   parseAuditCursor,
 } from "../lib/admin-data";
 import type { LiveApi } from "../lib/live-api";
-import {
-  scriptedCustomerHealth,
-  scriptedServerLoad,
-} from "../e2e/fixtures/admin-analysis";
 
 const ENTERPRISE_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ID = "55555555-5555-4555-8555-555555555555";

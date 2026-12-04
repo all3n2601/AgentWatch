@@ -342,16 +342,6 @@ test("identifiers are encoded into paths so they cannot add path segments", asyn
   );
 });
 
-test("a trailing slash on the base URL does not double up", async () => {
-  const calls: string[] = [];
-  const api = createIdentityApi(`${BASE}//`, async (input) => {
-    calls.push(String(input));
-    return json({ user: USER, enterprise: null });
-  });
-  await api.me("t");
-  assert.equal(calls[0], `${BASE}/v1/auth/me`);
-});
-
 test("the admin analyses read their openapi paths and reject a drifted shape", async () => {
   const now = new Date("2026-12-03T12:00:00Z");
   const { api, calls } = clientReturning((call) =>
@@ -377,4 +367,14 @@ test("the admin analyses read their openapi paths and reject a drifted shape", a
   const forbidden = clientReturning(() => json({ detail: "Forbidden" }, 403));
   const denied = await forbidden.api.customerHealth();
   assert.equal(!denied.ok && denied.kind, "forbidden");
+});
+
+test("a trailing slash on the base URL does not double up", async () => {
+  const calls: string[] = [];
+  const api = createIdentityApi(`${BASE}//`, async (input) => {
+    calls.push(String(input));
+    return json({ user: USER, enterprise: null });
+  });
+  await api.me("t");
+  assert.equal(calls[0], `${BASE}/v1/auth/me`);
 });
