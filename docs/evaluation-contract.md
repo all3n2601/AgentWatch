@@ -1,12 +1,13 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v4`, accepted. Benoy decided it on 2026-12-04; `status = "accepted"` is
-set in the pull request that adds it, so the identifier that results record does not move at
-merge. That pull request's approvals, on this version, are the acceptance record. It changes
-only the split: `[splits]` selects `split-v4` and its assignment file `split-assignment-v4.toml`,
-which keeps every `split-v3` rule and adds `fix-config-precedence` as a second recorded test task
-([ADR 0019](adr/0019-split-v4-second-test-task.md)). Every threshold and every other value is
-`eval-contract-v3`'s, and so `eval-contract-v2`'s. Thresholds live in
+Status: `eval-contract-v4` (identifier `cea1ed2a`, which both `split-v4` splits,
+`split-v4+4191d0481638` and `split-v4+5d63eb1143b5`, record), accepted. Benoy decided it on
+2026-12-04; `status = "accepted"` is set in the pull request that adds it, so the identifier that
+results record does not move at merge. That pull request's approvals, on this version, are the
+acceptance record. It changes only the split: `[splits]` selects `split-v4` and its assignment file
+`split-assignment-v4.toml`, which keeps every `split-v3` rule and adds `fix-config-precedence` as a
+second recorded test task ([ADR 0019](adr/0019-split-v4-second-test-task.md)). Every threshold and
+every other value is `eval-contract-v3`'s, and so `eval-contract-v2`'s. Thresholds live in
 `pipelines/model/evaluation-contract.toml`.
 
 `eval-contract-v3` (identifier `1cab0cbe`) is kept unchanged as
