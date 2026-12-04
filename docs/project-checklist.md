@@ -1157,6 +1157,16 @@ frozen evaluation sets without tuning against them.
   held-out data), PostgreSQL tests included; the TFDV gate tests in Docker 86 passed; web lint,
   typecheck, 329 tests and build passed. Open: the bracket width is not bounded (ADR 0020,
   limitations).
+  2026-12-04 (same branch, local; DVC not pushed): first `steps-v1.4` release,
+  `steps-v1.4+0281b301593d` (build report `20261204T222912499828Z-ea896395.json`), built from
+  the same 394-entry evidence store as dataset v3: 36,308 rows and 623 rejections, as for v3.
+  The four counter features are present on 84.2% of rows (model calls 90.9%, retrievals 100%,
+  tool steps 74.0%; `cpu_sandbox`-labelled rows 70.2%). `steps-v1.4.pbtxt` was re-frozen from
+  it (adds `value_count { min: 1 max: 1 }` to 25 nullable columns) and the TFDV gate passed
+  (attempt `20261204T223209505148Z-dd24c209`); gate tests in Docker 86 passed. Split
+  `split-v5+c98bdd1fd1b1`: train 19,045, validation 4,173, test 12,740 rows; leakage, class
+  balance and independence passed; held-out methods `not_met` because no test row holds
+  `worker_queue_blocker` (the contract's one held-out method is met by prefill-flood rows).
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

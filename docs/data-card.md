@@ -745,9 +745,9 @@ fails, so Airflow and scripts can stop on it.
   release with no rows (TFDV checks nothing on zero examples).
 - TFDV statistics are compared with a **frozen schema**,
   `pipelines/validation/schema/steps-v1.4.pbtxt` (the default `VALIDATION_SCHEMA` since
-  2026-12-04; frozen from the golden fixture release, which holds only coding rows, so the
-  four `step-features-v2` columns are null in every row it saw; re-freeze it from the first
-  real `steps-v1.4` release and review the diff, as was done for `steps-v1.3`).
+  2026-12-04; first frozen from the golden fixture release, then re-frozen on 2026-12-04 from
+  the first real release, `steps-v1.4+0281b301593d`, which added `value_count { min: 1 max: 1 }`
+  to the 25 columns with nulls, as was done for `steps-v1.3`).
   `pipelines/validation/schema/steps-v1.3.pbtxt` stays for `steps-v1.3` releases (it was
   re-frozen from the first real `steps-v1.3` release, which added `value_count { min: 1 max: 1 }`
   to the 21 columns with nulls: exactly one value in each row where the column is present), and
