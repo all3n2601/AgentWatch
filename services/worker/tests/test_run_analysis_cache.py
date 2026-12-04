@@ -6,10 +6,12 @@ The `AnalysisCache` tests need no database. The API tests need PostgreSQL
 
 import threading
 from collections import Counter
+from concurrent.futures import Future
 from uuid import uuid4
 
 import psycopg
 import pytest
+from agentwatch_worker import run_analysis_cache
 from agentwatch_worker.run_analysis_cache import AnalysisCache
 from agentwatch_worker.run_analysis_store import RunAnalysisStore
 from test_run_analysis_api import (
@@ -117,6 +119,54 @@ def test_identical_misses_at_the_same_time_share_one_calculation():
     # waited for that calculation or found its stored result: never a second calculation.
     assert calculations == [1]
     assert results["waiter"] is results["owner"]
+
+
+def test_a_waiter_recalculates_when_the_scope_changed_after_the_shared_calculation_began(
+    monkeypatch,
+):
+    # The owner's report was read in a snapshot taken before the waiter asked; a run that ended
+    # in between makes it stale for the waiter, which must not be served it.
+    waiting = threading.Event()
+
+    class SignallingFuture(Future):
+        def result(self, timeout=None):
+            waiting.set()  # only a waiter asks a pending calculation for its result
+            return super().result(timeout)
+
+    monkeypatch.setattr(run_analysis_cache, "Future", SignallingFuture)
+    cache = AnalysisCache()
+    marker = ["v1"]
+    started, release = threading.Event(), threading.Event()
+    calculations = []
+
+    def calculate():
+        snapshot = marker[0]
+        calculations.append(snapshot)
+        if len(calculations) == 1:
+            started.set()
+            assert release.wait(10)
+        return Report(snapshot, len(calculations))
+
+    results = {}
+    owner = threading.Thread(
+        target=lambda: results.update(owner=cache.read("key", lambda: marker[0], calculate))
+    )
+    owner.start()
+    assert started.wait(10)
+    marker[0] = "v2"  # a run ends after the owner's snapshot was taken
+    waiter = threading.Thread(
+        target=lambda: results.update(waiter=cache.read("key", lambda: marker[0], calculate))
+    )
+    waiter.start()
+    assert waiting.wait(10)  # the waiter is blocked on the owner's calculation
+    release.set()
+    owner.join(10)
+    waiter.join(10)
+    assert results["owner"].marker == "v1"
+    assert results["waiter"].marker == "v2"
+    assert calculations == ["v1", "v2"]
+    # The newer report replaced the older one.
+    assert cache.read("key", lambda: "v2", calculate) is results["waiter"]
 
 
 def test_a_waiter_receives_the_owner_error_and_nothing_is_stored():

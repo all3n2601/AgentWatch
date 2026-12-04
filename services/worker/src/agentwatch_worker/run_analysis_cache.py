@@ -10,7 +10,9 @@ report is never served in its place, and a failed or partial calculation is neve
 The cache lives in one worker process: each process (and each restart) keeps its own entries,
 so a report can be calculated once per process. Entries are bounded (least recently used is
 dropped first). Identical requests that miss together share one calculation: the first
-calculates, the others wait for it and receive its report, or its error.
+calculates, the others wait for it and receive its report, or its error. A waiter checks the
+report's marker again before using it, since the calculation may have started before the waiter
+asked, and calculates anew when the scope changed in between.
 """
 
 import threading
@@ -57,28 +59,39 @@ class AnalysisCache:
         current_marker: Callable[[], Hashable],
         calculate: Callable[[], Entry],
     ) -> Entry:
-        """The entry for `key` if its marker is still current, otherwise a new calculation."""
-        validated = None
+        """The entry for `key` if its marker is still current, otherwise a new calculation.
+
+        Every entry this returns was checked against `current_marker()` after this call began,
+        or calculated by this call: a report another request calculated (stored or awaited) is
+        returned only while its marker is still current, because its snapshot may predate this
+        request.
+        """
+        stale = None  # the newest entry this call has already found stale
         while True:
+            owner = False
             with self._lock:
                 entry = self._entries.get(key)
                 if entry is not None:
                     self._entries.move_to_end(key)
-                if entry is None or entry is validated:
+                if entry is None or entry is stale:
+                    entry = None
                     pending = self._calculating.get(key)
                     if pending is None:
                         pending = self._calculating[key] = Future()
                         owner = True
-                    else:
-                        owner = False
-                    break
+            if owner:
+                return self._calculate(key, pending, calculate)
+            if entry is None:
+                # Another request is calculating: share its report, or its error.
+                entry = pending.result()
             # Outside the lock: the marker is a database read.
             if entry.marker == current_marker():
                 return entry
             # Stale. Look again in case another request stored a newer entry meanwhile.
-            validated = entry
-        if not owner:
-            return pending.result()
+            stale = entry
+
+    def _calculate(self, key: Hashable, pending: Future, calculate: Callable[[], Entry]) -> Entry:
+        """Calculate as the owner of `pending`, store the entry and hand it to any waiters."""
         try:
             entry = calculate()
             with self._lock:
