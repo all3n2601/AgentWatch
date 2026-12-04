@@ -176,7 +176,11 @@ test.describe("the Analysis page for a member", () => {
     );
     // The rule is said in words, from the worker's constants.
     await expect(section).toContainText(
-      "slower than 95% of runs of the same task, on the same model server with the same limit setting, and more than twice their typical (median) time",
+      "slower than 95% of the completed runs of the same task, on the same model server with the same limit setting, and more than twice their typical (median) time",
+    );
+    // The baseline is completed runs only, so quick failures and cancellations cannot lower it.
+    await expect(section).toContainText(
+      "Completed and failed runs are judged against them; cancelled runs are left out",
     );
     // Each chart has its own "How to read this" line.
     await expect(section.getByText("How to read this:")).toHaveCount(2);
