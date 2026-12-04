@@ -92,7 +92,8 @@ Run on 2026-11-12 at commit `f229a4c`, right after the
 [M03 run](model-training.md#results-on-dataset-v1) and in the same Linux container:
 
 ```sh
-make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 It reads M03's `.data/candidates` (including `validation_predictions.jsonl`, SHA-256

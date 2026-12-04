@@ -60,6 +60,9 @@ def test_the_v4_contract_selects_split_v4_and_keeps_v3_beside_it():
     assert (v3.version, v3.method) == ("eval-contract-v3", "split-v3")
     # The frozen v3 copy must keep the identifier every recorded v3 result names.
     assert v3.sha256 == "1cab0cbe"
+    # cea1ed2a identifies eval-contract-v4, which split-v4+5d63eb1143b5 (dataset v2) and
+    # split-v4+4191d0481638 (dataset v3) record; any change to the parsed file needs a new version.
+    assert live.sha256 == "cea1ed2a"
     assert live.assignment == PACKAGED_V4.resolve()
     assert v3.assignment == PACKAGED_V3.resolve()
 
