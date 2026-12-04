@@ -2531,6 +2531,87 @@ Design: [ADR 0017](adr/0017-live-record-minute-rollup.md); operation and recover
 - [ ] Not measured: the per-batch cost the roll-up adds to ingestion.
 - [ ] Still open: CI.
 
+### Platform-admin Customer health and Server load — 2026-12-03
+
+Branch `feature/admin-customer-health-and-server-load-pages` (stacked on
+`feature/live-record-minute-rollup`, whose `live_record_minutes` Server load reads; split on
+2026-12-04 from `feature/live-and-platform-analysis`, PR #121, where it was built as
+`feature/admin-customer-health-and-server-load`; not reviewed or merged). Specification: the
+approved preview of the two admin analyses (C1 Customer health, P1 Server load and its storage
+view).
+
+- [x] `GET /v1/admin/analysis/customer-health` and `/server-load?days=` behind the platform-admin
+  guard, one read-only snapshot each, `503` on the statement timeout; rules R1 to R11 and key risk
+  F as a pure module with named thresholds (`customer_health.py`). Tests:
+  `test_customer_health_rules.py` (every rule and boundary) and `test_admin_analysis_api.py`
+  (PostgreSQL: access `401`/`403`/`200`, empty history, each journey and activity rule, run time
+  from one clock, server-load figures after real ingestion, `days` validation, the storage
+  projection, `503`). `api/openapi/identity.json` regenerated with the exporter.
+- [x] Web pages `/admin/health` and `/admin/load` in the Admin sub-navigation, platform admins
+  only, with zod-checked clients, unavailable and empty states kept distinct, one-sentence
+  answers, "How to read this" lines, keyboard-readable charts and a stacked table at 390 px.
+  Unit tests (`node:test` through `tsx`, the repository's runner, not vitest):
+  `customer-health-view.test.ts`, `server-load-view.test.ts`, `storage-chart.test.ts`, and the
+  analysis cases in `admin-data.test.ts` and `identity-api.test.ts`. Browser tests:
+  `e2e/admin-analysis.spec.ts` (both pages, keyboard readout, empty, unavailable, member `404`,
+  390 px) and the analysis case in `auth-layout.spec.ts` (every tab, every audit viewport, axe).
+- [x] Real-stack check on a scratch copy of the review database (1,835,811 records, not the
+  shared databases), worker and web dev server with sign-in required, 2026-12-03: admin sees both
+  pages at 1366 and 390 px; member gets `404` on both pages and `403` from both routes; no
+  credential `401`; `days=0` and `days=367` `422`. Statuses on the real calendar: Review Co,
+  Demo — Northwind (with key risk "creator deactivated") and Demo — Saltmarsh New (R10); Flow Co
+  Nobody active (R4); Demo — Juniper Bay and Demo — Lantern Works Setting up (R6, R5); Demo —
+  Quarry Lane Invited, waiting (R3); the unassigned producers Failing more than usual (R8,
+  155 of 328 finished runs this week against a usual 0.4%). The demo companies are a few hours
+  old, so none is stuck on the real calendar. Server load: 1,835,811 reports, the busiest minute
+  Nov 11 21:20 UTC with 71,810 (33 times a typical busy minute of 2,182), resource samples 87.5%
+  of payload bytes, records table 2.32 GB on disk (the preview's 2.51 GB was measured before the
+  copy was restored compactly). Customer health took 0.36 s and Server load 0.07 s on that copy.
+- [x] Review fixes, 2026-12-03: Server load storage figures keep a readable unit (4 MB no longer
+  reads "0.00 gigabytes"), declared sampling intervals are named as declared (1.5 s no longer
+  reads "2 second"), and the daily chart's last day is the UTC day
+  (`tests/server-load-view.test.ts`). The admin analyses run with the session time zone set to UTC, so windows are whole UTC days in
+  a daylight-saving database zone, and each finished run's weight counts every record it stored,
+  not only the part inside the window (`test_admin_analysis_api.py`:
+  `test_window_starts_at_midnight_utc_in_a_daylight_saving_session`,
+  `test_run_weight_counts_a_run_whole_when_it_began_before_the_window`).
+- [x] Review of #121, 2026-12-04: run weight groups declared sampling intervals by their numeric
+  value in the worker's query, so `1` and `1.0` are one group
+  (`test_runs_declaring_equal_intervals_written_differently_are_one_group`).
+- [x] Review of #121, 2026-12-04: with older payload stored but no report in the window, Storage
+  says "No reports arrived in the last N days, so there is no resource-sample share or run weight
+  for it" and its figure reads "No reports" instead of a dash (`tests/server-load-view.test.ts`,
+  "older payload with no reports in the window says so instead of a missing share").
+- [x] Review of #121, 2026-12-04: Customer health's typical run time, its only statement over
+  `live_records`, no longer turns a timeout into a `503` for the whole page. It is read last, in
+  a savepoint, under a 2 s statement timeout; when that runs out the answer is `200` with
+  `run_times_available: false`, every other figure and status is unchanged, and the Activity tab
+  shows the run times as "Unavailable" ("could not be read in time") with a sentence in its
+  answer. The newest-200 bound stays per company: a global bound would let a busy company leave a
+  quieter one's run time unmeasured, so the statement's cost grows with the number of companies,
+  which the timeout bounds. Tests:
+  `test_run_times_that_run_out_of_time_are_unavailable_and_the_rest_is_read` (compares every
+  other field with the full answer), `tests/customer-health-view.test.ts` and
+  `e2e/admin-analysis.spec.ts` (the `no-run-times` fixture mode). `api/openapi/identity.json`
+  regenerated.
+- [ ] Not built: collecting request timings, rejected requests, CPU and memory (P1-collect), so
+  Server load remains volume, not strain.
+- [ ] Not measured: Customer health's cost with many enterprises (bounded by the 2 s run-time
+  timeout and the 5 s statement timeout, not measured).
+- [x] `e2e/admin-analysis.spec.ts`, 2026-12-04: the run-times test reads its sentence from the
+  Activity panel (a region named "Activity of companies that have keys or runs"); the page's own
+  answer is about status, so the first version of the test failed.
+- [x] Checks on Windows, 2026-12-04, on this branch: `uv run ruff check .` clean; worker `pytest`
+  979 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only); `pnpm test`
+  694 of 697 (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the
+  base). After the rebase onto the roll-up branch with the Home test fixes, on the final code:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; Playwright 238 of 240. The two failures
+  are the Windows-only clipboard line ending in `sdk.spec.ts:70` and `live-run-page.spec.ts:160`
+  ("polling pauses while the page is hidden"), a test from `main` this branch does not touch,
+  which failed 1 of 15 repeats on its own. The exported contracts match the committed ones apart
+  from line endings.
+- [ ] Still open: CI; the real-stack check above was made before the 2026-12-04 changes.
+
 ### Runs search and filters across the live history — 2026-12-02
 
 Branch `feature/live-runs-server-search` (from `feature/enterprise-home-live-runs`; not yet

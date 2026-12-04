@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  customerHealthSchema,
+  serverLoadSchema,
+} from "./admin-analysis-schema";
 import { LIVE_API_TIMEOUT_MS } from "./live-api";
 
 // A client for the worker's identity API (api/openapi/identity.json). The base URL and fetch
@@ -322,6 +326,16 @@ export function createIdentityApi(
       query.set("limit", String(limit ?? 50));
       return call("GET", `/v1/admin/audit?${query}`, auditPageSchema);
     },
+    /** Platform-admin analyses (read-only); the worker judges the customer-health rules. */
+    customerHealth: () =>
+      call("GET", "/v1/admin/analysis/customer-health", customerHealthSchema),
+    /** `days`: whole UTC days ending today (1 to 366); storage figures are all-time. */
+    serverLoad: (days: number) =>
+      call(
+        "GET",
+        `/v1/admin/analysis/server-load?days=${encodeURIComponent(String(days))}`,
+        serverLoadSchema,
+      ),
 
     listOwnKeys: () =>
       call(
