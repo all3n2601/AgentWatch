@@ -483,17 +483,22 @@ their steps are named `overhead-<n>`. Their configuration digest also covers the
 Both `overhead.json` and `sampling-overhead.json` list every measured repetition in run order
 under `measurements` (`index`, `condition`, `wall_seconds`; `overhead.json` files saved before
 2026-11-16 have only the summaries and are judged `not_evaluated`).
-`make overhead-verdict ATTEMPTS="<attempt>.json ..." HOST_LABEL=<host>` judges saved attempts
-from one host against the instrumentation overhead budget in
-`pipelines/model/optimization-contract.toml` (protocol `instrumentation-overhead-acceptance-v1`,
-`agentwatch_data.overhead_verdict`). It pairs each uninstrumented repetition with the
-instrumented one after it and bootstraps the relative median increase with a recorded seed. An
-attempt needs 30 pairs; attempts are combined only when their recorded settings, probe metrics
-and the host label match; the same file given twice is refused. Failed attempts and attempts
-without per-repetition walls are kept as `not_evaluated`. It writes
-`.data/reports/overhead/overhead-verdict.json` and exits 0 whatever the verdict, or 1 without
-writing when an attempt, the host label or the contract is invalid. `ATTEMPTS` is split on
-spaces, like `RUN` for `add-evidence`; for paths containing spaces, run
+`make overhead-verdict ATTEMPTS="<attempt>.json ..." HOST_LABEL=<host>
+ACCEPTANCE_PROTOCOL=<protocol>` judges saved attempts from one host against the instrumentation
+overhead budget in `pipelines/model/optimization-contract.toml`
+(`agentwatch_data.overhead_verdict`). `ACCEPTANCE_PROTOCOL` (`--acceptance-protocol`) is required
+and names the acceptance protocol the attempts were measured under,
+`instrumentation-overhead-acceptance-v2` for new measurements or `-v1` to re-judge v1 results; both
+apply the same rule, and the report records which. An attempt that broke the protocol's host
+conditions is marked with `--deviated <attempt number>=<reason>` (run the module directly): it is
+judged as usual, its entry records the reason, and its group is marked `deviated`, which protocol v2
+never accepts as evidence. It pairs each uninstrumented repetition with the instrumented one after
+it and bootstraps the relative median increase with a recorded seed. An attempt needs 30 pairs;
+attempts are combined only when their recorded settings, probe metrics and the host label match; the
+same file given twice is refused. Failed attempts and attempts without per-repetition walls are kept
+as `not_evaluated`. It writes `.data/reports/overhead/overhead-verdict.json` and exits 0 whatever
+the verdict, or 1 without writing when an attempt, the host label or the contract is invalid.
+`ATTEMPTS` is split on spaces, like `RUN` for `add-evidence`; for paths containing spaces, run
 `uv run --package agentwatch-data python -m agentwatch_data.overhead_verdict` with quoted paths.
 
 ## Replay experiments
