@@ -91,6 +91,23 @@ def test_bad_arguments_exit_2_before_any_request(
             "postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_test?sslmode=disable",
             "not 'agentwatch_test'",
         ),
+        # No path: libpq would fall back to a default database.
+        ("postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432", "name one database"),
+        ("postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/", "name one database"),
+        # A parameter that libpq lets override the path's name.
+        (
+            (
+                "postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency"
+                "?dbname=agentwatch"
+            ),
+            "without a dbname parameter",
+        ),
+        # Percent-encoded names are checked decoded, and case does not hide them.
+        (
+            "postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch%5Ftest",
+            "not 'agentwatch_test'",
+        ),
+        ("postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/AgentWatch", "not 'AgentWatch'"),
     ],
 )
 def test_the_measurement_never_uses_a_shared_database(

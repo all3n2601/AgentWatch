@@ -30,7 +30,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -454,9 +454,11 @@ class LatencyRun:
         """Read every new page; return when the response holding `step_id`'s row arrived."""
         if self.run_id is None:
             raise RuntimeError("The run is not registered")
-        pages, self.cursor = read_new_pages(self.api, self.run_id, self.cursor, self.clock)
         visible_at: float | None = None
-        for received, page in pages:
+        for received, page, cursor in iter_new_pages(
+            self.api, self.run_id, self.cursor, self.clock
+        ):
+            self.cursor = cursor
             self.model_states_seen.add(page.model.state)
             self.serving_keys_seen.add(page.model.serving_key)
             for item in page.attributions:
@@ -498,24 +500,27 @@ def error_summary(error: BaseException) -> dict[str, object]:
     }
 
 
-def read_new_pages(
+def iter_new_pages(
     api: Transport, run_id: UUID, cursor: int, clock: Callable[[], float]
-) -> tuple[list[tuple[float, AttributionPage]], int]:
-    """Every attributions page of the run after `cursor`, each with the clock reading when its
-    response arrived, and the cursor after them (largest sequence or `next_cursor` received)."""
-    pages: list[tuple[float, AttributionPage]] = []
+) -> Iterator[tuple[float, AttributionPage, int]]:
+    """Each attributions page of the run after `cursor`, following `next_cursor`: the clock
+    reading when its response arrived, the page, and the cursor after it.
+
+    A generator, so a caller keeps the pages already read when a later page's request fails.
+    """
     while True:
         path = f"/v1/live/runs/{run_id}/attributions?after={cursor}&limit={PAGE_LIMIT}"
         page = AttributionPage.model_validate_json(api("GET", path, None))
         received = clock()
         if page.run_id != run_id:
             raise ValueError("Attribution page is for another run")
-        pages.append((received, page))
         for item in page.attributions:
             cursor = max(cursor, item.sequence)
+        if page.next_cursor is not None:
+            cursor = max(cursor, page.next_cursor)
+        yield received, page, cursor
         if page.next_cursor is None:
-            return pages, cursor
-        cursor = max(cursor, page.next_cursor)
+            return
 
 
 def server_side_seconds(item: AttributionItem) -> float:

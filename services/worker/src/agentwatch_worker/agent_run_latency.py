@@ -20,9 +20,11 @@ identity the worker serves; a different pair, an unreadable status or an unloada
 refused before measuring and writes no report.
 
 Failures are kept, never replaced: an agent run that exits with a code other than 0 (task
-passed) or 1 (task failed or cancelled, evidence delivered), registers no run, or outlives its
-timeout stops the session, and so does a failed poll; the report is then written with
-`status: "failed"` and every step seen before the stop. A step whose row does not appear within
+passed) or 1 (task failed or cancelled), registers no run, outlives its timeout, or exits
+without the proxy having seen its run closed and every terminal event acknowledged `applied`
+stops the session, and so do a malformed attributions page and SIGTERM or SIGHUP to this
+process; the report is then written with `status: "failed"` and every step seen before the
+stop. A poll that fails on the network is retried at the next tick and counted. A step whose row does not appear within
 the visible timeout is counted, never dropped, and makes the result inconclusive. Nothing here
 changes a promotion state.
 """
@@ -43,6 +45,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Protocol
@@ -67,9 +70,9 @@ from agentwatch_worker.attribution_latency import (
     check_base_url,
     code_revision,
     error_summary,
+    iter_new_pages,
     machine,
     p95_within_limit,
-    read_new_pages,
     server_side_seconds,
     summarize,
     write_report,
@@ -80,6 +83,7 @@ WORKLOAD_KIND = "real-agent-runs"
 MODEL_STATUS_PATH = "/v1/live/attribution/model"
 RUNS_ROUTE = "/v1/live/runs"
 RECORDS_ROUTE = re.compile(r"/v1/live/runs/([0-9A-Fa-f-]{36})/records")
+STATE_ROUTE = re.compile(r"/v1/live/runs/([0-9A-Fa-f-]{36})/state")
 JSON_CONTENT_TYPE = "application/json"
 # The served states the attribution_latency gate accepts.
 READY_STATES = frozenset({"ready_promoted", "ready_not_promoted"})
@@ -95,9 +99,13 @@ PAIR_IDENTITY_FIELDS = (
 )
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_RUNS_PER_TASK = 50
-# `agentwatch_agent run` exit codes whose live evidence was delivered: 0 the task passed, 1 the
-# run failed or was cancelled. Both are real runs and are measured; any other code stops.
+# `agentwatch_agent run` exit codes of a run that ended normally: 0 the task passed, 1 the run
+# failed or was cancelled. Both are real runs and are measured once the proxy confirms delivery
+# (`Session.undelivered`); any other code stops the session.
 DELIVERED_EXIT_CODES = frozenset({0, 1})
+APPLIED = "applied"
+# Signals that end the session as failed, so the current agent is stopped and the report kept.
+STOP_SIGNALS = ("SIGTERM", "SIGHUP")
 # SIGTERM makes the agent cancel its run cleanly; it is killed if still running after this.
 STOP_GRACE_SECONDS = 30.0
 MAX_REPORTED_POLL_ERRORS = 20
@@ -121,6 +129,30 @@ class NotStarted(ValueError):
 
 class AgentRunFailed(Exception):
     """An agent run whose evidence may be incomplete; the session stops and is reported failed."""
+
+
+class SessionInterrupted(Exception):
+    """A stop signal reached the measurement; the session stops and is reported failed."""
+
+
+@contextmanager
+def stop_signals_raise() -> Iterator[None]:
+    """While inside, SIGTERM and SIGHUP raise SessionInterrupted in the main thread, so the
+    current agent is stopped by `Session.run_agent` and the failed report is written."""
+
+    def interrupt(signum: int, _frame: object) -> None:
+        raise SessionInterrupted(f"Stopped by {signal.Signals(signum).name}")
+
+    previous = {}
+    for name in STOP_SIGNALS:
+        number = getattr(signal, name, None)
+        if number is not None:
+            previous[number] = signal.signal(number, interrupt)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 @dataclass(frozen=True)
@@ -190,7 +222,7 @@ def pair_identity(candidates_dir: Path, calibration_dir: Path) -> dict[str, str]
 def read_served_status(api: Transport) -> ModelStatusView:
     try:
         return ModelStatusView.model_validate_json(api("GET", MODEL_STATUS_PATH, None))
-    except (OSError, ValueError) as error:
+    except (OSError, HTTPException, ValueError) as error:
         raise NotStarted(
             f"The live API's model status cannot be read ({type(error).__name__})"
         ) from error
@@ -273,7 +305,8 @@ class TerminalSend:
 
 def terminal_events(body: bytes | None) -> list[tuple[str, str, str | None]] | None:
     """(step_id, state, event_id) of each terminal step event in a records batch, or None when
-    the body is not a records batch. Validating records is the API's job, not the proxy's."""
+    the body is not a records batch. Validating records is the API's job, not the proxy's.
+    Raises TypeError for a record field of an unhashable type."""
     try:
         payload = json.loads(body or b"")
     except ValueError:
@@ -310,16 +343,18 @@ class RecordingProxy:
         self.lock = threading.Lock()
         self.terminals: dict[StepKey, TerminalSend] = {}
         self.registered: list[str] = []
+        self.closed: dict[str, str] = {}  # run_id -> terminal state the API accepted
         self.unparsed_bodies = 0
         self.upstream_errors = 0
 
     def handle(self, method: str, path: str, body: bytes | None) -> Forwarded:
         route = urlsplit(path).path
         records = RECORDS_ROUTE.fullmatch(route) if method == "POST" else None
+        state = STATE_ROUTE.fullmatch(route) if method == "POST" else None
         sends = self.note_terminals(records.group(1), body) if records else []
         try:
             forwarded = self.forward(method, path, body)
-        except (OSError, ValueError) as error:
+        except (OSError, HTTPException, ValueError) as error:
             # The agent retries a 502 like any unreachable API; the count says it happened.
             with self.lock:
                 self.upstream_errors += 1
@@ -328,6 +363,8 @@ class RecordingProxy:
         if 200 <= forwarded.status < 300:
             if records:
                 self.note_dispositions(sends, forwarded.body)
+            elif state:
+                self.note_closure(state.group(1), body)
             elif method == "POST" and route == RUNS_ROUTE:
                 self.note_registration(forwarded.body)
         return forwarded
@@ -335,12 +372,16 @@ class RecordingProxy:
     def note_terminals(self, run_id: str, body: bytes | None) -> list[TerminalSend]:
         """The batch's terminal events, each noted at its first forwarding: a retry of the same
         step keeps the first time, so a delivery retry counts against the latency."""
-        events = terminal_events(body)
+        try:
+            events = terminal_events(body)
+            run = str(UUID(run_id))
+        except (TypeError, ValueError):
+            events = None
         if events is None:
+            # Still forwarded: the API answers it, and the agent sees that answer.
             with self.lock:
                 self.unparsed_bodies += 1
             return []
-        run = str(UUID(run_id))
         sent_at = self.clock()
         with self.lock:
             for step_id, state, event_id in events:
@@ -362,6 +403,20 @@ class RecordingProxy:
                 if send.event_id in acknowledged:
                     send.disposition = acknowledged[send.event_id]
 
+    def note_closure(self, run_id: str, body: bytes | None) -> None:
+        """Note a run change the API accepted that closed the run (a terminal state)."""
+        try:
+            change = json.loads(body or b"")
+            state = change.get("state") if isinstance(change, dict) else None
+            closing = isinstance(state, str) and state in TERMINAL_STATES
+            run = str(UUID(run_id))
+        except ValueError:
+            closing = False
+        if not closing:
+            return
+        with self.lock:
+            self.closed.setdefault(run, state)
+
     def note_registration(self, body: bytes) -> None:
         try:
             run_id = str(CreateResult.model_validate_json(body).run_id)
@@ -380,6 +435,10 @@ class RecordingProxy:
     def terminal_sends(self) -> dict[StepKey, TerminalSend]:
         with self.lock:
             return dict(self.terminals)
+
+    def closed_runs(self) -> dict[str, str]:
+        with self.lock:
+            return dict(self.closed)
 
 
 class ProxyHandler(BaseHTTPRequestHandler):
@@ -528,12 +587,15 @@ class Session:
         self.agent_runs: list[AgentRunRecord] = []
         self.next_poll = clock() + settings.poll_interval_seconds
 
-    def run_agent(self, index: int, task: str, process: AgentProcess) -> None:
-        """Poll until the agent exits and each of its terminal steps is visible or timed out."""
+    def run_agent(self, index: int, task: str, start: Callable[[], AgentProcess]) -> None:
+        """Start the agent, then poll until it exits and each of its terminal steps is visible
+        or timed out."""
+        # Counted before the start, so a run registered at once still belongs to this agent.
+        earlier_runs = len(self.proxy.registered_runs())
+        started = self.clock()
+        process = start()
         record = AgentRunRecord(index, task, process.log_name)
         self.agent_runs.append(record)
-        started = self.clock()
-        earlier_runs = len(self.proxy.registered_runs())
         try:
             while True:
                 self.wait_for_tick()
@@ -560,12 +622,35 @@ class Session:
                 record.run_ids = self.proxy.registered_runs()[earlier_runs:]
                 if not record.run_ids:
                     raise AgentRunFailed(f"Agent run {index} ({task}) registered no live run")
+                undelivered = self.undelivered(record.run_ids)
+                if undelivered:
+                    raise AgentRunFailed(
+                        f"Agent run {index} ({task}) exited with code {record.exit_code} but "
+                        f"{undelivered}"
+                    )
                 if self.resolved(record.run_ids):
                     return
         finally:
             if record.exit_code is None:
                 record.exit_code = process.stop()
             record.wall_seconds = self.clock() - started
+
+    def undelivered(self, run_ids: list[str]) -> str | None:
+        """Why the proxy cannot confirm the runs' evidence was delivered, or None: each run must
+        have been closed by a run change the API accepted, and each terminal event acknowledged
+        `applied`. An exit code alone does not prove delivery."""
+        closed = self.proxy.closed_runs()
+        unclosed = [run_id for run_id in run_ids if run_id not in closed]
+        if unclosed:
+            return f"the proxy saw no accepted close of run(s) {', '.join(unclosed)}"
+        unapplied = sorted(
+            f"{send.run_id}/{send.step_id}"
+            for send in self.proxy.terminal_sends().values()
+            if send.run_id in run_ids and send.disposition != APPLIED
+        )
+        if unapplied:
+            return f"terminal events were not acknowledged applied: {', '.join(unapplied)}"
+        return None
 
     def wait_for_tick(self) -> None:
         self.sleep(max(0.0, self.next_poll - self.clock()))
@@ -583,23 +668,25 @@ class Session:
         self.last_poll = tick
         for run_id in run_ids:
             try:
-                pages, self.cursors[run_id] = read_new_pages(
-                    self.api, UUID(run_id), self.cursors.get(run_id, 0), self.clock
-                )
-            except OSError as error:
+                self.drain(run_id)
+            except (OSError, HTTPException) as error:
                 # A dashboard retries at its next tick, so the steps' latency includes the miss.
                 # A malformed page (ValueError) is not retried: it stops the session.
                 self.failed_polls.append(error_summary(error))
-                continue
-            for received, page in pages:
-                self.model_states_seen.add(page.model.state)
-                self.serving_keys_seen.add(page.model.serving_key)
-                for item in page.attributions:
-                    key = (run_id, item.record.step_id)
-                    if key not in self.seen:
-                        self.seen[key] = item
-                        self.visible_at[key] = received
-                        self.feature_versions_seen.add(item.record.feature_version)
+
+    def drain(self, run_id: str) -> None:
+        """Note each new row as its page arrives, so a later page's failure keeps earlier ones."""
+        pages = iter_new_pages(self.api, UUID(run_id), self.cursors.get(run_id, 0), self.clock)
+        for received, page, cursor in pages:
+            self.cursors[run_id] = cursor
+            self.model_states_seen.add(page.model.state)
+            self.serving_keys_seen.add(page.model.serving_key)
+            for item in page.attributions:
+                key = (run_id, item.record.step_id)
+                if key not in self.seen:
+                    self.seen[key] = item
+                    self.visible_at[key] = received
+                    self.feature_versions_seen.add(item.record.feature_version)
 
     def resolved(self, run_ids: list[str]) -> bool:
         now = self.clock()
@@ -728,8 +815,17 @@ def measure_agent_runs(
     try:
         with serve(proxy) as proxy_url:
             for index, task in enumerate(settings.run_order()):
-                session.run_agent(index, task, launch(index, task, proxy_url))
-    except (OSError, ValueError, AgentRunFailed, KeyboardInterrupt) as error:
+                session.run_agent(
+                    index, task, lambda index=index, task=task: launch(index, task, proxy_url)
+                )
+    except (
+        OSError,
+        HTTPException,
+        ValueError,
+        AgentRunFailed,
+        SessionInterrupted,
+        KeyboardInterrupt,
+    ) as error:
         steps = session.step_results()
         raise MeasurementAborted(
             header("failed", steps)
@@ -852,14 +948,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_served_pair(status, expected)
             print(json.dumps(pair | {"identity": expected, "served_state": status.state}, indent=2))
             return 0
-        report = measure_agent_runs(
-            settings,
-            pair,
-            expected,
-            api=api,
-            forward=HttpForwarder(settings.base_url),
-            launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
-        )
+        with stop_signals_raise():
+            report = measure_agent_runs(
+                settings,
+                pair,
+                expected,
+                api=api,
+                forward=HttpForwarder(settings.base_url),
+                launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
+            )
     except MeasurementAborted as aborted:
         print(f"Latency measurement failed: {aborted}", file=sys.stderr)
         if write_report(arguments.output, aborted.report):

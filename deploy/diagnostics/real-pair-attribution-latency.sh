@@ -31,21 +31,30 @@ fi
 candidates=$(cd "$1" && pwd)
 calibration=$(cd "$2" && pwd)
 
-# A dedicated database keeps the measurement's runs out of everyone's development history.
+# A dedicated database keeps the measurement's runs out of everyone's development history. The
+# URL is parsed as libpq reads it: the name is the decoded path, and a query parameter that could
+# choose another database (dbname, service) is refused rather than interpreted.
 database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
-database_name=${database_url##*/}
-database_name=${database_name%%\?*}
-case "$database_url" in postgres://* | postgresql://*) ;; *)
-  echo "Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database (see the runbook)" >&2
+check_database_url='
+import sys
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+url = urlsplit(sys.argv[1])
+if url.scheme not in ("postgres", "postgresql"):
+    sys.exit("Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database URL (see the runbook)")
+chosen = sorted({key for key, _ in parse_qsl(url.query, keep_blank_values=True)} & {"dbname", "service"})
+if chosen:
+    sys.exit(f"Name the database in the URL path only, without a {chosen[0]} parameter")
+name = unquote(url.path[1:] if url.path.startswith("/") else url.path)
+if not name or "/" in name:
+    sys.exit("The database URL must name one database in its path")
+if name.lower() in ("agentwatch", "agentwatch_test"):
+    sys.exit(f"Use a dedicated database for the measurement, not {name!r}")
+print(name)
+'
+if ! database_name=$(python3 -c "$check_database_url" "$database_url"); then
   exit 2
-  ;;
-esac
-case "$database_name" in
-  "" | agentwatch | agentwatch_test)
-    echo "Use a dedicated database for the measurement, not '$database_name'" >&2
-    exit 2
-    ;;
-esac
+fi
 
 # Declared settings; changing any of them needs a new declaration commit first.
 tasks=(fix-mean-empty fix-window-count fix-median-even fix-config-precedence fix-fahrenheit-offset fix-slug-case)
@@ -58,10 +67,13 @@ worker_port=8091
 worker_ready_timeout_seconds=120
 api_url="http://127.0.0.1:$worker_port"
 
+# The declared model, passed explicitly so VLLM_MODEL or AGENTWATCH_LLM_MODEL cannot change it.
 if [ "$backend" = vllm ]; then
+  model_name="Qwen/Qwen3-1.7B@70d244cc86cc"
   model_url="${VLLM_URL:-http://127.0.0.1:8000}"
   model_probe="$model_url/health"
 else
+  model_name="qwen3:1.7b"
   model_url="${OLLAMA_URL:-}"
   [ -n "$model_url" ] || { echo "Set OLLAMA_URL for the Ollama backend" >&2; exit 2; }
   model_probe="$model_url/api/tags"
@@ -158,7 +170,12 @@ host_check() {
   echo "started_utc=$(date -u +%FT%T.%NZ)"
   echo "code_revision=$revision"
   echo "backend=$backend"
+  echo "model=$model_name"
   echo "model_url=$model_url"
+  # The agent runs with these unset, so no DCGM or GPM resource is sampled (declared).
+  echo "agent_dcgm_url=unset (AGENTWATCH_DCGM_URL was '${AGENTWATCH_DCGM_URL:-}')"
+  echo "agent_gpm_file=unset (AGENTWATCH_GPM_FILE was '${AGENTWATCH_GPM_FILE:-}')"
+  echo "agent_vllm_traces_file=${AGENTWATCH_VLLM_TRACES_FILE:-.data/otel/vllm-traces.jsonl (default)}"
   echo "candidates_dir=$candidates"
   echo "calibration_dir=$calibration"
   echo "database=$database_name"
@@ -215,7 +232,7 @@ fi
 curl -fsS --max-time 5 "$api_url/v1/live/attribution/model" >"$out/model-status.json"
 
 agent_command=("$python_bin" -m agentwatch_agent run --model-backend "$backend"
-  --run-timeout "$agent_run_timeout_seconds" --output-dir "$out/agent-runs")
+  --model "$model_name" --run-timeout "$agent_run_timeout_seconds" --output-dir "$out/agent-runs")
 [ "$backend" = ollama ] && agent_command+=(--ollama-url "$model_url")
 [ "$backend" = vllm ] && agent_command+=(--vllm-url "$model_url")
 task_arguments=()
@@ -226,6 +243,8 @@ tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibrati
   --agent-timeout-seconds "$agent_timeout_seconds" --output "$out/report.json"
   --agent-log-dir "$out/agent-logs")
 
+# The tool passes its environment to each agent; DCGM and GPM sampling stay off.
+unset AGENTWATCH_DCGM_URL AGENTWATCH_GPM_FILE
 host_check "$out/environment-before.txt"
 if [ "$mode" = preflight ]; then
   "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" --preflight-only \

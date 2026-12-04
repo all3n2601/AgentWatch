@@ -7,8 +7,11 @@ attribution here is a synthetic fixture, never recorded evidence.
 """
 
 import hashlib
+import http.client
 import json
+import os
 import re
+import signal
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,6 +29,7 @@ from agentwatch_worker.agent_run_latency import (
     measure_agent_runs,
     pair_identity,
     serve_proxy,
+    stop_signals_raise,
 )
 from agentwatch_worker.attribution_latency import MeasurementAborted
 
@@ -44,6 +48,7 @@ IDENTITY = {
 }
 PAIR = {"candidates_dir": "pair/candidates", "calibration_dir": "pair/calibration"}
 RECORDS = re.compile(r"/v1/live/runs/([^/]+)/records")
+STATE = re.compile(r"/v1/live/runs/([^/]+)/state")
 ATTRIBUTIONS = re.compile(r"/v1/live/runs/([^/]+)/attributions")
 
 
@@ -86,10 +91,17 @@ def reply(body: dict, status: int = 200) -> Forwarded:
 
 class StubLiveApi:
     """The routes an agent run and the session use. A terminal step's row appears on the first
-    attributions read after it arrives, unless its step id is in `hidden`."""
+    attributions read after it arrives, unless its step id is in `hidden`. A step id in
+    `pending` is acknowledged `pending` (held behind a gap), never `applied`."""
 
-    def __init__(self, hidden: frozenset[str] = frozenset(), status: dict | None = None) -> None:
+    def __init__(
+        self,
+        hidden: frozenset[str] = frozenset(),
+        status: dict | None = None,
+        pending: frozenset[str] = frozenset(),
+    ) -> None:
         self.hidden = hidden
+        self.pending = pending
         self.status = status or model_status()
         self.terminal: dict[str, list[tuple[str, str]]] = {}
         self.rows: dict[str, list[dict]] = {}
@@ -113,7 +125,11 @@ class StubLiveApi:
                 if record["state"] in {"completed", "failed", "cancelled"}:
                     self.terminal[run_id].append((record["step_id"], record["state"]))
             acknowledgements = [
-                {"record_id": record["event_id"], "disposition": "applied"} for record in batch
+                {
+                    "record_id": record["event_id"],
+                    "disposition": "pending" if record["step_id"] in self.pending else "applied",
+                }
+                for record in batch
             ]
             return reply(
                 {
@@ -123,6 +139,11 @@ class StubLiveApi:
                     "gaps": [],
                 }
             )
+        state = STATE.fullmatch(route)
+        if method == "POST" and state:
+            if state.group(1) not in self.terminal:
+                return reply({"detail": "Unknown run"}, 404)
+            return reply({"run_id": state.group(1), "revision": 2, "changed": True})
         raise AssertionError(f"unexpected forwarded request {method} {path}")
 
     def __call__(self, method: str, path: str, payload: bytes | None) -> bytes:
@@ -197,7 +218,9 @@ def step_event(run_id: str, step_id: str, sequence: int, state: str) -> dict:
 class FakeAgent:
     """An agent run scripted against the proxy: one action per process poll, then its exit.
 
-    It registers a run, then sends each step's running and terminal events in one batch."""
+    It registers a run (at once when `register_at_start`), sends each step's running and
+    terminal events in one batch, then closes the run with `close_state` (None: never closes).
+    `interrupt` sends this process SIGTERM after registering."""
 
     def __init__(
         self,
@@ -207,6 +230,9 @@ class FakeAgent:
         register: bool = True,
         exits: bool = True,
         terminal_state: str = "completed",
+        close_state: str | None = "completed",
+        register_at_start: bool = False,
+        interrupt: bool = False,
     ) -> None:
         self.proxy = proxy
         self.exit_code = exit_code
@@ -215,9 +241,23 @@ class FakeAgent:
         self.run_id: str | None = None
         self.stopped = False
         self.actions: list[Callable[[], None]] = []
-        if register:
+        if register_at_start:
+            self.register()
+        elif register:
             self.actions.append(self.register)
+        if register or register_at_start:
+            if interrupt:
+                self.actions.append(lambda: os.kill(os.getpid(), signal.SIGTERM))
             self.actions += [self.sender(step, terminal_state) for step in steps]
+            if close_state is not None:
+                self.actions.append(lambda: self.close(close_state))
+
+    def close(self, state: str) -> None:
+        change = {"state": state, "expected_revision": 1, "reason": None}
+        answer = self.proxy.handle(
+            "POST", f"/v1/live/runs/{self.run_id}/state", json.dumps(change).encode()
+        )
+        assert answer.status == 200
 
     def register(self) -> None:
         answer = self.proxy.handle("POST", "/v1/live/runs", b"{}")
@@ -618,3 +658,206 @@ def test_the_pair_identity_comes_from_the_worker_loader(tmp_path: Path) -> None:
     assert set(identity) == set(agent_run_latency.PAIR_IDENTITY_FIELDS)
     with pytest.raises(NotStarted, match="cannot be loaded"):
         pair_identity(tmp_path / "missing", calibration)
+
+
+def test_an_exit_code_alone_does_not_prove_delivery() -> None:
+    # Exit 1 after the API accepted the run's close and applied every terminal event: measured.
+    closed = measure(
+        StubLiveApi(),
+        FakeLauncher({0: {"exit_code": 1, "close_state": "failed"}}),
+        runs_per_task=1,
+        tasks=("fix-mean-empty",),
+    )
+    assert closed["status"] == "completed"
+    assert closed["agent_runs"][0]["exit_code"] == 1
+
+    # Exit 1 (or 0) without an accepted close: the session stops, as for exit 3 or 5.
+    for exit_code in (1, 0):
+        launcher = FakeLauncher({0: {"exit_code": exit_code, "close_state": None}})
+        with pytest.raises(MeasurementAborted) as unclosed:
+            measure(StubLiveApi(), launcher, runs_per_task=1, tasks=("fix-mean-empty",))
+        report = unclosed.value.report
+        assert report["status"] == "failed"
+        assert "saw no accepted close" in report["error"]["message"]
+
+    # Closed, but a terminal event was held `pending` and never applied.
+    with pytest.raises(MeasurementAborted) as held:
+        measure(
+            StubLiveApi(pending=frozenset({"tool-1-read_file"})),
+            FakeLauncher({0: {"exit_code": 1, "close_state": "failed"}}),
+            runs_per_task=1,
+            tasks=("fix-mean-empty",),
+        )
+    message = held.value.report["error"]["message"]
+    assert "not acknowledged applied" in message and "tool-1-read_file" in message
+
+
+def test_a_cut_off_response_is_a_refusal_a_502_or_a_counted_poll_never_a_traceback() -> None:
+    def cut_off(method: str, path: str, payload: bytes | None) -> bytes:
+        raise http.client.IncompleteRead(b"{")
+
+    # Before measuring: refused, nothing started.
+    launcher = FakeLauncher()
+    with pytest.raises(NotStarted, match="IncompleteRead"):
+        measure_agent_runs(
+            settings(),
+            dict(PAIR),
+            dict(IDENTITY),
+            api=cut_off,
+            forward=StubLiveApi().forward,
+            launch=launcher,
+            serve=launcher.serve,
+        )
+    assert launcher.started == []
+
+    # Through the proxy: the agent gets a 502 it retries, and the count says so.
+    def forward_cut_off(method: str, path: str, body: bytes | None) -> Forwarded:
+        raise http.client.IncompleteRead(b"{")
+
+    proxy = RecordingProxy(forward_cut_off, FakeClock())
+    assert proxy.handle("POST", "/v1/live/runs", b"{}").status == 502
+    assert proxy.upstream_errors == 1
+
+    # While polling: retried at the next tick and counted.
+    stub = StubLiveApi()
+    cuts: list[str] = []
+
+    def poll_cut_off_once(method: str, path: str, payload: bytes | None) -> bytes:
+        if "/attributions" in path and any(stub.terminal.values()) and not cuts:
+            cuts.append(path)
+            raise http.client.IncompleteRead(b"{")
+        return stub(method, path, payload)
+
+    launcher = FakeLauncher()
+    clock = FakeClock()
+    report = measure_agent_runs(
+        settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+        dict(PAIR),
+        dict(IDENTITY),
+        api=poll_cut_off_once,
+        forward=stub.forward,
+        launch=launcher,
+        clock=clock,
+        sleep=clock.sleep,
+        revision=lambda: dict(REVISION),
+        serve=launcher.serve,
+    )
+    assert report["status"] == "completed"
+    assert report["failed_polls"]["count"] == 1
+    assert report["failed_polls"]["first"][0]["type"] == "IncompleteRead"
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_sigterm_stops_the_current_agent_and_writes_a_failed_report() -> None:
+    launcher = FakeLauncher({0: {"interrupt": True}})
+    before = signal.getsignal(signal.SIGTERM)
+
+    with stop_signals_raise(), pytest.raises(MeasurementAborted) as aborted:
+        measure(StubLiveApi(), launcher)
+
+    report = aborted.value.report
+    assert report["status"] == "failed"
+    assert report["error"] == {
+        "type": "SessionInterrupted",
+        "message": "Stopped by SIGTERM",
+        "notes": [],
+    }
+    assert launcher.agents[0].stopped
+    assert report["agent_runs"][0]["exit_code"] == -15
+    assert [index for index, _, _ in launcher.started] == [0]
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_pages_read_before_a_failed_page_are_kept() -> None:
+    stub = StubLiveApi()
+    reads: list[str] = []
+
+    def second_page_fails(method: str, path: str, payload: bytes | None) -> bytes:
+        body = stub(method, path, payload)
+        if "/attributions" not in path:
+            return body
+        page = json.loads(body)
+        if page["attributions"] and not reads:
+            # The first page with a row claims there is more; the read of the next page fails.
+            reads.append("first")
+            page["next_cursor"] = page["attributions"][-1]["sequence"]
+            return json.dumps(page).encode()
+        if reads == ["first"]:
+            reads.append("failed")
+            raise ConnectionResetError("worker restarted")
+        return body
+
+    launcher = FakeLauncher()
+    clock = FakeClock()
+    report = measure_agent_runs(
+        settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+        dict(PAIR),
+        dict(IDENTITY),
+        api=second_page_fails,
+        forward=stub.forward,
+        launch=launcher,
+        clock=clock,
+        sleep=clock.sleep,
+        revision=lambda: dict(REVISION),
+        serve=launcher.serve,
+    )
+
+    assert report["failed_polls"]["count"] == 1
+    first = report["per_step"][0]
+    # Visible from the page that arrived before the failure, one interval after its request.
+    assert 1.99 <= first["client_latency_seconds"] <= 2.02
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            f"/v1/live/runs/{uuid4()}/records",
+            json.dumps(
+                {"records": [{"record_type": "step_event", "state": ["completed"], "step_id": "s"}]}
+            ).encode(),
+        ),
+        ("/v1/live/runs/" + "-" * 36 + "/records", json.dumps({"records": []}).encode()),
+    ],
+)
+def test_an_unreadable_batch_is_counted_and_still_forwarded(path: str, body: bytes) -> None:
+    forwarded: list[str] = []
+
+    def refuse(method: str, request_path: str, request_body: bytes | None) -> Forwarded:
+        forwarded.append(request_path)
+        return reply({"detail": "Invalid"}, 422)
+
+    proxy = RecordingProxy(refuse, FakeClock())
+
+    answer = proxy.handle("POST", path, body)
+
+    assert answer.status == 422
+    assert forwarded == [path]
+    assert proxy.unparsed_bodies == 1 and proxy.upstream_errors == 0
+    assert proxy.terminal_sends() == {}
+
+
+def test_a_run_registered_while_the_agent_starts_belongs_to_that_agent() -> None:
+    launcher = FakeLauncher({0: {"register_at_start": True}})
+
+    report = measure(StubLiveApi(), launcher, runs_per_task=1, tasks=("fix-mean-empty",))
+
+    assert report["status"] == "completed"
+    assert report["agent_runs"][0]["run_ids"] == [launcher.agents[0].run_id]
+    assert report["steps"] == 2
+
+
+def test_the_preflight_takes_an_18_input_step_features_v2_pair_and_refuses_a_14_input_one(
+    tmp_path: Path,
+) -> None:
+    pair_fixtures = pytest.importorskip("pair_fixtures")
+    inputs = pytest.importorskip("agentwatch_attribution.inputs")
+    assert len(inputs.MODEL_INPUTS) == 18
+    current = pair_fixtures.write_synthetic_pair(tmp_path / "v2")
+    preprocessing = json.loads((current[0] / "preprocessing.json").read_text())
+    assert preprocessing["features"] == list(inputs.MODEL_INPUTS)
+    assert set(pair_identity(*current)) == set(agent_run_latency.PAIR_IDENTITY_FIELDS)
+
+    older = pair_fixtures.write_synthetic_pair(tmp_path / "v1", inputs=inputs.MODEL_INPUTS[:-4])
+    with pytest.raises(NotStarted, match="features_mismatch"):
+        pair_identity(*older)
