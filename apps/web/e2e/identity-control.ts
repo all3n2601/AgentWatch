@@ -192,7 +192,6 @@ export async function takeAuthLiveCountsDown(request: APIRequestContext) {
   if (!response.ok()) throw new Error("Taking the live run counts down failed");
 }
 
-/** The audit actions recorded so far, oldest first. */
 /** What the scripted worker's `/v1/admin/analysis/*` answers until the next reset. */
 export async function setAnalysisMode(
   request: APIRequestContext,
@@ -205,6 +204,7 @@ export async function setAnalysisMode(
     throw new Error(`Setting the analysis mode ${mode} failed`);
 }
 
+/** The audit actions recorded so far, oldest first. */
 export async function auditActions(request: APIRequestContext) {
   const response = await request.get(`${CONTROL_URL}/identity/audit-actions`);
   return z.array(z.string()).parse(await response.json());
