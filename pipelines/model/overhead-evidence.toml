@@ -1,0 +1,21 @@
+# Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts.
+# `make calibrate` reads this file (agentwatch_model.evidence_gates); meaning and change policy
+# are in docs/evaluation-contract.md#instrumentation-overhead-evidence.
+# Choosing the verdicts is the repository owner's decision and has not been made, so nothing is
+# accepted and the gate reports not_evaluated ("No overhead evidence declared").
+# Every accepted verdict must be given to `make calibrate` and must be within_budget for the gate
+# to pass. Bump `version` with every change to this file, and record why each verdict counts.
+version = "overhead-evidence-v1"
+# The evaluation contract these verdicts are accepted for; another contract version needs its
+# own declaration.
+evaluation_contract = "eval-contract-v3"
+accepted = []
+
+# Each accepted verdict group replaces `accepted = []` with one table like this:
+# [[accepted]]
+# sha256 = "<SHA-256 of the overhead-verdict.json file>"
+# host_label = "<the group's host_label>"
+# protocol = "<the group's measurement protocol, such as resource-sampling-overhead-v2>"
+# contract_version = "<the optimization contract the verdict was judged under>"
+# contract_sha256 = "<that contract's 8-digit identifier in the verdict>"
+# reason = "<why this verdict counts toward promotion>"
