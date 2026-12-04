@@ -459,6 +459,39 @@ def test_window_starts_at_midnight_utc_in_a_daylight_saving_session(auth_client,
     assert datetime.fromisoformat(load["as_of"]).utcoffset() == timedelta(0)
 
 
+def test_runs_declaring_equal_intervals_written_differently_are_one_group(auth_client, admin):
+    seed = admin
+    store = auth_client.app.state.store
+    for declared in (1, 1.0, 0.5):
+        run_id = uuid4()
+        seed.run(
+            "INSERT INTO live_runs(run_id, request_id, registration, state) "
+            "VALUES (%s,%s,%s,'completed')",
+            (
+                run_id,
+                uuid4(),
+                Jsonb({"task_id": "synthetic", "sampling_interval_seconds": declared}),
+            ),
+        )
+        seed.run(
+            "INSERT INTO live_record_minutes(run_id, minute, enterprise_id, step_events, "
+            "resource_samples, step_payload_bytes, sample_payload_bytes, batches) "
+            "VALUES (%s, date_trunc('minute', now()), NULL, 1, 4, 10, 40, 1)",
+            (run_id,),
+        )
+    with store.connect() as conn:
+        written = conn.execute(
+            "SELECT registration->>'sampling_interval_seconds' AS v FROM live_runs ORDER BY 1"
+        ).fetchall()
+    # The stored JSON really differs as text, which is what used to split the group.
+    assert [row["v"] for row in written] == ["0.5", "1", "1.0"]
+    weight = auth_client.get(LOAD, params={"days": 1}).json()["weight"]
+    assert [(group["sampling_interval_seconds"], group["runs"]) for group in weight] == [
+        (1.0, 2),
+        (0.5, 1),
+    ]
+
+
 def test_customer_health_answers_503_when_the_database_times_out(auth_client, admin, monkeypatch):
     import psycopg
     from agentwatch_worker.admin_analysis_store import AdminAnalysisStore

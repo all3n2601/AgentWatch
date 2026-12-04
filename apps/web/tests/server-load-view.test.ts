@@ -245,3 +245,21 @@ test("an empty period says nothing arrived rather than showing zeros as findings
   );
   assert.equal(view.figures[1].value, "—");
 });
+
+test("older payload with no reports in the window says so instead of a missing share", () => {
+  const load = emptyServerLoad(NOW, 7);
+  load.storage = scriptedServerLoad(NOW).storage;
+  const view = serverLoadView(load);
+  assert.match(
+    view.storageAnswer,
+    /^No reports arrived in the last 7 days, so there is no resource-sample share or run weight for it; .+ of payload is stored in all\.$/,
+  );
+  assert.doesNotMatch(view.storageAnswer, /—/);
+  const share = view.storageFigures.find(
+    (figure) => figure.id === "sample-bytes",
+  );
+  assert.deepEqual(share && [share.value, share.label], [
+    "No reports",
+    "in the last 7 days, so no share of payload bytes to give",
+  ]);
+});

@@ -249,7 +249,9 @@ LOAD_WEIGHT_SQL = """
 WITH in_window AS (
     SELECT DISTINCT run_id FROM live_record_minutes WHERE minute >= %(start)s
 ), per_run AS (
-    SELECT m.run_id, r.registration->>'sampling_interval_seconds' AS interval_seconds,
+    SELECT m.run_id,
+           -- As a number, so 1 and 1.0 (equal intervals, written differently) are one group.
+           (r.registration->>'sampling_interval_seconds')::numeric AS interval_seconds,
            sum(m.step_events) AS step_events, sum(m.resource_samples) AS resource_samples,
            sum(m.step_payload_bytes) AS step_payload_bytes,
            sum(m.sample_payload_bytes) AS sample_payload_bytes

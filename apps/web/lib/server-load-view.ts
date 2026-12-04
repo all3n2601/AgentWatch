@@ -383,16 +383,20 @@ export function serverLoadView(load: ServerLoad): LoadView {
   const heaviest = weight[0];
   const lightest = weight[weight.length - 1];
   const storagePayload = storage.payload_bytes;
+  // Null when nothing arrived in the window, though older payload may be stored: the share is
+  // then said to have no reports behind it, never shown as a dash that reads like a lost value.
   const sampleShare =
     payload > 0 ? totals.sample_payload_bytes / payload : null;
   const storageAnswer =
     storagePayload === 0
       ? "Nothing is stored yet, so there is no telemetry weight to show."
-      : `Resource samples are ${percentWords(sampleShare)} of the payload stored in ${window}${
-          heaviest && lightest && heaviest !== lightest && lightest.total > 0
-            ? `, and a typical run that ${heaviest.phrase} weighs ${bytesWords(heaviest.total)}, ${formatDecimal(heaviest.total / lightest.total, 1)} times one that ${lightest.phrase} (${bytesWords(lightest.total)})`
-            : ""
-        }; ${bytesWords(storagePayload)} of payload is stored in all.`;
+      : sampleShare === null
+        ? `No reports arrived in ${window}, so there is no resource-sample share or run weight for it; ${bytesWords(storagePayload)} of payload is stored in all.`
+        : `Resource samples are ${percentWords(sampleShare)} of the payload stored in ${window}${
+            heaviest && lightest && heaviest !== lightest && lightest.total > 0
+              ? `, and a typical run that ${heaviest.phrase} weighs ${bytesWords(heaviest.total)}, ${formatDecimal(heaviest.total / lightest.total, 1)} times one that ${lightest.phrase} (${bytesWords(lightest.total)})`
+              : ""
+          }; ${bytesWords(storagePayload)} of payload is stored in all.`;
 
   return {
     empty: totals.records === 0,
@@ -461,11 +465,17 @@ export function serverLoadView(load: ServerLoad): LoadView {
         label:
           "the records table on disk with its indexes, as PostgreSQL reports it",
       },
-      {
-        id: "sample-bytes",
-        value: percentWords(sampleShare),
-        label: `of payload bytes in ${window} are resource samples`,
-      },
+      sampleShare === null
+        ? {
+            id: "sample-bytes",
+            value: "No reports",
+            label: `in ${window}, so no share of payload bytes to give`,
+          }
+        : {
+            id: "sample-bytes",
+            value: percentWords(sampleShare),
+            label: `of payload bytes in ${window} are resource samples`,
+          },
       ...(projection
         ? [
             {
