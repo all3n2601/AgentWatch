@@ -89,8 +89,17 @@ def test_v5_changes_only_the_split_selection_and_its_schema():
 def test_the_overhead_evidence_is_declared_for_eval_contract_v5_and_stays_empty():
     declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
-        "version": "overhead-evidence-v3",
+        "version": "overhead-evidence-v4",
         "evaluation_contract": "eval-contract-v5",
+        "acceptance_protocol": "instrumentation-overhead-acceptance-v2",
+        "required": [
+            {"protocol": protocol, "host_label": "rtx5070-laptop-wsl2"}
+            for protocol in (
+                "agent-overhead-v1",
+                "resource-sampling-overhead-v1",
+                "resource-sampling-overhead-v2",
+            )
+        ],
         "accepted": [],
     }
 

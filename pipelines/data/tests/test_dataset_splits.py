@@ -44,9 +44,9 @@ from dataset_fixtures import make_result, write_run
 from replay_fixtures import write_experiment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-# The live contract is eval-contract-v5 (split-v5). split-v2 behavior is tested with the kept
-# eval-contract-v2 file, and split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema
-# it was validated against.
+# The live contract is eval-contract-v5 (split-v5). split-v4 and split-v3 behavior is tested with
+# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and
+# split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema it was validated against.
 CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v2.toml"
 V1 = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v1.toml"
 V3_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v3.toml"
@@ -1440,8 +1440,8 @@ def test_import_order_has_no_cycle():
         subprocess.run([sys.executable, "-I", "-c", f"import {modules}"], check=True, timeout=60)
 
 
-# split-v3 under eval-contract-v3, the live contract. The release adds a second synthetic
-# fix-mean-empty experiment with plan "6" * 64: the store names it
+# split-v3 under the kept eval-contract-v3, which the M02-M04 results were recorded under. The
+# release adds a second synthetic fix-mean-empty experiment with plan "6" * 64: the store names it
 # replay-fix-mean-empty-r1-20261105T000000Z-de5eba, whose split-v3 hash position (0.165) is
 # below the validation share (0.176); the first one's (0.329) is above it. Every replay value
 # is invented.
