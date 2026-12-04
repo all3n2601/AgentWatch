@@ -224,10 +224,35 @@ async function expectHeaderClearOfStageChips(page: Page, name: string) {
   ).toEqual([]);
 }
 
-// Each Home state is its own test. The animated campus keeps the browser's main thread busy, so
-// under software WebGL (CI has no GPU) every page evaluation waits about two seconds and five
-// audited loads in one test overran the 30 s test timeout; per state, each test stays well inside.
+/**
+ * Shows the campus with its traffic paused, for a Home audit. Animated traffic renders frames
+ * continuously; under software WebGL (CI has no GPU) that starves the page's main thread, so
+ * sign-up, loading, clicks and every page evaluation slowed and single Home states overran the
+ * 30 s test timeout at 200% zoom. So the Home tests load with reduced motion, which draws the
+ * scene only on demand and leaves the pause control out, then turn motion back on and pause at
+ * once, so the control is in the layout the audits check (labelled "Play traffic"). The pause
+ * is a dispatched click: a pointer click waits for the animated frames and took 11 s at 200% zoom
+ * in a 4-CPU Linux container. Without WebGL the page shows the static picture and no control.
+ */
+async function showPausedCampus(page: Page) {
+  const webgl = await page.evaluate(() =>
+    Boolean(document.createElement("canvas").getContext("webgl2")),
+  );
+  if (!webgl) return;
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page
+    .getByRole("button", { name: "Pause traffic" })
+    .dispatchEvent("click");
+  await expect(
+    page.getByRole("button", { name: "Play traffic" }),
+  ).toHaveAttribute("aria-pressed", "true");
+}
+
+// Each Home state is its own test, and each loads with reduced motion and audits the campus
+// paused (see showPausedCampus): five audited loads in one test overran the 30 s test timeout on
+// CI.
 test.describe("the enterprise Home fits and passes the accessibility scan", () => {
+  test.use({ reducedMotion: "reduce" });
   const longLabel =
     "Mödel 模型 with spaces — a deliberately very long label that must wrap at every width";
   const unbrokenLabel = "ünbröken".repeat(16);
@@ -277,6 +302,7 @@ test.describe("the enterprise Home fits and passes the accessibility scan", () =
     await expect(
       page.getByRole("region", { name: "Coverage notes" }),
     ).toBeVisible();
+    await showPausedCampus(page);
     await expectFits(page, "home with coverage notes");
     await expectHeaderClearOfStageChips(page, "home");
     await expectTargetsAtLeast44(page, "home");
@@ -288,6 +314,7 @@ test.describe("the enterprise Home fits and passes the accessibility scan", () =
     await expect(page.getByTestId("live-home-scope")).toContainText(
       "no model recorded",
     );
+    await showPausedCampus(page);
     await expectFits(page, "home, no model recorded");
   });
 
@@ -296,6 +323,7 @@ test.describe("the enterprise Home fits and passes the accessibility scan", () =
     await expect(page.getByTestId("live-home-scope")).toContainText(
       "deliberately",
     );
+    await showPausedCampus(page);
     await expectFits(page, "home, long model label");
     await expectHeaderClearOfStageChips(page, "home, long model label");
     await expectTargetsAtLeast44(page, "home, long model label");
@@ -304,6 +332,7 @@ test.describe("the enterprise Home fits and passes the accessibility scan", () =
   test("with an unbroken 128-character model label", async ({ page }) => {
     await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
     await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
+    await showPausedCampus(page);
     await expectFits(page, "home, unbroken 128-character label");
     await expectHeaderClearOfStageChips(
       page,
@@ -325,6 +354,8 @@ test("the empty enterprise Home and an admin's scoped Home fit", async ({
   page,
   request,
 }) => {
+  // Loaded with reduced motion and audited paused, as the Home tests above (showPausedCampus).
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const other = await seedEnterprise(request, "Globex Labs", "globex-labs");
   await registerHomeRun(request, other, {
     model: "globex-model",
@@ -341,6 +372,7 @@ test("the empty enterprise Home and an admin's scoped Home fit", async ({
   await signInAsAdmin(page);
   await page.goto(`/?enterprise=${other}`);
   await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  await showPausedCampus(page);
   await expectFits(page, "admin scoped home");
   await expectTargetsAtLeast44(page, "admin scoped home");
 });
