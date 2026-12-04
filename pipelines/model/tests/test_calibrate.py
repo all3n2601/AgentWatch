@@ -9,7 +9,7 @@ from agentwatch_model.calibration import (
     CalibrationError,
     load_calibration_config,
 )
-from agentwatch_model.calibration_report import GENERALIZATION_SOURCE
+from agentwatch_model.calibration_report import GENERALIZATION_SOURCE, carried_gates
 from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
 from agentwatch_model.evidence_gates import LatencyEvidence
 from agentwatch_model.features import FEATURES
@@ -527,7 +527,8 @@ def test_without_evidence_both_evidence_gates_block_promotion(tmp_path):
     gates = read(tmp_path / "out" / "report.json")["gates"]
     overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
     assert overhead["outcome"] == "not_evaluated"
-    assert overhead["reason"] == "No overhead evidence declared in overhead-evidence-v1"
+    assert overhead["reason"].startswith("no accepted verdict for agent-overhead-v1 on ")
+    assert len(overhead["missing"]) == 3
     assert latency["outcome"] == "not_evaluated"
     assert latency["expected_model"] == served_pair()
     assert read(tmp_path / "out" / "calibration.json")["blocks_promotion"] is True
@@ -558,6 +559,49 @@ def test_declared_evidence_is_judged_into_the_calibration_report(tmp_path):
     assert result["gates"]["attribution_latency"]["outcome"] == "pass"
     # The carried M03 generalization gates still do not pass, so promotion stays blocked.
     assert result["summary"]["blocks_promotion"] is True
+
+
+def test_malformed_evidence_is_not_evaluated_and_never_crashes_calibration(tmp_path):
+    split, candidates = prepare(tmp_path)
+    contract = load_contract(DEFAULT_CONTRACT)
+    verdict = write_json(
+        tmp_path / "evidence" / "overhead-verdict.json", verdict_document() | {"groups": 5}
+    )
+    declaration = write_declaration(
+        tmp_path / "evidence" / "overhead-evidence.toml",
+        [entry_for(verdict)],
+        evaluation_contract=contract.version,
+    )
+    malformed = latency_report(served_pair(), contract.version) | {
+        "model_states_seen": 5,
+        "steps_never_visible": {"count": False},
+    }
+    report = write_json(tmp_path / "evidence" / "latency.json", malformed)
+    calibrate(
+        tmp_path,
+        split,
+        candidates,
+        overhead_evidence=declaration,
+        overhead_verdicts=(verdict,),
+        latency=LatencyEvidence(report, sha256_of(report)),
+    )
+    gates = read(tmp_path / "out" / "report.json")["gates"]
+    overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
+    assert overhead["outcome"] == "not_evaluated" and "groups are not a list" in overhead["reason"]
+    assert latency["outcome"] == "not_evaluated" and "model_states_seen" in latency["reason"]
+
+
+def test_a_not_evaluated_generalization_gate_is_carried_without_the_metrics_note():
+    gates = carried_gates(
+        {
+            "unseen_tasks": {"outcome": "not_evaluated", "reason": "synthetic"},
+            "held_out_injection_method": {"outcome": "fail", "reason": "synthetic"},
+            "regression_error": {"outcome": "not_evaluated", "reason": "synthetic"},
+        }
+    )
+    assert "source" not in gates["unseen_tasks"]
+    assert gates["held_out_injection_method"]["source"] == GENERALIZATION_SOURCE
+    assert "M03" in gates["regression_error"]["source"]
 
 
 def test_main_accepts_evidence_arguments_and_refuses_a_latency_report_without_its_hash(

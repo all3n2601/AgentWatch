@@ -13,7 +13,7 @@ from agentwatch_data.overhead_verdict import METHOD, PROTOCOL
 HOST = "synthetic-host"
 SAMPLING = "resource-sampling-overhead-v2"
 OPT_CONTRACT = ("opt-contract-synthetic", "0123abcd")
-LATENCY_STEPS = 20
+LATENCY_STEPS = 30  # agentwatch_model.evidence_gates.MIN_LATENCY_STEPS
 
 
 def sha256_of(path: Path) -> str:
@@ -28,6 +28,7 @@ def verdict_document(
     budget: float = 0.05,
     contract: tuple[str, str] = OPT_CONTRACT,
     method: str = METHOD,
+    deviated: object = None,
 ) -> dict:
     attempt = {
         "attempt": 1,
@@ -37,19 +38,20 @@ def verdict_document(
         "interval": [0.0, 0.02],
         "verdict": verdict,
     }
+    group = {
+        "settings": {"protocol": protocol, "host_label": host},
+        "budget": budget,
+        "attempts": [attempt, attempt | {"attempt": 2}],
+        "verdict": verdict,
+    }
+    if deviated is not None:
+        group["deviated"] = deviated
     return {
         "protocol": PROTOCOL,
         "method": method,
         "contract": {"version": contract[0], "status": "accepted", "sha256": contract[1]},
         "budget": {"max_median_instrumentation_overhead": budget},
-        "groups": [
-            {
-                "settings": {"protocol": protocol, "host_label": host},
-                "budget": budget,
-                "attempts": [attempt, attempt | {"attempt": 2}],
-                "verdict": verdict,
-            }
-        ],
+        "groups": [group],
     }
 
 
@@ -60,9 +62,28 @@ def write_json(path: Path, document: dict) -> Path:
 
 
 def declaration_text(
-    entries: list[dict], *, evaluation_contract: str, version: str = "overhead-evidence-v1"
+    entries: list[dict],
+    *,
+    evaluation_contract: str,
+    version: str = "overhead-evidence-v1",
+    acceptance_protocol: str = PROTOCOL,
+    required: list[tuple[str, str]] | None = None,
 ) -> str:
-    lines = [f'version = "{version}"', f'evaluation_contract = "{evaluation_contract}"']
+    """A declaration accepting `entries`; by default it requires exactly their measurements."""
+    if required is None:
+        required = list(
+            dict.fromkeys((entry["protocol"], entry["host_label"]) for entry in entries)
+        )
+    needs = ", ".join(
+        f"{{protocol = {json.dumps(protocol)}, host_label = {json.dumps(host)}}}"
+        for protocol, host in required
+    )
+    lines = [
+        f'version = "{version}"',
+        f'evaluation_contract = "{evaluation_contract}"',
+        f'acceptance_protocol = "{acceptance_protocol}"',
+        f"required = [{needs}]",
+    ]
     if not entries:
         lines.append("accepted = []")
     for entry in entries:
@@ -89,9 +110,12 @@ def entry_for(
     }
 
 
-def write_declaration(path: Path, entries: list[dict], *, evaluation_contract: str) -> Path:
+def write_declaration(
+    path: Path, entries: list[dict], *, evaluation_contract: str, **options
+) -> Path:
     path.write_text(
-        declaration_text(entries, evaluation_contract=evaluation_contract), encoding="utf-8"
+        declaration_text(entries, evaluation_contract=evaluation_contract, **options),
+        encoding="utf-8",
     )
     return path
 

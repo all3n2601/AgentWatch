@@ -6,17 +6,21 @@ the evaluation contract's `[overhead]` thresholds. Missing, unreadable, mismatch
 inconclusive evidence keeps the gate short of pass with the reason; nothing here ever turns
 absent evidence into a pass.
 
-- `instrumentation_overhead` counts only the A07 overhead verdicts (`overhead-verdict-v1`) that
-  a versioned declaration file (`overhead-evidence.toml`) accepts, each named by file SHA-256,
-  host label, measurement protocol and the optimization contract it was judged under. Which
-  verdicts count is the repository owner's decision; with none declared the gate is
-  `not_evaluated`. Every declared verdict must be given and must be `within_budget` against a
-  budget equal to the contract's `max_median_wall_time_increase`.
+- `instrumentation_overhead` follows a versioned declaration file (`overhead-evidence.toml`):
+  the acceptance protocol verdicts must have been judged under, the measurements the gate
+  requires (each a measurement protocol and host label), and the A07 overhead verdicts
+  (`overhead-verdict-v1`) accepted for them, each named by file SHA-256, host label,
+  measurement protocol and the optimization contract it was judged under. Which verdicts count
+  is the repository owner's decision. The gate passes only when every required measurement has
+  an accepted verdict, given, that is `within_budget` against a budget equal to the contract's
+  `max_median_wall_time_increase` and includes no deviated attempt. Any accepted verdict that is
+  `over_budget` fails it; a required measurement with no usable verdict keeps it
+  `not_evaluated`, and a declaration that requires nothing never passes.
 - `attribution_latency` reads one `attribution-latency-v1` report, given with its SHA-256. The
   report must name this contract version and limit, and must have measured the model pair being
-  evaluated (training and calibration versions and model file hashes). Its nearest-rank p95 of
-  client latency, recomputed from its steps, is compared with
-  `max_attribution_latency_p95_seconds`.
+  evaluated (training and calibration versions and model file hashes) in one ready state for the
+  whole run. Its nearest-rank p95 of client latency, recomputed from its steps, is compared with
+  `max_attribution_latency_p95_seconds`; fewer than MIN_LATENCY_STEPS steps is inconclusive.
 """
 
 import hashlib
@@ -29,7 +33,6 @@ from agentwatch_data.extract import canonical_sha256, parse_json
 from agentwatch_data.files import decode_utf8, read_bounded_bytes
 from agentwatch_data.overhead_verdict import ADMISSION_PROTOCOLS, CONDITIONS, HOST_LABEL
 from agentwatch_data.overhead_verdict import METHOD as VERDICT_METHOD
-from agentwatch_data.overhead_verdict import PROTOCOL as VERDICT_PROTOCOL
 
 from agentwatch_model.contract import Contract
 from agentwatch_model.metrics import is_number
@@ -37,8 +40,13 @@ from agentwatch_model.metrics import is_number
 # pipelines/model/overhead-evidence.toml beside the evaluation contract (workspace install).
 DEFAULT_OVERHEAD_EVIDENCE = Path(__file__).resolve().parents[2] / "overhead-evidence.toml"
 SELECTION_VERSION = re.compile(r"overhead-evidence-v[1-9][0-9]*")
-SELECTION_KEYS = {"version", "evaluation_contract", "accepted"}
+SELECTION_KEYS = {"version", "evaluation_contract", "acceptance_protocol", "required", "accepted"}
+REQUIRED_KEYS = {"protocol", "host_label"}
 ENTRY_KEYS = {"sha256", "host_label", "protocol", "contract_version", "contract_sha256", "reason"}
+# The acceptance protocol a verdict records (overhead_verdict's `protocol`), named by the
+# declaration rather than taken from this module, so a verdict judged under another version of
+# the protocol is never counted.
+ACCEPTANCE_PROTOCOL = re.compile(r"instrumentation-overhead-acceptance-v[1-9][0-9]*")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 CONTRACT_ID = re.compile(r"[0-9a-f]{8}")  # a contract's identifier: 8 hex digits of its hash
 HASH_DIGITS = 8
@@ -58,6 +66,9 @@ LATENCY_REPORT_VERSION = "attribution-latency-v1"
 LATENCY_STATISTIC = "nearest-rank p95 of client_latency_seconds"
 LATENCY_PERCENT = 95
 READY_STATES = ("ready_promoted", "ready_not_promoted")
+# Below this many measured steps the latency gate is inconclusive. Declared 2026-12-04, before any
+# report of a real model pair was measured; it is bias-v1's minimum slice size (min_slice_steps).
+MIN_LATENCY_STEPS = 30
 LIMIT_SOURCE_CONTRACT = re.compile(r"\((eval-contract-v[0-9]+)\)")
 
 
@@ -80,10 +91,18 @@ class OverheadEntry:
 
 
 @dataclass(frozen=True)
+class RequiredMeasurement:
+    protocol: str
+    host_label: str
+
+
+@dataclass(frozen=True)
 class OverheadSelection:
     version: str
     sha256: str  # 8 hex digits of the canonical hash of the parsed file
     evaluation_contract: str
+    acceptance_protocol: str
+    required: tuple[RequiredMeasurement, ...]
     accepted: tuple[OverheadEntry, ...]
 
 
@@ -104,18 +123,32 @@ def text_field(table: dict, key: str, where: str, pattern: re.Pattern | None = N
     return value
 
 
-def overhead_entry(table: object, index: int) -> OverheadEntry:
-    where = f"Overhead evidence accepted[{index}]"
-    if not isinstance(table, dict) or set(table) != ENTRY_KEYS:
-        raise EvidenceError(f"{where} keys must be {sorted(ENTRY_KEYS)}")
+def instrumentation_protocol(table: dict, where: str) -> str:
     protocol = text_field(table, "protocol", where)
     if protocol not in CONDITIONS or protocol in ADMISSION_PROTOCOLS:
         instrumentation = sorted(set(CONDITIONS) - set(ADMISSION_PROTOCOLS))
         raise EvidenceError(f"{where} protocol must be one of {instrumentation}, not {protocol!r}")
+    return protocol
+
+
+def required_measurement(table: object, index: int) -> RequiredMeasurement:
+    where = f"Overhead evidence required[{index}]"
+    if not isinstance(table, dict) or set(table) != REQUIRED_KEYS:
+        raise EvidenceError(f"{where} keys must be {sorted(REQUIRED_KEYS)}")
+    return RequiredMeasurement(
+        protocol=instrumentation_protocol(table, where),
+        host_label=text_field(table, "host_label", where, HOST_LABEL),
+    )
+
+
+def overhead_entry(table: object, index: int) -> OverheadEntry:
+    where = f"Overhead evidence accepted[{index}]"
+    if not isinstance(table, dict) or set(table) != ENTRY_KEYS:
+        raise EvidenceError(f"{where} keys must be {sorted(ENTRY_KEYS)}")
     return OverheadEntry(
         sha256=text_field(table, "sha256", where, SHA256),
         host_label=text_field(table, "host_label", where, HOST_LABEL),
-        protocol=protocol,
+        protocol=instrumentation_protocol(table, where),
         contract_version=text_field(table, "contract_version", where),
         contract_sha256=text_field(table, "contract_sha256", where, CONTRACT_ID),
         reason=text_field(table, "reason", where),
@@ -134,17 +167,36 @@ def load_overhead_selection(path: Path = DEFAULT_OVERHEAD_EVIDENCE) -> OverheadS
         raise EvidenceError(
             f"Overhead evidence keys must be {sorted(SELECTION_KEYS)}, got {sorted(parsed)}"
         )
-    accepted = parsed["accepted"]
-    if not isinstance(accepted, list):
-        raise EvidenceError("Overhead evidence accepted must be a list of verdict entries")
-    entries = tuple(overhead_entry(table, index) for index, table in enumerate(accepted))
-    keys = [(entry.sha256, entry.host_label, entry.protocol) for entry in entries]
-    if len(set(keys)) != len(keys):
-        raise EvidenceError("Overhead evidence accepts the same verdict group more than once")
+    for key, what in (("required", "measurements"), ("accepted", "verdict entries")):
+        if not isinstance(parsed[key], list):
+            raise EvidenceError(f"Overhead evidence {key} must be a list of {what}")
+    required = tuple(
+        required_measurement(table, index) for index, table in enumerate(parsed["required"])
+    )
+    if len(set(required)) != len(required):
+        raise EvidenceError("Overhead evidence requires the same measurement more than once")
+    entries = tuple(overhead_entry(table, index) for index, table in enumerate(parsed["accepted"]))
+    # One accepted verdict per required measurement: the gate judges each measurement once.
+    accepted_for = [RequiredMeasurement(entry.protocol, entry.host_label) for entry in entries]
+    for measurement in accepted_for:
+        if measurement not in required:
+            raise EvidenceError(
+                f"Overhead evidence accepts a verdict for {measurement.protocol} on "
+                f"{measurement.host_label}, which it does not require"
+            )
+        if accepted_for.count(measurement) > 1:
+            raise EvidenceError(
+                f"Overhead evidence accepts more than one verdict for {measurement.protocol} on "
+                f"{measurement.host_label}"
+            )
     return OverheadSelection(
         version=text_field(parsed, "version", "Overhead evidence", SELECTION_VERSION),
         sha256=canonical_sha256(parsed)[:HASH_DIGITS],
         evaluation_contract=text_field(parsed, "evaluation_contract", "Overhead evidence"),
+        acceptance_protocol=text_field(
+            parsed, "acceptance_protocol", "Overhead evidence", ACCEPTANCE_PROTOCOL
+        ),
+        required=required,
         accepted=entries,
     )
 
@@ -163,11 +215,19 @@ def read_json_object(raw: bytes, name: str) -> dict:
     return value
 
 
-def verdict_group(verdict: dict, entry: OverheadEntry, threshold: float) -> dict:
-    """The one group of a verdict the entry accepts, after checking the verdict's identity."""
-    if verdict.get("method") != VERDICT_METHOD or verdict.get("protocol") != VERDICT_PROTOCOL:
+def verdict_group(
+    verdict: dict, entry: OverheadEntry, threshold: float, acceptance_protocol: str
+) -> dict:
+    """The one group of a verdict the entry accepts, after checking the verdict's identity.
+
+    overhead_verdict writes one combined group per set of matching settings, so a file that
+    combined attempts of one protocol and host under differing settings (another task or model)
+    has more than one such group and is refused: an accepted verdict file must hold exactly one
+    group for its (host_label, protocol).
+    """
+    if verdict.get("method") != VERDICT_METHOD or verdict.get("protocol") != acceptance_protocol:
         raise EvidenceUnusable(
-            f"it is not an {VERDICT_METHOD} verdict under {VERDICT_PROTOCOL} "
+            f"it is not an {VERDICT_METHOD} verdict under the declared {acceptance_protocol} "
             f"(method {verdict.get('method')!r}, protocol {verdict.get('protocol')!r})"
         )
     judged = verdict.get("contract") if isinstance(verdict.get("contract"), dict) else {}
@@ -177,9 +237,11 @@ def verdict_group(verdict: dict, entry: OverheadEntry, threshold: float) -> dict
             f"it was judged under {judged.get('version')!r} ({judged.get('sha256')!r}), not the "
             f"declared {declared[0]} ({declared[1]})"
         )
+    if not isinstance(verdict.get("groups"), list):
+        raise EvidenceUnusable("its groups are not a list")
     groups = [
         group
-        for group in verdict.get("groups") or []
+        for group in verdict["groups"]
         if isinstance(group, dict)
         and isinstance(group.get("settings"), dict)
         and group["settings"].get("host_label") == entry.host_label
@@ -198,6 +260,12 @@ def verdict_group(verdict: dict, entry: OverheadEntry, threshold: float) -> dict
         )
     if group.get("verdict") not in VERDICT_OUTCOMES:
         raise EvidenceUnusable(f"its verdict {group.get('verdict')!r} is not a known verdict")
+    # A verdict written before deviations were recorded has no flag.
+    deviated = group.get("deviated", False)
+    if not isinstance(deviated, bool):
+        raise EvidenceUnusable(f"its deviated flag {deviated!r} is not true or false")
+    if deviated:
+        raise EvidenceUnusable("it includes a deviated attempt, which cannot count as evidence")
     return group
 
 
@@ -209,7 +277,10 @@ def attempt_summary(attempt: object) -> dict | None:
 
 
 def judge_overhead_entry(
-    entry: OverheadEntry, given: dict[str, tuple[str, bytes]], threshold: float
+    entry: OverheadEntry,
+    given: dict[str, tuple[str, bytes]],
+    threshold: float,
+    acceptance_protocol: str,
 ) -> dict:
     """One declared verdict group's outcome, or why it cannot count."""
     record = {
@@ -220,12 +291,12 @@ def judge_overhead_entry(
         "accepted_because": entry.reason,
     }
     if entry.sha256 not in given:
-        reason = f"declared verdict {entry.sha256[:12]}â€¦ was not given"
+        reason = f"declared verdict {entry.sha256[:12]}... was not given"
         return gate_outcome(record, "not_evaluated", reason)
     name, raw = given[entry.sha256]
     record["file"] = name
     try:
-        group = verdict_group(read_json_object(raw, name), entry, threshold)
+        group = verdict_group(read_json_object(raw, name), entry, threshold, acceptance_protocol)
     except EvidenceUnusable as error:
         return gate_outcome(record, "not_evaluated", f"{name}: {error}")
     attempts = group.get("attempts") if isinstance(group.get("attempts"), list) else []
@@ -259,7 +330,7 @@ def combined_outcome(outcomes: list[str]) -> str:
 def overhead_gate(
     contract: Contract, selection: OverheadSelection, verdict_paths: list[Path]
 ) -> dict:
-    """The instrumentation-overhead gate from the declared verdicts among the given files."""
+    """The instrumentation-overhead gate: every required measurement's accepted verdict."""
     threshold = contract.max_median_wall_time_increase
     gate: dict = {
         "threshold": threshold,
@@ -267,6 +338,11 @@ def overhead_gate(
             "version": selection.version,
             "sha256": selection.sha256,
             "evaluation_contract": selection.evaluation_contract,
+            "acceptance_protocol": selection.acceptance_protocol,
+            "required": [
+                {"protocol": need.protocol, "host_label": need.host_label}
+                for need in selection.required
+            ],
         },
     }
     if selection.evaluation_contract != contract.version:
@@ -275,23 +351,35 @@ def overhead_gate(
             f"{selection.evaluation_contract}, not {contract.version}"
         )
         return gate_outcome(gate, "not_evaluated", reason)
-    if not selection.accepted:
-        return gate_outcome(
-            gate, "not_evaluated", f"No overhead evidence declared in {selection.version}"
-        )
+    if not selection.required:
+        reason = f"{selection.version} requires no measurement, so the gate cannot pass"
+        return gate_outcome(gate, "not_evaluated", reason)
     given, problems = read_given(verdict_paths)
     declared = {entry.sha256 for entry in selection.accepted}
-    verdicts = [judge_overhead_entry(entry, given, threshold) for entry in selection.accepted]
+    verdicts = [
+        judge_overhead_entry(entry, given, threshold, selection.acceptance_protocol)
+        for entry in selection.accepted
+    ]
+    accepted_for = {(entry.protocol, entry.host_label) for entry in selection.accepted}
+    missing = [
+        f"{need.protocol} on {need.host_label}"
+        for need in selection.required
+        if (need.protocol, need.host_label) not in accepted_for
+    ]
     gate |= {
         "verdicts": verdicts,
+        "missing": missing,
         "unreadable_files": problems,
         # Given but not declared: recorded so a reader sees they were not counted.
         "undeclared_files": sorted(name for sha, (name, _) in given.items() if sha not in declared),
     }
-    outcome = combined_outcome([verdict["outcome"] for verdict in verdicts])
+    outcomes = [verdict["outcome"] for verdict in verdicts]
+    outcome = combined_outcome(outcomes + ["not_evaluated"] * len(missing))
     if outcome == "pass":
         return gate_outcome(gate, "pass")
     reasons = [verdict["reason"] for verdict in verdicts if verdict["outcome"] != "pass"]
+    if missing:
+        reasons.append(f"no accepted verdict for {', '.join(missing)}")
     return gate_outcome(gate, outcome, "; ".join(reasons + problems))
 
 
@@ -353,6 +441,22 @@ def client_latencies(report: dict) -> list[float]:
     return values
 
 
+def run_consistency(report: dict) -> tuple[list[str], bool, int]:
+    """The model states seen, whether the serving key changed, and the never-visible count."""
+    states = report.get("model_states_seen")
+    if not isinstance(states, list) or not all(isinstance(state, str) for state in states):
+        raise EvidenceUnusable("its model_states_seen is not a list of states")
+    changed = report.get("serving_key_changed")
+    if not isinstance(changed, bool):
+        raise EvidenceUnusable(f"its serving_key_changed {changed!r} is not true or false")
+    never = report.get("steps_never_visible")
+    unseen = never.get("count") if isinstance(never, dict) else None
+    # type() rather than isinstance(): a JSON true or false is not a count.
+    if type(unseen) is not int or unseen < 0:
+        raise EvidenceUnusable(f"its steps_never_visible count {unseen!r} is not a count")
+    return states, changed, unseen
+
+
 def latency_gate(
     contract: Contract, evidence: LatencyEvidence | None, expected_model: dict[str, str]
 ) -> dict:
@@ -394,22 +498,25 @@ def latency_gate(
     if gate["report"]["status"] != "completed":
         reason = f"The measurement run is {gate['report']['status']}, not completed"
         return gate_outcome(gate, "inconclusive", reason)
-    if (
-        report.get("serving_key_changed") is not False
-        or len(report.get("model_states_seen") or []) != 1
-    ):
+    try:
+        states, changed, unseen = run_consistency(report)
+    except EvidenceUnusable as error:
+        return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
+    # check_latency_identity proved the final state is ready; it must be the only state seen.
+    if changed or states != [report["model_status"]["state"]]:
         return gate_outcome(gate, "inconclusive", "The served model changed during the run")
-    never = report.get("steps_never_visible")
-    unseen = never.get("count") if isinstance(never, dict) else None
     if unseen != 0:
-        reason = f"{unseen!r} step(s) never became visible; a p95 over the rest would flatter it"
+        reason = f"{unseen} step(s) never became visible; a p95 over the rest would flatter it"
         return gate_outcome(gate, "inconclusive", reason)
     try:
         values = client_latencies(report)
     except EvidenceUnusable as error:
         return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
     p95 = nearest_rank(sorted(values), LATENCY_PERCENT)
-    gate |= {"value_seconds": p95, "steps_measured": len(values)}
+    gate |= {"value_seconds": p95, "steps_measured": len(values), "min_steps": MIN_LATENCY_STEPS}
+    if len(values) < MIN_LATENCY_STEPS:
+        reason = f"{len(values)} steps measured, fewer than the gate's {MIN_LATENCY_STEPS}"
+        return gate_outcome(gate, "inconclusive", reason)
     if p95 <= threshold:
         return gate_outcome(gate, "pass")
     return gate_outcome(gate, "fail", f"p95 {p95:.3f} s is above the {threshold} s limit")
