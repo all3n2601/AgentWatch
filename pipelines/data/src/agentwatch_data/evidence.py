@@ -56,12 +56,13 @@ from agentwatch_data.replay_evidence import (
 from agentwatch_data.replay_journal import read_journal
 
 EVIDENCE_FILES = (RESULTS_FILE, SAMPLES_FILE)  # all an entry may hold
+VLLM_CHANGES_FILE = "vllm-metrics-changes.jsonl"
 STAGING_PREFIX = ".adding-"  # hidden, and excluded from DVC snapshots by .dvcignore
 REPLAY_PREFIX = "replay"
 # Every file a replay experiment entry may hold, as a POSIX path relative to the entry.
 # vllm-metrics-changes.jsonl is the vLLM server's metric changes a run on the vLLM backend
 # records beside its journal (agentwatch_agent.runner.VLLM_CHANGE_LOG_FILE); it is stored with
-# the run's evidence and read by no feature.
+# the run's evidence and read by no feature, but every line must be a JSON object.
 # [0-9], not \d, which would also match non-ASCII digits.
 EXPERIMENT_FILE = re.compile(
     r"\A(?:experiment\.json"
@@ -261,7 +262,29 @@ def read_experiment_entry(path: Path) -> tuple[Experiment, dict[str, str]]:
     for name in hashes:
         if name.endswith(f"/{JOURNAL_FILE}"):
             read_journal(path / name)
+        elif name.endswith(f"/{VLLM_CHANGES_FILE}"):
+            check_metric_changes(path / name)
     return experiment, hashes
+
+
+def check_metric_changes(path: Path) -> None:
+    """Refuse a vLLM metric-change log unless every line is one JSON object.
+
+    No feature reads the log, but the store keeps only evidence that can be read back; a
+    blank line is refused too, since the recorder writes none.
+    """
+    try:
+        text = read_bounded(path).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ReplayEvidenceError(f"{path.name} is not UTF-8") from error
+    for number, line in enumerate(text.splitlines(), start=1):
+        try:
+            row = parse_json(line)
+        except ValueError as error:
+            reason = getattr(error, "msg", error)
+            raise ReplayEvidenceError(f"{path.name} line {number}: {reason}") from error
+        if not isinstance(row, dict):
+            raise ReplayEvidenceError(f"{path.name} line {number}: must be a JSON object")
 
 
 def refuse_hidden_references(manifest: bytes) -> None:
