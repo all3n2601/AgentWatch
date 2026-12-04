@@ -11,6 +11,7 @@ import {
   setUserStatusAction,
 } from "@/lib/admin-actions";
 import { formatKeyTime } from "@/lib/own-keys";
+import { revokeKeysChoice } from "@/lib/revoke-keys-choice";
 import { AdminAlert } from "./admin-alert";
 import { ConfirmSheet } from "./confirm-sheet";
 import { LinkNotice } from "./link-notice";
@@ -32,8 +33,8 @@ const ROLE_LABEL: Record<UserRow["role"], string> = {
 };
 
 /**
- * The enterprise's users. Deactivating (optionally revoking the SDK keys the user created) and
- * the reset dialog (issue a reset link, or sign the user out everywhere now) ask for
+ * The enterprise's users. Deactivating (revoking the SDK keys the user created only when the
+ * admin ticks it, with their number shown) and the reset dialog (issue a reset link, or sign the user out everywhere now) ask for
  * confirmation; reactivating is one click. A reset link is shown once in a notice below the
  * table.
  */
@@ -42,8 +43,9 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
   const links = useRevealedLink();
   const [busy, startReactivate] = React.useTransition();
   const [failure, setFailure] = React.useState<string | null>(null);
-  // Ticked by default: a deactivated user's keys are usually meant to stop working too.
-  const [revokeKeys, setRevokeKeys] = React.useState(true);
+  // Unticked by default: keys belong to the enterprise and may feed production pipelines, and
+  // reactivating the user does not bring a revoked key back.
+  const [revokeKeys, setRevokeKeys] = React.useState(false);
   const revokeHintId = React.useId();
 
   if (users.length === 0)
@@ -68,6 +70,7 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
 
   const target = flow.target;
   const resetting = target?.action === "reset";
+  const keyChoice = revokeKeysChoice(target?.user.activeKeysCreated ?? null);
 
   return (
     <div className="space-y-3">
@@ -118,8 +121,8 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
                           size="pill"
                           aria-label={`Deactivate ${user.email}`}
                           onClick={(event) => {
-                            // Each deactivation starts with the option ticked.
-                            setRevokeKeys(true);
+                            // Each deactivation starts with the option unticked.
+                            setRevokeKeys(false);
                             flow.ask(
                               { user, action: "deactivate" },
                               event.currentTarget,
@@ -207,7 +210,7 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
             : setUserStatusAction(
                 target.user.userId,
                 "deactivated",
-                revokeKeys,
+                keyChoice.offered && revokeKeys,
               );
         }}
         alternate={
@@ -241,29 +244,32 @@ export function UserTable({ users }: { users: readonly UserRow[] }) {
         onClose={flow.close}
         onCloseFocus={flow.onCloseFocus}
       >
-        {!resetting && (
-          <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl py-2.5 text-sm font-medium text-ink has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-brand/40">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-5 shrink-0 accent-brand-strong outline-none"
-              checked={revokeKeys}
-              onChange={(event) => setRevokeKeys(event.target.checked)}
-              aria-describedby={revokeHintId}
-            />
-            <span className="min-w-0">
-              Also revoke their keys
-              <span
-                id={revokeHintId}
-                className="mt-1 block text-xs font-normal text-ink-muted"
-              >
-                Revokes every active SDK key this user created, and they stay
-                revoked if you reactivate the user. Keys belong to the
-                enterprise, so keys other members created keep working.
-                Unticked, the keys this user created keep working.
+        {!resetting &&
+          (keyChoice.offered ? (
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl py-2.5 text-sm font-medium text-ink has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-brand/40">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-5 shrink-0 accent-brand-strong outline-none"
+                checked={revokeKeys}
+                onChange={(event) => setRevokeKeys(event.target.checked)}
+                aria-describedby={revokeHintId}
+              />
+              <span className="min-w-0">
+                {keyChoice.label}
+                <span
+                  id={revokeHintId}
+                  className="mt-1 block text-xs font-normal text-ink-muted"
+                >
+                  Unticked, the keys this user created keep working. Ticked,
+                  they are revoked and stay revoked if you reactivate the user.
+                  Keys belong to the enterprise, so keys other members created
+                  keep working either way.
+                </span>
               </span>
-            </span>
-          </label>
-        )}
+            </label>
+          ) : (
+            <p className="py-2.5 text-sm text-ink-muted">{keyChoice.text}</p>
+          ))}
       </ConfirmSheet>
     </div>
   );

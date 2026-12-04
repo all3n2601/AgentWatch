@@ -268,7 +268,7 @@ test("an admin issues a reset link shown once, and the user resets and is signed
   );
 });
 
-test("deactivating revokes the member's keys by default, and unticking keeps them", async ({
+test("deactivating keeps the member's keys unless the admin ticks the counted option", async ({
   page,
   browser,
   request,
@@ -289,15 +289,17 @@ test("deactivating revokes the member's keys by default, and unticking keeps the
     "Actions",
   ]);
 
+  // The option names how many keys it would revoke and starts unticked; ticking it revokes them.
   await page
     .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
     .click();
   const sheet = page.getByRole("dialog");
   const revoke = sheet.getByRole("checkbox", {
-    name: "Also revoke their keys",
+    name: "Also revoke the 1 SDK key they created",
   });
-  await expect(revoke).toBeChecked();
+  await expect(revoke).not.toBeChecked();
   await expect(sheet).toContainText("keys other members created keep working");
+  await revoke.check();
   await sheet.getByRole("button", { name: "Deactivate user" }).click();
   await expect(
     page.getByText(
@@ -312,13 +314,23 @@ test("deactivating revokes the member's keys by default, and unticking keeps the
     expect.arrayContaining(["key.revoked", "user.status_changed"]),
   );
 
-  // Reactivate, sign in again, make a second key and deactivate with the box unticked.
+  // Reactivated with no active key left, the dialog says there is nothing to revoke.
   await page
     .getByRole("button", { name: `Reactivate ${MEMBER_EMAIL}` })
     .click();
-  await expect(
-    page.getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` }),
-  ).toBeVisible();
+  await page
+    .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "They have created no active SDK keys, so no key is revoked.",
+  );
+  await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  // Sign in again, make a second key and deactivate without touching the option.
   const again = await newSignedOutPage(browser, baseUrlOf(testInfo));
   await again.page.goto("/login");
   await submitSignIn(again.page, MEMBER_EMAIL, MEMBER_PASSWORD);
@@ -332,10 +344,13 @@ test("deactivating revokes the member's keys by default, and unticking keeps the
   await page
     .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
     .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("checkbox", { name: "Also revoke their keys" })
-    .uncheck();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("checkbox", {
+        name: "Also revoke the 1 SDK key they created",
+      }),
+  ).not.toBeChecked();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Deactivate user" })

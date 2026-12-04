@@ -312,13 +312,16 @@ count is claimed.
   Suspending also expires every unused invite and password-reset link of that enterprise, so
   reactivating does not bring old links back; issue new ones.
 - **Deactivate a user** (Users table > Actions): revokes that user's sessions and expires their
-  unused password-reset link (reactivating does not bring it back; issue a new one). The dialog's
-  **Also revoke their keys** option is ticked by default: it revokes, in the same transaction,
-  every active SDK key whose creator is that user, with one `key.revoked` audit event per key
-  (detail `reason: creator_deactivated`). SDK keys belong to the enterprise, and the key's
-  creator is its only link to a user, so keys other members created keep working, and a revoked
-  key stays revoked if you reactivate the user. Untick it to keep the user's keys working (for
-  example a CI key you will hand to someone else); revoke those later yourself if needed.
+  unused password-reset link (reactivating does not bring it back; issue a new one). It does not
+  touch SDK keys unless you tick the dialog's key option, which is unticked every time the dialog
+  opens and names how many keys it would revoke ("Also revoke the 3 SDK keys they created",
+  counted from the enterprise's key list when the page loaded). Ticked, it revokes, in the same
+  transaction, every active SDK key whose creator is that user, with one `key.revoked` audit
+  event per key (detail `reason: creator_deactivated`). SDK keys belong to the enterprise and may
+  feed production pipelines, and the key's creator is its only link to a user, so keys other
+  members created keep working, and a revoked key stays revoked if you reactivate the user. When
+  the user has created no active key the dialog says so and offers nothing to revoke; when the
+  key list could not be read it offers the option without a number.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
   it on its next use. Revocation is permanent; the key stays listed as revoked.
 - Every one of these is a confirm step in the UI, and each writes an audit event.
@@ -447,8 +450,8 @@ Read these before exposing the app to an enterprise.
 12. Every failed sign-in appends a `login.failed` audit row without a credential, so anyone who
     can reach the worker can grow `audit_events` and push admin events off the first audit pages.
 13. Invites cannot be listed or revoked and last 7 days, including a platform admin invite.
-14. SDK keys outlive their creator unless the admin leaves "Also revoke their keys" ticked when
-    deactivating; a key with no recorded creator is never revoked that way.
+14. SDK keys outlive their creator unless the admin ticks the Deactivate dialog's key option
+    (unticked by default); a key with no recorded creator is never revoked that way.
 15. `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters and its guesses are not throttled; use
     32 random bytes and keep the worker off untrusted networks.
 16. The per-request cost of resolving a credential (an extra connection and a `last_seen_at`

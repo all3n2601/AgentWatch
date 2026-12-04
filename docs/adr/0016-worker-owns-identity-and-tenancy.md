@@ -180,8 +180,10 @@ These are stated so reviewers and operators do not assume more isolation than ex
     `status: deactivated`) revokes, in the deactivation's transaction, every active key whose
     `created_by` is that user, writing one `key.revoked` event per key (detail
     `reason: creator_deactivated`). The field defaults to `false` so existing clients keep their
-    behaviour; the admin dashboard sends `true` unless the admin unticks "Also revoke their
-    keys". A key with a `NULL` creator, or one created by another member, is never revoked this
+    behaviour; the admin dashboard sends `true` only when the admin ticks its Deactivate
+    dialog's key option ("Also revoke the N SDK keys they created", unticked by default since
+    2026-12-04, because keys may feed production pipelines and reactivation does not restore
+    them). A key with a `NULL` creator, or one created by another member, is never revoked this
     way, and reactivating the user does not restore revoked keys.
 15. **Service token strength.** `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters, and
     attempts to guess it are not rate limited or counted. Use at least 32 random bytes (for
