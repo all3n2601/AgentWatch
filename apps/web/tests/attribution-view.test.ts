@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   attributionPageSchema,
   FEATURE_VERSION,
+  FEATURE_VERSION_V1,
 } from "../lib/attribution-schema";
 import {
   attributionRow,
@@ -263,15 +264,66 @@ test("a feature row that disagrees with its record is malformed", () => {
   );
 });
 
-test("only step-features-v2 rows are read; a stored v1 row is malformed", () => {
+/** A record stored before step-features-v2: a v1 feature row, without counter fields. */
+function v1Record(
+  stepId: string,
+  extra: Parameters<typeof attributionRecord>[2] = {},
+) {
+  const feature = featureRow(RUN_ID, stepId, { counters: false });
+  const features = feature.features as Record<string, unknown>;
+  for (const name of [
+    "cpu_psi_stall_fraction",
+    "cgroup_psi_stall_fraction",
+    "cgroup_cpu_usage_rate",
+    "cpu_window_seconds",
+  ])
+    delete features[name];
+  delete feature.counter_sample_ids;
+  feature.feature_version = FEATURE_VERSION_V1;
+  const record = attributionRecord(RUN_ID, stepId, { ...extra, feature });
+  record.feature_version = FEATURE_VERSION_V1;
+  return record;
+}
+
+test("a stored step-features-v1 row is read with the v1 definition, not as malformed", () => {
   assert.equal(FEATURE_VERSION, "step-features-v2");
-  const v1Feature = featureRow(RUN_ID, "step-1", { counters: false });
-  v1Feature.feature_version = "step-features-v1";
-  const v1Record = attributionRecord(RUN_ID, "step-1", { feature: v1Feature });
-  v1Record.feature_version = "step-features-v1";
+  const result = valid(attributionItem(1, v1Record("step-1")));
+  assert.equal(result.featureVersion, "step-features-v1");
+  assert.equal(result.currentFeatures, false);
+  assert.equal(valid(withModel(scored(CONFIDENT_CPU))).currentFeatures, true);
+});
+
+test("a feature version this view does not know is malformed", () => {
+  const feature = featureRow(RUN_ID, "step-1");
+  feature.feature_version = "step-features-v9";
+  const record = attributionRecord(RUN_ID, "step-1", { feature });
+  record.feature_version = "step-features-v9";
   assert.match(
-    malformed(attributionItem(1, v1Record)).reasons.join(" "),
-    /step-features-v1 is not step-features-v2/,
+    malformed(attributionItem(1, record)).reasons.join(" "),
+    /step-features-v9 is not one this view reads/,
+  );
+  // A v1 record whose row claims v2 is caught by the version check.
+  const mixed = v1Record("step-1");
+  (mixed.feature_row as Record<string, unknown>).feature_version =
+    FEATURE_VERSION;
+  malformed(attributionItem(1, mixed));
+});
+
+test("a v1 run that gets a v2 pass under one key shows two labelled groups", () => {
+  const rows = [
+    row(attributionItem(1, v1Record("step-1"))),
+    row(attributionItem(2, v1Record("step-2"))),
+    row(attributionItem(3, attributionRecord(RUN_ID, "step-1"))),
+    row(attributionItem(4, attributionRecord(RUN_ID, "step-2"))),
+  ];
+  assert.ok(rows.every((r) => r.kind === "valid"));
+  const groups = comparisonGroups(rows);
+  assert.deepEqual(
+    groups.map((g) => [g.featureVersion, g.current, g.currentFeatures, g.rows]),
+    [
+      ["step-features-v2", true, true, 2],
+      ["step-features-v1", true, false, 2],
+    ],
   );
 });
 
@@ -299,6 +351,40 @@ test("missing counter brackets stay null, and a window without its stall fractio
       1,
       attributionRecord(RUN_ID, "step-1", { feature: negative }),
     ),
+  );
+});
+
+test("counter features need exactly their two readings each, and a started step", () => {
+  const reasonsFor = (change: (feature: Record<string, unknown>) => void) => {
+    const feature = featureRow(RUN_ID, "step-1");
+    change(feature);
+    return malformed(
+      attributionItem(1, attributionRecord(RUN_ID, "step-1", { feature })),
+    ).reasons.join(" ");
+  };
+  const ids = (feature: Record<string, unknown>) =>
+    feature.counter_sample_ids as string[];
+  assert.match(
+    reasonsFor((f) => ids(f).pop()),
+    /exactly its two bracketing readings/,
+  );
+  assert.match(
+    reasonsFor((f) => {
+      (f.features as Record<string, unknown>).cgroup_cpu_usage_rate = null;
+    }),
+    /exactly its two bracketing readings/,
+  );
+  assert.match(
+    reasonsFor((f) => {
+      ids(f)[1] = ids(f)[0];
+    }),
+    /repeat/,
+  );
+  assert.match(
+    reasonsFor((f) => {
+      (f.window as Record<string, unknown>).started_tick_ns = null;
+    }),
+    /never started has counter features/,
   );
 });
 
