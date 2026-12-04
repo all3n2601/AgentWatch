@@ -21,12 +21,12 @@ test pair and can never count for a real pair. The run procedure is in
 
   | Field | Value |
   | --- | --- |
-  | `training_version` | to be committed before the session |
-  | `calibration_version` | to be committed before the session |
-  | `classifier_sha256` | to be committed before the session |
-  | `regressor_sha256` | to be committed before the session |
-  | `preprocessing_sha256` | to be committed before the session |
-  | `calibration_sha256` | to be committed before the session |
+  | `training_version` | `training-v3+71c4dd58` |
+  | `calibration_version` | `calibration-v1+08119e78` |
+  | `classifier_sha256` | `5f5124fc89b2f9aedaf547e960e12900fdf9b945006f0f6d934cd03dba9c2c25` |
+  | `regressor_sha256` | `bc9fd0926c74955fc309ecd074aaee0ee7ac19ec257714c3d00e148f19f7a7ad` |
+  | `preprocessing_sha256` | `fcbe45d0d4394b947361af81679646d61aa8207871cd4dbc8092f921aea68465` |
+  | `calibration_sha256` | `2413790a77cbab993cafdcdb7463d421661752b5e4e7c758feb176fa12174d97` |
 
 - **Served as.** `AGENTWATCH_MODEL_CANDIDATES_DIR` and `AGENTWATCH_MODEL_CALIBRATION_DIR` name the
   pair's folders and `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` is set, because the pair blocks
