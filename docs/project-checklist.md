@@ -2496,6 +2496,34 @@ reviewed or merged). Operator steps and what a member can see:
 - [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
   are built (see above).
 
+### Per-minute live record roll-up — 2026-12-03
+
+Branch `feature/live-record-minute-rollup` (base `fix/enterprise-home-and-search`, which it uses
+nothing from; split on 2026-12-04 from `feature/live-and-platform-analysis`, PR #121, where it was
+built on `feature/admin-customer-health-and-server-load`; not reviewed or merged). Its reader, the
+Server load analysis, is `feature/admin-customer-health-and-server-load-pages`, stacked on it.
+Design: [ADR 0017](adr/0017-live-record-minute-rollup.md); operation and recovery:
+[live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009).
+
+- [x] Migration `0009_live_record_minutes.sql` and per-batch counting at ingestion
+  (`agentwatch_worker/ingest_rollup.py`, called from `LiveStore` in the accepting transaction);
+  roll-up chosen over a `received_at` index with `EXPLAIN ANALYZE` measurements and recorded in
+  ADR 0017. Regression tests in `services/worker/tests/test_ingest_rollup.py`: totals match a
+  fresh count, a retried or duplicate batch is not counted twice, rejected batches (`409`
+  conflict, `422` invalid clock) roll their counts back, enterprise runs count under their
+  enterprise, `verify` and `rebuild`, and an upgrade from `0008` backfills exactly.
+- [x] Review of #121, 2026-12-04: migration 0009's comment, ADR 0017, `ingest_rollup.py` and the
+  live ingestion runbook agree. No API moves a run between enterprises; a run moved by hand in SQL
+  keeps its old enterprise in the roll-up until `ingest_rollup rebuild`
+  (`test_a_run_moved_by_hand_keeps_its_old_enterprise_until_rebuild`: `verify` reports it and
+  `rebuild` repairs it). The migration's comment used to say a run's owner never changes; the
+  edit is to a comment only, and the migration is not applied anywhere shared. Counting and
+  `rebuild` take only the foreign key's key-share lock and never rewrite a `live_runs` row
+  (`test_counting_and_rebuild_never_rewrite_the_run_row` compares the row's `xmin`), which the run
+  analyses' change marker (ADR 0018, on `feature/live-run-analysis-page`) relies on.
+- [ ] Not measured: the per-batch cost the roll-up adds to ingestion.
+- [ ] Still open: CI.
+
 ### Runs search and filters across the live history — 2026-12-02
 
 Branch `feature/live-runs-server-search` (from `feature/enterprise-home-live-runs`; not yet
