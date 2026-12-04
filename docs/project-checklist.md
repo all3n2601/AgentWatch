@@ -2521,6 +2521,13 @@ Design: [ADR 0017](adr/0017-live-record-minute-rollup.md); operation and recover
   `rebuild` take only the foreign key's key-share lock and never rewrite a `live_runs` row
   (`test_counting_and_rebuild_never_rewrite_the_run_row` compares the row's `xmin`), which the run
   analyses' change marker (ADR 0018, on `feature/live-run-analysis-page`) relies on.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 657 of 660 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 224 of 225 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 936 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only),
+  `test_ingest_rollup.py` and the upgrade from `0008` included. The exported contracts are
+  unchanged apart from line endings.
 - [ ] Not measured: the per-batch cost the roll-up adds to ingestion.
 - [ ] Still open: CI.
 
