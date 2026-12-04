@@ -33,6 +33,7 @@ export function loadLiveOverview(
     const api = serverLiveApi(enterprise);
     return {
       runPage: () => api.runPage(),
+      runCounts: () => api.runStateCounts(),
       // The snapshot's steps and gaps come from the service, so one record is enough.
       snapshot: (runId) => api.runSnapshot(runId, 0, { limit: 1 }),
       attributions: (runId) => api.attributions(runId),

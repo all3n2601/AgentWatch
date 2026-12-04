@@ -63,7 +63,8 @@ chunk is held in memory. Every response in this document except those of `/healt
 and the documentation routes assumes a credential; see the next section.
 Database failures return 503 without exposing connection details. Empty optional telemetry batches
 are permitted; list requests accept 1–100 runs. The dashboard initially loads 100 and offers
-older-page loading when a cursor is available.
+older-page loading when a cursor is available. The live run list can also be searched and
+filtered by state across the whole history ([below](#searching-the-live-run-list)).
 
 ## Authentication and tenancy
 
@@ -111,7 +112,7 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 | `POST /v1/auth/logout`, `GET /v1/auth/me` | yes | no | yes | no |
 | `/v1/admin/*` (enterprises, enterprise key list, users, password reset, invites, key revoke, audit) | no | no | yes | no |
 | `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
-| `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
+| `/v1/live/runs*` create, list, state counts (`GET /v1/live/runs/counts`), read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `/v1/policies/concurrency/*`, `GET /v1/live/attribution/model` | no | no | yes | yes |
 | `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
 
@@ -119,6 +120,34 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 principals; members and keys are pinned to their own enterprise and the value is ignored.
 Runs recorded before accounts existed, and runs posted by a platform principal, have no
 enterprise ("unassigned") and are visible only to platform principals.
+
+### Searching the live run list
+
+`GET /v1/live/runs` filters in PostgreSQL over every run in the caller's scope (above), so a
+search covers the whole history, not one page:
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Up to 200 characters (`MAX_RUN_SEARCH_LENGTH`); surrounding whitespace is ignored and a blank value means no search. Matches a run id by prefix of its lowercase canonical form (a full id is its own prefix), or the registered `task_id` or `model` label by case-insensitive substring. `%`, `_` and `\` match themselves. Control characters (including NUL) return `422` |
+| `state` | Repeat to keep any of `queued`, `running`, `completed`, `failed`, `cancelled` (at most five values; others return `422`) |
+| `include_counts` | `true` adds `counts: {total, matched}`: every run in the scope, and the runs matching `q` and `state` across all pages. Without it `counts` is `null` |
+
+Paging keeps the existing cursor: pass the previous page's `next_cursor` as `before` with the
+same filters. `sequence` never changes, so a filtered walk neither repeats nor skips a run,
+except one whose state changes between pages (each page lists runs by their state when it is
+read). With counts, the page and its counts are read in one `REPEATABLE READ` snapshot. Every
+value is a bound parameter. The Python SDK's `LiveClient.list_runs(search=, states=,
+include_counts=)` sends the same parameters and checks them before sending.
+
+Measured 2026-12-02 on a copy of a review database (5,929 live runs, 1,835,229 live records)
+on the development laptop: the list queries scan only `live_runs`, and `EXPLAIN ANALYZE`
+gave 1.7 ms for a state filter, 2.8 ms for a search under the `unassigned` scope and 2.8 ms
+for the counts, so no index was added. Over HTTP (20 requests each, session credential, worker
+on the same machine, no other load) the median was 44 ms for the unfiltered list without
+counts, 46-48 ms with counts or a state filter and 41-56 ms with a search (largest single
+request 80 ms), so the time is mostly per-request connection and credential work. The scan
+grows with the number of runs in a scope; revisit an index (for example a trigram index on the
+task id) when a scope holds far more runs.
 
 `GET /v1/live/runs/{UUID}/policy` shows a member or SDK key each linked policy version's target,
 version, action, limits, `restored_from`, controlled services, enforcement scope and creation

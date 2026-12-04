@@ -10,6 +10,7 @@ import {
   runSnapshotSchema,
   type LiveRunPage,
   type LiveRunSnapshot,
+  type LiveRunStateCounts,
 } from "../lib/live-api-schema";
 import {
   createLiveHomeGate,
@@ -55,6 +56,19 @@ function runPage(specs: RunSpec[], nextCursor: number | null = null) {
 }
 
 const ok = <T>(data: T): LiveApiResult<T> => ({ ok: true, data });
+
+/** Synthetic all-time counts; deliberately unlike any page so a mix-up shows. */
+const COUNTS: LiveRunStateCounts = {
+  total: 5928,
+  queued: 0,
+  running: 0,
+  completed: 5750,
+  failed: 177,
+  cancelled: 1,
+  first_created_at: "2026-10-03T08:00:00Z",
+  last_created_at: "2026-11-26T22:48:10Z",
+};
+const counted = async () => ok(COUNTS);
 const failure = (message: string): LiveApiResult<never> => ({
   ok: false,
   kind: "unavailable",
@@ -100,6 +114,7 @@ function scripted(
   overrides: {
     snapshot?: (id: string) => LiveApiResult<LiveRunSnapshot>;
     attributions?: (id: string) => LiveApiResult<AttributionPageData>;
+    counts?: () => Promise<LiveApiResult<LiveRunStateCounts>>;
     delayMs?: number;
   } = {},
 ) {
@@ -119,6 +134,8 @@ function scripted(
     peak: () => peak,
     deps: {
       runPage: () => track("list", () => page),
+      // Not logged: the tests below count step reads; the counts read has its own tests.
+      runCounts: overrides.counts ?? counted,
       snapshot: (id: string) =>
         track(`snapshot:${id}`, () =>
           (overrides.snapshot ?? ((rid) => ok(snapshotOf(rid))))(id),
@@ -308,6 +325,7 @@ test("a thrown list read is unavailable", async () => {
       runPage: async () => {
         throw new Error("boom");
       },
+      runCounts: counted,
       snapshot: async () => failure("x"),
       attributions: async () => failure("x"),
     },
@@ -409,7 +427,7 @@ test("the concurrency cap holds when reads reject or fail", async () => {
  * reads for `releaseReads()`, so a test can hold a load open and issue more requests.
  */
 function gated(specs: RunSpec[], overrides: { listFails?: boolean } = {}) {
-  const calls = { list: 0, snapshot: 0, attributions: 0 };
+  const calls = { list: 0, counts: 0, snapshot: 0, attributions: 0 };
   const open = () => {
     let release: () => void = () => undefined;
     const promise = new Promise<void>((resolve) => {
@@ -427,6 +445,11 @@ function gated(specs: RunSpec[], overrides: { listFails?: boolean } = {}) {
         ? failure("The live API could not be reached.")
         : ok(runPage(specs));
     },
+    runCounts: async () => {
+      calls.counts += 1;
+      await listGate.promise;
+      return ok(COUNTS);
+    },
     snapshot: async (id) => {
       calls.snapshot += 1;
       await readGate.promise;
@@ -441,7 +464,8 @@ function gated(specs: RunSpec[], overrides: { listFails?: boolean } = {}) {
   return {
     calls,
     deps,
-    total: () => calls.list + calls.snapshot + calls.attributions,
+    total: () =>
+      calls.list + calls.counts + calls.snapshot + calls.attributions,
     releaseList: () => listGate.release(),
     releaseReads: () => readGate.release(),
     releaseAll: () => {
@@ -490,7 +514,12 @@ test("N concurrent requests with N junk models from one user make one set of wor
   assert.ok(loads.every((load) => load === loads[0]));
   assert.equal(selectedLabel(loads[0]), "alpha");
   // 1 list + 2 runs of the resolved group x (snapshot + attributions), not 12 times that.
-  assert.deepEqual(run.calls, { list: 1, snapshot: 2, attributions: 2 });
+  assert.deepEqual(run.calls, {
+    list: 1,
+    counts: 1,
+    snapshot: 2,
+    attributions: 2,
+  });
 });
 
 test("a request for another group by the same user is busy and starts no worker read", async () => {
@@ -516,7 +545,12 @@ test("a request for another group by the same user is busy and starts no worker 
   for (const load of [busyBeta, busyUnlabelled])
     assert.deepEqual(load, { kind: "busy", message: LIVE_HOME_BUSY_MESSAGE });
   assert.equal(built, 0, "a busy request builds no API client");
-  assert.deepEqual(run.calls, { list: 1, snapshot: 2, attributions: 2 });
+  assert.deepEqual(run.calls, {
+    list: 1,
+    counts: 1,
+    snapshot: 2,
+    attributions: 2,
+  });
 });
 
 test("a different scope by the same user is busy while a load runs", async () => {
@@ -765,6 +799,7 @@ test("a rejecting load releases the user's slot so the next request can start", 
   const { gate } = newGate();
   const broken: LiveOverviewDeps = {
     runPage: async () => ok(runPage(GROUPS)),
+    runCounts: counted,
     snapshot: async () => {
       throw new Error("boom");
     },
@@ -778,4 +813,68 @@ test("a rejecting load releases the user's slot so the next request can start", 
   next.releaseAll();
   await gate.load(me, {}, () => next.deps);
   assert.equal(next.calls.list, 1);
+});
+
+test("a ready load carries the scope's all-time counts from their own read", async () => {
+  const { deps } = scripted(
+    ok(runPage([{ model: "alpha" }, { model: "alpha" }])),
+  );
+  const load = await loadLiveOverviewWith(deps, {});
+  assert.equal(load.kind, "ready");
+  assert.deepEqual(load.kind === "ready" && load.allTime, {
+    available: true,
+    value: COUNTS,
+  });
+  // The page's own figures stay the page's: 2 listed runs, not the 5,928 counted.
+  assert.equal(load.kind === "ready" && load.overview.scope.runsListed, 2);
+});
+
+test("all-time counts that cannot be read are unavailable with the reason, never zero", async () => {
+  for (const counts of [
+    async () => failure("The live API responded with HTTP 503."),
+    async (): Promise<LiveApiResult<LiveRunStateCounts>> => {
+      throw new Error("socket hang up");
+    },
+  ]) {
+    const { deps } = scripted(ok(runPage([{ model: "alpha" }])), { counts });
+    const load = await loadLiveOverviewWith(deps, {});
+    assert.equal(load.kind, "ready", "the page still renders its own runs");
+    const allTime = load.kind === "ready" ? load.allTime : null;
+    assert.equal(allTime?.available, false);
+    assert.match(
+      allTime && !allTime.available ? allTime.reason : "",
+      /^All-time totals could not be read: (The live API responded with HTTP 503\.|socket hang up)$/,
+    );
+  }
+});
+
+test("a load without its all-time counts is not kept for the cooldown", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  run.releaseAll();
+  const partial = await gate.load(me, {}, () => ({
+    ...run.deps,
+    runCounts: async () => failure("The live API could not be reached."),
+  }));
+  assert.ok(partial.kind === "ready" && !partial.allTime.available);
+  const retry = gated(GROUPS);
+  retry.releaseAll();
+  const next = await gate.load(me, {}, () => retry.deps);
+  assert.equal(retry.calls.list, 1, "the partial result was not served again");
+  assert.equal(retry.calls.counts, 1);
+  assert.ok(next.kind === "ready" && next.allTime.available);
+});
+
+test("the counts are read once per load, alongside the list, and shared by a joining request", async () => {
+  const { gate } = newGate();
+  const run = gated(GROUPS);
+  const first = gate.load(me, {}, () => run.deps);
+  const joined = gate.load(me, { model: "forged" }, () => run.deps);
+  await flush();
+  // Both scope reads start before either answers.
+  assert.deepEqual([run.calls.list, run.calls.counts], [1, 1]);
+  run.releaseAll();
+  const [a, b] = await Promise.all([first, joined]);
+  assert.equal(a, b);
+  assert.equal(run.calls.counts, 1);
 });

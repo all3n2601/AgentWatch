@@ -1,9 +1,7 @@
 import Link from "next/link";
-import { Info } from "lucide-react";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
-import { GlassPanel } from "@/components/ui/glass-panel";
 import { CampusLiveScene } from "@/components/widgets/campus-live-scene";
 import {
   EmptyState,
@@ -13,16 +11,17 @@ import {
 import { UNASSIGNED_SCOPE } from "@/lib/enterprise-scope";
 import {
   LIVE_CAMPUS_CAPTION,
+  LIVE_CAMPUS_INTERACTIVE_CAPTION,
   LIVE_LEGEND_ITEMS,
   liveCampusLabels,
   liveCampusStages,
   liveCampusTraffic,
 } from "@/lib/live-campus-status";
-import { liveScopeLine } from "@/lib/live-home-view";
+import { liveScopeDescription } from "@/lib/live-home-view";
 import type { LiveOverviewLoad } from "@/lib/live-overview-load-core";
 import { routes } from "@/lib/routes";
+import { LiveHomeHeader } from "./live-home-header";
 import {
-  LiveCallouts,
   LiveDetailPanel,
   LiveEvidencePanel,
   LiveNotes,
@@ -50,7 +49,7 @@ export function LiveHome({
 }) {
   if (load.kind === "unavailable")
     return (
-      <HomeFrame scopeName={scopeName}>
+      <HomeFrame scopeName={scopeName} enterprise={enterprise}>
         <UnavailableState
           title={
             enterprise === undefined
@@ -68,7 +67,7 @@ export function LiveHome({
     );
   if (load.kind === "busy")
     return (
-      <HomeFrame scopeName={scopeName}>
+      <HomeFrame scopeName={scopeName} enterprise={enterprise}>
         <UnavailableState
           title="Your Home is still loading"
           reason={load.message}
@@ -77,7 +76,7 @@ export function LiveHome({
     );
   if (load.kind === "empty")
     return (
-      <HomeFrame scopeName={scopeName}>
+      <HomeFrame scopeName={scopeName} enterprise={enterprise}>
         <EmptyState
           title="No runs recorded yet"
           detail={
@@ -106,45 +105,41 @@ export function LiveHome({
   const { selected } = overview;
   return (
     <>
-      {/* In the one-screen layout the scene fills the first screen, less a strip that shows the
-          evidence panel below it (the panels scroll inside the page's own main column). */}
-      <div className="fit:h-[calc(100%-4rem)] fit:shrink-0">
+      {/* In the one-screen layout the title block and the scene fill the first screen, less a
+          strip that shows the evidence panel below them (the panels scroll inside the page's
+          own main column). The title block is in normal flow above the scene, not floating
+          over it, so its scope lines (a 128-character model label included) never cover the
+          scene's building chips. */}
+      <div className="flex flex-col gap-3 fit:h-[calc(100%-4rem)] fit:shrink-0">
+        <LiveHomeHeader
+          scopeName={scopeName}
+          unassigned={enterprise === UNASSIGNED_SCOPE}
+          overview={overview}
+          listTruncated={load.listTruncated}
+          allTime={load.allTime}
+        />
         <CampusLiveScene
-          header={<PageHeader title="Home" description={scopeName} />}
+          className="fit:min-h-0 fit:flex-1"
           stages={liveCampusStages(overview)}
           traffic={liveCampusTraffic(overview)}
           labels={liveCampusLabels(overview)}
           caption={LIVE_CAMPUS_CAPTION}
+          interactiveCaption={LIVE_CAMPUS_INTERACTIVE_CAPTION}
           legendItems={LIVE_LEGEND_ITEMS}
-          legendClassName="fit:max-w-[22rem]"
+          legendSize="readable"
+          legendClassName="fit:max-w-[26rem]"
         />
       </div>
       <div className="mt-4 space-y-4">
-        {/* Below the scene, not floating over it: a long scope sentence (a 128-character model
-            label) and any number of model groups wrap here without covering the scene's
-            building chips. */}
-        <GlassPanel padding="sm" className="rounded-2xl">
-          <p className="flex items-start gap-2 text-sm text-ink-muted">
-            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span data-testid="live-home-scope" className="min-w-0 break-words">
-              {liveScopeLine({
-                scopeName,
-                unassigned: enterprise === UNASSIGNED_SCOPE,
-                scope: overview.scope,
-                modelLabel:
-                  selected.label === null ? null : selected.displayName,
-                listTruncated: load.listTruncated,
-              })}
-            </span>
-          </p>
-        </GlassPanel>
         <LiveModelSwitcher
           groups={overview.groups}
           selectedKey={selected.key}
           enterprise={enterprise}
         />
-        <LiveEvidencePanel overview={overview} />
-        <LiveCallouts overview={overview} />
+        <LiveEvidencePanel
+          overview={overview}
+          listTruncated={load.listTruncated}
+        />
         <LiveDetailPanel overview={overview} />
         <LiveNotes overview={overview} readNotes={load.notes} />
       </div>
@@ -154,16 +149,22 @@ export function LiveHome({
 
 function HomeFrame({
   scopeName,
-  actions,
+  enterprise,
   children,
 }: {
   scopeName: string;
-  actions?: React.ReactNode;
+  enterprise: string | undefined;
   children: React.ReactNode;
 }) {
   return (
     <div className="space-y-4">
-      <PageHeader title="Home" description={scopeName} actions={actions} />
+      <PageHeader
+        title="Home"
+        description={liveScopeDescription(
+          scopeName,
+          enterprise === UNASSIGNED_SCOPE,
+        )}
+      />
       {children}
     </div>
   );
@@ -178,9 +179,15 @@ export function LiveHomeLayout({ children }: { children: React.ReactNode }) {
 }
 
 /** Shown while the runs are read; announces once. */
-export function LiveHomeLoading({ scopeName }: { scopeName: string }) {
+export function LiveHomeLoading({
+  scopeName,
+  enterprise,
+}: {
+  scopeName: string;
+  enterprise: string | undefined;
+}) {
   return (
-    <HomeFrame scopeName={scopeName}>
+    <HomeFrame scopeName={scopeName} enterprise={enterprise}>
       <Skeleton label="Loading recorded runs" className="h-24" />
       <Skeleton className="h-64" />
     </HomeFrame>

@@ -47,15 +47,16 @@ export function TopBar({
         </span>
       </Link>
       {workspace && (
-        <span className="hidden border-l border-line pl-6 text-sm text-ink-muted md:block">
+        <span className="hidden shrink-0 border-l border-line pl-6 text-sm whitespace-nowrap text-ink-muted md:block">
           {workspace}
         </span>
       )}
       <SearchField
         action={searchAction}
-        className="order-last basis-full lg:order-none lg:mx-auto lg:max-w-xl lg:basis-auto"
+        // From lg the search is the one item that gives up width, so the bar stays one row.
+        className="order-last basis-full lg:order-none lg:mx-auto lg:min-w-0 lg:max-w-xl lg:flex-1 lg:basis-auto"
       />
-      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 lg:ml-0">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 lg:ml-0 lg:shrink-0 lg:flex-nowrap">
         {actions}
         <ThemeToggle
           compact

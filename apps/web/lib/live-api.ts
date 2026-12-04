@@ -4,11 +4,15 @@ import {
   type AttributionPageData,
 } from "./attribution-schema";
 import {
+  LIVE_RUN_STATES,
   MAX_LIVE_CURSOR,
   runPageSchema,
   runSnapshotSchema,
+  runStateCountsSchema,
   type LiveRunPage,
   type LiveRunSnapshot,
+  type LiveRunState,
+  type LiveRunStateCounts,
 } from "./live-api-schema";
 
 // Reads the B01 live read API. The base URL and fetch are passed in so route handlers keep
@@ -18,6 +22,8 @@ import {
 export const LIVE_API_TIMEOUT_MS = 8_000;
 export const LIVE_RUN_LIST_LIMIT = 50;
 export const LIVE_RECORD_PAGE_LIMIT = 256;
+/** Longest live-run search the worker accepts (`MAX_RUN_SEARCH_LENGTH`). */
+export const MAX_LIVE_SEARCH_LENGTH = 200;
 /** B03's largest attribution page; fewer requests to drain a run of up to 1,000 steps. */
 export const ATTRIBUTION_PAGE_LIMIT = 256;
 
@@ -46,7 +52,37 @@ const snapshotQuerySchema = z.object({
     .max(LIVE_RECORD_PAGE_LIMIT)
     .default(LIVE_RECORD_PAGE_LIMIT),
 });
-const listQuerySchema = z.object({ before: cursor.positive().optional() });
+/**
+ * Filters for the live run list, applied by the worker across the caller's whole scope:
+ * `search` matches a run id prefix or the task id or model label; `states` keeps those
+ * recorded states. `includeCounts` asks for the scope's total and the filter's matches.
+ */
+export type LiveRunListFilter = {
+  search?: string;
+  states?: readonly LiveRunState[];
+  includeCounts?: boolean;
+};
+
+// The worker refuses control characters (PostgreSQL text cannot hold NUL); refusing them here
+// returns a 400 from the web route instead of forwarding a request the worker will reject.
+const hasControlCharacter = (value: string) =>
+  [...value].some((char) => {
+    const code = char.charCodeAt(0);
+    return code < 0x20 || code === 0x7f;
+  });
+const listQuerySchema = z.object({
+  before: cursor.positive().optional(),
+  q: z
+    .string()
+    .max(MAX_LIVE_SEARCH_LENGTH)
+    .refine((value) => !hasControlCharacter(value))
+    .optional(),
+  state: z
+    .array(z.enum(LIVE_RUN_STATES))
+    .max(LIVE_RUN_STATES.length)
+    .optional(),
+  include_counts: z.literal("true").optional(),
+});
 const attributionQuerySchema = z.object({
   after: cursor.default(0),
   limit: z.coerce
@@ -71,8 +107,21 @@ export function parseSnapshotQuery(params: URLSearchParams) {
 export function parseAttributionQuery(params: URLSearchParams) {
   return attributionQuerySchema.safeParse(present(params, ["after", "limit"]));
 }
+/** A run-list request's cursor and filters, validated before they reach the worker. */
 export function parseListQuery(params: URLSearchParams) {
-  return listQuerySchema.safeParse(present(params, ["before"]));
+  const states = params.getAll("state");
+  const parsed = listQuerySchema.safeParse({
+    ...present(params, ["before", "q", "include_counts"]),
+    ...(states.length > 0 ? { state: states } : {}),
+  });
+  if (!parsed.success) return parsed;
+  const { before, q, state, include_counts } = parsed.data;
+  const filter: LiveRunListFilter = {
+    search: q,
+    states: state,
+    includeCounts: include_counts === "true",
+  };
+  return { success: true as const, data: { before, filter } };
 }
 export const isLiveRunId = (value: string) => z.uuid().safeParse(value).success;
 
@@ -106,6 +155,22 @@ async function failureOf(response: Response): Promise<LiveApiFailure> {
     // An unreadable error body is classified by its status alone.
   }
   return statusFailure(response.status);
+}
+
+/** The query string of one run-list request; the same for the worker and this app's route. */
+export function liveListQuery(
+  before: number | undefined,
+  { search, states = [], includeCounts = false }: LiveRunListFilter,
+  enterprise?: string,
+): URLSearchParams {
+  const query = new URLSearchParams({ limit: String(LIVE_RUN_LIST_LIMIT) });
+  if (before !== undefined) query.set("before", String(before));
+  if (enterprise !== undefined) query.set("enterprise", enterprise);
+  const needle = search?.trim();
+  if (needle) query.set("q", needle);
+  for (const state of [...new Set(states)].sort()) query.append("state", state);
+  if (includeCounts) query.set("include_counts", "true");
+  return query;
 }
 
 /**
@@ -172,15 +237,20 @@ export function createLiveApi(
   }
 
   return {
-    /** One page of live runs, newest first; `before` continues from a previous page. */
+    /**
+     * One page of live runs, newest first; `before` continues from a previous page read with
+     * the same `filter`.
+     */
     runPage(
       before?: number,
       signal?: AbortSignal,
+      filter: LiveRunListFilter = {},
     ): Promise<LiveApiResult<LiveRunPage>> {
-      const query = new URLSearchParams({ limit: String(LIVE_RUN_LIST_LIMIT) });
-      if (before !== undefined) query.set("before", String(before));
-      if (enterprise !== undefined) query.set("enterprise", enterprise);
-      return get(`?${query}`, runPageSchema, signal);
+      return get(
+        `?${liveListQuery(before, filter, enterprise)}`,
+        runPageSchema,
+        signal,
+      );
     },
     /** The run's current snapshot with one page of records after `after`. */
     runSnapshot(
@@ -219,6 +289,19 @@ export function createLiveApi(
         attributionPageSchema,
         signal,
       );
+    },
+    /**
+     * Every run in the same scope as `runPage` (the `enterprise` filter included), counted by
+     * state in one worker statement: all-time totals, not one page.
+     */
+    runStateCounts(
+      signal?: AbortSignal,
+    ): Promise<LiveApiResult<LiveRunStateCounts>> {
+      const query =
+        enterprise === undefined
+          ? ""
+          : `?${new URLSearchParams({ enterprise })}`;
+      return get(`/counts${query}`, runStateCountsSchema, signal);
     },
   };
 }

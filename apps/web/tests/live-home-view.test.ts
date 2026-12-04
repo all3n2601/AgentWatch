@@ -3,7 +3,13 @@ import test from "node:test";
 import {
   attributionLowerBound,
   coverageNotes,
-  liveScopeLine,
+  allTimeText,
+  groupWindowText,
+  listedWindowText,
+  liveScopeDescription,
+  learnedModelPlacement,
+  notMeasuredForLiveRuns,
+  recordedRangeText,
   stepCoverageText,
   stepsLowerBound,
   stepTimingNote,
@@ -69,34 +75,8 @@ const scope = (patch: Partial<LiveOverview["scope"]> = {}) => ({
   stepRunsSampled: 20,
   stepRunLimit: 20,
   newestRecordedAt: null,
+  oldestRecordedAt: null,
   ...patch,
-});
-
-test("the scope line states newest-N sampling and never claims all runs", () => {
-  const line = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope(),
-    modelLabel: "Qwen3 1.7B",
-    listTruncated: true,
-  });
-  assert.equal(
-    line,
-    "Newest 50 recorded runs in Acme (older runs are not counted); step figures cover the newest 20 runs of Qwen3 1.7B.",
-  );
-  assert.doesNotMatch(line, /all runs/i);
-});
-
-test("the scope line is singular-safe, names the unlabelled group plainly and omits the older-runs clause when the list is complete", () => {
-  const line = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope({ runsListed: 1, stepRunsSampled: 1 }),
-    modelLabel: null,
-    listTruncated: false,
-  });
-  assert.equal(
-    line,
-    "Newest 1 recorded run in Acme; step figures cover the newest run with no model recorded.",
-  );
 });
 
 test("lower-bound flags follow gaps and truncated attribution pages only", () => {
@@ -185,52 +165,7 @@ test("unavailable text always carries its reason and the em-dash prefix", () => 
   );
 });
 
-test("the scope line says M of the newest N runs when fewer step snapshots loaded than were sampled", () => {
-  const partial = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope({ stepRunsSampled: 20, stepRunsCovered: 14 }),
-    modelLabel: "Qwen3 1.7B",
-    listTruncated: false,
-  });
-  assert.equal(
-    partial,
-    "Newest 50 recorded runs in Acme; step figures cover 14 of the newest 20 runs of Qwen3 1.7B.",
-  );
-  const none = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope({ stepRunsSampled: 1, stepRunsCovered: 0, runsListed: 3 }),
-    modelLabel: null,
-    listTruncated: false,
-  });
-  assert.equal(
-    none,
-    "Newest 3 recorded runs in Acme; step figures cover 0 of the 1 newest run with no model recorded.",
-  );
-  const full = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope({ stepRunsSampled: 20, stepRunsCovered: 20 }),
-    modelLabel: "x",
-    listTruncated: false,
-  });
-  assert.doesNotMatch(full, / of the newest 20/);
-});
-
-test("the unassigned scope reads as runs recorded before accounts, not 'in Unassigned runs'", () => {
-  const line = liveScopeLine({
-    scopeName: "Unassigned runs",
-    unassigned: true,
-    scope: scope({ runsListed: 4, stepRunsSampled: 4, stepRunsCovered: 4 }),
-    modelLabel: "alpha",
-    listTruncated: false,
-  });
-  assert.equal(
-    line,
-    "Newest 4 runs recorded before accounts (unassigned); step figures cover the newest 4 runs of alpha.",
-  );
-  assert.doesNotMatch(line, /in Unassigned runs/);
-});
-
-test("step coverage names how many sampled runs were read, singular-safe, and matches the scope line", () => {
+test("step coverage names how many sampled runs were read, singular-safe", () => {
   const cover = (covered: number, sampled: number, label: string | null) =>
     stepCoverageText(
       { stepRunsCovered: covered, stepRunsSampled: sampled },
@@ -246,11 +181,189 @@ test("step coverage names how many sampled runs were read, singular-safe, and ma
     cover(0, 1, null),
     "0 of the 1 newest run with no model recorded",
   );
-  const line = liveScopeLine({
-    scopeName: "Acme",
-    scope: scope({ stepRunsCovered: 5, stepRunsSampled: 20 }),
-    modelLabel: "Llama3 8B",
-    listTruncated: false,
+});
+
+test("recorded ranges are UTC and as short as the range allows", () => {
+  assert.equal(
+    recordedRangeText("2026-11-26T22:38:05Z", "2026-11-26T22:48:59Z"),
+    "Nov 26, 2026, 22:38–22:48 UTC",
+  );
+  assert.equal(
+    recordedRangeText("2026-11-20T08:00:00Z", "2026-11-26T22:48:00Z"),
+    "Nov 20, 2026, 08:00 – Nov 26, 2026, 22:48 UTC",
+  );
+  assert.equal(
+    recordedRangeText("2026-11-26T22:38:01Z", "2026-11-26T22:38:59Z"),
+    "Nov 26, 2026, 22:38 UTC",
+  );
+  // An offset is converted, not dropped: 23:30 at -02:00 is the next day in UTC.
+  assert.equal(
+    recordedRangeText("2026-11-26T23:30:00-02:00", "2026-11-27T02:00:00Z"),
+    "Nov 27, 2026, 01:30–02:00 UTC",
+  );
+  assert.equal(recordedRangeText(null, "2026-11-26T22:38:00Z"), null);
+  assert.equal(recordedRangeText("garbage", "2026-11-26T22:38:00Z"), null);
+});
+
+const window = scope({
+  oldestRecordedAt: "2026-11-26T22:38:00Z",
+  newestRecordedAt: "2026-11-26T22:48:00Z",
+});
+
+test("the listed window names the newest-N page and its dates, never all runs when truncated", () => {
+  const truncated = listedWindowText(window, true);
+  assert.equal(truncated, "Newest 50 runs · Nov 26, 2026, 22:38–22:48 UTC");
+  assert.doesNotMatch(truncated, /all/i);
+  assert.equal(
+    listedWindowText({ ...window, runsListed: 7 }, false),
+    "All 7 runs · Nov 26, 2026, 22:38–22:48 UTC",
+  );
+  assert.equal(
+    listedWindowText({ ...window, runsListed: 1 }, false),
+    "The only run · Nov 26, 2026, 22:38–22:48 UTC",
+  );
+  assert.equal(listedWindowText(scope(), true), "Newest 50 runs");
+});
+
+test("the group's run-state window says how many of the listed runs it counts", () => {
+  assert.equal(
+    groupWindowText(window, 50, true),
+    "Newest 50 runs · Nov 26, 2026, 22:38–22:48 UTC",
+  );
+  assert.equal(
+    groupWindowText(window, 23, true),
+    "23 of the newest 50 runs · Nov 26, 2026, 22:38–22:48 UTC",
+  );
+  assert.equal(
+    groupWindowText({ ...window, runsListed: 7 }, 1, false),
+    "1 of all 7 runs · Nov 26, 2026, 22:38–22:48 UTC",
+  );
+});
+
+test("all-time totals come from the worker's count, with in progress only when any", () => {
+  const counts = {
+    total: 5928,
+    queued: 0,
+    running: 0,
+    completed: 5750,
+    failed: 177,
+    cancelled: 1,
+    first_created_at: "2026-10-03T08:00:00Z",
+    last_created_at: "2026-11-26T22:48:10Z",
+  };
+  assert.deepEqual(allTimeText({ available: true, value: counts }), {
+    available: true,
+    text: "5,928 runs · 5,750 completed · 177 failed · 1 cancelled · Oct 3, 2026 – Nov 26, 2026",
   });
-  assert.ok(line.endsWith(`step figures cover ${cover(5, 20, "Llama3 8B")}.`));
+  assert.equal(
+    allTimeText({
+      available: true,
+      value: {
+        ...counts,
+        total: 3,
+        queued: 1,
+        running: 1,
+        completed: 1,
+        failed: 0,
+        cancelled: 0,
+        first_created_at: "2026-11-26T01:00:00Z",
+        last_created_at: "2026-11-26T22:00:00Z",
+      },
+    }).text,
+    "3 runs · 1 completed · 0 failed · 0 cancelled · 2 in progress · Nov 26, 2026",
+  );
+});
+
+test("unreadable all-time totals keep their reason and never read as zero", () => {
+  const reading = allTimeText({
+    available: false,
+    reason:
+      "All-time totals could not be read: The live API responded with HTTP 503.",
+  });
+  assert.equal(reading.available, false);
+  assert.match(reading.text, /could not be read/);
+  assert.doesNotMatch(reading.text, /0/);
+});
+
+test("the scope description names whose runs these are; unassigned says what that means", () => {
+  assert.equal(liveScopeDescription("Acme", false), "Acme");
+  assert.equal(
+    liveScopeDescription("Unassigned runs", true),
+    "Unassigned runs, recorded before accounts or by the platform",
+  );
+});
+
+test("one not-measured line names the slowdown, the task result and an unavailable model", () => {
+  const unavailable = (reason: string) => ({
+    available: false as const,
+    reason,
+  });
+  const read = {
+    available: true as const,
+    value: { present: 1, of: 1 },
+  };
+  const items = notMeasuredForLiveRuns({
+    slowdown: unavailable("No clean-replay baseline."),
+    outcomes: unavailable("No pass or fail result."),
+    learnedModel: unavailable(
+      'The served model reports "No model configured".',
+    ),
+    telemetry: read,
+  });
+  assert.deepEqual(
+    items.map((item) => item.label),
+    [
+      "Largest observed slowdown",
+      "Task pass or fail",
+      "Learned model readings",
+    ],
+  );
+  assert.ok(items.every((item) => item.reason.length > 0));
+  // A promoted model's readings are shown in their own section, not listed as missing.
+  const promoted = notMeasuredForLiveRuns({
+    slowdown: unavailable("No clean-replay baseline."),
+    outcomes: unavailable("No pass or fail result."),
+    telemetry: read,
+    learnedModel: {
+      available: true,
+      value: {
+        state: "ready_promoted",
+        predicted: 1,
+        abstained: 0,
+        unscored: 0,
+        of: 1,
+      },
+    },
+  });
+  assert.equal(promoted.length, 2);
+});
+
+test("unread attributions leave the learned model unavailable, not in the not-measured line", () => {
+  const unread = {
+    available: false as const,
+    reason: "Attributions could not be read for any of the 2 sampled runs.",
+  };
+  const overview = {
+    slowdown: { available: false as const, reason: "No baseline." },
+    outcomes: { available: false as const, reason: "No result." },
+    // live-overview.ts gives telemetry and the learned model one reason when no row was read.
+    telemetry: unread,
+    learnedModel: unread,
+  };
+  assert.equal(learnedModelPlacement(overview), "unavailable");
+  assert.deepEqual(
+    notMeasuredForLiveRuns(overview).map((item) => item.label),
+    ["Largest observed slowdown", "Task pass or fail"],
+  );
+  // Rows were read, but the served model is not promoted: a figure live runs do not have.
+  assert.equal(
+    learnedModelPlacement({
+      telemetry: { available: true, value: { present: 0, of: 3 } },
+      learnedModel: {
+        available: false,
+        reason: 'The served model reports "Not promoted".',
+      },
+    }),
+    "not-measured",
+  );
 });

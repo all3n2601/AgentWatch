@@ -154,6 +154,8 @@ function CheckConnectionButton() {
 type SettingsTab = {
   readonly label: string;
   readonly headingId: string;
+  /** Fill the content width rather than the reading width of the preference tabs. */
+  readonly wide?: boolean;
 };
 
 /** A server-rendered tab placed ahead of the preference tabs (a member's account and keys). */
@@ -170,7 +172,7 @@ function TabSection({
   children: ReactNode;
 }) {
   return (
-    <GlassPanel className="max-w-3xl">
+    <GlassPanel className={tab.wide ? undefined : "max-w-3xl"}>
       <FieldSection title={tab.label} id={tab.headingId}>
         {children}
       </FieldSection>

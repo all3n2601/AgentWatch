@@ -344,6 +344,17 @@ def test_sdk_key_registers_run_under_its_enterprise(worker_url, tenants, auth_cl
     assert row["enterprise_id"] == tenants.first.enterprise_id
 
 
+def test_sdk_reads_state_counts_of_its_own_enterprise_only(worker_url, tenants):
+    sdk = LiveClient(worker_url, api_key=tenants.first.key_token)
+    sdk.create_run(sdk_registration("qwen3:1.7b"))
+
+    own = sdk.run_state_counts()
+    assert (own.total, own.queued) == (1, 1)
+    assert own.first_created_at is not None and own.first_created_at == own.last_created_at
+    other = LiveClient(worker_url, api_key=tenants.second.key_token).run_state_counts()
+    assert (other.total, other.first_created_at) == (0, None)
+
+
 def test_retry_with_the_same_key_is_idempotent_and_a_changed_model_conflicts(worker_url, tenants):
     sdk = LiveClient(worker_url, api_key=tenants.first.key_token)
     registration = sdk_registration("qwen3:1.7b")
