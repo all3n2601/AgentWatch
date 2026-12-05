@@ -17,10 +17,12 @@ absent evidence into a pass.
   `over_budget` fails it; a required measurement with no usable verdict keeps it
   `not_evaluated`, and a declaration that requires nothing never passes.
 - `attribution_latency` reads one `attribution-latency-v1` report, given with its SHA-256. The
-  report must name this contract version and limit, and must have measured the model pair being
-  evaluated (training and calibration versions and model file hashes) in one ready state for the
-  whole run. Its nearest-rank p95 of client latency, recomputed from its steps, is compared with
-  `max_attribution_latency_p95_seconds`; fewer than MIN_LATENCY_STEPS steps is inconclusive.
+  report must name this contract version and limit, must have measured the model pair being
+  evaluated (training and calibration versions and model file hashes, each a nonempty string) in
+  one ready state for the whole run, must come from real agent runs (`synthetic_workload` false)
+  and must record that its run completed. Its nearest-rank p95 of client latency, recomputed
+  from its steps, is compared with `max_attribution_latency_p95_seconds`; fewer than
+  MIN_LATENCY_STEPS steps is inconclusive.
 """
 
 import hashlib
@@ -67,7 +69,12 @@ LATENCY_STATISTIC = "nearest-rank p95 of client_latency_seconds"
 LATENCY_PERCENT = 95
 READY_STATES = ("ready_promoted", "ready_not_promoted")
 # Below this many measured steps the latency gate is inconclusive. Declared 2026-12-04, before any
-# report of a real model pair was measured; it is bias-v1's minimum slice size (min_slice_steps).
+# report of a real model pair was measured, by reusing bias-v1's minimum slice size
+# (min_slice_steps), not from a power calculation. It is a floor, not a confidence bound: from 20
+# steps the nearest-rank p95 stops being the maximum, and at 30 it is the 29th value, so one step
+# above the limit (3.3% of steps, within the 5% a p95 allows) passes and two (6.7%) fail. The gate
+# judges the observed p95 against the contract's limit; a pair whose p95 lies near the limit can
+# land on either side, and a margin or interval would need a new contract version.
 MIN_LATENCY_STEPS = 30
 LIMIT_SOURCE_CONTRACT = re.compile(r"\((eval-contract-v[0-9]+)\)")
 
@@ -419,6 +426,15 @@ def check_latency_identity(report: dict, contract: Contract, expected: dict[str,
     if status.get("state") not in READY_STATES:
         raise EvidenceUnusable(f"no model was serving (model state {status.get('state')!r})")
     identity = status.get("identity") if isinstance(status.get("identity"), dict) else {}
+    # A missing value must never match a report that omits the key, so every expected value is
+    # a nonempty string, and a report value equal to it is one too.
+    unnamed = sorted(
+        key for key, value in expected.items() if not isinstance(value, str) or not value.strip()
+    )
+    if not expected or unnamed:
+        raise EvidenceUnusable(
+            f"the evaluated pair has no {', '.join(unnamed) or 'identity'} to match the report to"
+        )
     differ = sorted(key for key, value in expected.items() if identity.get(key) != value)
     if differ:
         raise EvidenceUnusable(f"it measured another model pair ({', '.join(differ)} differ)")
@@ -481,7 +497,7 @@ def latency_gate(
         "file": evidence.path.name,
         "sha256": sha256,
         "report_version": report.get("report_version"),
-        "status": report.get("status", "completed"),
+        "status": report.get("status"),
         "synthetic_workload": report.get("synthetic_workload"),
         "steps": report.get("steps"),
         "poll_interval_seconds": report.get("poll_interval_seconds"),
@@ -494,7 +510,21 @@ def latency_gate(
         check_latency_identity(report, contract, expected_model)
     except EvidenceUnusable as error:
         return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
-    # A report written before `status` existed is a completed run.
+    # Only real agent runs measure the latency a served step sees; a synthetic workload never counts.
+    if report.get("synthetic_workload") is not False:
+        reason = (
+            f"{evidence.path.name}: synthetic_workload is "
+            f"{report.get('synthetic_workload')!r}; the gate needs a report of real agent runs"
+        )
+        return gate_outcome(gate, "not_evaluated", reason)
+    # Every attribution-latency-v1 report the worker writes now records `status`. One without it
+    # (written before the field existed) cannot show that its run completed, so it never counts.
+    if not isinstance(gate["report"]["status"], str):
+        reason = (
+            f"{evidence.path.name}: its status {gate['report']['status']!r} does not record "
+            "whether the run completed"
+        )
+        return gate_outcome(gate, "not_evaluated", reason)
     if gate["report"]["status"] != "completed":
         reason = f"The measurement run is {gate['report']['status']}, not completed"
         return gate_outcome(gate, "inconclusive", reason)
