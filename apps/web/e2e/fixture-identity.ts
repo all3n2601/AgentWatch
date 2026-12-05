@@ -764,6 +764,25 @@ export function createIdentityFixture() {
     return { allows: (runId) => runEnterprise.get(runId) === enterpriseParam };
   }
 
+  /**
+   * The scope a scoped read covers, as one key, the way the worker's `read_scope` decides it: a
+   * member's own enterprise id (whatever `?enterprise=` says), an admin's chosen enterprise id or
+   * "unassigned", and "all" for an admin without a scope or a request without a session.
+   */
+  function scopeKey(
+    authorization: string | undefined,
+    enterpriseParam: string | null,
+  ): { status: number } | { key: string } {
+    if (authorization === undefined) return { key: "all" };
+    const found = principalOf(authorization);
+    if (found.kind === "unauthenticated") return { status: 401 };
+    if (found.kind === "suspended") return { status: 403 };
+    const { user } = found.principal;
+    if (user.role === "enterprise_member")
+      return { key: user.enterprise_id ?? "none" };
+    return { key: enterpriseParam ?? "all" };
+  }
+
   /** Test-only controls under `/__control/identity/*`. */
   function control(
     method: string,
@@ -821,6 +840,6 @@ export function createIdentityFixture() {
     return false;
   }
 
-  return { handle, liveScope, control, reset };
+  return { handle, liveScope, scopeKey, control, reset };
 }
 export type IdentityFixture = ReturnType<typeof createIdentityFixture>;

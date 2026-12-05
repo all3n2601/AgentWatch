@@ -3098,3 +3098,181 @@ the Home, search and workspace changes, and the account changes are on
   and counts as passed.
 - [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
   in the same way; whether the product should draw it only on demand there is not decided.
+
+### Unusually slow runs and passed vs failed paths on the Analysis page — 2026-12-03
+
+Branch `feature/run-slowdown-and-path-analysis` (from `fix/enterprise-review-fixes` at `1f64733`),
+then part of #121; since 2026-12-04 on `feature/live-run-analysis-page` (from
+`fix/enterprise-home-and-search`), not yet reviewed or merged. Contract `api/openapi/analysis.json`; behaviour in
+[live ingestion](live-ingestion.md#run-analyses) and
+[the Analysis page](enterprise-accounts.md#unusually-slow-runs-and-passed-vs-failed-paths).
+
+- [x] `GET /v1/live/analysis/slow-runs`: ended runs grouped by registered task, model server and
+  limit setting; unusual is slower than the group's 95th percentile and more than twice its
+  median, with groups under 20 timed runs not judged (named constants in `run_analysis.py`);
+  extra seconds split into queue wait, model, tools, retrieval and other from each run's own
+  ticks; untimed runs counted by reason, never timed as zero; vLLM queue time as a separate
+  estimate shared by overlapping runs, never mixed into the measured parts
+  (`services/worker/tests/test_run_analysis.py`, `test_run_analysis_api.py`).
+- [x] `GET /v1/live/analysis/paths?task=&model_server=`: tasks with passed (ended `completed`)
+  and failed counts; the most common passed and failed step paths aligned by longest common
+  subsequence, failed and refused steps marked with their most common reason, rarer paths
+  counted. Both reports are read-only, scoped by `read_scope` (a forged `?enterprise=` from a
+  member changes nothing, tested), bounded to the newest 10,000 runs and 400,000 step events,
+  and say when cut.
+- [x] Python SDK `slow_runs()` and `run_paths()`, TypeScript types, and the web client validate
+  responses with zod (`tests/run-analysis.test.ts`, 16 tests with `node:test`, the repository's
+  unit runner).
+- [x] The analyses have their own page, **Analysis** (`/analysis`), in the side and mobile
+  navigation for members and admins, and Home no longer reads them (first built as two Home
+  sections; the browser test checks that a Home view makes no `/v1/live/analysis` request). The
+  page is guarded like the other workspace pages and scoped like Live and Runs: a member's own
+  enterprise whatever `?enterprise=` says, an admin's choice from the header's Enterprise
+  selector (an enterprise, Unassigned, or every enterprise), which drops `?task=` and
+  `?server=` when it changes. A one-line subtitle names the scope, with an info tooltip.
+- [x] A summary at the top answers both questions with the real numbers and links to each
+  section; a summary and its section share one worker read per view (React `cache`). Each chart
+  leads with a sentence holding the real number and a "How to read this" line; "Where the extra
+  time went" is one directly labelled bar per part, largest first and highlighted, with its share
+  of the time the drawn parts added (the lead sentence's and the chart name's denominator, so the
+  drawn shares add up to 100%); run bars are labelled on the bar where wide enough (a
+  container query) and named in a line of words; colours keep one meaning across the page (amber
+  waiting, green working, grey outside the steps, red a failed step, orange a step one path
+  skipped). Task and model server chips became `FilterSelect` menus whose values are the page
+  URLs, so the choice survives a reload (`useNavigatingChoice`, now shared with the Enterprise
+  selector). Empty, not judged and unreadable states stay distinct and no figure is filled in
+  (`tests/run-analysis.test.ts`, `tests/home-audience.test.ts`, `tests/navigation.test.ts`,
+  `tests/routes.test.ts`; `e2e/analysis.spec.ts`, 11 tests against the scripted worker; the
+  Analysis case of `e2e/auth-layout.spec.ts` at 390, 768, 1280 and 200% zoom with the axe scan).
+- [x] Checked by hand on the review copy (dev server, `?enterprise=unassigned`, and the review
+  member with a forged `?enterprise=unassigned`, which still shows only Review Co) at 1366 and
+  390 px in light and dark themes: no sideways scroll, the menus change `?task=` and `?server=`
+  by pointer and keyboard and survive a reload.
+- [x] Measured on a scratch copy of the review database (5,928 unassigned runs, 1.8M records),
+  2026-12-03, warm cache, 5 runs each: the slow-runs store call took a median 970 ms, one task's
+  paths 230 ms and the task list 28 ms. `EXPLAIN ANALYZE` with the store's own parameters: runs
+  16 ms (index on `live_runs.sequence`), steps 250 ms and vLLM counters 254 ms (sequential scans
+  of `live_records`), tasks 2 ms. No index was added: the scope here holds every record, and the
+  plans are far inside the 5 s statement timeout.
+- [x] Real numbers on that copy: 292 slow runs with 3,337 s extra, 93% of it model time (which
+  includes waiting inside the model server); for the 43 slow vLLM runs about 361 s of the model's
+  586 s extra is the queue estimate, so without it model work is about 82% of the extra.
+  `fix-window-count-r1`: 507 passed (Ollama) and 94 failed (vLLM); the failed path skips the
+  second file read and the passed path's refused call and adds a test run.
+  `fix-config-precedence-r1` on vLLM only: 9 passed, 73 failed; the most common failed path (53
+  runs) adds a second, refused patch.
+- [x] Checks on Windows, 2026-12-03, for the endpoints and the first Home sections:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 685 of 688 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the base); Playwright 219
+  of 220 (the Windows-only clipboard line ending in `sdk.spec.ts`, also failing at the base);
+  `uv run ruff check .` clean; worker `pytest` 983 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected).
+- [x] Checks on Windows, 2026-12-03, after moving the analyses to the Analysis page (web only, no
+  Python changed): `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 692 of 695
+  (the same 3 Windows-only failures); Playwright 242 of 243 (the same `sdk.spec.ts` clipboard
+  line).
+- [x] Slowest-run rows redrawn so each says its purpose (2026-12-03, web only): the run time as
+  the headline with "51.1 seconds extra · 3.2× normal" beside it (one full sentence for screen
+  readers), then one bar of the run time on one scale under two edge-to-edge brackets, "normal
+  23.1 seconds" over an empty outline (no longer a light grey fill that could read as time
+  outside the steps) and a bolder "extra 51.1 seconds" over the coloured parts; a label that does
+  not fit moves to its own line with a leader. A key in the bar's colours lists the parts largest
+  first, with parts under 1% of the extra added into "Other parts"; the slowest step, quicker
+  parts, the vLLM estimate and exact part seconds sit behind a per-row Details. The bar now adds
+  up to the run time: a part quicker than normal shortens the outline and is said in words,
+  instead of the bar being drawn longer than the run (`tests/run-analysis.test.ts`,
+  `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and 390 px, light and dark, with no
+  sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 695 of 698 (the same 3 Windows-only failures);
+  `e2e/analysis.spec.ts` and `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.
+- [x] The worker reuses each report until the runs it reads change (2026-12-03,
+  `run_analysis_cache.py`, [ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md)):
+  one report per endpoint, resolved read scope and query parameters, at most 128 per process,
+  least recently used dropped first. Every request reads the scope's change marker (count, newest
+  sequence and a `(run_id, xmin)` hash sum of its ended runs, and their policy links) and gets
+  the kept report only when it equals the marker read in that report's own snapshot. Reports gain
+  an optional `computed_at` (OpenAPI, both SDKs). Tested against PostgreSQL in
+  `test_run_analysis_cache.py` (15 tests): a repeat read with no change is not recalculated;
+  a new ended run, a state change to an ended state, late records for an ended run, an
+  enterprise reassignment (written in SQL; no API does it yet) and a policy link added to an
+  ended run each recalculate; registering, running and recording a run that has not ended, and
+  a retried batch that adds nothing, do not; members, keys, an admin per enterprise, every
+  enterprise and unassigned each get their own report; a failed calculation is not kept, a
+  failed marker read answers 503 instead of the kept report, identical concurrent misses share
+  one calculation, and the entry bound holds. Breaking the marker (no `xmin`, or no policy link
+  count) fails the late-record, reassignment and policy-link tests.
+- [x] Measured on `agentwatch_enterprise_review`, 2026-12-03, read-only: `EXPLAIN ANALYZE` of the
+  marker, six runs each, 3.0 to 5.0 ms for every enterprise's runs, 4.1 to 6.1 ms for the
+  unassigned scope (5,928 runs; a hash join of the links and two bitmap scans of
+  `live_runs_enterprise_sequence`) and 0.4 to 0.5 ms for the one-run enterprise. Through a worker
+  on that database with the platform service token, first and then five repeat requests: the
+  unassigned slow-run report 0.95 s, then 21 to 45 ms; every enterprise's 0.97 s, then 21 to 45
+  ms; one task's paths 0.23 s, then 19 to 43 ms; the task list 48 ms, then 29 to 43 ms. The
+  repeats are mostly the request's new database connection and authentication.
+- [x] Checks on Windows, 2026-12-03, for the reuse: `uv run ruff check .` clean; worker `pytest`
+  998 passed against PostgreSQL (`test_gpu_probe_script.py` deselected); `pnpm lint` and
+  `pnpm typecheck` clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); Playwright
+  `e2e/analysis.spec.ts` 11 of 11 (no web code changed).
+- [ ] Not verified: CI; behaviour under load, and the cost at larger histories (the step and
+  counter statements scan `live_records` and grow with it, and the change marker reads every
+  ended run of the scope); screen readers and browsers other than Chromium; reuse across
+  several worker processes (each keeps its own reports).
+- [ ] Still open: the web still asks the worker on every Analysis view, outside the per-user load
+  limit and the 5 s reuse (the worker now answers from its kept report while the runs are
+  unchanged); "passed" is a run that ended `completed`, not a recorded task result; tool names
+  come only from the `tool-<n>-<name>` step id convention and tool arguments are not recorded;
+  the vLLM queue estimate is server-wide; Ollama reports no queue time.
+
+### Analysis page split from #121 and Allen's review — 2026-12-04
+
+Branch `feature/live-run-analysis-page` (from `fix/enterprise-home-and-search`; replaces the run
+analysis part of #121, which also held the record roll-up and the admin analyses, now
+`feature/live-record-minute-rollup` and `feature/admin-customer-health-and-server-load-pages`).
+It does not depend on the roll-up: no file here reads `live_record_minutes`.
+
+- [x] Slow-run part shares use one denominator, the seconds the drawn parts added: the chart,
+  its accessible name, the lead and the page summary agree and add up to 100% (before: 91% and
+  11% drawn, 89% in the chart name, and "250%" with a large quicker part). Tests:
+  `tests/run-analysis.test.ts` ("a part quicker than typical never pushes a drawn share past
+  100%"), `e2e/analysis.spec.ts`.
+- [x] A request that waited for another request's calculation checks that report's marker again
+  and calculates anew when the scope changed after the shared calculation began, so a report
+  older than the request is never served (`run_analysis_cache.py`, ADR 0018 "Never stale").
+  Test: `test_run_analysis_cache.py::test_a_waiter_recalculates_when_the_scope_changed_after_the_shared_calculation_began`
+  (fails on the previous cache).
+- [x] The slow-run baseline (median, 95th percentile, typical parts and typical estimate) comes
+  from a group's completed runs only, so quick failures cannot lower it; completed and failed
+  runs are both judged, cancelled runs are not read (as in the paths report), and a group needs
+  20 timed completed runs. Groups report `runs` and the new `baseline_runs`
+  (`api/openapi/analysis.json`, both SDKs, web schema). The page's rule text, "How to read
+  this" and info tooltip say so. Tests: `test_run_analysis.py` (quick failures do not lower the
+  baseline, a failed run judged against completed runs, the minimum counts completed runs,
+  cancelled runs refused), `test_run_analysis_api.py`
+  (`test_cancelled_runs_are_not_read_and_failed_runs_do_not_set_the_baseline`),
+  `tests/run-analysis.test.ts`, `e2e/analysis.spec.ts`.
+- [x] The vLLM queue estimate is unavailable (null) for a run whose server-wide counters went
+  down inside its window (a restart or reset); it was last minus first, which could pass the
+  `requests > 0` and `queue_seconds >= 0` guards. Test:
+  `test_run_analysis_api.py::test_a_queue_counter_that_went_down_during_the_run_gives_no_estimate`.
+- [x] The combined branch's test that rebuilt the roll-up (`ingest_rollup`) is replaced here by
+  one that needs no roll-up: a key-share lock on an ended run's row, which any table referencing
+  `live_runs` by foreign key takes, leaves the kept report in use
+  (`test_a_foreign_key_lock_on_an_ended_run_does_not_recalculate`). The roll-up branch tests
+  that `ingest_rollup rebuild` rewrites no `live_runs` row.
+- [x] Docs agree: no API moves a run between enterprises; a run moved by hand in SQL rewrites
+  its `live_runs` row, which the change marker covers (ADR 0018, `run_analysis_store.py`,
+  [live ingestion](live-ingestion.md#run-analyses)).
+- [ ] Still open from the review: a slow run's "normal" time is the sum of its group's per-part
+  medians, which can differ from the group median the rule uses, so "N times normal" can read
+  below 2 for a run the rule judged more than twice the median.
+- [x] `e2e/analysis.spec.ts`, 2026-12-04: the slow-runs test expects the new rule wording
+  ("slower than 95% of the completed runs …") and the sentence that cancelled runs are left out;
+  the first local run after the baseline fix still expected the old wording.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 684 of 687 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 242 of 244, the two failures being the
+  Windows-only clipboard line ending in `sdk.spec.ts:70` (also failing at the base) and the
+  slow-runs wording test above, which then passed with the whole `analysis.spec.ts` (11 of 11);
+  `uv run ruff check .` clean; worker `pytest` 990 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
+  committed ones apart from line endings.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.

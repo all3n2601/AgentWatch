@@ -1,4 +1,5 @@
 import {
+  ChartBarStacked,
   FlaskConical,
   Gauge,
   GitCompareArrows,
@@ -39,6 +40,12 @@ const WORKSPACE_ITEMS: RoleNavItem[] = [
     roles: EVERYONE,
   },
   { href: SECTION_PATHS.runs, label: "Runs", icon: <Play />, roles: EVERYONE },
+  {
+    href: SECTION_PATHS.analysis,
+    label: "Analysis",
+    icon: <ChartBarStacked />,
+    roles: EVERYONE,
+  },
   {
     href: SECTION_PATHS.experiments,
     label: "Experiments",

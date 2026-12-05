@@ -12,7 +12,14 @@ import { SEEDED_ADMIN, seedInvite } from "./identity-control";
 export const MEMBER_PASSWORD = "member-password-TEST-1";
 
 /** The links a member's navigation offers and an admin's extra ones (lib/routes.ts). */
-export const MEMBER_NAV = ["Home", "Runs", "Compare", "Live", "Settings"];
+export const MEMBER_NAV = [
+  "Home",
+  "Runs",
+  "Analysis",
+  "Compare",
+  "Live",
+  "Settings",
+];
 export const ADMIN_ONLY_NAV = [
   "Experiments",
   "Data quality",
