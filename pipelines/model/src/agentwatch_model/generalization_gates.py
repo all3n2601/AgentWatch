@@ -7,7 +7,7 @@ method or split method, so the same code serves every split method that groups b
 - `unseen_tasks`: the test split must share no task group with training or validation
   (`require_unseen_tasks`), and generalization to unseen tasks needs more than one task group in
   test and in training (the contract's `[splits]` note). Sharing is a fail; too few groups is
-  inconclusive.
+  inconclusive. A pass is a disjointness check, not a quality check, and the gate says so.
 - `held_out_injection_method`: at least `held_out_injection_methods` injection methods must
   appear only in the test split, each with contended labeled test rows whose every class
   training also learned from another method. Too few methods only in test is a fail; methods
@@ -37,6 +37,11 @@ METRICS_NOTE = (
     "Reported, not gated: the contract sets no per-group or per-method threshold. Single-class "
     "steps only; joint-only mixed steps are never scored."
 )
+UNSEEN_TASKS_CHECK = (
+    "Disjointness only: the test split shares no task group with training or validation, and "
+    "test and training each hold at least two task groups. A pass says nothing about accuracy "
+    "on the unseen groups; per_test_task_group reports that, ungated."
+)
 
 
 def subset_metrics(
@@ -48,15 +53,22 @@ def subset_metrics(
     view, view_model = single_class(kept, kept_model)
     _, view_rules = single_class(kept, kept_rules)
     truth = [row["label_resource"] for row in view]
-    result: dict = {"steps": len(kept), "single_class_steps": len(view)}
-    for source, predictions in (("model", view_model), ("rules", view_rules)):
-        scores = class_scores(confusion_matrix(truth, predictions))
-        present = [name for name in contract.classes if scores[name]["support"] > 0]
-        result["support"] = {name: scores[name]["support"] for name in present}
+    scores = {
+        source: class_scores(confusion_matrix(truth, predictions))
+        for source, predictions in (("model", view_model), ("rules", view_rules))
+    }
+    # Support counts the true labels, so it is the same for the model and the rules.
+    present = [name for name in contract.classes if scores["model"][name]["support"] > 0]
+    result: dict = {
+        "steps": len(kept),
+        "single_class_steps": len(view),
+        "support": {name: scores["model"][name]["support"] for name in present},
+    }
+    for source, source_scores in scores.items():
         result[source] = {
-            "macro_f1_all_classes": macro_f1_all_classes(scores, contract.classes),
-            "macro_f1_defined_classes": macro_f1(scores),
-            "recall": {name: scores[name]["recall"] for name in present},
+            "macro_f1_all_classes": macro_f1_all_classes(source_scores, contract.classes),
+            "macro_f1_defined_classes": macro_f1(source_scores),
+            "recall": {name: source_scores[name]["recall"] for name in present},
         }
     return result
 
@@ -95,6 +107,7 @@ def unseen_tasks_gate(
         subset = select(test, model_labels, rule_labels, [group_of(row) == name for row in test])
         per_group[name] = subset_metrics(contract, *subset)
     gate = {
+        "check": UNSEEN_TASKS_CHECK,
         "group_source": GROUP_SOURCE,
         "train_task_groups": sorted(trained),
         "validation_task_groups": sorted(validated),
