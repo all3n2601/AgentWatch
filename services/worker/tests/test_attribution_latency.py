@@ -314,7 +314,7 @@ def test_p95_within_limit_true_and_false_cases() -> None:
 
 def test_declared_limit_matches_the_evaluation_contract() -> None:
     contract = tomllib.loads((ROOT / "pipelines/model/evaluation-contract.toml").read_text())
-    assert contract["version"] == "eval-contract-v3"
+    assert contract["version"] == "eval-contract-v4"
     assert contract["overhead"]["max_attribution_latency_p95_seconds"] == LIMIT_P95_SECONDS
 
 

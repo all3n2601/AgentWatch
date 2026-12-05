@@ -1,0 +1,40 @@
+name = "fix-price-rounding"
+revision = 1
+title = "Make format_price() round to the documented cent"
+instructions = """
+The test suite of this small shop project fails. Find out how a price must be rounded to
+cents, fix it by applying exactly one of the listed patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "round-half-up"
+description = "Round to the nearest cent, with halfway amounts rounding up"
+file = "prices.py"
+find = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_DOWN)
+"""
+replace = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_HALF_UP)
+"""
+
+[[patches]]
+id = "round-half-even"
+description = "Round to the nearest cent, with halfway amounts rounding to an even cent"
+file = "prices.py"
+find = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_DOWN)
+"""
+replace = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_HALF_EVEN)
+"""
+
+[[patches]]
+id = "round-up-always"
+description = "Round every amount up to the next whole cent"
+file = "prices.py"
+find = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_DOWN)
+"""
+replace = """
+    rounded = decimal.Decimal(amount).quantize(CENT, rounding=decimal.ROUND_UP)
+"""

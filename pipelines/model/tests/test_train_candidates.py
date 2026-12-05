@@ -87,6 +87,19 @@ def test_run_trains_scores_test_and_saves_every_artifact(tmp_path):
     assert "model_macro_f1_defined_classes" in logged.data.metrics
 
 
+def test_the_split_generalization_gates_are_judged_on_the_attempts_rows(tmp_path):
+    output = tmp_path / "out"
+    run(tmp_path / "split.json", output, loader=loader_for([], SPLITS), **tracking(tmp_path))
+    gates = read(output / "report.json")["gates"]
+    unseen = gates["unseen_tasks"]
+    assert unseen["test_task_groups"] == sorted({r["task_id"] for r in SPLITS["test"]})
+    assert unseen["train_task_groups"] == sorted({r["task_id"] for r in SPLITS["train"]})
+    # The synthetic rows record no injection method, so the held-out gate cannot be judged.
+    held_out = gates["held_out_injection_method"]
+    assert held_out["outcome"] == "inconclusive" and "injection_method" in held_out["reason"]
+    assert gates["attribution_latency"]["outcome"] == "not_evaluated"
+
+
 def test_preprocessing_contract_carries_what_serving_and_calibration_need(tmp_path):
     output = tmp_path / "out"
     run(tmp_path / "split.json", output, loader=loader_for([], SPLITS), **tracking(tmp_path))

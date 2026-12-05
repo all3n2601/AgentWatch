@@ -38,11 +38,13 @@ make rule-baseline SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
 Splits are read only through `load_split`, which refuses a split whose quality verdict or
-leakage check does not pass. The defaults are the current contract (`eval-contract-v3`, which
-makes `split-v3` splits) and frozen schema (`steps-v1.3.pbtxt`). A split made under another
-contract is refused with the contract to pass. To rerun on a `split-v2` split, pass
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2` split, pass
-the files it was made with:
+leakage check does not pass. The defaults are the current contract (`eval-contract-v4`, which
+makes `split-v4` splits) and frozen schema (`steps-v1.3.pbtxt`). A split made under another
+contract is refused with the contract to pass. The dataset v1 results below are on
+`split-v3+932b2df410a7`, made under `eval-contract-v3`, so their commands pass
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml`. To rerun on a `split-v2`
+split, pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2`
+split, pass the files it was made with:
 
 ```sh
 make rule-baseline SPLIT=data/datasets/splits/steps-v1.2+5954f97ef8b2/split-v1+58e921fa846a.json \
@@ -109,8 +111,10 @@ Run on 2026-11-12 at commit `f229a4c` (branch `feature/split-v3`, PR #70, after
 [the data card](data-card.md)):
 
 ```sh
-uv run --package agentwatch-data python -m agentwatch_data.splits --release data/datasets/steps-v1.3+aafae73eb211
-make rule-baseline SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+uv run --package agentwatch-data python -m agentwatch_data.splits --release data/datasets/steps-v1.3+aafae73eb211 \
+  --contract pipelines/model/evaluation-contract-v3.toml
+make rule-baseline SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 The first command rebuilds (or reuses) the split; the second writes `.data/rule-baseline/`,

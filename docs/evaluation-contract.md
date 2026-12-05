@@ -1,12 +1,20 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v3` (frozen identifier `1cab0cbe`), accepted. Rohit proposed it with
-Benoy on 2026-11-11; `status = "accepted"` was set on 2026-11-12 in the pull request that adds
-it (#70), at Akshay's (splits) request, so the identifier that results record does not move at
-merge. That pull request's approvals, on this version, are the acceptance record. It changes only the split: `[splits]` selects `split-v3` and its assignment file
-`split-assignment-v3.toml` ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)).
-Every threshold and every other value is
-`eval-contract-v2`'s. Thresholds live in `pipelines/model/evaluation-contract.toml`.
+Status: `eval-contract-v4` (identifier `cea1ed2a`, which both `split-v4` splits,
+`split-v4+4191d0481638` and `split-v4+5d63eb1143b5`, record), accepted. Benoy decided it on
+2026-12-04; `status = "accepted"` is set in the pull request that adds it, so the identifier that
+results record does not move at merge. That pull request's approvals, on this version, are the
+acceptance record. It changes only the split: `[splits]` selects `split-v4` and its assignment file
+`split-assignment-v4.toml`, which keeps every `split-v3` rule and adds `fix-config-precedence` as a
+second recorded test task ([ADR 0019](adr/0019-split-v4-second-test-task.md)). Every threshold and
+every other value is `eval-contract-v3`'s, and so `eval-contract-v2`'s. Thresholds live in
+`pipelines/model/evaluation-contract.toml`.
+
+`eval-contract-v3` (identifier `1cab0cbe`) is kept unchanged as
+`pipelines/model/evaluation-contract-v3.toml`. Rohit proposed it with Benoy on 2026-11-11 and it
+was accepted in #70 on 2026-11-12. It selects `split-v3` and `split-assignment-v3.toml`
+([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)); the M02-M04 results on
+dataset v1 were recorded under it.
 
 `eval-contract-v2` (identifier `9b55506c`) is kept unchanged as
 `pipelines/model/evaluation-contract-v2.toml`. Rohit confirmed it in writing on 2026-11-10 by
@@ -29,12 +37,14 @@ must be accepted or changed before first use).
 Uses `steps-v1.3` or a later compatible minor version (`steps-v1.x`, which only adds columns),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
-`split-v3` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
-assignment file `split-assignment-v3.toml` declaring the test task groups, the held-out injection
+`split-v4` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
+assignment file `split-assignment-v4.toml` declaring the test task groups (`fix-window-count`,
+`fix-median-even` and `fix-config-precedence`), the held-out injection
 methods, the feature definition split (`step-features-v1`) and the natural-overload sweeps held
 out of every split; other groups keep their `split-v1` hash position under the 70/15/15
 fractions, and whole experiments of a training task go to validation by their `split-v3` hash
-position ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)). `mixed`
+position, kept under `split-v4` ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
+[ADR 0019](adr/0019-split-v4-second-test-task.md)). `mixed`
 is a `labels-v2` label value outside the four prediction classes. The test split contains
 `measured` runs only and is frozen, with its hash recorded, before any tuning. Label versions do
 not follow the schema's compatible-minor rule: any other label version needs a contract change.
@@ -77,14 +87,158 @@ maximum of 0.974242 (`queue_seconds`, `retrieval`) against the 0.98 bound. On th
 The clean-step gate is applied to `clean` steps alone because `baseline` steps are the reference
 the label noise threshold is computed from, so they pass almost by construction.
 
-Some gates cannot be evaluated yet and are reported as not evaluated until their evidence exists:
+Some gates cannot pass yet because their evidence does not exist. Each is reported with its
+reason, and any outcome other than pass blocks promotion:
 
 | Gate | Needs |
 |---|---|
-| Unseen tasks, and task-grouped bootstrap intervals | More than one task per split: dataset v1 has one training task group, an empty validation split, and an interim `task_id` on CPU and coding rows |
-| Held-out injection method, as a model gate | A model evaluated on a split where it is held out; `split-v2` holds out `worker_queue_blocker` and records the check, but no model or rule evaluation has run |
-| Mixed-contention gain | At least 30 scored mixed test steps in a split whose test rows share one feature definition; dataset v1's test split mixes two, so evaluation refuses it |
-| Calibration, abstention, and validation-dependent gates | A non-empty validation split; dataset v1 has none, so these are inconclusive |
+| Unseen tasks, and task-grouped bootstrap intervals | More than one task group in test and in training; dataset v1 under `split-v3` has one of each, so the gate cannot pass (`inconclusive`) |
+| Held-out injection method | At least one injection method only in test, with contended labeled test rows of classes training learned from another method; dataset v1 has no row of either held-out method, so the gate cannot pass |
+| Instrumentation overhead | An accepted A07 overhead verdict for each of the three measurements the declaration requires; none is accepted yet, so the gate is `not_evaluated` |
+| Attribution latency | A completed latency report of real agent runs that measured the evaluated model pair; the committed reports measured the synthetic test pair on a synthetic workload, and the only report generator in this repository so far (`make measure-attribution-latency`) is synthetic |
+
+The model pipeline has not yet been rerun on dataset v1 with these gates; the outcomes above are
+what the rules give on data of its shape (`test_dataset_v1_shaped_data_still_blocks_promotion`).
+
+## Generalization and evidence gates
+
+Implemented on 2026-12-04 in PR #127 (`feature/evaluate-promotion-gates`).
+The contract's thresholds and this contract version are unchanged: these gates apply the values
+already in `[splits]` and `[overhead]`.
+
+**Unseen tasks** (`agentwatch_model.generalization_gates`, judged by `make train-candidates` and
+carried into the calibration report). Task groups are read from each row's `task_group`, or its
+`task_id` when it has none, for train, validation and test, so the same code serves any split
+method that groups by task:
+
+- `fail` when the test split shares a task group with training or validation
+  (`require_unseen_tasks = true`);
+- `inconclusive` when test or training has fewer than two task groups (the contract's
+  `[splits]` note: evaluating unseen tasks needs more than one task group per split), or test
+  has no rows;
+- `pass` otherwise.
+
+A pass is a disjointness check, as the contract asks, not a quality check: it says nothing about
+accuracy on the unseen groups. The gate records this in its `check` field; the per-group metrics
+below describe accuracy and are not gated.
+
+**Held-out injection method** (same module). Injection methods come from each row's
+`injection_method`, a mixed method counting as each of its parts. A method counts when it
+appears only in the test split (in no train or validation row), its test rows carry at least
+one contended label (a class other than `none` or `mixed`), and training learned every one of
+those classes from rows of another injection method:
+
+- `pass` when at least `held_out_injection_methods` (1) methods count;
+- `fail` when fewer methods than that appear only in test at all;
+- `inconclusive` when enough methods appear only in test but too few count (no contended
+  label, or a class training never learned), or when rows do not record `injection_method`.
+
+This is the contract's count. The `split-v3` file's own `held_out` check is stricter: it is
+`met` only when every method its assignment lists has test rows, so the two can disagree; the
+gate follows the contract. Both gates report, for each test task group and each method found
+only in test, the model's and the rules' four-class macro F1 and per-class recall on
+single-class steps (joint-only mixed steps are never scored). These metrics decide nothing: the
+contract sets no per-group or per-method threshold, and adding one needs a new contract
+version. The calibration report carries both gates from the candidates report; their metrics
+there are predictions before abstention.
+
+**Instrumentation overhead** (`agentwatch_model.evidence_gates`, judged by `make calibrate`).
+See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
+
+**Attribution latency** (same module, judged by `make calibrate`). It reads one
+`attribution-latency-v1` report, given with its SHA-256 (`LATENCY_REPORT=...
+LATENCY_SHA256=...`, or `--attribution-latency-report` and `--attribution-latency-sha256`; one
+without the other exits 2). The report counts only when its SHA-256 matches, its
+`limit_source` names this contract version and its `limit_p95_seconds` equals
+`max_attribution_latency_p95_seconds`, a model was serving, the served identity's
+`training_version`, `calibration_version` and model file SHA-256 values equal the pair being
+calibrated (each must be a nonempty string, so a value missing from both never matches), its
+`synthetic_workload` is `false`, and it records a `status`. Only real agent runs count: a
+synthetic workload does not measure the latency a served step sees, so `synthetic_workload`
+`true` or absent is `not_evaluated` with that reason. A report without `status` (written before
+the field existed) cannot show that its run completed, so it is `not_evaluated` too; this is
+not tied to a new report version, because every such report on record is synthetic. Otherwise
+the gate is `not_evaluated` with the reason, as it is when the report's `model_states_seen`,
+`serving_key_changed` or `steps_never_visible` count is malformed. A failed run, a run that saw
+any model state other than the final ready one (`model_states_seen` must be exactly that
+state) or a changed serving key, or any step that never became visible is `inconclusive`. The
+nearest-rank p95 of client latency is recomputed from the report's steps and must match the
+value it records. With at least 30 steps, a p95 of at most 15.0 s passes and above it fails.
+Because the calibration version is fixed by `calibration.toml`, the report can be measured on
+the calibrated pair and `make calibrate` run again with it. The committed reports in
+`docs/attribution-latency/` measured the synthetic test pair on a synthetic workload, so they
+never count, and `make measure-attribution-latency` writes synthetic reports, so no tool in
+this repository yet writes a report that can pass the gate.
+
+**Minimum steps:** a report with fewer than `MIN_LATENCY_STEPS` = 30 measured steps is
+`inconclusive`, whatever its p95. The floor was declared on 2026-12-04, before any report of a
+real model pair was measured, by reusing `bias-v1`'s minimum slice size (`min_slice_steps`)
+rather than from a power calculation. It is a floor on evidence, not a confidence bound. From 20
+steps the nearest-rank p95 is no longer the maximum; at 30 it is the 29th value, so one step
+above the limit (3.3% of steps, within the 5% a p95 allows) passes and two (6.7%) fail. That is
+enough for what the gate asks, whether the observed p95 is within the contract's limit with the
+p95 not reduced to the slowest step. It does not bound the true p95: a pair whose p95 lies near
+the limit can land on either side, and a margin or interval would need a new contract version.
+
+The calibration report records the latency report's file name and SHA-256 with the gate, and is
+logged to MLflow. Nothing records how many latency runs were measured before the one given, so
+a rerun could be given in place of an earlier one; a committed latency declaration, like the
+overhead one, is not in place yet. It is deferred because no report of real agent runs exists
+on this branch to declare, and which run counts belongs with the real-pair measurement
+(PR #132).
+
+### Instrumentation-overhead evidence
+
+Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule,
+dated 2026-12-04 before any model was scored for promotion, is strict: only a verdict measured
+within its protocol, with no deviation, counts. Proposed by Benoy Joseph (benoyj20). Accepted
+only through approval of PR #127 by the repository owner and sole CODEOWNER, Allen
+(all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, this is a
+proposal. No A07 verdict recorded so far qualifies, so the file accepts none and the gate is
+`not_evaluated`. The declaration (`overhead-evidence-v3`) names:
+
+- the evaluation contract it is for; another contract version needs a new declaration;
+- `acceptance_protocol`, the acceptance protocol every accepted verdict must record
+  (`instrumentation-overhead-acceptance-v2`); a verdict judged under another version, such as
+  a v1 result re-judged without the v2 rules, never counts;
+- `required`, the measurements the gate needs, each a measurement `protocol` (an
+  instrumentation protocol, never an admission one) and `host_label`. For v2 these are the
+  three measurements acceptance protocol v2 requires
+  (`docs/instrumentation-overhead-protocol-v2.md`, added by `feature/overhead-protocol-v2`,
+  which merges after this branch) on `rtx5070-laptop-wsl2`: `agent-overhead-v1`,
+  `resource-sampling-overhead-v1` (GPU Ollama) and `resource-sampling-overhead-v2` (vLLM);
+- `accepted`, at most one verdict per required measurement, each naming the verdict file by
+  SHA-256, the group's `host_label` and `protocol`, the optimization contract version and
+  identifier it was judged under, and the reason it counts. An entry for a measurement that is
+  not required is a configuration error. A verdict holds only the attempts it was given, so the
+  gate cannot see a rerun left out of it: each entry's `reason` must say that the verdict holds
+  every attempt measured for its protocol and host under the acceptance protocol, or name each
+  attempt or rerun it leaves out and why that one does not count. Reviewers of the change check
+  this; the gate does not.
+
+Change `version` with every change to a declared value. Comments are not part of the
+declaration (its hash is of the parsed values), so rewording them keeps the version.
+
+`make calibrate OVERHEAD_VERDICTS="<file> ..."` (or `--overhead-verdict`, repeated) gives the
+files. `OVERHEAD_VERDICTS` is split on spaces, so give relative paths without spaces; for a
+path with spaces, run `python -m agentwatch_model.calibrate` with `--overhead-verdict`. An
+accepted verdict counts only when a given file has its SHA-256, the file is an
+`overhead-verdict-v1` report under the declared acceptance protocol, it was judged under the
+declared optimization contract, its `groups` is a list in which exactly one group matches the
+declared host label and protocol, that group's budget equals `max_median_wall_time_increase`
+(0.05), and the group is not marked `deviated`. `overhead_verdict` writes one combined group
+per set of matching settings, so a verdict file must hold exactly one group for its
+(`host_label`, `protocol`): one that combined attempts under differing settings (another task
+or model) is refused. Its verdict maps `within_budget` to pass, `over_budget` to fail, and
+`inconclusive` and `not_evaluated` to themselves.
+
+**Gate rule** (protocol v2): the gate passes only when every required measurement has an
+accepted verdict that passes. Any accepted verdict that is `over_budget` fails it. Otherwise a
+required measurement with no accepted verdict (listed in the gate's `missing`), or whose
+accepted verdict was not given or cannot be used, leaves it `not_evaluated`, and an
+inconclusive verdict leaves it `inconclusive`. A declaration that requires nothing is
+`not_evaluated` and can never pass. Given files that are not declared
+are listed in the gate and never counted.
 
 ## Promotion
 

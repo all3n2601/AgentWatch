@@ -1,8 +1,9 @@
-"""Frozen `split-v2` and `split-v3` assignments and the independence checks that guard them.
+"""Frozen `split-v2`, `split-v3` and `split-v4` assignments and the independence checks.
 
 splits.make_split and splits.load_split partition with partition_v2 when the evaluation
 contract selects `split-v2` (eval-contract-v2) and with partition_v3 for `split-v3`
-(eval-contract-v3); eval-contract-v1 names no method, so its `split-v1` splits are unchanged.
+(eval-contract-v3) and `split-v4` (eval-contract-v4); eval-contract-v1 names no method, so its
+`split-v1` splits are unchanged.
 In both, the assignment file's declared test task groups and held-out injection methods go to
 test, and every other group keeps its `split-v1` hash position (split_positions), so new tasks
 never move frozen ones.
@@ -17,6 +18,11 @@ split-v3 (split-assignment-v3.toml) adds three rules, fixed before any label was
 
 Rows group by `task_group` (revisions of a task share it) or, for rows without one such as the
 CPU and coding release rows, by `task_id`.
+
+split-v4 (split-assignment-v4.toml) keeps every split-v3 rule and changes only the assignment
+file: it declares more test task groups, so test holds more than one task. Its validation
+experiments keep their `split-v3:<experiment>` hash positions, so an experiment of a task that
+split-v3 trained on lands in the same split under both.
 """
 
 import hashlib
@@ -33,12 +39,16 @@ from agentwatch_data.split_positions import SPLITS, assign
 ASSIGNMENT_KEYS = {"version", "held_out_injection_methods", "test_task_groups"}
 VERSION = "split-v2"
 VERSION_V3 = "split-v3"
+VERSION_V4 = "split-v4"
+# Assignment versions partitioned by partition_v3's rules.
+V3_RULES = (VERSION_V3, VERSION_V4)
 ASSIGNMENT_KEYS_V3 = ASSIGNMENT_KEYS | {"feature_versions", "held_out_protocol"}
 PROTOCOL_KEYS = {"version", "sha256"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 MIXED = "mixed"
 INDEPENDENCE_KEYS = ("task_group", "run_id", "plan_sha256")
-# split-v3 validation takes experiments of training tasks, so those two may share a task.
+# split-v3 and split-v4 validation take experiments of training tasks, so those two may share
+# a task.
 TRAINING_SPLITS = ("train", "validation")
 
 
@@ -52,7 +62,7 @@ class Assignment:
     held_out_injection_methods: tuple[str, ...]
     test_task_groups: tuple[str, ...]
     sha256: str  # first 8 hex digits of the canonical hash of the parsed file
-    # split-v3 only; empty under split-v2, which splits every row.
+    # split-v3 and split-v4 only; empty under split-v2, which splits every row.
     feature_versions: tuple[str, ...] = ()
     held_out_protocol_version: str | None = None
     held_out_protocol_sha256: tuple[str, ...] = ()
@@ -83,11 +93,11 @@ def load_assignment(path: Path | None = None) -> Assignment:
     except tomllib.TOMLDecodeError as error:
         raise AssignmentError(f"Split assignment is not valid TOML: {error}") from error
     version = parsed.get("version")
-    keys = ASSIGNMENT_KEYS_V3 if version == VERSION_V3 else ASSIGNMENT_KEYS
+    keys = ASSIGNMENT_KEYS_V3 if version in V3_RULES else ASSIGNMENT_KEYS
     if set(parsed) != keys:
         raise AssignmentError(f"Split assignment keys must be {sorted(keys)}, got {sorted(parsed)}")
-    if version not in (VERSION, VERSION_V3):
-        raise AssignmentError(f"version must be {VERSION!r} or {VERSION_V3!r}, got {version!r}")
+    if version not in (VERSION, *V3_RULES):
+        raise AssignmentError(f"version must be one of {[VERSION, *V3_RULES]}, got {version!r}")
     common = {
         "version": version,
         "held_out_injection_methods": names(parsed, "held_out_injection_methods", {NO_INJECTION}),
@@ -250,7 +260,7 @@ def row_order(row: dict) -> tuple[str, str]:
 
 def split_checks(members: dict[str, list[dict]], assignment: Assignment) -> dict:
     """The independence, hold-out and mixed-in-test checks on the rows each split holds."""
-    together = TRAINING_SPLITS if assignment.version == VERSION_V3 else ()
+    together = TRAINING_SPLITS if assignment.version in V3_RULES else ()
     return {
         "independence": independence(members, together),
         "held_out": held_out_status(members, assignment),
@@ -271,6 +281,7 @@ def validation_share(fractions: dict[str, float]) -> float:
 
 
 def experiment_position(experiment: str) -> float:
+    # Salted with split-v3 under split-v4 too, so the two place an experiment alike.
     digest = hashlib.sha256(f"{VERSION_V3}:{experiment}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
 
@@ -364,7 +375,7 @@ def require_held_out_methods_in_test(rows: list[dict], assignment: Assignment) -
 def partition_v3(
     rows: list[dict], assignment: Assignment, fractions: dict[str, float]
 ) -> tuple[dict[str, str], dict[str, list[dict]], dict]:
-    """Assign rows under split-v3; returns (groups, split -> rows, checks).
+    """Assign rows under split-v3 or split-v4; returns (groups, split -> rows, checks).
 
     `groups` is task-level: a training task maps to train even though some of its experiments
     are in validation, which the checks list as `validation_experiments`. Natural-overload rows
@@ -373,9 +384,9 @@ def partition_v3(
     task group between test and the training splits, a split row names no experiment, or a
     held-out method appears on a task that is not a declared test task.
     """
-    if assignment.version != VERSION_V3:
+    if assignment.version not in V3_RULES:
         raise AssignmentError(
-            f"partition_v3 needs a {VERSION_V3} assignment, not {assignment.version}"
+            f"partition_v3 needs a {' or '.join(V3_RULES)} assignment, not {assignment.version}"
         )
     held_out, other_features, kept = [], [], []
     for row in rows:

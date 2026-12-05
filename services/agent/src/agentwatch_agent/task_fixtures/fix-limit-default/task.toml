@@ -1,0 +1,30 @@
+name = "fix-limit-default"
+revision = 1
+title = "Make the report tool use the documented default limit"
+instructions = """
+The test suite of this small inventory-report project fails. Find out how many rows a report
+lists when no limit is given, fix it by applying exactly one of the listed patches, and
+confirm that the tests pass.
+"""
+
+[[patches]]
+id = "default-limit-fifty"
+description = "Set the default limit to 50 rows"
+file = "option_defaults.py"
+find = """
+DEFAULTS = {"format": "text", "limit": 0, "sort": "name"}
+"""
+replace = """
+DEFAULTS = {"format": "text", "limit": 50, "sort": "name"}
+"""
+
+[[patches]]
+id = "default-limit-none"
+description = "Set the default limit to None, so a report lists every row"
+file = "option_defaults.py"
+find = """
+DEFAULTS = {"format": "text", "limit": 0, "sort": "name"}
+"""
+replace = """
+DEFAULTS = {"format": "text", "limit": None, "sort": "name"}
+"""

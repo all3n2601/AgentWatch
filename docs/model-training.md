@@ -48,11 +48,13 @@ reproducible on the same LightGBM version and platform; both versions are record
 make train-candidates SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
-The defaults are the current contract (`eval-contract-v3`, which makes `split-v3` splits) and
+The defaults are the current contract (`eval-contract-v4`, which makes `split-v4` splits) and
 frozen schema (`steps-v1.3.pbtxt`). A split made under another contract is refused with the
-contract to pass. To rerun on a `split-v2` split, pass
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2` split, pass
-the files it was made with: `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
+contract to pass. The frozen M03/M04 pair and the dataset v1 results below are on
+`split-v3+932b2df410a7`, made under `eval-contract-v3`, so their commands pass
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml`. To rerun on a `split-v2`
+split, pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2`
+split, pass the files it was made with: `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
 VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
@@ -99,7 +101,8 @@ OpenMP; LightGBM 4.7.0, NumPy 2.5.4). To reproduce, after rebuilding the split a
 main commit provides the merged source for reproduction:
 
 ```sh
-make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 A second run reproduced every file byte for byte:
@@ -168,6 +171,7 @@ How far these results reach:
 ## Tuning and training-v2
 
 ```sh
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make tune-candidates SPLIT=$SPLIT   # validation only; writes .data/tuning/{report.json,training-v2.toml}
 make train-candidates SPLIT=$SPLIT  # training.toml (training-v2), scored once on test
 make calibrate SPLIT=$SPLIT
@@ -239,6 +243,7 @@ read as more than descriptive.
 ## Result figures and SHAP
 
 ```sh
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make model-analysis SPLIT=$SPLIT   # default: selected=.data/candidates; add others as name=folder
 ```
 
@@ -297,8 +302,17 @@ are `not_evaluated`.
 - Joint-only mixed steps are left out of every gate, including the regression error and its
   constant references.
 - Calibration and abstention are left to [M04](model-calibration.md); raw LightGBM probabilities are not calibrated
-  confidence. Unseen tasks, held-out injection methods, overhead and latency are not evaluated,
-  with the same reasons as the rule baseline.
+  confidence.
+- Unseen tasks and held-out injection method (from 2026-12-04, PR #127): judged on the
+  split's train, validation and test rows, read generically from `task_group` (or `task_id`)
+  and `injection_method`, with per-test-group and per-method model and rule metrics that are
+  reported, not gated. Rules and outcomes are in
+  [the evaluation contract](evaluation-contract.md#generalization-and-evidence-gates). On data
+  shaped like dataset v1 (one training and one test task group, no row of a held-out method)
+  unseen tasks is `inconclusive` and held-out injection method `fail`, so promotion stays
+  blocked; the pipeline has not been rerun on dataset v1 itself since.
+- Instrumentation overhead and attribution latency are `not_evaluated` here: M04 judges them
+  from declared evidence files.
 
 ## Held-out A06 scoring
 
@@ -306,8 +320,10 @@ are `not_evaluated`.
 make agent-capacity-sweep-steps SWEEP=data/held-out/a06-20261111/capacity-sweeps/<sweep folder>
 make sweep-truth STEPS=.data/a06-scoring/steps/<sweep folder>
 uv run --package agentwatch-data python -m agentwatch_data.splits \
-  --release data/datasets/steps-v1.3+aafae73eb211
+  --release data/datasets/steps-v1.3+aafae73eb211 \
+  --contract pipelines/model/evaluation-contract-v3.toml
 SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make train-candidates SPLIT=$SPLIT    # M03, into .data/candidates
 make calibrate SPLIT=$SPLIT           # M04, into .data/calibration
 make score-held-out TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT
@@ -375,7 +391,8 @@ predictions as the 2026-11-12 attempt `20261112T222540Z-d3316f`, which ran befor
 ### Feature shift on held-out rows
 
 ```sh
-make held-out-feature-availability TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT
+make held-out-feature-availability TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 `held-out-feature-availability` extends the report's `feature_availability` above, with the same

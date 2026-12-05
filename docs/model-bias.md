@@ -7,7 +7,8 @@ thresholds and the mitigation trade-off are declared in
 the check was run on any model.
 
 ```sh
-make bias-check SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+make bias-check SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 ## Slices and measure
