@@ -17,10 +17,11 @@ and bounds, and a golden test runs a real recorded run through every stage again
 adds `sampling_interval_seconds` and `measured_sampling_interval_seconds` and judges
 `telemetry_coverage` against the declared interval. No existing column changed meaning or type.
 `steps-v1.3` keeps every `steps-v1.2` column and adds agent replay rows (`kind = agent_replay`)
-and their columns; see [Column roles](#column-roles). `steps-v1.4` (2026-12-04, local and
-unreleased) keeps every `steps-v1.3` column and appends four `step-features-v2` counter features
+and their columns; see [Column roles](#column-roles). `steps-v1.4` (2026-12-04) keeps every
+`steps-v1.3` column and appends four `step-features-v2` counter features
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)); its replay rows follow
-`step-features-v2` instead of `step-features-v1`. No `steps-v1.4` release has been built yet.
+`step-features-v2` instead of `step-features-v1`. Its first release is
+[dataset v4](#dataset-v4-steps-v140281b301593d).
 
 ## Summary
 
@@ -383,6 +384,34 @@ it passed 15 of 15 vLLM runs in the O06 pilot, while the declared test tasks rar
 - **Limitation:** every held-out-method row is from one task on vLLM, while every training replay
   is from Ollama, so a held-out result cannot separate the injection method from the model server
   or the task.
+
+## Dataset v4 (`steps-v1.4+0281b301593d`)
+
+Built 2026-12-04 from the same 394-entry evidence store as dataset v3, with the replay rows
+computed as `step-features-v2` (build report `20261204T222912499828Z-ea896395.json`): 36,308 rows
+and 623 rejections, as for v3. `steps-v1.4.pbtxt` was re-frozen from it and the quality gate
+passed (`20261204T223209505148Z-dd24c209`). Versioned in `data/datasets.dvc` (`55855a46…`).
+
+- **`split-v5+c98bdd1fd1b1`:** train 19,045, validation 4,173, test 12,740 rows, in the same
+  task groups as `split-v4` on dataset v3. Leakage, class balance and independence passed; the
+  split's held-out check is `not_met` because no test row holds `worker_queue_blocker` (the
+  contract's one held-out method is met by the prefill-flood rows).
+- **Its test rows are not independent held-out evidence.** They are `split-v4`'s test tasks on
+  the same evidence, and the `step-features-v2` design followed the `cpu_sandbox` weakness first
+  seen on `split-v4`'s test rows. Results on them are development evidence; see
+  [test-split uses](evaluation-contract.md#test-split-uses).
+- **Counter features present** (any of the four; they are present or absent together on this
+  release), read from the release on 2026-12-05: 30,581 of 36,308 rows (84.2%). By step type:
+  model calls 90.9%, retrievals 100%, tool steps 74.0%. By label: `none` 83.4%, `cpu_sandbox`
+  70.2% (719 of 1,024), `inference` 91.3%, `retrieval` 90.9%, `mixed` 91.4%.
+- **The original gap is only partly closed.** `step-features-v2` was added because the
+  `step-features-v1` CPU features were missing on 80% to 99.6% of training rows, which left
+  `cpu_sandbox` weakly attributed. The counter features are present far more often, but least
+  often on `cpu_sandbox` rows (70.2% against 84.2% overall), the class they were meant to help,
+  and on tool steps. On the replay journals (ADR 0020's read-only check of 756 journals), 504
+  tool steps never started and 728 finished after the run's last sample, so no reading closes
+  their bracket. The calibration report counts missing inputs per class
+  (`missing_features.by_class`), so this gap is visible in every evaluation.
 
 ## Held-out A06 evidence (in no release)
 

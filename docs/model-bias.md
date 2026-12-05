@@ -47,6 +47,10 @@ conditions shifts errors toward the dominant clean and baseline steps.
 
 ## Results (2026-11-15, `split-v3+932b2df410a7`, `bias-v1+…`)
 
+Archival: these models trained on the 14 `step-features-v1` inputs of dataset v1, so the
+command above reproduces them only at a commit up to `8267eb8`
+([model training](model-training.md#running-it)).
+
 Unweighted `training-v2+fd027e8a` against condition-weighted `training-v3+71c4dd58` (correct rate,
 steps):
 

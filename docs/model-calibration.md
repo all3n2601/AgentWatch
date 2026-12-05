@@ -92,7 +92,9 @@ the model's best guess for inspection only.
 ## Results on dataset v1
 
 Run on 2026-11-12 at commit `f229a4c`, right after the
-[M03 run](model-training.md#results-on-dataset-v1) and in the same Linux container:
+[M03 run](model-training.md#results-on-dataset-v1) and in the same Linux container. Archival:
+the M03 attempt it reads has the 14 `step-features-v1` inputs, so rebuild both at a commit up
+to `8267eb8` ([model training](model-training.md#running-it)):
 
 ```sh
 make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \

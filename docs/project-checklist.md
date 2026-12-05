@@ -1207,6 +1207,27 @@ frozen evaluation sets without tuning against them.
   `split-v5+c98bdd1fd1b1`: train 19,045, validation 4,173, test 12,740 rows; leakage, class
   balance and independence passed; held-out methods `not_met` because no test row holds
   `worker_queue_blocker` (the contract's one held-out method is met by prefill-flood rows).
+  2026-12-05 (#133, review fixes for Rohit, local): evaluation 1 on `split-v5` is development
+  evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
+  evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
+  rows. Eight recorded evaluations have scored these test tasks (five on `split-v3`, one on
+  `split-v4`, two on `split-v5`); they are declared in `pipelines/model/test-split-uses.toml`,
+  and every evaluated M03 and M04 report now carries `test_split_uses` with the count, the
+  unenforced cap and `development` or `held_out`
+  ([evaluation contract](evaluation-contract.md#test-split-uses),
+  `test_evaluation_ledger.py`). The results table is committed as development evidence
+  ([model training](model-training.md#results-on-dataset-v4-development-evidence)). A promotion
+  claim needs a test split frozen from newly measured runs. Also: `score-held-out` and
+  `held-out-feature-availability` score the frozen 14-input M03/M04 pair with the
+  `step-features-v1` inputs its preprocessing records, and refuse an unknown feature
+  definition; the dataset v1 training commands are archival at `8267eb8`. The worker waits at
+  most three declared sampling intervals for a closing counter reading, on single-source
+  streams only. The calibration report counts missing features per class. A run holding only
+  `step-features-v1` rows gains one v2 row per step and keeps its v1 rows (PostgreSQL test).
+  Verified in WSL Ubuntu with synthetic fixtures: Ruff check clean; `packages/features`,
+  `packages/attribution` and `services/worker` 695 passed, none skipped (PostgreSQL tests
+  included); `pipelines/model/tests` 687 passed. Open: a test split frozen from newly measured
+  runs; the `cpu_window_seconds` ablation on train and validation.
   2026-12-04 (branch `feature/evaluate-promotion-gates`, local, review fixes): the declaration is `overhead-evidence-v2`. It
   names the acceptance protocol verdicts must record (`instrumentation-overhead-acceptance-v2`,
   written by `feature/overhead-protocol-v2`) and `required`, protocol v2's three measurements on

@@ -1,6 +1,6 @@
 # 0020: step-features-v2 brackets each step with cumulative CPU counters
 
-Date: December 4, 2026. Status: accepted in the pull request that adds it, with
+Date: December 4, 2026. Status: proposed in #133 (see Decision for who accepts it), with
 `eval-contract-v5` set to `accepted` before merge so its identifier does not move. Adds feature
 version `step-features-v2`, dataset schema `steps-v1.4`, `split-v5`
 (`pipelines/data/src/agentwatch_data/split-assignment-v5.toml`) and `eval-contract-v5`. Keeps
@@ -28,8 +28,10 @@ counter's readings just before a step starts and just after it finishes bound wh
 across the whole step, with no sample inside the window. So a new feature version can be
 computed from the existing evidence, without recording again.
 
-**Decision.** Benoy fixed this design on 2026-12-04, before evaluation 2 and before any model
-was trained or scored on `step-features-v2` rows.
+**Decision.** Proposed by Benoy Joseph (benoyj20) on 2026-12-04, before any model was trained
+or scored on `step-features-v2` rows. Accepted only through approval of PR #133 by the repository
+owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb).
+Until both approve, this is a proposal.
 
 - `step-features-v2` is every `step-features-v1` feature, computed by the v1 code and
   unchanged, plus four features, in this order: `cpu_psi_stall_fraction`,
@@ -124,4 +126,13 @@ was trained or scored on `step-features-v2` rows.
   reading before the next reading shows no decrease, so the step gets a wrong (too small) gain
   instead of null. This needs the counter to regain its whole earlier value between two
   readings; nothing checks for it.
+- **`split-v5`'s test rows are not independent of this design** (review of #133,
+  2026-12-05). `split-v5` keeps `split-v4`'s test tasks on the same 394-entry evidence store, and
+  this design was made after the `cpu_sandbox` weakness was first seen on `split-v4`'s test rows.
+  Renaming the split does not give a new test set. Results on `split-v5` are development
+  evidence: the [evaluation contract](../evaluation-contract.md#test-split-uses) counts eight
+  recorded evaluations of these test tasks (five on `split-v3`, one on `split-v4`, two on
+  `split-v5`), declared in `pipelines/model/test-split-uses.toml` and carried in every evaluated
+  report (`test_split_uses`). A promotion claim needs a test split frozen from newly measured
+  runs.
 - A change to the bracket rule, the metrics or the null rules needs `step-features-v3`.

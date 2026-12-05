@@ -1027,15 +1027,21 @@ make agent-capacity-sweep-steps SWEEP=$H/$W OUTPUT=$O/steps/$W
 # 2. Rule: sweep-truth-v2+c211f3e8 decides every truth and reason.
 make sweep-truth STEPS=$O/steps/$D OUTPUT=$O/truth/$D
 make sweep-truth STEPS=$O/steps/$W OUTPUT=$O/truth/$W
-# 3. Split: freeze split-v3 of dataset v1 (writes split-v3+932b2df410a7.json beside split-v2).
+# 3. Split: freeze split-v3 of dataset v1 (writes split-v3+932b2df410a7.json beside split-v2),
+# under the contract and frozen schema it was made with.
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
+export VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt
 uv run --package agentwatch-data python -m agentwatch_data.splits \
-  --release data/datasets/steps-v1.3+aafae73eb211
+  --release data/datasets/steps-v1.3+aafae73eb211 \
+  --contract $EVALUATION_CONTRACT --frozen-schema $VALIDATION_SCHEMA
 SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 # 4. M03 and 5. M04: the frozen classifier and its calibration, into .data/candidates and
-# .data/calibration.
-make train-candidates SPLIT=$SPLIT
-make calibrate SPLIT=$SPLIT
-# 6. Score rules-v1 and the M03/M04 classifier on both truth folders.
+# .data/calibration. Archival: they train on the 14 step-features-v1 inputs, so run them at
+# 8267eb8 (main before step-features-v2); later code trains on 18 inputs and cannot.
+#   make train-candidates SPLIT=$SPLIT
+#   make calibrate SPLIT=$SPLIT
+# 6. Score rules-v1 and the M03/M04 classifier on both truth folders. This code scores the
+# frozen pair with the step-features-v1 inputs its preprocessing.json records.
 make score-held-out TRUTH="$O/truth/$D $O/truth/$W" SPLIT=$SPLIT
 ```
 

@@ -1,10 +1,15 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v5`, accepted. Benoy decided it on 2026-12-04, with the
-`step-features-v2` design fixed before evaluation 2 and before any model was trained or scored
-on `step-features-v2` rows; `status = "accepted"` is set in the pull request that adds it, so the
-identifier that results record does not move at merge. That pull request's approvals, on this
-version, are the acceptance record. It changes the split and pins the schema it reads:
+Status: `eval-contract-v5`. Proposed by Benoy Joseph
+(benoyj20). Accepted only through approval of PR #133 by the repository owner and sole
+CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both
+approve, this is a proposal. The `step-features-v2` design was fixed before any model was
+trained or scored on `step-features-v2` rows, but after the `cpu_sandbox` weakness was seen on
+`split-v4`'s test rows, which `split-v5` keeps: results on `split-v5`'s test split are
+development evidence, not independent held-out evidence (see
+[Test-split uses](#test-split-uses)). `status = "accepted"` is set in that pull request so the
+identifier that results record does not move at merge. It changes the split and pins the schema
+it reads:
 `[dataset]` `schema_version` is `steps-v1.4`, and `[splits]` selects `split-v5` and
 its assignment file `split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting
 `step-features-v2` rows (`steps-v1.4`) instead of `step-features-v1` rows
@@ -236,6 +241,50 @@ against the incumbent or the best model accepted on that split:
 
 The rule baseline is the first classification incumbent. After 5 promotion evaluations on one
 test split (**Proposed**), a new test split is frozen from newly measured runs.
+
+### Test-split uses
+
+No code enforces that cap, and a split that keeps earlier test tasks on the same evidence would
+restart a count kept per split name. So every recorded evaluation that scored a test split is
+declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v1`), and `make
+train-candidates` and `make calibrate` put `test_split_uses` in every evaluated report
+(`agentwatch_model.evaluation_ledger`): the recorded evaluations on that split and on other
+splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.
+`evidence` is `development` when the ledger declares the split not independent of the design,
+when another split's evaluation already scored one of its test task groups, or when the split's
+recorded evaluations reach the cap; otherwise `held_out`. It changes no gate. A new evaluation
+adds an entry (and a new ledger `version`) when it is recorded.
+
+Counted on 2026-12-05 from `docs/`, `docs/adr/`, `pipelines/model` and the git history of #133
+and #132, the test tasks of `split-v5` (`fix-window-count`, `fix-config-precedence`,
+`fix-median-even`) have been scored by eight recorded evaluations:
+
+| Date | Split (contract) | Scored | Recorded in |
+|---|---|---|---|
+| 2026-11-12 | `split-v3+932b2df410a7` (v3) | `rules-v1` rule baseline | [rule baseline](rule-baseline.md#results-on-dataset-v1), PR #71 |
+| 2026-11-12 | `split-v3+932b2df410a7` (v3) | `training-v1+a34ea0be` and `calibration-v1+08119e78` | [model training](model-training.md#results-on-dataset-v1), PR #72 |
+| 2026-11-15 | `split-v3+932b2df410a7` (v3) | `training-v2+fd027e8a` and its calibration | [model training](model-training.md#tuning-and-training-v2), PR #81 |
+| 2026-11-15 | `split-v3+932b2df410a7` (v3) | `bias-v1` check, unweighted and weighted | [model bias](model-bias.md) |
+| 2026-11-15 | `split-v3+932b2df410a7` (v3) | `training-v3+71c4dd58` and its calibration | [model bias](model-bias.md) |
+| 2026-12-04 | `split-v4+4191d0481638` (v4) | evaluation 1 on dataset v3: `training-v3`, M04 and the bias check | [ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md), checklist |
+| 2026-12-04 | `split-v5+c98bdd1fd1b1` (v5) | evaluation 1 on dataset v4: the same | [model training](model-training.md#results-on-dataset-v4-development-evidence) |
+| 2026-12-04 | `split-v5+c98bdd1fd1b1` (v5) | `make calibrate` again on the same attempt with overhead and latency evidence (same test predictions) | checklist on #132 |
+
+The five `split-v3` evaluations scored `fix-window-count` only. Runs that produced no metric are
+not counted: `split-v1` was blocked by the leakage check and `split-v2` runs failed on mixed
+feature definitions. The A06 held-out scoring of 2026-11-12 scored `fix-median-even` model calls
+from the held-out sweeps, which are in no split, so it is not a test-split use, though it is an
+earlier look at that task.
+
+So `split-v5`'s test rows are not independent of the design: `split-v5` keeps `split-v4`'s test
+tasks on the same evidence store, and `step-features-v2` was designed after the `cpu_sandbox`
+weakness was first seen on `split-v4`'s test rows (recall 0.27). Results on `split-v5`,
+including the table in [model training](model-training.md#results-on-dataset-v4-development-evidence),
+are **development evidence**. Calling them "evaluation 1 of 5" would restart the count on a
+reused test set; the ledger counts them as the seventh and eighth recorded evaluations of these
+tasks. A promotion claim needs a test split frozen from newly measured runs. The ledger also
+reports `development` for any split that shares a test task group with a recorded evaluation on
+another split, since those tasks' results have already been seen.
 
 Each evaluation report records the contract version and contract hash, the dataset version, the
 full `label_version` including its fingerprint, the test-split hash, every gate's outcome (pass,
