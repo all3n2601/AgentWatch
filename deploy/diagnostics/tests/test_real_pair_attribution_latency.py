@@ -203,7 +203,9 @@ esac
 # the tool waits for a stop signal, then writes a failed report and exits 1 as the real one does.
 FAKE_PYTHON = """#!/bin/sh
 case "$*" in
-  *"latency_database.py empty"*) exit 0 ;;
+  *"latency_database.py empty"*)
+    env | grep '^PG' >"$STATE/database-check-env"
+    exit 0 ;;
   "-m uvicorn"*)
     trap 'rm -f "$STATE/worker-up"; exit 0' TERM
     touch "$STATE/worker-up"
@@ -226,7 +228,9 @@ WAIT_SECONDS = 20.0
 POLL_SECONDS = 0.05
 
 
-def fake_session(tmp_path: Path) -> tuple[list[str], dict[str, str], Path, Path]:
+def fake_session(
+    tmp_path: Path, extra_environment: dict[str, str] | None = None
+) -> tuple[list[str], dict[str, str], Path, Path]:
     """A clean git checkout holding the script, fakes for every outside command, and the
     command and environment that start a measurement session against them."""
     repo = tmp_path / "repo"
@@ -259,16 +263,20 @@ def fake_session(tmp_path: Path) -> tuple[list[str], dict[str, str], Path, Path]
         path.write_text(text)
         path.chmod(0o755)
     candidates, calibration = pair(tmp_path)
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"AGENTWATCH_LATENCY_DATABASE_URL", "OLLAMA_URL", "VLLM_URL"}
-    } | {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "AGENTWATCH_LATENCY_DATABASE_URL": DATABASE,
-        "UV_PROJECT_ENVIRONMENT": str(tmp_path / "venv"),
-        "STATE": str(state),
-    }
+    environment = (
+        {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"AGENTWATCH_LATENCY_DATABASE_URL", "OLLAMA_URL", "VLLM_URL"}
+        }
+        | {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "AGENTWATCH_LATENCY_DATABASE_URL": DATABASE,
+            "UV_PROJECT_ENVIRONMENT": str(tmp_path / "venv"),
+            "STATE": str(state),
+        }
+        | (extra_environment or {})
+    )
     return [BASH, str(script), candidates, calibration, "vllm"], environment, repo, state
 
 
@@ -313,3 +321,32 @@ def test_a_stop_signal_is_passed_on_to_the_tool_and_the_session_is_closed(
     assert "tool_exit_status=1" in session_lines
     stopped_by = {signal.SIGTERM: "TERM", signal.SIGHUP: "HUP", signal.SIGINT: "INT"}[sent]
     assert f"stop_signal={stopped_by} (passed on to the tool)" in session_lines
+
+
+def test_libpq_connection_variables_are_unset_before_the_database_is_checked(
+    tmp_path: Path,
+) -> None:
+    redirecting = {
+        "PGHOST": "db.example.com",
+        "PGHOSTADDR": "10.0.0.5",
+        "PGPORT": "6543",
+        "PGDATABASE": "agentwatch",
+        "PGSERVICE": "shared",
+        "PGSERVICEFILE": str(tmp_path / "pg_service.conf"),
+        "PGSYSCONFDIR": str(tmp_path),
+        "PGOPTIONS": "-csearch_path=elsewhere",
+    }
+    command, environment, _, state = fake_session(tmp_path, redirecting)
+    session = subprocess.Popen(
+        command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        wait_for(state / "tool-started")
+        session.send_signal(signal.SIGTERM)
+        session.communicate(timeout=WAIT_SECONDS)
+    finally:
+        if session.poll() is None:
+            session.kill()
+            session.communicate()
+
+    assert (state / "database-check-env").read_text() == ""

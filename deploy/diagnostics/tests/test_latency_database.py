@@ -4,6 +4,7 @@ PostgreSQL test database (AGENTWATCH_TEST_DATABASE_URL) and are skipped without 
 
 import importlib.util
 import os
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -38,6 +39,11 @@ def test_a_dedicated_local_database_is_named(url: str) -> None:
         ("postgresql://u@127.0.0.1/agentwatch_latency?host=/tmp", "without a host parameter"),
         ("postgresql://u@127.0.0.1/agentwatch_latency?service=x", "without a service parameter"),
         ("postgresql://u@127.0.0.1/agentwatch_test", "not 'agentwatch_test'"),
+        # libpq takes the host after the first "@" (db.example.com) and reads "," as a list;
+        # urlsplit would take the last "@" and see 127.0.0.1.
+        ("postgresql://u@db.example.com,x@127.0.0.1/agentwatch_latency", "one loopback host"),
+        ("postgresql://u@db.example.com@127.0.0.1/agentwatch_latency", "one loopback host"),
+        ("postgresql://u:p@ss@127.0.0.1/agentwatch_latency", "one loopback host"),
     ],
 )
 def test_a_shared_or_remote_database_is_refused(url: str, message: str) -> None:
@@ -99,3 +105,45 @@ def test_a_database_that_cannot_be_reached_is_refused_without_its_details() -> N
         latency_database.check_empty(url)
     assert "Could not check the measurement database" in str(refused.value)
     assert "not-a-real-password" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        SimpleNamespace(host="127.0.0.1", hostaddr="127.0.0.1", dbname="agentwatch_latency"),
+        SimpleNamespace(host="localhost", hostaddr="::1", dbname="agentwatch_latency"),
+        SimpleNamespace(host="/var/run/postgresql", hostaddr="", dbname="agentwatch_latency"),
+    ],
+)
+def test_a_connection_to_the_named_local_database_is_accepted(info) -> None:
+    pytest.importorskip("psycopg")
+    latency_database.require_local_connection(info, "agentwatch_latency")
+
+
+@pytest.mark.parametrize(
+    ("info", "message"),
+    [
+        # PGHOSTADDR can send a loopback-named URL to another machine.
+        (
+            SimpleNamespace(host="127.0.0.1", hostaddr="10.0.0.5", dbname="agentwatch_latency"),
+            "went to '10.0.0.5'",
+        ),
+        (
+            SimpleNamespace(host="db.example.com", hostaddr="", dbname="agentwatch_latency"),
+            "went to 'db.example.com'",
+        ),
+        (
+            SimpleNamespace(host="127.0.0.1", hostaddr="127.0.0.1", dbname="agentwatch"),
+            "opened database 'agentwatch'",
+        ),
+    ],
+)
+def test_a_connection_elsewhere_than_the_url_names_is_refused(info, message: str) -> None:
+    pytest.importorskip("psycopg")
+    with pytest.raises(latency_database.Refused, match=message):
+        latency_database.require_local_connection(info, "agentwatch_latency")
+
+
+def test_the_test_databases_real_connection_is_judged_local(isolated_schema) -> None:
+    info = isolated_schema.info
+    latency_database.require_local_connection(info, info.dbname)
