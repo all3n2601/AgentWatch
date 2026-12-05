@@ -1223,25 +1223,9 @@ frozen evaluation sets without tuning against them.
   protocol v2.
   Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for
   `eval-contract-v5`.
-  2026-12-04 (branch `feature/real-pair-attribution-latency`, before any real-pair
-  measurement): the latency gate counts only a report with `synthetic_workload: false`, so only
-  real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
-  reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
-  (adds `fix-config-precedence`).
-  2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for
-  the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
-  `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on
-  that test split). Overhead: the three protocol v2 verdicts measured that day, all
-  `within_budget` and accepted in `overhead-evidence-v5`
-  ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
-  under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
-  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
-  the operator's evidence because it holds host paths). The final `make calibrate` with that
-  evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
-  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
-  `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
-  for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
-  `feature/step-features-v2`.
+  2026-12-05 (branch `feature/real-pair-attribution-latency`, PR #132): the first
+  `step-features-v2` pair is evaluated but **not promoted**; see that branch's entry under
+  "Serve live step attributions" below.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
@@ -1440,26 +1424,56 @@ frozen evaluation sets without tuning against them.
   permanent `prediction_failed` row. Tests in `test_attribution_store.py` (failed audit
   retried, invalid step isolated, deferred prediction) and `test_live_features.py`. Synthetic
   fixtures only; the audit still misses a sample that arrives after a row was audited.
-  2026-12-04 (branch `test/real-pair-attribution-latency`, local, not pushed): the real-pair
-  latency measurement is prepared, not run. The workload, acceptance and stop rule are declared
-  first in [the real-pair declaration](attribution-latency/real-pair-declaration.md) (18 real
-  vLLM agent runs, six tasks in three rounds, 2.0 s fixed-rate poll, p95 client latency at most
-  15.0 s, server-side p95 reported, one session, failures kept); the pair's identity is committed
-  there after the pre-flight, before the session. `agentwatch_worker.agent_run_latency` times
-  real agent runs through a recording proxy and checks that the worker serves the given pair
-  folders; `deploy/diagnostics/real-pair-attribution-latency.sh` starts the worker with the pair
-  and records host checks. The latency reports now name `eval-contract-v5`, which
-  `feature/step-features-v2` (merged into this branch) pins. Verified with synthetic fixtures only in
-  WSL Ubuntu: `services/worker/tests/test_{agent_run,attribution}_latency.py`,
-  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py` and
-  `pipelines/model/tests/test_evidence_gates.py` (114 passed, 1 skipped for no test database),
-  including the gate passing a completed real-run report only for the measured pair; Ruff
-  passed. Review fixes (same day, branch renamed `feature/real-pair-attribution-latency`, with
-  `feature/step-features-v2` merged in): an agent exit 0 or 1 counts only when the proxy saw the
-  run's close accepted and every terminal event applied; cut-off responses, SIGTERM and SIGHUP
-  end in a failed report; the pre-flight takes 18-input pairs and refuses 14-input ones; the
-  script parses the database URL, passes the model explicitly and unsets DCGM and GPM sampling.
-  Open: the pair itself (`step-features-v2`), the pre-flight and the session on an idle laptop.
+  2026-12-04 to 2026-12-05 (branch `feature/real-pair-attribution-latency`, PR #132, open; the
+  one entry for this branch). **Measured once; the pair is not promoted.**
+  - **Tool and declaration.** The workload, acceptance and stop rule were declared first in
+    [the real-pair declaration](attribution-latency/real-pair-declaration.md) (18 real vLLM
+    agent runs, six tasks in three rounds, 2.0 s fixed-rate poll, p95 client latency at most
+    15.0 s, server-side p95 reported, one session, failures kept).
+    `agentwatch_worker.agent_run_latency` times real agent runs through a recording proxy and
+    checks that the worker serves the given pair folders;
+    `deploy/diagnostics/real-pair-attribution-latency.sh`
+    starts the worker with the pair and records host checks. The latency gate counts only a
+    report with `synthetic_workload: false`, so the committed synthetic-pair reports count for
+    no pair, and `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml` (adds
+    `fix-config-precedence`). Latency is measured from just before the proxy first forwards
+    the request carrying a step's terminal event, not from step completion itself
+    ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)).
+  - **Session** (2026-12-04 23:28:04 to 23:29:35 UTC, code `2b7879d`, after the pair identity
+    was committed at 23:27:35 UTC): `completed`, 18 agent runs, 203 steps, nearest-rank p95 of
+    client latency 1.768 s against 15.0 s, none never visible, no unmatched row or unparsed
+    body. Both after checks list the Windows Settings app open, reported as a deviation under
+    the declaration. Redacted evidence with SHA-256 values:
+    [`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md)
+    (original report `43b32e1a4b63…`).
+  - **Overhead.** Protocol v2's measurements 1 and 3 are proposed in `overhead-evidence-v6`;
+    measurement 2 (GPU Ollama) is not accepted because it ran last and, by the protocol's
+    wording, had six attempts, four set aside after the fact. So the overhead gate is
+    `not_evaluated` ([evidence](instrumentation-overhead/2026-12-04/README.md)). Accepted only
+    through approval of PR #132 by Allen (all3n2601) and Rohit (r7bb).
+  - **Calibration and registry** ([record](model-evaluation/2026-12-04/README.md)). The
+    2026-12-04 `make calibrate` run read `overhead-evidence-v5`, which then proposed all three
+    overhead verdicts, and recorded 11 of 11 gates passing; with `overhead-evidence-v6` the
+    overhead gate is `not_evaluated`, so 10 pass and the pair blocks promotion. The bias check
+    passed on test for `training-v3` (worst disparity 0.074 against 0.10). The rule baseline's
+    macro F1 comparison is in the calibration report (0.894 against 0.202); its clean-step
+    `none` rate on `split-v5` is in no output. `register-model` made version 1 of
+    `agentwatch-attribution` the MLflow `champion`: a local registry entry only, not a deployed
+    promotion, with no rollback target, and not promotion evidence.
+  - **Review fixes (2026-12-05).** An unmatched attribution row or an unparsed proxy body makes
+    the result inconclusive in the tool and the gate; the script passes SIGTERM, SIGHUP and
+    SIGINT on to the tool and waits for its report; the database check refuses a non-loopback
+    host and a database whose `runs` or `live_runs` table holds a row.
+  - **Verified** in WSL Ubuntu with synthetic fixtures and the PostgreSQL test database:
+    `services/worker/tests/test_{agent_run,attribution}_latency.py`,
+    `deploy/diagnostics/tests`, `pipelines/model/tests/test_{evidence_gates,calibrate}.py` and
+    `pipelines/data/tests/test_split_v5.py` (249 passed, none skipped, with
+    `AGENTWATCH_TEST_DATABASE_URL` set); Ruff passed; the three evidence folders pass
+    `check-redaction`.
+  - **Open:** a new measurement 2 under a newly declared protocol version; the reviewers'
+    judgement of the session's Settings-app deviation and of the host observations before vLLM
+    attempt 2; the rule baseline's clean-step `none` rate on `split-v5`; acceptance by Allen and
+    Rohit.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)

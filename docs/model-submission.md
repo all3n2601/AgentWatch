@@ -123,9 +123,14 @@ section 10. See [model pipeline](model-pipeline.md).
   `registry.toml`). Otherwise the champion is kept, which is the automatic rollback. `make rollback-model` points
   `champion` back at the version it replaced. The tests in `test_register_model.py` cover a worse model being kept
   out, a promotion-blocked model never becoming champion, and `test_rollback_through_main`.
-- **Not exercised on a real model.** No model has been eligible, so `champion` has never been set; the recorded
-  evidence is the rejected path. Across CI runs the comparison is not applied, because MLflow's database does not
-  outlive a job (see section 10).
+- **Not exercised as a promotion.** When this report was written no model had been eligible, so `champion` had
+  never been set; the recorded evidence is the rejected path. Across CI runs the comparison is not applied, because
+  MLflow's database does not outlive a job (see section 10).
+- **Later local registry entry (2026-12-04).** A `register-model` run on the operator's machine set `champion` to
+  version 1 of `agentwatch-attribution`, the first `step-features-v2` pair, in its local MLflow store. That run
+  counted an overhead measurement that is no longer accepted, so the pair now blocks promotion. The entry is local
+  only, not a deployed promotion: there was no earlier champion, so it has no rollback target, and it is not
+  promotion evidence ([record](model-evaluation/2026-12-04/README.md)).
 - **Deployment is out of scope.** The guidelines ask the pipeline to deploy only "if your project includes a
   deployment". This project has no serving code: Milestone 7 (deployment) is open in `docs/project-checklist.md`.
   The [serving contract](model-serving-contract.md) says what a server must reproduce and that a model with
@@ -139,8 +144,8 @@ workflow artifact for 30 days, pushes to GCP Artifact Registry from `main`, and 
 [model CI](model-ci.md).
 
 - **Registry rule:** every evaluated model goes to `attribution-candidate`. Only an eligible model (no failed gate,
-  no failed bias check on test, not blocking promotion) goes to `attribution-champion`. Today none is eligible, so
-  the champion package stays empty and Slack reports why.
+  no failed bias check on test, not blocking promotion) goes to `attribution-champion`. In the recorded CI run none
+  was eligible, so the champion package stayed empty and Slack reported why.
 - **Configured 2026-11-15:** the repository holds the five GCP variables (project, location, repository, service
   account, workload identity provider) and the Slack webhook secret. Authentication uses workload identity
   federation, so no key file exists.
@@ -160,8 +165,9 @@ workflow artifact for 30 days, pushes to GCP Artifact Registry from `main`, and 
 
 ### Passing-model path
 
-No recorded model is eligible today, so the promotion path for a passing model is covered by tests, not by a
-recorded run: `test_register_model.py` (`test_the_first_eligible_version_becomes_candidate_and_champion`,
+No model is eligible under the accepted evidence (the 2026-12-04 local registry entry in section 9 is not
+promotion evidence), so the promotion path for a passing model is covered by tests, not by a recorded run:
+`test_register_model.py` (`test_the_first_eligible_version_becomes_candidate_and_champion`,
 `test_a_worse_model_is_registered_but_the_champion_is_kept`, `test_a_model_that_blocks_promotion_never_becomes_champion`,
 `test_rollback_through_main`) and `test_ci_report.py` (`test_eligible_model_goes_to_both_packages`,
 `test_ineligible_model_goes_only_to_the_candidate_package`). The Slack alert and the empty champion package are the
