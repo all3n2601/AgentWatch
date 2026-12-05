@@ -9,8 +9,8 @@ and results still rebuild.
 
 **Context.** The first `step-features-v2` model was trained and evaluated on
 `split-v5+c98bdd1fd1b1` (dataset v4), which trains on three task groups (`fix-mean-empty`,
-`fix-fahrenheit-offset`, `fix-slug-case`) and tests on two recorded ones (`fix-window-count`,
-`fix-config-precedence`; `fix-median-even` is declared). Task variety is the model's main
+`fix-fahrenheit-offset`, `fix-slug-case`) and tests on three (`fix-window-count`,
+`fix-config-precedence` and `fix-median-even`, whose rows are the 2026-12-04 prefill batch). Task variety is the model's main
 weakness: a handful of coding tasks, each with one plan shape, is all it has seen. Four new tasks
 are being added on `feature/agent-tasks-second-set`: `fix-page-offset`, `fix-price-rounding`,
 `fix-duration-hours` and `fix-limit-default`. None had a recorded run when this was decided.
@@ -35,10 +35,14 @@ the new tasks was recorded.
   (0.70), so neither goes to validation whole; their experiments go to validation by their
   `split-v3:<experiment>` hash position, as every training task's do.
 - **Why two go to test.** Splitting the new tasks evenly adds variety to both sides. Training
-  sees two more plan shapes, and the unseen-tasks gate is judged on five test task groups instead
-  of two recorded ones. The contract's promotion budget (`max_promotion_evaluations_per_test_split
-  = 5`) restarts at 5 on the split-v6 test split; evaluation 1 of 5 on split-v5's test split stays
-  counted there.
+  sees two more plan shapes, and the unseen-tasks gate is judged on five declared test task
+  groups instead of three. In dataset v4, three of the five have rows (`fix-window-count`,
+  `fix-config-precedence` and `fix-median-even`, whose rows are the 2026-12-04 prefill batch);
+  the two new ones have none yet.
+- **Promotion budget.** `max_promotion_evaluations_per_test_split = 5` is not restarted. On
+  dataset v4, split-v6's test rows are split-v5's, so evaluations on split-v6 share split-v5's
+  count: evaluation 1 (2026-12-04, on `split-v5+c98bdd1fd1b1`) is already used and 4 remain. The
+  shared count ends only when a test split exists whose rows come only from newly measured runs.
 - **Unchanged.** Every other split-v5 rule: `feature_versions = ["step-features-v2"]`, the
   held-out injection methods (`worker_queue_blocker`, `prefill-flood-openai-chat-v1`), the A06
   natural-overload sweeps held out under `natural-overload-sweep-v1`, the `split-v1` hash position
@@ -53,14 +57,22 @@ the new tasks was recorded.
   before its runs were recorded. A release without the new tasks is therefore placed exactly as
   `split-v5` places it, under a different split identity (`split-v6+…`) recording
   `split_v6_checks`.
-- Results under `eval-contract-v5` and `eval-contract-v6` are not comparable: the test split
-  differs once the new tasks are recorded. The evaluated model and its split stay under
-  `eval-contract-v5`; `pipelines/model/run_pipeline.sh` passes the kept v5 file so it keeps
-  reproducing that model until a split-v6 dataset exists.
+- Results under `eval-contract-v5` and `eval-contract-v6` are not comparable once the new tasks
+  are recorded: the test split then differs. The evaluated model and its split stay under
+  `eval-contract-v5`; `pipelines/model/run_pipeline.sh` passes the kept v5 contract and overhead
+  declaration so it keeps reproducing that model until a split-v6 dataset exists.
 - The overhead declaration moves to `overhead-evidence-v6`, for `eval-contract-v6`, with no
-  accepted verdict yet: the three protocol v2 verdicts were accepted for `eval-contract-v5`
-  (`overhead-evidence-v5`, kept in the file's comments). The worker's latency reports now name
-  `eval-contract-v6`, so a calibration under `eval-contract-v5` does not count them.
+  accepted verdict yet: the three protocol v2 verdicts were accepted for `eval-contract-v5`.
+  `overhead-evidence-v5` is kept unchanged as `pipelines/model/overhead-evidence-v5.toml`, so a
+  calibration under `evaluation-contract-v5.toml` still counts them (`OVERHEAD_EVIDENCE`).
+- The latency tools name the live `eval-contract-v6` in `limit_source` by default. A report for
+  a pair calibrated under `eval-contract-v5` must be measured with `--contract
+  pipelines/model/evaluation-contract-v5.toml` (`AGENTWATCH_LATENCY_CONTRACT` for
+  `deploy/diagnostics/real-pair-attribution-latency.sh`); the 2026-12-04 real-pair session ran
+  under v5 and its report names v5.
 - The prefill flood is allowed on the new test tasks (`PREFILL_TEST_TASK_GROUPS`), which follows
   the live assignment. A held-out method on `fix-price-rounding` or `fix-limit-default` is refused.
+  Recording a prefill flood on `fix-duration-hours` or `fix-page-offset` rules out a `split-v5`
+  split of any later release that contains it: `split-v5` does not declare those tasks as test
+  tasks, so it refuses a held-out-method row on them.
 - A change to the assignment file needs `split-v7` and a new test split.

@@ -20,9 +20,13 @@ rows instead of `step-features-v1` rows
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). The first
 `step-features-v2` model was trained, calibrated and evaluated under it on
 `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on that test split); `run_pipeline.sh` passes this file
+and the kept `overhead-evidence-v5.toml`
 to reproduce it. Dataset v4 has no rows of the new tasks, so `split-v6` places its rows as
-`split-v5` does; results under `eval-contract-v5` and `eval-contract-v6` are still not comparable,
-and the promotion budget restarts at 5 on the `split-v6` test split.
+`split-v5` does, and evaluations on `split-v6` share `split-v5`'s promotion budget
+(`max_promotion_evaluations_per_test_split`): evaluation 1 (2026-12-04, on `split-v5`) is already
+used and 4 remain, until a test split exists whose rows come only from newly measured runs.
+Results under `eval-contract-v5` and `eval-contract-v6` stop being comparable once the new tasks
+are recorded.
 
 `eval-contract-v4` (identifier `cea1ed2a`) is kept unchanged as
 `pipelines/model/evaluation-contract-v4.toml`. Benoy decided it on 2026-12-04. It selects
@@ -200,12 +204,15 @@ protocol v2 do not qualify. The three protocol v2 verdicts measured on 2026-12-0
 Benoy that day for `eval-contract-v5` (`overhead-evidence-v5`;
 [evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
 `overhead-evidence-v6`, for `eval-contract-v6`: those acceptances were for another contract, so it
-accepts none yet and the gate is `not_evaluated` until verdicts are accepted for v6. The v5
-acceptances are kept in the file's comments. Its acceptance protocol stays
-`instrumentation-overhead-acceptance-v2` until verdicts measured under protocol v3 (final sample at
-run close, `feature/overhead-protocol-v3`, unmerged) are accepted. (v1 was for `eval-contract-v3`,
-v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any verdict was accepted, and
-v5 for `eval-contract-v5` with the three verdicts.) The declaration names:
+accepts none yet and the gate is `not_evaluated` until verdicts are accepted for v6.
+`overhead-evidence-v5` is kept unchanged as `pipelines/model/overhead-evidence-v5.toml`
+(identifier `8abcd9b6`); pass it with `--overhead-evidence` (`OVERHEAD_EVIDENCE` for `make
+calibrate`) when calibrating under `evaluation-contract-v5.toml`. The v6 declaration's acceptance
+protocol stays `instrumentation-overhead-acceptance-v2` until verdicts measured under protocol v3
+(final sample at run close, `feature/overhead-protocol-v3`, unmerged) are accepted. (v1 was for
+`eval-contract-v3`, v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any
+verdict was accepted, and v5 for `eval-contract-v5` with the three verdicts.) The declaration
+names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record

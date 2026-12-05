@@ -282,7 +282,11 @@ The pre-flight runs no agent. Commit the six values of its `pair-identity.json` 
 declaration's pair table, read its `environment-before.txt`, and make the laptop idle (below).
 Then run the session once with the same command without `preflight`, and give its report to
 `make calibrate` as `LATENCY_REPORT=<folder>/report.json` with `LATENCY_SHA256` set to the hash
-in `<folder>/report.json.sha256`.
+in `<folder>/report.json.sha256`. The report's `limit_source` names the live contract unless
+`AGENTWATCH_LATENCY_CONTRACT` names another (a repository-relative path, passed to the tool as
+`--contract`); the gate counts it only under that contract, so for a pair calibrated under
+`evaluation-contract-v5.toml` set
+`AGENTWATCH_LATENCY_CONTRACT=pipelines/model/evaluation-contract-v5.toml`.
 
 **Idle** means: on AC power with the power mode unchanged and sleep disabled; only the Windows
 display compositor, one idle editor and one idle terminal open besides Docker Desktop (vLLM,

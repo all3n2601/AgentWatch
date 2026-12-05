@@ -23,16 +23,15 @@ failure:
    until this change the pipeline trained on dataset v1's `split-v3`.
 3. `make train-candidates`, `make calibrate`, `make bias-check`, `make model-analysis` on that
    split, with the packaged settings (`training.toml`, `calibration.toml`, `bias.toml`).
+4. `make register-model`: push the model to the registry.
 
 Every step passes the kept `pipelines/model/evaluation-contract-v5.toml` (`--contract` for the
-split, `EVALUATION_CONTRACT` for the make targets), not the live contract. The live contract is
+split, `EVALUATION_CONTRACT` for the make targets), not the live contract, and `make calibrate`
+also gets the kept `overhead-evidence-v5.toml` (`OVERHEAD_EVIDENCE`). The live contract is
 `eval-contract-v6` (`split-v6`, [ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), and a
 `split-v5` file read with it is refused. The pipeline keeps reproducing the evaluated model this
 way until a dataset with rows of the new `split-v6` tasks exists; then it moves to that dataset,
-its `split-v6` and the live contract. The live overhead declaration (`overhead-evidence-v6`) is
-for `eval-contract-v6`, so a `make calibrate` under v5 records the overhead gate as
-`not_evaluated` whatever verdicts it is given.
-4. `make register-model`: push the model to the registry.
+its `split-v6`, the live contract and the live overhead declaration.
 
 The image is `ghcr.io/astral-sh/uv:python3.13-bookworm` pinned by digest, with `libgomp1` for
 LightGBM and `make`; the locked environments are installed at build time (`uv sync --frozen`),

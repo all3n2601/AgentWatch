@@ -1250,16 +1250,26 @@ frozen evaluation sets without tuning against them.
   `fix-price-rounding` and `fix-limit-default` train. Every other rule and threshold is unchanged;
   `eval-contract-v5` is kept as `evaluation-contract-v5.toml` (`53d7fd29`), and
   `run_pipeline.sh` passes it to keep reproducing the evaluated model. The overhead declaration is
-  `overhead-evidence-v6`, for `eval-contract-v6`, with no accepted verdict (the three v5
-  acceptances are kept in its comments); the worker's latency reports name `eval-contract-v6`;
+  `overhead-evidence-v6`, for `eval-contract-v6`, with no accepted verdict; the worker's latency
+  reports name `eval-contract-v6` by default;
   `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v6.toml`. A release without the new tasks
   is placed exactly as `split-v5` places it (`test_split_v6.py`; `test_dataset_splits.py` makes
   and reads splits end to end under both contracts). Verified in WSL Ubuntu with synthetic
   fixtures: `pipelines/data/tests`, `pipelines/model/tests`, the worker latency tests and
   `services/agent/tests/test_experiment.py` 2,218 passed, none skipped; Ruff check and format
-  clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists; the
-  promotion budget restarts at 5 on its test split; overhead verdicts must be accepted for
+  clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists;
+  evaluations on `split-v6` share `split-v5`'s promotion budget (evaluation 1 used, 4 left) until a
+  test split holds only newly measured runs; overhead verdicts must be accepted for
   `eval-contract-v6` (protocol v3 when measured).
+  2026-12-05 (same branch, review fixes, local): the budget is shared, not restarted; the latency
+  tools take `--contract` (default the live contract), so a split-v5 pair is measured naming
+  `eval-contract-v5` (`AGENTWATCH_LATENCY_CONTRACT` in the session script); `overhead-evidence-v5`
+  is kept as `overhead-evidence-v5.toml` (`8abcd9b6`) and still passes its three verdicts under
+  `evaluation-contract-v5.toml` (`test_evidence_gates.py`); `make calibrate` takes
+  `OVERHEAD_EVIDENCE`, and `run_pipeline.sh` passes the v5 file. Verified in WSL Ubuntu
+  with synthetic fixtures: the same targeted tests plus the worker's agent-run latency tests and
+  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py`, 2,245 passed, none skipped;
+  Ruff check and format clean.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
