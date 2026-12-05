@@ -470,6 +470,27 @@ These can be completed before adding an agent.
   same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
   sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
   (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). Still no v2 measurement.
+  2026-12-05 (branch `feature/overhead-protocol-v3`, stacked on `feature/overhead-protocol-v2`):
+  [protocol `instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md),
+  declared before any measurement under it. It keeps v2's rule, gate rule, attempts and host
+  conditions, and restarts the attempt count. It measures the instrumentation with the final sample
+  at run close (`feature/final-sample-at-run-close`), and it states measurement 2's arguments
+  exactly: GPU Ollama with no `--dcgm-url` and no `--gpm-file` (`resource-sampling-overhead-v1`).
+  v2's wording ("with GPU device arguments") contradicted its protocol and led to four uncounted
+  Ollama attempts on 2026-12-04. `overhead_verdict` accepts v3 and still re-judges v1 and v2.
+  v3 was measured on 2026-12-05 on the RTX 5070 Laptop (`rtx5070-laptop-wsl2`), from a clean clone
+  of the recording commit with the final sample (`agent-runner-v5`). Results:
+  - Measurement 1, per-step: `within_budget` (-0.05% and +0.16%).
+  - Measurement 2, GPU Ollama: `inconclusive`. Attempt 4 measured +1.79%, but its interval
+    reached +5.35%. Attempts 1 and 2 were infrastructure failures: the script had Windows line
+    endings and measured nothing. So no v3 attempt is left.
+  - Measurement 3, GPU vLLM with DCGM and GPM: `within_budget` (+1.12% and +1.10%).
+
+  None of these is accepted. After the inconclusive result, Benoy approved
+  [protocol `instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md). It
+  is v3 word for word with a fresh attempt count and re-measures all three measurements, because
+  the gate accepts verdicts of one protocol only. `overhead_verdict` accepts v4 and still
+  re-judges v1 to v3; the protocol is always named, with no default.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 

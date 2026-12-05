@@ -25,6 +25,8 @@ from optimization_fixtures import CONTRACT_PATH
 CONTRACT = load_optimization_contract(CONTRACT_PATH)
 HOST = "test-host"
 V1, V2 = "instrumentation-overhead-acceptance-v1", "instrumentation-overhead-acceptance-v2"
+V3 = "instrumentation-overhead-acceptance-v3"
+V4 = "instrumentation-overhead-acceptance-v4"
 # --acceptance-protocol has no default, so every command line here names one.
 ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
@@ -542,23 +544,24 @@ def stable_attempts(tmp_path):
 
 
 def test_evaluate_records_the_acceptance_protocol_it_is_given(tmp_path):
-    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V2)
-    assert report["protocol"] == V2
+    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V4)
+    assert report["protocol"] == V4
 
 
 def test_evaluate_requires_the_acceptance_protocol(tmp_path):
-    # No default, as on the command line: a library caller cannot label v1 results v2 by omission.
+    # No default, as on the command line: a library caller cannot label earlier results by omission.
     with pytest.raises(TypeError, match="protocol"):
         evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
 
 
-def test_v1_results_are_rejudged_under_v1_by_the_same_rule(tmp_path):
+@pytest.mark.parametrize("earlier", [V1, V2, V3])
+def test_earlier_results_keep_their_protocol_under_the_same_rule(tmp_path, earlier):
     paths = stable_attempts(tmp_path)
-    v1 = evaluate(paths, CONTRACT, HOST, protocol=V1)
-    v2 = evaluate(paths, CONTRACT, HOST, protocol=V2)
-    assert v1["protocol"] == "instrumentation-overhead-acceptance-v1"
-    # Only the protocol name differs: v2 keeps v1's budget and decision rule.
-    assert {**v1, "protocol": None} == {**v2, "protocol": None}
+    old = evaluate(paths, CONTRACT, HOST, protocol=earlier)
+    new = evaluate(paths, CONTRACT, HOST, protocol=V4)
+    assert old["protocol"] == earlier
+    # Only the protocol name differs: v4 keeps v3's (and so v2's and v1's) budget and decision rule.
+    assert {**old, "protocol": None} == {**new, "protocol": None}
 
 
 def test_an_unknown_acceptance_protocol_is_refused(tmp_path):

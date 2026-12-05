@@ -488,11 +488,11 @@ ACCEPTANCE_PROTOCOL=<protocol>` judges saved attempts from one host against the 
 overhead budget in `pipelines/model/optimization-contract.toml`
 (`agentwatch_data.overhead_verdict`). `ACCEPTANCE_PROTOCOL` (`--acceptance-protocol`) is required
 and names the acceptance protocol the attempts were measured under,
-`instrumentation-overhead-acceptance-v2` for new measurements or `-v1` to re-judge v1 results; both
-apply the same rule, and the report records which. An attempt that broke the protocol's host
+`instrumentation-overhead-acceptance-v4` for new measurements, or `-v3`/`-v2`/`-v1` to re-judge results
+measured under those; all apply the same rule, and the report records which. An attempt that broke the protocol's host
 conditions is marked with `--deviated <attempt number>=<reason>` (run the module directly): it is
-judged as usual, its entry records the reason, and its group is marked `deviated`, which protocol v2
-never accepts as evidence. It pairs each uninstrumented repetition with the instrumented one after
+judged as usual, its entry records the reason, and its group is marked `deviated`, which protocols v2
+to v4 never accept as evidence. It pairs each uninstrumented repetition with the instrumented one after
 it and bootstraps the relative median increase with a recorded seed. An attempt needs 30 pairs;
 attempts are combined only when their recorded settings, probe metrics and the host label match; the
 same file given twice is refused. Failed attempts and attempts without per-repetition walls are kept
