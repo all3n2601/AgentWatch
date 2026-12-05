@@ -44,6 +44,9 @@ class Contract:
     held_out_injection_methods: int
     max_median_wall_time_increase: float
     max_attribution_latency_p95_seconds: float
+    # eval-contract-v7 [reported]: report cpu_sandbox recall with and without a measured model
+    # server reading. Never a gate; False for contracts that do not declare it.
+    cpu_sandbox_recall_by_model_server_reading: bool = False
 
 
 def section(parsed: dict, name: str) -> dict:
@@ -126,6 +129,17 @@ def classes(parsed: dict) -> tuple[str, ...]:
     return tuple(value)
 
 
+def reported_flag(parsed: dict, key: str) -> bool:
+    """A [reported] flag; False when the contract has no [reported] table or no such key."""
+    table = parsed.get("reported", {})
+    if not isinstance(table, dict):
+        raise ContractError("Evaluation contract [reported] must be a table")
+    value = table.get(key, False)
+    if not isinstance(value, bool):
+        raise ContractError(f"Evaluation contract [reported] {key} must be true or false")
+    return value
+
+
 def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
     parsed = tomllib.loads(path.read_text())
     for key in ("version", "status"):
@@ -156,5 +170,8 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
         max_median_wall_time_increase=share(parsed, "overhead", "max_median_wall_time_increase"),
         max_attribution_latency_p95_seconds=positive_number(
             parsed, "overhead", "max_attribution_latency_p95_seconds"
+        ),
+        cpu_sandbox_recall_by_model_server_reading=reported_flag(
+            parsed, "cpu_sandbox_recall_by_model_server_reading"
         ),
     )

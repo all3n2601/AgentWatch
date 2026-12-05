@@ -4,26 +4,28 @@
 # Reports identify this file by SHA-256 of its parsed contents as canonical JSON, so line
 # endings and comments do not change the identifier.
 # Earlier versions are kept unchanged beside this file (evaluation-contract-v1.toml to
-# evaluation-contract-v5.toml), so splits and results made under them still rebuild.
-# v6 changes only the split: [splits] selects split-v6 and its assignment file
-# (split-assignment-v6.toml, ADR 0021). split-v6 is split-v5 with two more test task groups,
-# fix-duration-hours and fix-page-offset, chosen by a fixed hash rule before any of their runs
-# was recorded. Every threshold and every other value is eval-contract-v5's (and so
-# eval-contract-v2's).
-version = "eval-contract-v6"
+# evaluation-contract-v6.toml), so splits and results made under them still rebuild.
+# v7 changes the split and the schema it reads, and adds one reported metric: [splits] selects
+# split-v7 and its assignment file (split-assignment-v7.toml, ADR 0022), [dataset] pins
+# steps-v1.5, and [reported] declares cpu_sandbox recall by model server reading. split-v7 is
+# split-v6 splitting step-features-v3 rows (steps-v1.5, 20 model inputs) instead of
+# step-features-v2 rows, so the same tasks, experiments and methods land in the same splits.
+# Every threshold and every other value is eval-contract-v6's (and so eval-contract-v2's).
+version = "eval-contract-v7"
 # The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05. The
-# split change was decided on 2026-12-05 by the operator's session, on Benoy's standing
-# instruction to take the recommended option, before any run of the new tasks was recorded, and
-# set to accepted in the pull request that adds this file, so the identifier that results record
-# does not move at merge. The approvals of that pull request, on this version, are the
-# acceptance record. Values marked "proposed" below still have no supporting data.
+# feature change was decided on 2026-12-05 by the operator's session, on Benoy's standing
+# instruction to go ahead with step-features-v3, before any model was trained or scored on
+# step-features-v3 rows, and set to accepted in the pull request that adds this file, so the
+# identifier that results record does not move at merge. The approvals of that pull request, on
+# this version, are the acceptance record. Values marked "proposed" below still have no
+# supporting data.
 status = "accepted"
 
 [dataset]
-# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. v5 and
-# v6 pin steps-v1.4, the first schema whose replay rows follow step-features-v2, the only rows
-# split-v6 splits; a release of another feature definition is refused, not split empty.
-schema_version = "steps-v1.4"
+# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. v7 pins
+# steps-v1.5, the first schema whose replay rows follow step-features-v3, the only rows split-v7
+# splits; a release of another feature definition is refused, not split empty.
+schema_version = "steps-v1.5"
 accept_compatible_minor_versions = true
 # Each rule is pinned exactly: a label-rule change can change labels, so schema compatibility
 # never permits a different label version. A release is accepted when every label version it
@@ -38,23 +40,21 @@ regression_target = "label_excess_fraction"
 test_sources = ["measured"]
 
 [splits]
-# split-v6 partitions by the frozen assignment file, resolved against this file's directory,
-# with split-v3's rules; changing that file requires split-v7 and a new test split.
-method = "split-v6"
+# split-v7 partitions by the frozen assignment file, resolved against this file's directory,
+# with split-v3's rules; changing that file requires split-v8 and a new test split.
+method = "split-v7"
 group_key = "task_group"
-assignment = "../data/src/agentwatch_data/split-assignment-v6.toml"
+assignment = "../data/src/agentwatch_data/split-assignment-v7.toml"
 train_fraction = 0.70
 validation_fraction = 0.15
 test_fraction = 0.15
 # At least this many injection methods, from the injection_method lineage column, appear
-# only in the test split. split-v6 holds out worker_queue_blocker and
-# prefill-flood-openai-chat-v1 through the assignment file, as split-v3 to split-v5 did; until a
-# release has step-features-v2 rows of one of them on a test task, this check is not met.
+# only in the test split. split-v7 holds out worker_queue_blocker and
+# prefill-flood-openai-chat-v1 through the assignment file, as split-v3 to split-v6 did; until a
+# release has step-features-v3 rows of one of them on a test task, this check is not met.
 held_out_injection_methods = 1
-# split-v6 groups by task_group, so test shares no task with training; validation takes whole
-# experiments of training tasks. split-v6 declares five test task groups and, once the four
-# second-set tasks are recorded, trains on five (fix-price-rounding and fix-limit-default join
-# split-v5's three); dataset v4 has no rows of the new tasks yet.
+# split-v7 groups by task_group, so test shares no task with training; validation takes whole
+# experiments of training tasks. Its test task groups are split-v6's five.
 require_unseen_tasks = true
 # Mixed-contention cases must appear in the test split; training may also contain them.
 require_mixed_contention_in_test = true
@@ -62,6 +62,15 @@ require_mixed_contention_in_test = true
 min_test_steps_per_class = 30
 min_clean_test_steps = 100
 min_mixed_contention_test_steps = 30
+
+[reported]
+# Reported with every calibration and never a gate, declared on 2026-12-05 before any
+# step-features-v3 row existed: recall of cpu_sandbox on the test split, separately for rows
+# whose model_server_psi_stall_fraction was measured and rows where it is null (older runs, steps
+# that are not model calls, refused brackets). It shows whether the new input helps where it
+# exists without letting the rows that lack it hide that. Abstentions count as misses, as in
+# [classification].
+cpu_sandbox_recall_by_model_server_reading = true
 
 [leakage]
 # Checked on the training split before evaluation. If any single feature's one-vs-rest
@@ -124,7 +133,9 @@ max_mae_increase = 0.01
 # Proposed. After this many promotion evaluations, freeze a new test split from newly
 # measured runs so repeated comparisons cannot overfit one split. A split whose test rows are an
 # earlier split's shares its count: split-v6 of dataset v4 tests on split-v5's rows, so one of the
-# five is used (ADR 0021) until a test split holds only newly measured runs.
+# five is used (ADR 0021). split-v7 tests on the same tasks, and its test rows mix runs recorded
+# before agent-runner-v6 (split-v5's and split-v6's rows, with the new inputs null) and new ones,
+# so it shares that count too (ADR 0022) until a test split holds only newly measured runs.
 max_promotion_evaluations_per_test_split = 5
 # With no registered model yet, the rule baseline is the incumbent for classification.
 first_incumbent = "rule_baseline"
