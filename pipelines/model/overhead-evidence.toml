@@ -27,14 +27,18 @@
 # protocol v5) is for eval-contract-v7 (ADR 0022): models trained on step-features-v3 data use
 # agent-runner-v6, whose model server edge readings no earlier verdict measured, so it accepts
 # none yet and requires the three protocol v5 measurements
-# (docs/instrumentation-overhead-protocol-v5.md).
-version = "overhead-evidence-v8"
+# (docs/instrumentation-overhead-protocol-v5.md). v9 (2026-12-05, Benoy, before any measurement
+# under protocol v6) replaces v8, which accepted no verdict: protocol v5's measurement 1 ended
+# inconclusive with no attempt left, so v9 requires the same three measurements under protocol v6
+# (docs/instrumentation-overhead-protocol-v6.md) and accepts none yet.
+version = "overhead-evidence-v9"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
 evaluation_contract = "eval-contract-v7"
 # The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
-# Protocol v5 measures the instrumentation with the model server cgroup's edge readings.
-acceptance_protocol = "instrumentation-overhead-acceptance-v5"
+# Protocol v6 re-measures protocol v5's instrumentation, with the model server cgroup's edge
+# readings, under v5's rules.
+acceptance_protocol = "instrumentation-overhead-acceptance-v6"
 # The gate passes only when each of these has an accepted verdict, given to `make calibrate`,
 # that is within_budget with no deviated attempt; any over_budget one fails it, and a missing
 # one keeps it not_evaluated. Each accepted verdict must be for one of these, at most one each.

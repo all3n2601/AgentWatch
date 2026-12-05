@@ -440,8 +440,8 @@ These can be completed before adding an agent.
   `model_server_psi_full_stall_fraction` (nullable, 0 to 1.05) with replay rows built by
   `compute_feature_rows_v3`; `split-v7` (`split-assignment-v7.toml`) is `split-v6` splitting
   `step-features-v3` rows; `eval-contract-v7` pins `steps-v1.5`, keeps every threshold and
-  reports, never gates, `cpu_sandbox_recall_by_model_server_reading`; `overhead-evidence-v8`
-  requires protocol v5's three measurements and accepts none; overhead protocol v5 is declared,
+  reports, never gates, `cpu_sandbox_recall_by_model_server_reading`; `overhead-evidence-v9`
+  requires protocol v6's three measurements and accepts none; overhead protocol v5 is declared,
   with `sampling-overhead --model-server-cgroup-reader` running `resource-sampling-overhead-v3`
   (or `-v4` with service probes); the attribution package serves 20-input pairs on
   `step-features-v3` rows beside 18-input pairs on `step-features-v2` rows, the worker and web
@@ -454,8 +454,13 @@ These can be completed before adding an agent.
   `steps-v1.5.pbtxt` re-frozen from it (only the header comment changed), and
   `split-v7+8f30a508bba3` froze with leakage, class balance and independence passing. Both are in
   a scratch store, not yet versioned. The CI `data-validation` tests passed in Docker (86).
-  Open: the overhead protocol v5 measurement; versioning dataset v6 and `split-v7`; and model
-  training and evaluation 3.
+  2026-12-05: protocol v5 was measured from a clean clone at `a3b554d` with a passing host check
+  before every attempt: `agent-overhead-v1` inconclusive (attempt 1's baseline CV 0.168 above
+  0.15; attempt 2 +0.31%), `resource-sampling-overhead-v3` within budget (+0.21%, -0.87%) and
+  `-v4` within budget (+1.62%, +1.42%). Benoy approved protocol v6, which re-measures all three
+  under v5's rules (`docs/instrumentation-overhead-protocol-v6.md`).
+  Open: the protocol v6 measurement; versioning dataset v6 and `split-v7`; and model training and
+  evaluation 3.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

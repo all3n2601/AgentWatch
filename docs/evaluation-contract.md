@@ -240,10 +240,12 @@ run close (`feature/overhead-protocol-v3`). It replaced protocol v3, whose Ollam
 inconclusive with no attempt left. (v1 was for `eval-contract-v3`, v2 for `eval-contract-v4`, v3
 and v4 for `eval-contract-v5` before any verdict was accepted, v5 for `eval-contract-v5` with the
 three verdicts, v6 for `eval-contract-v6` with none, and v7 for `eval-contract-v6` with the three
-protocol v4 verdicts.) `overhead-evidence-v8` (2026-12-05, `eval-contract-v7`) accepts none yet:
+protocol v4 verdicts.) `overhead-evidence-v9` (2026-12-05, `eval-contract-v7`) accepts none yet:
 models trained on `step-features-v3` data use `agent-runner-v6`, whose model server edge readings
-no earlier verdict measured. It requires the three measurements of protocol v5
-([`instrumentation-overhead-acceptance-v5`](instrumentation-overhead-protocol-v5.md)):
+no earlier verdict measured. It requires the three measurements of protocol v6
+([`instrumentation-overhead-acceptance-v6`](instrumentation-overhead-protocol-v6.md)), which
+re-measures protocol v5 under its rules after v5's measurement 1 ended inconclusive; v8 required
+v5's and accepted none:
 `agent-overhead-v1`, `resource-sampling-overhead-v3` (GPU Ollama with the reader) and
 `resource-sampling-overhead-v4` (vLLM with DCGM, GPM and the reader). `overhead-evidence-v7` is
 kept as `pipelines/model/overhead-evidence-v7.toml` for calibrations under

@@ -100,9 +100,9 @@ def test_v7_changes_only_the_version_schema_split_and_reported_metric():
 def test_the_overhead_evidence_is_declared_for_eval_contract_v7_and_accepts_nothing_yet():
     declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
-        "version": "overhead-evidence-v8",
+        "version": "overhead-evidence-v9",
         "evaluation_contract": "eval-contract-v7",
-        "acceptance_protocol": "instrumentation-overhead-acceptance-v5",
+        "acceptance_protocol": "instrumentation-overhead-acceptance-v6",
         # Sampling is measured again with the model server edge readings (protocols v3, v4).
         "required": [
             {"protocol": protocol, "host_label": "rtx5070-laptop-wsl2"}

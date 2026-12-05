@@ -1,4 +1,4 @@
-"""Overhead verdicts (instrumentation-overhead-acceptance-v1 to -v5, which share one decision
+"""Overhead verdicts (instrumentation-overhead-acceptance-v1 to -v6, which share one decision
 rule) from saved overhead commands.
 
 Every attempt document here is a synthetic fixture shaped like the `overhead` and
@@ -28,6 +28,7 @@ V1, V2 = "instrumentation-overhead-acceptance-v1", "instrumentation-overhead-acc
 V3 = "instrumentation-overhead-acceptance-v3"
 V4 = "instrumentation-overhead-acceptance-v4"
 V5 = "instrumentation-overhead-acceptance-v5"
+V6 = "instrumentation-overhead-acceptance-v6"
 # --acceptance-protocol has no default, so every command line here names one.
 ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
@@ -548,6 +549,7 @@ def test_evaluate_records_the_acceptance_protocol_it_is_given(tmp_path):
     report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V4)
     assert report["protocol"] == V4
     assert evaluate(stable_attempts(tmp_path / "v5"), CONTRACT, HOST, protocol=V5)["protocol"] == V5
+    assert evaluate(stable_attempts(tmp_path / "v6"), CONTRACT, HOST, protocol=V6)["protocol"] == V6
 
 
 def test_evaluate_requires_the_acceptance_protocol(tmp_path):
@@ -556,13 +558,13 @@ def test_evaluate_requires_the_acceptance_protocol(tmp_path):
         evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
 
 
-@pytest.mark.parametrize("earlier", [V1, V2, V3, V4])
+@pytest.mark.parametrize("earlier", [V1, V2, V3, V4, V5])
 def test_earlier_results_keep_their_protocol_under_the_same_rule(tmp_path, earlier):
     paths = stable_attempts(tmp_path)
     old = evaluate(paths, CONTRACT, HOST, protocol=earlier)
-    new = evaluate(paths, CONTRACT, HOST, protocol=V5)
+    new = evaluate(paths, CONTRACT, HOST, protocol=V6)
     assert old["protocol"] == earlier
-    # Only the protocol name differs: v5 keeps v4's (and so every earlier) budget and decision rule.
+    # Only the protocol name differs: v6 keeps v5's (and so every earlier) budget and decision rule.
     assert {**old, "protocol": None} == {**new, "protocol": None}
 
 
@@ -676,3 +678,12 @@ def test_the_main_command_accepts_protocol_v5(tmp_path):
     assert main([*arguments, "--acceptance-protocol", V5]) == 0
     report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
     assert report["protocol"] == V5
+
+
+def test_the_main_command_accepts_protocol_v6(tmp_path):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    assert main([*arguments, "--acceptance-protocol", V6]) == 0
+    report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
+    assert report["protocol"] == V6

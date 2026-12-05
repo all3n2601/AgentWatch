@@ -545,7 +545,7 @@ def test_without_evidence_both_evidence_gates_block_promotion(tmp_path):
     gates = read(tmp_path / "out" / "report.json")["gates"]
     overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
     assert overhead["outcome"] == "not_evaluated"
-    # The committed declaration (overhead-evidence-v8) accepts no verdict yet, so all three
+    # The committed declaration (overhead-evidence-v9) accepts no verdict yet, so all three
     # required measurements are missing.
     assert overhead["missing"] == [
         "agent-overhead-v1 on rtx5070-laptop-wsl2",

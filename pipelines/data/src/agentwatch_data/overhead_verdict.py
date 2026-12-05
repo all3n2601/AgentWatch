@@ -1,7 +1,7 @@
 """Judge saved overhead measurements against the instrumentation overhead budget (A07).
 
-Applies protocol `instrumentation-overhead-acceptance-v5`
-(docs/instrumentation-overhead-protocol-v5.md), `-v4` (docs/instrumentation-overhead-protocol-v4.md),
+Applies protocol `instrumentation-overhead-acceptance-v6`
+(docs/instrumentation-overhead-protocol-v6.md), `-v5` (docs/instrumentation-overhead-protocol-v5.md), `-v4` (docs/instrumentation-overhead-protocol-v4.md),
 `-v3` (docs/instrumentation-overhead-protocol-v3.md),
 `-v2` (docs/instrumentation-overhead-protocol-v2.md) or `-v1`
 (docs/instrumentation-overhead-protocol.md), whichever the attempts were measured under:
@@ -9,7 +9,7 @@ the command line must name it, so re-judging earlier results never relabels them
 same decision rule, which this module implements, and
 the report names the one applied. An attempt the operator marks deviated (`--deviated`, with the
 reason) is judged as usual and recorded with its deviation; its group is marked `deviated`, and
-protocols v2 to v5 do not accept such a verdict as evidence. It reads the JSON that the agent's
+protocols v2 to v6 do not accept such a verdict as evidence. It reads the JSON that the agent's
 `overhead` (`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1` to `-v4`;
 v3 and v4 add the model server cgroup's edge readings) commands write. It reads their saved output only and never reruns a measurement.
 
@@ -68,8 +68,11 @@ PROTOCOL_V3 = "instrumentation-overhead-acceptance-v3"
 PROTOCOL_V4 = "instrumentation-overhead-acceptance-v4"
 # v5 (declared 2026-12-05) keeps v4's rule and conditions; it measures the instrumentation with the
 # model server cgroup's edge readings (agent-runner-v6, ADR 0022) and restarts the attempt count.
-PROTOCOL = "instrumentation-overhead-acceptance-v5"
-PROTOCOLS = (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3, PROTOCOL_V4, PROTOCOL)
+PROTOCOL_V5 = "instrumentation-overhead-acceptance-v5"
+# v6 (declared 2026-12-05) keeps v5 word for word and restarts the attempt count: v5's measurement 1
+# ended inconclusive with no attempt left, and the gate accepts verdicts of one protocol only.
+PROTOCOL = "instrumentation-overhead-acceptance-v6"
+PROTOCOLS = (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3, PROTOCOL_V4, PROTOCOL_V5, PROTOCOL)
 METHOD = "overhead-verdict-v1"
 REPORT_FILE = "overhead-verdict.json"
 DEFAULT_REPORTS = Path(".data/reports/overhead")

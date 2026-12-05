@@ -39,7 +39,7 @@ The live contract is `eval-contract-v7` (`split-v7` of `steps-v1.5`,
 with either is refused. The pipeline keeps reproducing the evaluated model this way until a
 `steps-v1.5` release and its `split-v7` exist (2026-12-05: neither is built); then it moves to
 that dataset, its `split-v7`, 20 inputs, the live contract and the live overhead declaration
-(`overhead-evidence-v8`, which accepts no verdict yet). Under `eval-contract-v7`, `make calibrate`
+(`overhead-evidence-v9`, which accepts no verdict yet). Under `eval-contract-v7`, `make calibrate`
 also reports `metrics.reported.cpu_sandbox_recall_by_model_server_reading`, which is never a gate
 ([evaluation contract](evaluation-contract.md)).
 

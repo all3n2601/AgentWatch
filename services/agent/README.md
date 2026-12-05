@@ -548,7 +548,9 @@ resolved once before any request; if it is not resolved, the command prints the 
 2 without measuring. Each sampled measurement keeps its `edge_readings` (start and end), and
 `model_server_cpu` keeps the identity, availability counts, read latency and read cost. These are
 the model request measurements of overhead protocol v5
-([`instrumentation-overhead-acceptance-v5`](../../docs/instrumentation-overhead-protocol-v5.md)).
+([`instrumentation-overhead-acceptance-v5`](../../docs/instrumentation-overhead-protocol-v5.md)) and
+of v6 ([`instrumentation-overhead-acceptance-v6`](../../docs/instrumentation-overhead-protocol-v6.md)),
+which re-measures v5 under its rules.
 The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.

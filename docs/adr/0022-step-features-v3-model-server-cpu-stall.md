@@ -5,7 +5,7 @@ Date: December 5, 2026. Status: proposed on the local branch `feature/model-serv
 method `coverage-v7`, three live-contracts-v1 metrics, the Compose service
 `model-server-cgroup-reader`, feature version `step-features-v3`, dataset schema `steps-v1.5`,
 split `split-v7`, evaluation contract `eval-contract-v7`, overhead declaration
-`overhead-evidence-v8` and overhead acceptance protocol v5. Keeps `step-features-v1`,
+`overhead-evidence-v9` and overhead acceptance protocol v6 (v5 re-measured). Keeps `step-features-v1`,
 `step-features-v2`, every earlier dataset schema, split assignment and evaluation contract
 unchanged.
 
@@ -134,7 +134,8 @@ the cgroup counters describe the runner.
     the rows `split-v5` and `split-v6` tested on, so evaluations on it share their budget: 2 used
     (2026-12-04 on `split-v5`, 2026-12-05 on `split-v6`), 3 left, until a test split holds only
     newly measured runs.
-  - `overhead-evidence-v8` requires the three measurements of protocol v5
+  - `overhead-evidence-v9` requires the three measurements of protocol v6 (`overhead-evidence-v8`
+    required protocol v5's and accepted none; v5's measurement 1 ended inconclusive on 2026-12-05)
     (`agent-overhead-v1`, `resource-sampling-overhead-v3` with the reader, and
     `resource-sampling-overhead-v4` with vLLM, DCGM, GPM and the reader) and accepts none yet.
   - Serving: `MODEL_INPUTS` has 20 inputs (`MODEL_INPUTS_V3`); `MODEL_INPUTS_V2` (18) stays
@@ -148,8 +149,8 @@ the cgroup counters describe the runner.
     `step-features-v2`. The web view reads v3 rows. `AGENTWATCH_MODEL_FEATURE_VERSION` selects the inputs the model pipeline
     trains (default `step-features-v3`); `run_pipeline.sh` sets `step-features-v2` to reproduce
     the evaluated 18-input model.
-- **Still open:** measuring protocol v5, building dataset v6 (`steps-v1.5`) and its `split-v7`,
-  re-freezing and validating the TFDV schema from that release, and training and evaluating a
+- **Still open:** measuring protocol v6, versioning dataset v6 (`steps-v1.5`) and its `split-v7`,
+  and training and evaluating a
   model on it (evaluation 3 of the shared budget).
 - **Recording.** Only runs recorded with the reader running and configured carry the inputs.
   The ~79k existing rows keep them null; LightGBM treats them as missing. Missing readings may
@@ -168,6 +169,10 @@ the cgroup counters describe the runner.
   ([`instrumentation-overhead-acceptance-v5`](../instrumentation-overhead-protocol-v5.md)),
   declared on 2026-12-05 before measuring, does: `resource-sampling-overhead-v3` and `-v4` read
   the model server cgroup just before and just after each sampled request, inside its timed wall.
+  Its measurement 1 ended inconclusive (a noisy per-step baseline; measurements 2 and 3 were
+  within budget), so protocol v6
+  ([`instrumentation-overhead-acceptance-v6`](../instrumentation-overhead-protocol-v6.md)),
+  approved by Benoy, re-measures all three under v5's rules.
   `model_server_cpu.read_cost` records each run's wall and thread CPU time of the reads.
 
 **Limitations.**
