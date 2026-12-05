@@ -325,11 +325,17 @@ class IdentityStore:
         password_hash = hash_password(password)
         with self.store.connect() as conn:
             invite = conn.execute(
-                "SELECT email, role, enterprise_id FROM invites WHERE token_hash=%s "
-                "AND purpose='invite' AND accepted_at IS NULL AND expires_at > now() FOR UPDATE",
+                "SELECT i.email, i.role, i.enterprise_id, c.status AS creator_status "
+                "FROM invites i LEFT JOIN users c ON c.user_id = i.created_by "
+                "WHERE i.token_hash=%s AND i.purpose='invite' AND i.accepted_at IS NULL "
+                "AND i.expires_at > now() FOR UPDATE OF i",
                 (token_hash,),
             ).fetchone()
             if invite is None:
+                raise InviteInvalidError("Invite is invalid or expired")
+            # An invite made by an account that has since been deactivated no longer stands,
+            # even when it predates the expiry done at deactivation.
+            if invite["creator_status"] not in (None, "active"):
                 raise InviteInvalidError("Invite is invalid or expired")
             if invite["enterprise_id"] is not None:
                 enterprise = conn.execute(
@@ -571,6 +577,14 @@ class IdentityStore:
                 conn.execute(
                     "UPDATE invites SET expires_at=now() WHERE user_id=%s "
                     "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now()",
+                    (user_id,),
+                )
+                # Nor may what a deactivated admin issued: an unused invite or reset link they
+                # created would otherwise still open an account, or take one over, for up to
+                # the invite lifetime.
+                conn.execute(
+                    "UPDATE invites SET expires_at=now() WHERE created_by=%s "
+                    "AND accepted_at IS NULL AND expires_at > now()",
                     (user_id,),
                 )
             if revoke_keys:
@@ -917,23 +931,31 @@ class IdentityStore:
         """Return the session's user and enterprise status, or None if it is not live.
 
         Deactivated users and suspended enterprises are returned with their statuses so
-        the API layer can answer 403 rather than 401. A live session's last_seen_at is
-        refreshed; an expired, idle or revoked one is left untouched.
+        the API layer can answer 403 rather than 401. last_seen_at is refreshed only for a
+        usable account: a token held by a deactivated user or a suspended enterprise must not
+        keep its idle timer alive by polling, or reactivation would revive it. An expired,
+        idle or revoked session is left untouched.
         """
         try:
             token_hash = hash_token(token)
         except ValueError:
             return None
+        idle = timedelta(seconds=SESSION_IDLE_SECONDS)
         with self.store.connect() as conn:
             return conn.execute(
-                "WITH touched AS (UPDATE sessions SET last_seen_at=now() "
+                "WITH who AS (SELECT u.user_id, u.email, u.role, u.enterprise_id, "
+                "u.status AS user_status, e.status AS enterprise_status FROM sessions s "
+                "JOIN users u ON u.user_id = s.user_id "
+                "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id "
+                "WHERE s.token_hash=%s AND s.revoked_at IS NULL AND s.expires_at > now() "
+                "AND s.last_seen_at > now() - %s), "
+                "touched AS (UPDATE sessions SET last_seen_at=now() "
                 "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now() "
-                "AND last_seen_at > now() - %s RETURNING user_id) "
-                "SELECT u.user_id, u.email, u.role, u.enterprise_id, u.status AS user_status, "
-                "e.status AS enterprise_status FROM touched t "
-                "JOIN users u ON u.user_id = t.user_id "
-                "LEFT JOIN enterprises e ON e.enterprise_id = u.enterprise_id",
-                (token_hash, timedelta(seconds=SESSION_IDLE_SECONDS)),
+                "AND last_seen_at > now() - %s AND EXISTS (SELECT 1 FROM who "
+                "WHERE user_status='active' AND (enterprise_id IS NULL "
+                "OR enterprise_status='active')) RETURNING 1) "
+                "SELECT * FROM who",
+                (token_hash, idle, token_hash, idle),
             ).fetchone()
 
     def create_key(self, actor: UUID, enterprise_id: UUID, name: str) -> dict[str, Any]:

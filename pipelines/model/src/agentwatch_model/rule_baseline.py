@@ -25,9 +25,9 @@ from agentwatch_model.metrics import CLASSES, NONE, is_number
 from agentwatch_model.mixed import MIXED_BASES
 from agentwatch_model.report import blocked_report, build_report, dataset_version
 
-# pipelines/validation/schema/steps-v1.3.pbtxt beside this package's source tree. This default
+# pipelines/validation/schema/steps-v1.4.pbtxt beside this package's source tree. This default
 # holds for the workspace (editable) install; the Makefile always passes the path explicitly.
-DEFAULT_SCHEMA = Path(__file__).resolve().parents[3] / "validation" / "schema" / "steps-v1.3.pbtxt"
+DEFAULT_SCHEMA = Path(__file__).resolve().parents[3] / "validation" / "schema" / "steps-v1.4.pbtxt"
 DEFAULT_OUTPUT = Path(".data/rule-baseline")
 REPORT = "report.json"
 PREDICTIONS = "predictions.jsonl"

@@ -215,7 +215,7 @@ test("the scope line says M of the newest N runs when fewer step snapshots loade
   assert.doesNotMatch(full, / of the newest 20/);
 });
 
-test("the unassigned scope reads as runs recorded before accounts, not 'in Unassigned runs'", () => {
+test("the unassigned scope says who records unassigned runs, not 'in Unassigned runs'", () => {
   const line = liveScopeLine({
     scopeName: "Unassigned runs",
     unassigned: true,
@@ -225,7 +225,7 @@ test("the unassigned scope reads as runs recorded before accounts, not 'in Unass
   });
   assert.equal(
     line,
-    "Newest 4 runs recorded before accounts (unassigned); step figures cover the newest 4 runs of alpha.",
+    "Newest 4 runs, unassigned (recorded by platform principals or before accounts); step figures cover the newest 4 runs of alpha.",
   );
   assert.doesNotMatch(line, /in Unassigned runs/);
 });

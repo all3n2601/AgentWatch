@@ -7,6 +7,7 @@ from training_fixtures import require_lightgbm
 
 require_lightgbm()
 
+from agentwatch_features import FEATURE_VERSION
 from agentwatch_model.feature_availability import (
     EXIT_ERROR,
     REPORT_FILE,
@@ -14,11 +15,11 @@ from agentwatch_model.feature_availability import (
     main,
     run,
 )
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS
 from agentwatch_model.held_out_rows import held_out_rows
 from frozen_model_fixtures import SYNTHETIC_VERSIONS
 from test_held_out_rows import sweep, write_truths  # noqa: F401
-from test_score_held_out import prepared, split_loader  # noqa: F401
+from test_score_held_out import prepared, split_loader, v1_prepared  # noqa: F401
 from training_fixtures import dataset, featured_row
 
 TRAIN_ROWS = len(dataset(30, "train"))
@@ -78,6 +79,17 @@ def test_run_writes_the_report_and_table_for_the_scored_rows(prepared):  # noqa:
     table = (output / TABLE_FILE).read_text()
     assert table.startswith("| Feature |")
     assert "| Feature | Gain share | Train p5 / p50 / p95 |" in table
+
+
+def test_a_14_input_pair_is_described_by_its_step_features_v1_inputs(prepared, tmp_path):  # noqa: F811
+    v1 = v1_prepared(prepared, tmp_path / "v1")
+
+    report = json.loads(run_prepared(v1).read_text())
+
+    assert [item["feature"] for item in report["features"]] != []
+    assert {item["feature"] for item in report["features"]} == set(STEP_FEATURES_V1_INPUTS)
+    assert report["model"]["frozen"]["feature_versions"] == [FEATURE_VERSION]
+    assert abs(sum(item["gain_share"] or 0.0 for item in report["features"]) - 1.0) < 1e-9
 
 
 def test_run_is_byte_for_byte_reproducible(prepared, tmp_path):  # noqa: F811

@@ -52,7 +52,10 @@ type Timings = {
   cpu_seconds: number | null;
 };
 
-/** A consistent `step-features-v1` row; `queue_fraction` is derived as the worker does. */
+/**
+ * A consistent `step-features-v2` row; `queue_fraction` is derived as the worker does, and
+ * `counters` gives the step all three CPU counter brackets (null features otherwise).
+ */
 export function featureRow(
   runId: string,
   stepId: string,
@@ -68,6 +71,7 @@ export function featureRow(
     coverage = 1 as number | null,
     pressure = 12.5 as number | null,
     throttledUsec = 1500 as number | null,
+    counters = true,
   } = {},
 ): Json {
   const { queue_seconds: queue, duration_seconds: duration } = timings;
@@ -78,7 +82,7 @@ export function featureRow(
     task_id: "synthetic-attribution-v1",
     step_id: stepId,
     step_type: "tool",
-    feature_version: "step-features-v1",
+    feature_version: "step-features-v2",
     source_event_ids: ["00000000-0000-4000-8000-000000000001"],
     source_sample_ids:
       sampleCount > 0 ? ["00000000-0000-4000-8000-000000000002"] : [],
@@ -104,7 +108,21 @@ export function featureRow(
       cgroup_available: throttledUsec !== null,
       telemetry_sample_count: sampleCount,
       telemetry_coverage: coverage,
+      cpu_psi_stall_fraction: counters ? 0.2 : null,
+      cgroup_psi_stall_fraction: counters ? 0.1 : null,
+      cgroup_cpu_usage_rate: counters ? 0.8 : null,
+      cpu_window_seconds: counters ? 1.25 : null,
     },
+    counter_sample_ids: counters
+      ? [
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000004",
+          "00000000-0000-4000-8000-000000000005",
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007",
+          "00000000-0000-4000-8000-000000000008",
+        ]
+      : [],
   };
 }
 
@@ -219,7 +237,7 @@ export function attributionRecord(
     run_id: runId,
     step_id: stepId,
     step_state: stepState,
-    feature_version: "step-features-v1",
+    feature_version: "step-features-v2",
     feature_row: feature,
     missing_inputs: missingInputs,
     telemetry_status: telemetry?.status ?? "present",

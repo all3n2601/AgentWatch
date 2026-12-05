@@ -1,0 +1,41 @@
+name = "fix-password-minimum"
+revision = 1
+title = "Make is_long_enough() accept the documented minimum length"
+instructions = """
+The test suite of this small account-signup project fails. Find out which password lengths
+must be accepted, fix it by applying exactly one of the listed patches, and confirm that the
+tests pass.
+"""
+
+[[patches]]
+id = "at-least-minimum"
+description = "Accept a password of 12 characters or more"
+file = "passwords.py"
+find = """
+    return len(password) > MIN_LENGTH
+"""
+replace = """
+    return len(password) >= MIN_LENGTH
+"""
+
+[[patches]]
+id = "at-least-eleven"
+description = "Accept a password of 11 characters or more"
+file = "passwords.py"
+find = """
+    return len(password) > MIN_LENGTH
+"""
+replace = """
+    return len(password) >= MIN_LENGTH - 1
+"""
+
+[[patches]]
+id = "at-most-minimum"
+description = "Accept a password of 12 characters or fewer"
+file = "passwords.py"
+find = """
+    return len(password) > MIN_LENGTH
+"""
+replace = """
+    return 0 < len(password) <= MIN_LENGTH
+"""

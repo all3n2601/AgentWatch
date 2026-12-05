@@ -301,8 +301,29 @@ def interval_summary(ticks_ns: list[int], declared_seconds: float) -> dict:
     }
 
 
+# How long stopping waits for the sampling thread to finish its in-flight round.
+STOP_JOIN_TIMEOUT_SECONDS = 10
+
+
+def _final_round_not_taken(reason: str) -> dict:
+    return {
+        "status": "not_taken",
+        "reason": reason,
+        "ticks": [],
+        "seconds_after_last_scheduled_round": None,
+    }
+
+
 class ResourceSampler:
-    """One sampling thread for every probe, at a fixed cadence, measuring its own cost."""
+    """One sampling thread for every probe, at a fixed cadence, measuring its own cost.
+
+    Stopping takes one final round of every probe on the stopping thread, after the sampling
+    thread has ended and before the probes close. Callers stop the sampler only after every
+    step has reached its terminal event and before the run's close is recorded, so every step
+    has a reading at or after its finish. The final round emits the same records as any other
+    round, but it is not on the declared cadence: the interval statistics exclude it, and
+    `final_round` reports it (each probe's tick, and the gap after the last scheduled round).
+    """
 
     def __init__(
         self,
@@ -320,22 +341,33 @@ class ResourceSampler:
         self.clock = clock
         self.probes = probes
         self.interval_seconds = interval_seconds
+        # Scheduled rounds only: the cadence the interval statistics judge.
         self._round_ticks: list[int] = []
+        # Every round read, scheduled and final: the sampler's own cost.
         self._round_wall_ns: list[int] = []
         self._round_thread_cpu_ns: list[int] = []
         self._availability: dict[str, dict[str, int]] = {}
+        self._final_round: dict | None = None
         self._stop = threading.Event()
+        self._stop_lock = threading.Lock()
+        self._stopped = False
         self._thread = threading.Thread(target=self._run, name="resource-sampler", daemon=True)
         self.error: BaseException | None = None
 
-    def sample_once(self) -> None:
-        wall_started, cpu_started = time.monotonic_ns(), time.thread_time_ns()
-        round_tick = None
+    def _read_round(self, probe_ticks: list[dict]) -> None:
+        """Read every probe once and emit its readings, appending each probe's tick."""
         for probe in self.probes:
             # Each probe gets its own tick, taken just before it reads.
             tick = self.clock.tick()
             observed_at = self.clock.now()
-            round_tick = tick if round_tick is None else round_tick
+            probe_ticks.append(
+                {
+                    "resource_id": probe.resource.resource_id,
+                    "service_id": probe.resource.service_id,
+                    "clock_id": self.clock.clock_id,
+                    "tick_ns": tick,
+                }
+            )
             for (metric, unit), (value, availability, reason) in probe.read():
                 counts = self._availability.setdefault(metric, {})
                 counts[availability] = counts.get(availability, 0) + 1
@@ -359,10 +391,50 @@ class ResourceSampler:
                         reason=reason,
                     )
                 )
-        self._round_ticks.append(round_tick)
+
+    def _record_cost(self, wall_started: int, cpu_started: int) -> None:
         # The round's cost includes reading, record validation and the journal write in emit.
         self._round_wall_ns.append(time.monotonic_ns() - wall_started)
         self._round_thread_cpu_ns.append(time.thread_time_ns() - cpu_started)
+
+    def sample_once(self) -> None:
+        """One scheduled round, counted in the interval statistics."""
+        wall_started, cpu_started = time.monotonic_ns(), time.thread_time_ns()
+        probe_ticks: list[dict] = []
+        self._read_round(probe_ticks)
+        self._round_ticks.append(probe_ticks[0]["tick_ns"] if probe_ticks else None)
+        self._record_cost(wall_started, cpu_started)
+
+    def _take_final_round(self) -> dict:
+        wall_started, cpu_started = time.monotonic_ns(), time.thread_time_ns()
+        probe_ticks: list[dict] = []
+        try:
+            self._read_round(probe_ticks)
+        except BaseException as error:
+            self._final_round = {
+                "status": "failed",
+                "reason": f"The final round raised {type(error).__name__}",
+                # The probes read before the failure; some of their records were emitted.
+                "ticks": probe_ticks,
+                "seconds_after_last_scheduled_round": None,
+            }
+            # An interrupt (KeyboardInterrupt) propagates; anything else is reported like a
+            # failed scheduled round, and the caller fails the run on `error`.
+            if not isinstance(error, Exception):
+                raise
+            self.error = error
+            return self._final_round
+        self._record_cost(wall_started, cpu_started)
+        previous = self._round_ticks[-1] if self._round_ticks else None
+        first = probe_ticks[0]["tick_ns"] if probe_ticks else None
+        return {
+            "status": "taken",
+            "reason": None,
+            "ticks": probe_ticks,
+            "seconds_after_last_scheduled_round": (
+                (first - previous) / 1e9 if first is not None and previous is not None else None
+            ),
+        }
 
     def _run(self) -> None:
         next_due = time.monotonic()
@@ -381,13 +453,39 @@ class ResourceSampler:
         self._thread.start()
         return self
 
-    def __exit__(self, *_):
+    def stop(self) -> None:
+        """End the sampling thread, take the final round and close the probes, once.
+
+        No final round is taken when the thread failed (its error already decides the run)
+        or is still reading: a probe must not be read or closed under an in-flight read.
+        """
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
         self._stop.set()
-        self._thread.join(timeout=10)
-        # Only after the thread stopped: a probe must not close under an in-flight read.
-        if not self._thread.is_alive():
+        started = self._thread.ident is not None
+        if started:
+            self._thread.join(timeout=STOP_JOIN_TIMEOUT_SECONDS)
+            if self._thread.is_alive():
+                self._final_round = _final_round_not_taken(
+                    f"The sampling thread did not stop within {STOP_JOIN_TIMEOUT_SECONDS} s"
+                )
+                return
+        try:
+            if not started:
+                self._final_round = _final_round_not_taken("Sampling never started")
+            elif self.error is not None:
+                self._final_round = _final_round_not_taken("The sampling thread had failed")
+            else:
+                self._final_round = self._take_final_round()
+        # Even when the final round is interrupted, every probe closes, once.
+        finally:
             for probe in self.probes:
                 probe.close()
+
+    def __exit__(self, *_):
+        self.stop()
 
     def summary(self) -> dict:
         """Declared versus achieved sampling and the sampler's own cost, for evidence."""
@@ -397,7 +495,13 @@ class ResourceSampler:
         span = (ticks[-1] - ticks[0]) / 1e9 if len(ticks) > 1 else None
         return {
             "declared_interval_seconds": self.interval_seconds,
+            # Scheduled rounds only; the final round is reported under `final_round`.
             **interval_summary(ticks, self.interval_seconds),
+            # Every round read in full, scheduled and final. A final round that failed partway
+            # is not counted here, but the readings it took are in the availability counts.
+            "rounds_read": len(walls),
+            # None until the sampler is stopped.
+            "final_round": self._final_round,
             "availability_counts": self._availability,
             "resources": [
                 {
@@ -410,12 +514,16 @@ class ResourceSampler:
                 for probe in self.probes
             ],
             "round_cost": {
-                "method": "sampler-thread monotonic wall and thread CPU per round",
+                "method": (
+                    "monotonic wall and reading-thread CPU per round read: the sampler thread "
+                    "for scheduled rounds, the stopping thread for the final round"
+                ),
                 "wall_median_seconds": statistics.median(walls) if walls else None,
                 "wall_max_seconds": max(walls) if walls else None,
                 "thread_cpu_median_seconds": statistics.median(cpu) if cpu else None,
                 "thread_cpu_total_seconds": sum(cpu),
-                # Share of one core the sampler used over the sampled span.
-                "thread_cpu_fraction_of_span": sum(cpu[:-1]) / span if span else None,
+                # Share of one core the scheduled rounds used over their span; the last
+                # scheduled round and the final round end after the span does.
+                "thread_cpu_fraction_of_span": sum(cpu[: len(ticks) - 1]) / span if span else None,
             },
         }

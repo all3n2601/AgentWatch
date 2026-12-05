@@ -94,14 +94,32 @@ def enterprise_tokens(tenants) -> list[str]:
 # Policy and model status: project level.
 
 
-@pytest.mark.parametrize("path", [POLICY, f"{POLICY}/versions", MODEL_STATUS])
-def test_enterprise_principals_cannot_read_project_policy_or_model_status(
+@pytest.mark.parametrize("path", [f"{POLICY}/versions", MODEL_STATUS])
+def test_enterprise_principals_cannot_read_policy_history_or_model_status(
     auth_client, tenants, path
 ):
     for token in enterprise_tokens(tenants):
         assert auth_client.get(path, headers=bearer(token)).status_code == 403
     for token in platform_tokens(tenants):
         assert auth_client.get(path, headers=bearer(token)).status_code == 200
+
+
+def test_sdk_keys_read_the_active_policy_without_operator_detail(auth_client, tenants):
+    # An agent runner reads the policy before it starts, and may hold an enterprise key.
+    auth_client.post(
+        f"{POLICY}/versions", json=policy_change(0), headers=bearer(tenants.admin_token)
+    )
+    for tenant in (tenants.first, tenants.second):
+        seen = auth_client.get(POLICY, headers=bearer(tenant.key_token))
+        assert seen.status_code == 200
+        body = seen.json()
+        assert body["version"] == 1 and body["limits"]
+        assert (body["operator"], body["reason"], body["request_id"]) == (None, None, None)
+        # Members have no use for it, and are still refused.
+        assert auth_client.get(POLICY, headers=bearer(tenant.member_token)).status_code == 403
+    for token in platform_tokens(tenants):
+        full = auth_client.get(POLICY, headers=bearer(token)).json()
+        assert full["reason"] == "fixture policy change"
 
 
 def test_enterprise_principals_cannot_change_policy(auth_client, tenants):

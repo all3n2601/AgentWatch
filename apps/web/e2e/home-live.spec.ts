@@ -426,7 +426,7 @@ test.describe("an admin's Home", () => {
     ).toBeVisible();
   });
 
-  test("the unassigned scope reads as runs recorded before accounts, and an invalid scope keeps the dataset Home", async ({
+  test("the unassigned scope says who records unassigned runs, and an invalid scope keeps the dataset Home", async ({
     page,
     request,
   }) => {
@@ -440,7 +440,7 @@ test.describe("an admin's Home", () => {
     await page.goto("/?enterprise=unassigned");
     await expect(homeHeading(page)).toBeVisible();
     await expect(scopeLine(page)).toHaveText(
-      "Newest 1 run recorded before accounts (unassigned); step figures cover the newest run of pre-accounts-model.",
+      "Newest 1 run, unassigned (recorded by platform principals or before accounts); step figures cover the newest run of pre-accounts-model.",
     );
     await expect(page.locator("body")).not.toContainText("Qwen3");
     for (const invalid of ["garbage", "not-a-uuid", `${ACME}&enterprise=x`]) {

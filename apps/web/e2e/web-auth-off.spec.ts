@@ -86,7 +86,7 @@ test.describe("Home with a scope", () => {
   test("the unassigned scope and an unscoped Home", async ({ page }) => {
     await page.goto("/?enterprise=unassigned");
     await expect(page.getByTestId("live-home-scope")).toContainText(
-      "recorded before accounts (unassigned)",
+      "unassigned (recorded by platform principals or before accounts)",
     );
     // No scope or an unusable one: the dataset Home, not the live Home.
     for (const path of ["/", "/?enterprise=garbage"]) {

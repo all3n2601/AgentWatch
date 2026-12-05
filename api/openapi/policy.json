@@ -12,7 +12,7 @@
           "concurrency policy"
         ],
         "summary": "Get Active Policy",
-        "description": "The active policy version; version 0 is the no-limit baseline. The service stores and versions policy only. Agent runner processes that read it limit their own model requests and test jobs (per process, not globally); a stored version or run link is not evidence that any work was limited.",
+        "description": "The active policy version; version 0 is the no-limit baseline. Platform principals and SDK keys may read it, because an agent runner reads it before it starts; `operator`, `reason` and `request_id` are platform operator context and are null for an SDK key. The service stores and versions policy only. Agent runner processes that read it limit their own model requests and test jobs (per process, not globally); a stored version or run link is not evidence that any work was limited.",
         "operationId": "get_active_policy_v1_policies_concurrency__target__get",
         "parameters": [
           {

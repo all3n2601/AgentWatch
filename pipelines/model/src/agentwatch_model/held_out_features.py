@@ -11,6 +11,7 @@ fractions, never 0.
 
 import math
 from collections import Counter
+from collections.abc import Sequence
 
 from agentwatch_model.features import FEATURES
 
@@ -37,8 +38,11 @@ def availability(rows: list[dict], name: str) -> dict:
     }
 
 
-def feature_availability(held_out_rows: list[dict], train_rows: list[dict]) -> dict:
-    """Availability of every feature in FEATURES order, held-out rows also by configuration."""
+def feature_availability(
+    held_out_rows: list[dict], train_rows: list[dict], inputs: Sequence[str] = FEATURES
+) -> dict:
+    """Availability of every model input in `inputs` order (the scored pair's inputs; FEATURES
+    unless given), held-out rows also by configuration."""
     by_configuration: dict[str, list[dict]] = {}
     for row in held_out_rows:
         by_configuration.setdefault(row["configuration"], []).append(row)
@@ -51,5 +55,5 @@ def feature_availability(held_out_rows: list[dict], train_rows: list[dict]) -> d
                 for configuration in sorted(by_configuration)
             },
         }
-        for name in FEATURES
+        for name in inputs
     }
