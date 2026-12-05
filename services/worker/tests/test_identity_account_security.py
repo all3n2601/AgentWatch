@@ -15,6 +15,7 @@ from agentwatch_worker.identity_limits import LOGIN_FAILURE_LIMIT
 from agentwatch_worker.identity_store import (
     ConflictIdentityError,
     IdentityStore,
+    ResetInvalidError,
     SessionInvalidError,
 )
 from test_tenancy_live import bearer
@@ -22,9 +23,12 @@ from test_tenancy_live import bearer
 ME = "/v1/auth/me"
 LOGIN = "/v1/auth/login"
 CHANGE_PASSWORD = "/v1/auth/change-password"
+RESET_PASSWORD = "/v1/auth/reset-password"
 OWN_KEYS = "/v1/enterprise/keys"
 RUNS = "/v1/live/runs"
 WRONG_CURRENT = {"detail": "Current password is incorrect"}
+UNCHANGED_PASSWORD = {"detail": "new password must differ from the current password"}
+INVALID_RESET = {"detail": "Reset link is invalid or expired"}
 
 
 def fresh_password() -> str:
@@ -443,6 +447,56 @@ def test_platform_admin_can_change_their_own_password(auth_client, tenants):
     assert response.status_code == 200, response.text
     assert response.json() == {"other_sessions_revoked": 0}
     sign_in(auth_client, "ops@platform.example.com", new_password)
+
+
+def test_change_password_expires_a_pending_reset_link(auth_client, tenants, pat):
+    user_id = pat["user"]["user_id"]
+    reset = tenants.identity.create_password_reset(tenants.admin_id, user_id)
+    new_password = fresh_password()
+
+    assert change(auth_client, pat["session"], pat["password"], new_password).status_code == 200
+
+    # Whoever holds the link issued before the change can no longer set a password.
+    refused = auth_client.post(
+        RESET_PASSWORD, json={"token": reset["token"], "password": fresh_password()}
+    )
+    assert refused.status_code == 400
+    assert refused.json() == INVALID_RESET
+    with pytest.raises(ResetInvalidError):
+        tenants.identity.reset_password(reset["token"], fresh_password())
+    sign_in(auth_client, "pat@acme.example.com", new_password)
+    assert auth_client.get(ME, headers=bearer(pat["session"])).status_code == 200
+    assert audit_rows(auth_client, "password.reset") == []
+    # A link issued after the change works.
+    later = tenants.identity.create_password_reset(tenants.admin_id, user_id)
+    tenants.identity.reset_password(later["token"], fresh_password())
+
+
+def test_a_refused_password_change_keeps_the_reset_link(auth_client, tenants, pat):
+    reset = tenants.identity.create_password_reset(tenants.admin_id, pat["user"]["user_id"])
+
+    wrong = change(auth_client, pat["session"], "not-the-password-" + "0" * 4, fresh_password())
+    unchanged = change(auth_client, pat["session"], pat["password"], pat["password"])
+
+    assert wrong.status_code == 400
+    assert unchanged.status_code == 422
+    tenants.identity.reset_password(reset["token"], fresh_password())
+
+
+def test_a_new_password_equal_to_the_current_one_is_refused(auth_client, tenants, pat):
+    other = sign_in(auth_client, "pat@acme.example.com", pat["password"])
+
+    response = change(auth_client, pat["session"], pat["password"], pat["password"])
+
+    assert response.status_code == 422
+    assert response.json() == UNCHANGED_PASSWORD
+    assert pat["password"] not in response.text
+    # Nothing changed and nothing was counted toward the lockout.
+    assert auth_client.get(ME, headers=bearer(other)).status_code == 200
+    assert audit_rows(auth_client, "password.changed") == []
+    assert audit_rows(auth_client, "login.failed") == []
+    with pytest.raises(ValueError, match="must differ"):
+        tenants.identity.change_password(pat["session"], pat["password"], pat["password"])
 
 
 def test_change_password_with_a_session_revoked_meanwhile_is_refused(auth_client, tenants, pat):

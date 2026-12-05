@@ -347,14 +347,20 @@ user.
 
 A signed-in member changes their password under Settings > Account > Change password: current
 password, new password (12 to 256 characters, the same rule as an invite or reset) and
-confirmation. The worker verifies the current password, replaces the hash, keeps the session
-that made the change and ends every other session of that user, and records
-`password.changed` (with the number of other sessions ended). SDK keys are not affected, and a
-pending admin-issued reset link stays valid, so someone who knows the current password cannot
-void the link given to the real user (deactivate the user to stop a leaked link). A
+confirmation. The new password must differ from the current one (the form and the worker both
+refuse it otherwise). The worker verifies the current password, replaces the hash, keeps the
+session that made the change, ends every other session of that user, expires a pending
+admin-issued reset link, and records `password.changed` (with the number of other sessions
+ended), all in one transaction. Expiring the link means a link issued before the change cannot
+replace the password the user just chose; if someone else changed it, the admin issues a new
+link. SDK keys are not affected. A
 wrong current password is recorded as a `login.failed` row (detail `via: change_password`) and
 counts toward the same lockout as failed sign-ins (10 per 15 minutes per email); past the limit
-both the form and sign-in answer "Too many attempts" until the window passes. The form is a
+both the form and sign-in answer "Too many attempts" until the window passes. So someone holding
+a stolen session can lock the real user out of sign-in for that window by typing wrong current
+passwords. This is a known limit, kept so that the form cannot be used to guess the password
+faster than sign-in allows; it does not end the stolen session (an admin's Sign out everywhere
+or Deactivate does). The form is a
 self-contained component (`components/pages/settings/change-password-form.tsx`); platform
 admins have no Account tab yet, so they cannot use it from the web, although the worker route
 accepts an admin session. A reset does not clear a sign-in lockout (10 failures per

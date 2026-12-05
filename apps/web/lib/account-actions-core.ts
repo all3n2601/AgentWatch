@@ -18,6 +18,14 @@ export const MAX_NEW_PASSWORD_LENGTH = 256;
  * `422` for a body the worker rejects carries its own validation text instead.
  */
 export const CURRENT_PASSWORD_INCORRECT = "Current password is incorrect";
+/**
+ * The worker's `422` detail for a new password equal to the current one. The form refuses that
+ * before calling the worker; the worker refuses it too, for any other client.
+ */
+export const NEW_PASSWORD_UNCHANGED =
+  "new password must differ from the current password";
+const NEW_PASSWORD_UNCHANGED_TEXT =
+  "Choose a new password that differs from your current one.";
 
 export type ChangePasswordField =
   "currentPassword" | "newPassword" | "confirmPassword";
@@ -106,10 +114,7 @@ export function createAccountActions({ identity, requireSession }: Deps) {
     if (next !== fieldText(form, "confirmPassword"))
       return error("The two new passwords do not match.", "confirmPassword");
     if (next === current)
-      return error(
-        "Choose a new password that differs from your current one.",
-        "newPassword",
-      );
+      return error(NEW_PASSWORD_UNCHANGED_TEXT, "newPassword");
 
     const result = await identity.changePassword(current, next);
     if (result.ok) {
@@ -125,12 +130,14 @@ export function createAccountActions({ identity, requireSession }: Deps) {
     switch (result.kind) {
       case "invalid_request":
         // The worker's text names the rule (length, characters), never the password.
-        return result.message === CURRENT_PASSWORD_INCORRECT
-          ? error(
-              "Your current password is incorrect. Check it and try again, or ask your administrator for a reset link if you have forgotten it.",
-              "currentPassword",
-            )
-          : error(result.message, "newPassword");
+        if (result.message === CURRENT_PASSWORD_INCORRECT)
+          return error(
+            "Your current password is incorrect. Check it and try again, or ask your administrator for a reset link if you have forgotten it.",
+            "currentPassword",
+          );
+        if (result.message === NEW_PASSWORD_UNCHANGED)
+          return error(NEW_PASSWORD_UNCHANGED_TEXT, "newPassword");
+        return error(result.message, "newPassword");
       case "rate_limited":
         return error(retryText(result.retryAfterSeconds));
       case "unauthenticated":

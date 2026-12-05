@@ -187,11 +187,16 @@ and returns the user plus `sessions_revoked` (`404` for an unknown user); the pa
 pending reset token are unchanged, and `user.sessions_revoked` is audited.
 `POST /v1/auth/change-password` takes `{current_password, new_password}` (new: 12 to 256
 characters) from a member or admin session and returns `{other_sessions_revoked}` (`200`,
-`Cache-Control: no-store`). The caller's session stays live and every other session of the user
-is revoked; `password.changed` is audited. A wrong current password is `400` "Current password
+`Cache-Control: no-store`). The caller's session stays live, every other session of the user is
+revoked and the user's pending reset token is expired, in one transaction; `password.changed`
+is audited. A new password equal to the current one is `422` "new password must differ from the
+current password" and is not counted. A wrong current password is `400` "Current password
 is incorrect" (not `401`, since the session is valid), is recorded as `login.failed` with detail
 `via: change_password` and counts toward the sign-in lockout, which answers `429` here as it does
 for `login`. The route shares the 4-slot hashing limit.
+`POST /v1/enterprise/keys` is `409` when the creating member is deactivated while the request is
+in flight (as it is for a suspended enterprise); the creator's row is locked while the key is
+created, so a concurrent deactivation with `revoke_keys` either refuses the key or revokes it.
 
 The web sign-in, invite, password-reset and admin pages that call these routes are described in
 the [enterprise accounts runbook](enterprise-accounts.md). Not part of the worker change, and not

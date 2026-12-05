@@ -641,10 +641,17 @@ class IdentityStore:
         count as `login`: a wrong current password is recorded as a `login.failed` row (detail
         `{"via": "change_password"}`), so it counts toward, and is refused by, the sign-in
         lockout. On success the argon2id hash is replaced, every other live session of the user
-        is revoked (the presenting session stays live) and `password.changed` is audited, all in
-        one transaction. Locks are taken in the order advisory lock, user row, session rows,
-        which matches `reset_password`. The result carries `other_sessions_revoked`.
+        is revoked (the presenting session stays live), any unused reset link of the user is
+        expired and `password.changed` is audited, all in one transaction. Locks are taken in
+        the order advisory lock, user row, then session and invite rows, as `reset_password`
+        takes them. The result carries `other_sessions_revoked`.
+
+        A new password equal to the current one is a ValueError before anything is read or
+        counted. Comparing the two presented strings suffices: the change only goes ahead when
+        `current_password` verifies against the stored hash, and argon2 hashes the exact text.
         """
+        if new_password == current_password:
+            raise ValueError("new password must differ from the current password")
         validate_password(new_password)
         try:
             token_hash = hash_token(session_token)
@@ -718,6 +725,13 @@ class IdentityStore:
                     "AND revoked_at IS NULL AND expires_at > now() AND token_hash <> %s",
                     (owner["user_id"], token_hash),
                 ).rowcount
+                # A reset link issued before the change must not replace the password the user
+                # just chose: whoever holds it could otherwise take the account over.
+                conn.execute(
+                    "UPDATE invites SET expires_at=now() WHERE user_id=%s "
+                    "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now()",
+                    (owner["user_id"],),
+                )
                 self.record(
                     conn,
                     "password.changed",

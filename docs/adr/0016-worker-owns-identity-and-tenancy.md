@@ -151,8 +151,10 @@ These are stated so reviewers and operators do not assume more isolation than ex
     `POST /v1/auth/change-password`: the current password is verified under the same per-email
     advisory lock and failure count as `login` (a wrong one is a `login.failed` row with detail
     `via: change_password`, so it shares the lockout), and on success the hash is replaced, the
-    caller's session is kept, every other session of the user is revoked and `password.changed`
-    is recorded, in one transaction. Still missing: an operator CLI to reset the last platform
+    caller's session is kept, every other session of the user is revoked, the user's pending
+    reset token is expired (since 2026-12-05, so a token issued before the change cannot replace
+    the new password) and `password.changed` is recorded, in one transaction; a new password
+    equal to the current one is refused. Still missing: an operator CLI to reset the last platform
     admin when no admin session is left.
 11. **The sign-in lockout can be used against any account.** 10 failed sign-ins for one email
     within 15 minutes rate limit that email, and failures are counted for unknown emails too.

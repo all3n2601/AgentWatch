@@ -4,6 +4,7 @@ import {
   createAccountActions,
   CURRENT_PASSWORD_INCORRECT,
   MAX_NEW_PASSWORD_LENGTH,
+  NEW_PASSWORD_UNCHANGED,
   type ChangePasswordState,
 } from "../lib/account-actions-core";
 import type { IdentityApi } from "../lib/identity-api";
@@ -179,6 +180,24 @@ test("a wrong current password marks that field and says how to recover", async 
   assert.equal(state.field, "currentPassword");
   assert.match(state.message, /current password is incorrect/i);
   assert.match(state.message, /reset link/);
+});
+
+test("the worker refusing an unchanged password asks for a different one", async () => {
+  // The form's own check passes (the fields differ), so only the worker's refusal is tested.
+  const { actions, calls } = harness({
+    outcome: {
+      ok: false,
+      kind: "invalid_request",
+      message: NEW_PASSWORD_UNCHANGED,
+    },
+  });
+  const state = await actions.changePassword(IDLE, filled());
+  assert.equal(calls.length, 1);
+  assert.deepEqual(state, {
+    status: "error",
+    message: "Choose a new password that differs from your current one.",
+    field: "newPassword",
+  });
 });
 
 test("worker failures map to actionable wording and never echo a password", async () => {
