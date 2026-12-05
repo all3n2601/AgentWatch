@@ -319,7 +319,9 @@ count is claimed.
   transaction, every active SDK key whose creator is that user, with one `key.revoked` audit
   event per key (detail `reason: creator_deactivated`). SDK keys belong to the enterprise and may
   feed production pipelines, and the key's creator is its only link to a user, so keys other
-  members created keep working, and a revoked key stays revoked if you reactivate the user. When
+  members created keep working, and a revoked key stays revoked if you reactivate the user. A
+  deactivated user cannot create a key; a key creation already under way when you deactivate
+  finishes first and is revoked with the others when the option is ticked. When
   the user has created no active key the dialog says so and offers nothing to revoke; when the
   key list could not be read it offers the option without a number.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses

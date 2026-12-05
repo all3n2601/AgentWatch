@@ -6,11 +6,17 @@ credential is generated at runtime; no test uses a fixed password or token.
 
 import json
 import secrets
+import threading
 from uuid import uuid4
 
 import pytest
+from agentwatch_worker import identity_store
 from agentwatch_worker.identity_limits import LOGIN_FAILURE_LIMIT
-from agentwatch_worker.identity_store import IdentityStore, SessionInvalidError
+from agentwatch_worker.identity_store import (
+    ConflictIdentityError,
+    IdentityStore,
+    SessionInvalidError,
+)
 from test_tenancy_live import bearer
 
 ME = "/v1/auth/me"
@@ -197,6 +203,74 @@ def test_key_revocation_rolls_back_with_the_deactivation(
     for key in pat["keys"]:
         assert ingest_status(auth_client, key, registration) == 201
     assert not [r for r in audit_rows(auth_client, "key.revoked") if r["detail"].get("reason")]
+
+
+def active_key_names(client, user_id) -> set[str]:
+    rows = run_sql(
+        client,
+        "SELECT name FROM api_keys WHERE created_by=%s AND revoked_at IS NULL",
+        (user_id,),
+    )
+    return {row["name"] for row in rows}
+
+
+def test_a_deactivated_user_cannot_create_a_key(auth_client, tenants, pat):
+    user_id = pat["user"]["user_id"]
+    tenants.identity.set_user_status(tenants.admin_id, user_id, "deactivated")
+
+    with pytest.raises(ConflictIdentityError):
+        tenants.identity.create_key(user_id, tenants.first.enterprise_id, "late")
+
+    assert "late" not in active_key_names(auth_client, user_id)
+    assert not [r for r in audit_rows(auth_client, "key.created") if r["detail"]["name"] == "late"]
+
+
+def test_a_key_created_during_a_deactivation_is_revoked_with_the_others(
+    auth_client, tenants, pat, monkeypatch
+):
+    """A key whose creation passed the user check before the deactivation must not survive it."""
+    user_id = pat["user"]["user_id"]
+    checked = threading.Event()
+    proceed = threading.Event()
+    real_hash_token = identity_store.hash_token
+    creator = threading.current_thread()
+
+    def hash_then_wait(token):
+        # Only the key creation pauses: it hashes its token after the user check and before
+        # the insert. Calls from this test's own thread are not paused.
+        if threading.current_thread() is not creator and not checked.is_set():
+            checked.set()
+            assert proceed.wait(timeout=30)
+        return real_hash_token(token)
+
+    monkeypatch.setattr(identity_store, "hash_token", hash_then_wait)
+    outcome: dict[str, object] = {}
+
+    def create_late_key():
+        outcome["key"] = tenants.identity.create_key(user_id, tenants.first.enterprise_id, "late")
+
+    def deactivate():
+        outcome["user"] = tenants.identity.set_user_status(
+            tenants.admin_id, user_id, "deactivated", revoke_keys=True
+        )
+
+    create_thread = threading.Thread(target=create_late_key)
+    create_thread.start()
+    assert checked.wait(timeout=30)
+    deactivate_thread = threading.Thread(target=deactivate)
+    deactivate_thread.start()
+    # With FOR SHARE on the creator the deactivation waits for the key; without it, it commits
+    # now and the key inserted afterwards survives.
+    deactivate_thread.join(timeout=2)
+    proceed.set()
+    create_thread.join(timeout=30)
+    deactivate_thread.join(timeout=30)
+
+    assert not create_thread.is_alive()
+    assert not deactivate_thread.is_alive()
+    assert "key" in outcome
+    assert outcome["user"]["keys_revoked"] == 3
+    assert active_key_names(auth_client, user_id) == set()
 
 
 # X2: an admin signs a user out everywhere.

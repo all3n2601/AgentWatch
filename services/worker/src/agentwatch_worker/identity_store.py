@@ -918,15 +918,26 @@ class IdentityStore:
             ).fetchone()
 
     def create_key(self, actor: UUID, enterprise_id: UUID, name: str) -> dict[str, Any]:
-        """Create an SDK key and return its token once; only the token hash is stored."""
+        """Create an SDK key and return its token once; only the token hash is stored.
+
+        A deactivated creator is a conflict. FOR SHARE on the creator's row orders this with
+        `set_user_status`: a deactivation that commits first is seen here, and one that comes
+        later waits for this key to commit, so `revoke_keys` then covers it. Locks are taken in
+        the order user row, enterprise row; nothing locks them in the other order.
+        """
         if not name.strip() or len(name) > MAX_NAME_LENGTH:
             raise ValueError("key name must be 1 to 200 characters")
         token = mint_token(API_KEY_PREFIX)
         key_id = uuid4()
         prefix = visible_prefix(token)
         with self.store.connect() as conn:
-            if conn.execute("SELECT 1 FROM users WHERE user_id=%s", (actor,)).fetchone() is None:
+            creator = conn.execute(
+                "SELECT status FROM users WHERE user_id=%s FOR SHARE", (actor,)
+            ).fetchone()
+            if creator is None:
                 raise NotFoundError("Creating user not found")
+            if creator["status"] != "active":
+                raise ConflictIdentityError("User is deactivated")
             enterprise = conn.execute(
                 "SELECT status FROM enterprises WHERE enterprise_id=%s FOR SHARE",
                 (enterprise_id,),
