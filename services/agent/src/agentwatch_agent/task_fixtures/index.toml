@@ -30,3 +30,23 @@ content_sha256 = "c87d02b6ee36256ee2a6c96ddf2fbe78326499d074629021b5b71ccea12fe8
 name = "fix-fahrenheit-offset"
 revision = 1
 content_sha256 = "63acaa1fa6d9acc65cc27aa938b166976e72aa3c5f859d30ee787f624bde53dd"
+
+[[task]]
+name = "fix-page-offset"
+revision = 1
+content_sha256 = "1081224e981b113d36a8d93e8d307077d85eac8278ea4c80d8b8301f3a707c5c"
+
+[[task]]
+name = "fix-price-rounding"
+revision = 1
+content_sha256 = "9d1fb56632ec501fd0274def4e68ab725530647a9bb2c8ed9d20a52381c0eecd"
+
+[[task]]
+name = "fix-duration-hours"
+revision = 1
+content_sha256 = "ab71cfa8087446173a9732fe390a7dcc1a808826cf77a5180fa51e91038dc440"
+
+[[task]]
+name = "fix-limit-default"
+revision = 1
+content_sha256 = "7131375229094112fabd8f0bc69fae032492de89dadd67589060ef879a21ccee"
