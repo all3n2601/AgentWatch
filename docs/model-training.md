@@ -365,7 +365,7 @@ are `not_evaluated`.
   constant references.
 - Calibration and abstention are left to [M04](model-calibration.md); raw LightGBM probabilities are not calibrated
   confidence.
-- Unseen tasks and held-out injection method (from 2026-12-04, local and unmerged): judged on the
+- Unseen tasks and held-out injection method (from 2026-12-04, PR #127): judged on the
   split's train, validation and test rows, read generically from `task_group` (or `task_id`)
   and `injection_method`, with per-test-group and per-method model and rule metrics that are
   reported, not gated. Rules and outcomes are in

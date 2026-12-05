@@ -112,15 +112,15 @@ reason, and any outcome other than pass blocks promotion:
 |---|---|
 | Unseen tasks, and task-grouped bootstrap intervals | More than one task group in test and in training; dataset v1 under `split-v3` has one of each, so the gate cannot pass (`inconclusive`) |
 | Held-out injection method | At least one injection method only in test, with contended labeled test rows of classes training learned from another method; dataset v1 has no row of either held-out method, so the gate cannot pass |
-| Instrumentation overhead | A declared A07 overhead verdict; none is declared yet, so the gate is `not_evaluated` |
-| Attribution latency | A latency report that measured the evaluated model pair; the committed reports measured the synthetic test pair only |
+| Instrumentation overhead | An accepted A07 overhead verdict for each of the three measurements the declaration requires; none is accepted yet, so the gate is `not_evaluated` |
+| Attribution latency | A completed latency report of real agent runs that measured the evaluated model pair; the committed reports measured the synthetic test pair on a synthetic workload, and the only report generator in this repository so far (`make measure-attribution-latency`) is synthetic |
 
 The model pipeline has not yet been rerun on dataset v1 with these gates; the outcomes above are
 what the rules give on data of its shape (`test_dataset_v1_shaped_data_still_blocks_promotion`).
 
 ## Generalization and evidence gates
 
-Implemented on 2026-12-04 on branch `feature/evaluate-promotion-gates` (local, not merged).
+Implemented on 2026-12-04 in PR #127 (`feature/evaluate-promotion-gates`).
 The contract's thresholds and this contract version are unchanged: these gates apply the values
 already in `[splits]` and `[overhead]`.
 
@@ -135,6 +135,10 @@ method that groups by task:
   `[splits]` note: evaluating unseen tasks needs more than one task group per split), or test
   has no rows;
 - `pass` otherwise.
+
+A pass is a disjointness check, as the contract asks, not a quality check: it says nothing about
+accuracy on the unseen groups. The gate records this in its `check` field; the per-group metrics
+below describe accuracy and are not gated.
 
 **Held-out injection method** (same module). Injection methods come from each row's
 `injection_method`, a mixed method counting as each of its parts. A method counts when it
@@ -160,35 +164,57 @@ there are predictions before abstention.
 See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
 
 **Attribution latency** (same module, judged by `make calibrate`). It reads one
-`attribution-latency-v1` report (`make measure-attribution-latency`), given with its SHA-256
-(`LATENCY_REPORT=... LATENCY_SHA256=...`, or `--attribution-latency-report` and
-`--attribution-latency-sha256`). The report counts only when its SHA-256 matches, its
+`attribution-latency-v1` report, given with its SHA-256 (`LATENCY_REPORT=...
+LATENCY_SHA256=...`, or `--attribution-latency-report` and `--attribution-latency-sha256`; one
+without the other exits 2). The report counts only when its SHA-256 matches, its
 `limit_source` names this contract version and its `limit_p95_seconds` equals
-`max_attribution_latency_p95_seconds`, a model was serving, and the served identity's
+`max_attribution_latency_p95_seconds`, a model was serving, the served identity's
 `training_version`, `calibration_version` and model file SHA-256 values equal the pair being
-calibrated. Otherwise the gate is `not_evaluated` with the reason, as it is when the report's
-`model_states_seen`, `serving_key_changed` or `steps_never_visible` count is malformed. A
-failed run, a run that saw any model state other than the final ready one
-(`model_states_seen` must be exactly that state) or a changed serving key, or any step that
-never became visible is `inconclusive`. The nearest-rank p95 of client latency is recomputed
-from the report's steps and must match the value it records. **Minimum steps:** a report with
-fewer than `MIN_LATENCY_STEPS` = 30 measured steps is `inconclusive`, whatever its p95. This
-floor is part of the gate rule; it was decided on 2026-12-04, before any report of a real model
-pair was measured, and equals `bias-v1`'s minimum slice size (`min_slice_steps`). With at least
-30 steps, a p95 of at most 15.0 s passes and above it fails. Because the calibration version is
-fixed by `calibration.toml`, the report can be measured on the calibrated pair and `make
-calibrate` run again with it. The committed reports in `docs/attribution-latency/` measured the
-synthetic test pair, so they never count for a trained model.
+calibrated (each must be a nonempty string, so a value missing from both never matches), its
+`synthetic_workload` is `false`, and it records a `status`. Only real agent runs count: a
+synthetic workload does not measure the latency a served step sees, so `synthetic_workload`
+`true` or absent is `not_evaluated` with that reason. A report without `status` (written before
+the field existed) cannot show that its run completed, so it is `not_evaluated` too; this is
+not tied to a new report version, because every such report on record is synthetic. Otherwise
+the gate is `not_evaluated` with the reason, as it is when the report's `model_states_seen`,
+`serving_key_changed` or `steps_never_visible` count is malformed. A failed run, a run that saw
+any model state other than the final ready one (`model_states_seen` must be exactly that
+state) or a changed serving key, or any step that never became visible is `inconclusive`. The
+nearest-rank p95 of client latency is recomputed from the report's steps and must match the
+value it records. With at least 30 steps, a p95 of at most 15.0 s passes and above it fails.
+Because the calibration version is fixed by `calibration.toml`, the report can be measured on
+the calibrated pair and `make calibrate` run again with it. The committed reports in
+`docs/attribution-latency/` measured the synthetic test pair on a synthetic workload, so they
+never count, and `make measure-attribution-latency` writes synthetic reports, so no tool in
+this repository yet writes a report that can pass the gate.
+
+**Minimum steps:** a report with fewer than `MIN_LATENCY_STEPS` = 30 measured steps is
+`inconclusive`, whatever its p95. The floor was declared on 2026-12-04, before any report of a
+real model pair was measured, by reusing `bias-v1`'s minimum slice size (`min_slice_steps`)
+rather than from a power calculation. It is a floor on evidence, not a confidence bound. From 20
+steps the nearest-rank p95 is no longer the maximum; at 30 it is the 29th value, so one step
+above the limit (3.3% of steps, within the 5% a p95 allows) passes and two (6.7%) fail. That is
+enough for what the gate asks, whether the observed p95 is within the contract's limit with the
+p95 not reduced to the slowest step. It does not bound the true p95: a pair whose p95 lies near
+the limit can land on either side, and a margin or interval would need a new contract version.
+
+The calibration report records the latency report's file name and SHA-256 with the gate, and is
+logged to MLflow. Nothing records how many latency runs were measured before the one given, so
+a rerun could be given in place of an earlier one; a committed latency declaration, like the
+overhead one, is not in place yet. It is deferred because no report of real agent runs exists
+on this branch to declare, and which run counts belongs with the real-pair measurement
+(PR #132).
 
 ### Instrumentation-overhead evidence
 
-Which A07 verdicts count is the repository owner's decision, declared in
-`pipelines/model/overhead-evidence.toml`. Benoy decided on 2026-12-04 to be strict: only a
-verdict measured within its protocol, with no deviation, counts. No A07 verdict recorded so far
-qualifies, so the file accepts none and the gate is `not_evaluated`. The declaration
-(`overhead-evidence-v4`, for `eval-contract-v5`; v1 was for `eval-contract-v3`, v2 for
-`eval-contract-v4` and v3 for `eval-contract-v5` before it named the required measurements)
-names:
+Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule,
+dated 2026-12-04 before any model was scored for promotion, is strict: only a verdict measured
+within its protocol, with no deviation, counts. Proposed by Benoy Joseph (benoyj20). Accepted
+only through approval of PR #127 by the repository owner and sole CODEOWNER, Allen
+(all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, this is a
+proposal. No A07 verdict recorded so far qualifies, so the file accepts none and the gate is
+`not_evaluated`. The declaration (`overhead-evidence-v4`, for `eval-contract-v5`; v3 was for
+`eval-contract-v4`) names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record
@@ -202,9 +228,14 @@ names:
 - `accepted`, at most one verdict per required measurement, each naming the verdict file by
   SHA-256, the group's `host_label` and `protocol`, the optimization contract version and
   identifier it was judged under, and the reason it counts. An entry for a measurement that is
-  not required is a configuration error.
+  not required is a configuration error. A verdict holds only the attempts it was given, so the
+  gate cannot see a rerun left out of it: each entry's `reason` must say that the verdict holds
+  every attempt measured for its protocol and host under the acceptance protocol, or name each
+  attempt or rerun it leaves out and why that one does not count. Reviewers of the change check
+  this; the gate does not.
 
-Change `version` with every change to the file.
+Change `version` with every change to a declared value. Comments are not part of the
+declaration (its hash is of the parsed values), so rewording them keeps the version.
 
 `make calibrate OVERHEAD_VERDICTS="<file> ..."` (or `--overhead-verdict`, repeated) gives the
 files. `OVERHEAD_VERDICTS` is split on spaces, so give relative paths without spaces; for a

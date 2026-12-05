@@ -1,12 +1,7 @@
 """Judge saved overhead measurements against the instrumentation overhead budget (A07).
 
-Applies protocol `instrumentation-overhead-acceptance-v2`
-(docs/instrumentation-overhead-protocol-v2.md) or `-v1` (docs/instrumentation-overhead-protocol.md),
-whichever the attempts were measured under: the command line must name it, so re-judging v1
-results never labels them v2. Both use the same decision rule, which this module implements, and
-the report names the one applied. An attempt the operator marks deviated (`--deviated`, with the
-reason) is judged as usual and recorded with its deviation; its group is marked `deviated`, and
-protocol v2 does not accept such a verdict as evidence. It reads the JSON that the agent's `overhead`
+Applies protocol `instrumentation-overhead-acceptance-v1`
+(docs/instrumentation-overhead-protocol.md) to the JSON that the agent's `overhead`
 (`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1`/`-v2`)
 commands write. It reads their saved output only and never reruns a measurement.
 
@@ -53,11 +48,7 @@ from agentwatch_data.optimization_manifest import (
     load_optimization_contract,
 )
 
-PROTOCOL_V1 = "instrumentation-overhead-acceptance-v1"
-# v2 (declared 2026-12-04) keeps v1's budget, decision rule and coverage limits; it restarts the
-# attempt count and declares the host conditions an attempt must meet.
-PROTOCOL = "instrumentation-overhead-acceptance-v2"
-PROTOCOLS = (PROTOCOL_V1, PROTOCOL)
+PROTOCOL = "instrumentation-overhead-acceptance-v1"
 METHOD = "overhead-verdict-v1"
 REPORT_FILE = "overhead-verdict.json"
 DEFAULT_REPORTS = Path(".data/reports/overhead")
@@ -297,9 +288,7 @@ def _median(pairs: tuple | None, side: int) -> float | None:
     return statistics.median(pair[side] for pair in pairs) if pairs else None
 
 
-def attempt_entry(
-    attempt: Attempt, contract: OptimizationContract, seed: int, deviation: str | None = None
-) -> dict:
+def attempt_entry(attempt: Attempt, contract: OptimizationContract, seed: int) -> dict:
     verdict, reason, increase, interval, cv = _judge(attempt, contract, seed)
     return {
         "attempt": attempt.number,
@@ -315,8 +304,6 @@ def attempt_entry(
         "baseline_cv": cv,
         "verdict": verdict,
         "reason": reason,
-        # What broke the protocol's conditions during the attempt, as the operator recorded it.
-        "deviation": deviation,
     }
 
 
@@ -341,41 +328,10 @@ def _grouped(attempts: list[Attempt], host_label: str) -> list[tuple[dict, list[
     return list(groups.values())
 
 
-def parse_deviation(text: str) -> tuple[int, str]:
-    """`<attempt number>=<reason>` from the command line, the number counting from 1."""
-    number, separator, reason = text.partition("=")
-    if not separator or not number.strip().isdigit() or not reason.strip():
-        raise argparse.ArgumentTypeError(
-            f"expected <attempt number>=<reason>, such as 2=browser opened at 14:05 UTC; got {text!r}"
-        )
-    return int(number), reason.strip()
-
-
-def check_deviations(deviations: dict[int, str], attempts: int) -> None:
-    for number, reason in deviations.items():
-        if not 1 <= number <= attempts:
-            raise AttemptError(f"deviated attempt {number} is not one of the {attempts} attempts")
-        if not reason.strip():
-            raise AttemptError(f"deviated attempt {number} needs a reason")
-
-
 def evaluate(
-    paths: list[Path],
-    contract: OptimizationContract,
-    host_label: str,
-    seed: int = DEFAULT_SEED,
-    protocol: str = PROTOCOL,
-    deviations: dict[int, str] | None = None,
+    paths: list[Path], contract: OptimizationContract, host_label: str, seed: int = DEFAULT_SEED
 ) -> dict:
-    """Judge attempts all measured on the host named `host_label`, under `protocol`.
-
-    `deviations` maps an attempt's 1-based position in `paths` to why it deviated from the
-    protocol's conditions.
-    """
-    if protocol not in PROTOCOLS:
-        raise AttemptError(f"acceptance protocol must be one of {PROTOCOLS}, got {protocol!r}")
-    deviations = deviations or {}
-    check_deviations(deviations, len(paths))
+    """Judge attempts all measured on the host named `host_label`."""
     if not HOST_LABEL.fullmatch(host_label):
         raise AttemptError(
             f"host label {host_label!r} must be 1-64 letters, digits, '.', '_' or '-'"
@@ -391,10 +347,7 @@ def evaluate(
         seen[attempt.source_sha256] = attempt.number
     groups = []
     for settings, members in _grouped(attempts, host_label):
-        entries = [
-            attempt_entry(attempt, contract, seed, deviations.get(attempt.number))
-            for attempt in members
-        ]
+        entries = [attempt_entry(attempt, contract, seed) for attempt in members]
         groups.append(
             {
                 "settings": settings,
@@ -402,12 +355,10 @@ def evaluate(
                 "budget": budget_for(settings["protocol"], contract),
                 "attempts": entries,
                 "verdict": combined_verdict(entries),
-                # The verdict is reported either way; protocol v2 never accepts a deviated one.
-                "deviated": any(entry["deviation"] is not None for entry in entries),
             }
         )
     return {
-        "protocol": protocol,
+        "protocol": PROTOCOL,
         "method": METHOD,
         "contract": {
             "version": contract.version,
@@ -443,8 +394,7 @@ def _print_summary(report: dict, path: Path, write: Callable[[str], object] = pr
     write(f"overhead verdict: {path}")
     for group in report["groups"]:
         settings = group["settings"]
-        deviated = " (deviated)" if group["deviated"] else ""
-        write(f"  {settings['protocol']} on {settings['host_label']}: {group['verdict']}{deviated}")
+        write(f"  {settings['protocol']} on {settings['host_label']}: {group['verdict']}")
         for entry in group["attempts"]:
             increase = entry["relative_increase"]
             shown = "n/a" if increase is None else f"{increase:+.2%}"
@@ -452,8 +402,6 @@ def _print_summary(report: dict, path: Path, write: Callable[[str], object] = pr
                 f"    attempt {entry['attempt']} {entry['source']}: {entry['verdict']} "
                 f"({shown}); {entry['reason']}"
             )
-            if entry["deviation"] is not None:
-                write(f"      deviated: {entry['deviation']}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -466,37 +414,11 @@ def main(argv: list[str] | None = None) -> int:
         help="short name of the host every attempt was measured on (not a path or host name)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="bootstrap seed (recorded)")
-    parser.add_argument(
-        "--acceptance-protocol",
-        choices=PROTOCOLS,
-        required=True,
-        help="acceptance protocol the attempts were measured under; there is no default, so "
-        "re-judged v1 results are never labeled v2",
-    )
-    parser.add_argument(
-        "--deviated",
-        type=parse_deviation,
-        action="append",
-        default=[],
-        metavar="N=REASON",
-        help="attempt N (its position among the attempts, from 1) deviated from the protocol's "
-        "conditions, and why; repeat for each deviated attempt",
-    )
     parser.add_argument("--output", type=Path, help=f"report directory (default {DEFAULT_REPORTS})")
     args = parser.parse_args(argv)
     try:
         contract = load_optimization_contract(args.contract)
-        deviations = dict(args.deviated)
-        if len(deviations) != len(args.deviated):
-            raise AttemptError("each deviated attempt may be named once")
-        report = evaluate(
-            args.attempts,
-            contract,
-            args.host_label,
-            args.seed,
-            args.acceptance_protocol,
-            deviations,
-        )
+        report = evaluate(args.attempts, contract, args.host_label, args.seed)
     except (ManifestError, AttemptError) as error:
         print(f"Overhead verdict failed: {error}", file=sys.stderr)
         return 1

@@ -675,10 +675,31 @@ def test_main_accepts_evidence_arguments_and_refuses_a_latency_report_without_it
     with pytest.raises(SystemExit) as stopped:
         main([*common, "--attribution-latency-report", str(report)])
     assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
+    # A hash without its report (make calibrate LATENCY_SHA256=... alone) is refused too.
+    with pytest.raises(SystemExit) as stopped:
+        main([*common, "--attribution-latency-sha256", sha256_of(report)])
+    assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
     latency = ["--attribution-latency-report", str(report)]
     assert main([*common, *latency, "--attribution-latency-sha256", sha256_of(report)]) == 0
     gate = read(tmp_path / "out" / "report.json")["gates"]["attribution_latency"]
     assert gate["outcome"] == "pass"
+
+
+@pytest.mark.parametrize("training_version", [None, ""])
+def test_a_pair_that_cannot_name_itself_is_a_configuration_error(
+    tmp_path, monkeypatch, capsys, training_version
+):
+    monkeypatch.setattr(
+        "agentwatch_model.calibrate.load_split",
+        split_loader({"validation": VALIDATION, "test": TEST}),
+    )
+    split, candidates = prepare(tmp_path, training_version=training_version)
+    args = ["--split", str(split), "--candidates", str(candidates), "--output", str(tmp_path / "o")]
+    tracking_args = ["--tracking-uri", f"sqlite:///{tmp_path / 'mlflow.db'}"]
+    assert main([*args, *tracking_args, "--artifact-root", str(tmp_path / "artifacts")]) == 2
+    error = capsys.readouterr().err
+    assert "do not name the pair's training_version" in error
+    assert not (tmp_path / "o" / "report.json").exists()
 
 
 def test_main_exits_two_on_a_malformed_overhead_declaration(tmp_path, capsys):

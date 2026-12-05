@@ -54,8 +54,7 @@ enforced but never binds, so the permit path a limited run takes is the one time
 ## Verdict
 
 `make overhead-verdict ATTEMPTS="a/admission-overhead.json b/admission-overhead.json"
-HOST_LABEL=<label> ACCEPTANCE_PROTOCOL=instrumentation-overhead-acceptance-v1` judges the
-attempts with the
+HOST_LABEL=<label>` judges the attempts with the
 [instrumentation overhead protocol's](instrumentation-overhead-protocol.md) rule:
 - two completed attempts that agree;
 - 30 pairs per attempt;
