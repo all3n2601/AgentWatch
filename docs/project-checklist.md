@@ -2460,6 +2460,7 @@ and 14. No migration: keys already record `created_by`.
   valid, as sign out everywhere does. Expiring it would stop a leaked link, but it would also let
   someone holding the current password void the link given to the real user, who then could
   not recover the account; an admin who suspects a leaked link deactivates the user instead.
+  Reversed on 2026-12-05 after the review of #122 (see below).
 - [x] Review of #120, 2026-12-04: the Deactivate dialog's key option is unticked every time the
   dialog opens and names how many active SDK keys the member created ("Also revoke the 3 SDK keys
   they created"), counted from the enterprise's key list read with the users
@@ -2515,6 +2516,26 @@ and 14. No migration: keys already record `created_by`.
   and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
   is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
   and counts as passed.
+- [x] Review of #122 (r7bb), 2026-12-05. Change password now expires the user's unused reset
+  link in the same transaction: a user who changes a password they think is compromised no
+  longer leaves an older link that could replace it (someone who changed the password without
+  the user's knowledge is answered by the admin issuing a new link). The worker refuses a new
+  password equal to the current one with `422` before anything is counted, and the web form
+  shows its own wording for that refusal. `create_key` takes `FOR SHARE` on the creator's row
+  and refuses a deactivated creator (`409`), so a key created during a deactivation with
+  `revoke_keys` is either refused or revoked with the others. The runbook notes that wrong
+  current passwords from a stolen session can lock the real user out of sign-in for the
+  failure window. Tests in `services/worker/tests/test_identity_account_security.py`: an old
+  reset link is refused (`400`) after a change and a later one works; a refused change keeps
+  the link; an unchanged password is `422` with no `login.failed` row; a deactivated user cannot
+  create a key; a key creation paused after its user check while a deactivation runs ends with
+  all three keys revoked. Each of these four new tests failed with its fix removed. Web:
+  `tests/account-actions.test.ts`. Checks: `uv run ruff check .` clean; the identity test files
+  (`test_identity_account_security`, `_reset`, `_sessions`, `_store`, `_api`, `_admin_keys`,
+  `test_auth`) 264 passed against PostgreSQL in WSL, none skipped; on Windows `pnpm lint` and
+  `pnpm typecheck` clean, `pnpm test` 652 of 655 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures). Not changed: the Deactivate dialog's key count is still read when the
+  page loads (the result message reports the number actually revoked).
 - [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
   in the same way; whether the product should draw it only on demand there is not decided.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
