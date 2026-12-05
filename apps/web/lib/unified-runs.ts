@@ -6,9 +6,13 @@ import {
   stepsOf,
 } from "./dashboard-data";
 import type { Experiment } from "./experiment-schema";
-import type { LiveRunSnapshot } from "./live-api-schema";
+import {
+  LIVE_RUN_STATES,
+  type LiveRunPage,
+  type LiveRunSnapshot,
+  type LiveRunState,
+} from "./live-api-schema";
 import { liveRunSummaries, type LiveRunSummary } from "./live-feed-data";
-import type { LiveRunPage } from "./live-api-schema";
 
 export type RunSource = "live" | "saved";
 export type RunState =
@@ -47,6 +51,10 @@ const GROUPS: Record<RunState, StateGroup> = {
   inconclusive: "needs_attention",
 };
 export const stateGroup = (state: RunState): StateGroup => GROUPS[state];
+
+/** The recorded live states a group covers, so the worker can apply the State filter. */
+export const liveStatesIn = (group: StateGroup): LiveRunState[] =>
+  LIVE_RUN_STATES.filter((state) => GROUPS[state] === group);
 
 export function fromLive(run: LiveRunSummary): UnifiedRun {
   return {

@@ -3,6 +3,7 @@ import test from "node:test";
 import { campusStages, campusTraffic } from "../lib/campus-status";
 import {
   LIVE_CAMPUS_CAPTION,
+  LIVE_CAMPUS_INTERACTIVE_CAPTION,
   LIVE_LEGEND_ITEMS,
   liveCampusLabels,
   liveCampusStages,
@@ -66,6 +67,7 @@ function overview(
       stepRunsSampled: 4,
       stepRunLimit: 20,
       newestRecordedAt: null,
+      oldestRecordedAt: null,
       ...patch.scope,
     },
     groups: [],
@@ -412,8 +414,16 @@ test("the legend and caption describe live traffic without pass or excess wait",
   const labels = LIVE_LEGEND_ITEMS.map((item) => item.label).join(" | ");
   assert.doesNotMatch(labels, /pass|excess/i);
   assert.match(labels, /failed run/i);
-  assert.match(LIVE_CAMPUS_CAPTION, /excess wait is not measured/i);
-  assert.doesNotMatch(LIVE_CAMPUS_CAPTION, /release|baseline/i);
+  for (const caption of [
+    LIVE_CAMPUS_CAPTION,
+    LIVE_CAMPUS_INTERACTIVE_CAPTION,
+  ]) {
+    assert.match(caption, /excess wait not measured for live runs/i);
+    assert.doesNotMatch(caption, /release|baseline/i);
+    // One sentence: a single full stop at the end and no "·" joining a second clause.
+    assert.match(caption, /^[^.·]+\.$/);
+  }
+  assert.match(LIVE_CAMPUS_INTERACTIVE_CAPTION, /select a building/);
 });
 
 test("stage labels name the model and cut a very long model name", () => {

@@ -191,9 +191,15 @@ async function expectHeaderClearOfStageChips(page: Page, name: string) {
       'ul[aria-label="Traffic legend"]',
     )?.parentElement;
     if (!block || !legend) return ["no title block or legend"];
-    const boxes = [...block.children, ...legend.children].map((child) =>
-      child.getBoundingClientRect(),
+    // The live Home's scope lines under the title are part of the title block.
+    const scopeLines = document.querySelector(
+      '[data-testid="live-home-scope"]',
     );
+    const boxes = [
+      ...block.children,
+      ...legend.children,
+      ...(scopeLines ? scopeLines.children : []),
+    ].map((child) => child.getBoundingClientRect());
     return [
       ...document.querySelectorAll<HTMLElement>(
         'ul[aria-label="Pipeline stages"] button',
@@ -291,7 +297,7 @@ test.describe("the enterprise Home fits and passes the accessibility scan", () =
       page.getByRole("list", { name: "Pipeline stages" }),
     ).toBeVisible();
     await expect(
-      page.getByText(/excess wait is not measured for live runs\./),
+      page.getByText(/excess wait not measured for live runs/),
     ).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Coverage notes" }),

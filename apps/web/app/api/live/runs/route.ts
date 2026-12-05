@@ -10,6 +10,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * One page of live runs from the B01 read API, validated before it reaches the browser.
+ * `q`, repeated `state` and `include_counts=true` are passed to the worker, which filters and
+ * counts across the caller's whole scope (`lib/live-api.ts` `LiveRunListFilter`).
  * A platform admin may narrow it with `?enterprise=<uuid|unassigned>`; a member is pinned to
  * their own enterprise by the worker, so their value is neither validated nor forwarded.
  */
@@ -20,7 +22,7 @@ export const GET = guardedRoute(
     const query = parseListQuery(params);
     if (!query.success)
       return Response.json(
-        { error: "Invalid history cursor" },
+        { error: "Invalid history cursor or run filter" },
         { status: 400 },
       );
     const requested = params.get(ENTERPRISE_PARAM);
@@ -34,7 +36,7 @@ export const GET = guardedRoute(
       );
     const result = await serverLiveApi(
       enterpriseScopeFor(session.user.role, requested),
-    ).runPage(query.data.before);
+    ).runPage(query.data.before, undefined, query.data.filter);
     if (!result.ok)
       return Response.json(
         { error: result.message, kind: result.kind },

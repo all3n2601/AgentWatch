@@ -200,6 +200,12 @@ export async function takeAuthLiveListDown(request: APIRequestContext) {
   if (!response.ok()) throw new Error("Taking the live run list down failed");
 }
 
+/** Makes only the all-time run state counts answer 503; the run list keeps working. */
+export async function takeAuthLiveCountsDown(request: APIRequestContext) {
+  const response = await request.post(`${CONTROL_URL}/live-counts-down`);
+  if (!response.ok()) throw new Error("Taking the live run counts down failed");
+}
+
 /** The audit actions recorded so far, oldest first. */
 export async function auditActions(request: APIRequestContext) {
   const response = await request.get(`${CONTROL_URL}/identity/audit-actions`);

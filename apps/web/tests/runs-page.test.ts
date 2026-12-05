@@ -174,16 +174,17 @@ test("search covers workload and model; the resource filter never matches live r
   const running = live("live-1", "2026-11-05T17:00:00Z");
   const rows = [agent, unattributed, running];
 
+  // Live rows were searched by the worker, so the browser keeps them under any search.
   const byModel = filterRows(rows, { ...DEFAULT_FILTERS, query: "QWEN3" });
   assert.deepEqual(
     byModel.map((row) => row.key),
-    ["saved:agent-run"],
+    ["saved:agent-run", "live:live-1"],
   );
   const byWorkload = filterRows(rows, {
     ...DEFAULT_FILTERS,
     query: "three tests",
   });
-  assert.equal(byWorkload.length, 2);
+  assert.equal(byWorkload.filter((row) => row.source === "saved").length, 2);
 
   const cpu = filterRows(rows, { ...DEFAULT_FILTERS, resource: "cpu_sandbox" });
   assert.deepEqual(
@@ -204,6 +205,35 @@ test("search covers workload and model; the resource filter never matches live r
     resources: ["cpu_sandbox"],
     unattributed: true,
   });
+});
+
+test("State is applied to saved rows only; Kind and Top resource still apply to live rows", () => {
+  const failing = savedRow(
+    experiment("failing", 1_000, { checks: { passed: false } }),
+  );
+  const passing = savedRow(experiment("passing", 2_000));
+  // A running live row the worker returned for a State filter it applied itself.
+  const running = live("live-1", "2026-11-05T17:00:00Z");
+  const rows = [failing, passing, running];
+
+  assert.deepEqual(
+    filterRows(rows, { ...DEFAULT_FILTERS, group: "needs_attention" }).map(
+      (row) => row.key,
+    ),
+    ["saved:failing", "live:live-1"],
+  );
+  assert.deepEqual(
+    filterRows(rows, { ...DEFAULT_FILTERS, kind: "coding" }).map(
+      (row) => row.key,
+    ),
+    ["saved:failing", "saved:passing"],
+  );
+  assert.deepEqual(
+    filterRows(rows, { ...DEFAULT_FILTERS, kind: "agent" }).map(
+      (row) => row.key,
+    ),
+    ["live:live-1"],
+  );
 });
 
 test("summaries count each state group once", () => {
@@ -281,15 +311,18 @@ test("comparison selection keeps at most two runs", () => {
   assert.deepEqual(toggleCompare(["a", "b"], "a"), ["b"]);
 });
 
-test("the query keeps search text and rejects malformed live cursors", () => {
+test("the query keeps search text and State, and rejects malformed live cursors", () => {
   assert.deepEqual(parseRunsQuery({ q: "fix-mean" }), {
     query: "fix-mean",
+    group: "all",
     liveBefore: null,
   });
-  assert.deepEqual(parseRunsQuery({ q: ["a", "b"], liveBefore: "550" }), {
-    query: "a",
-    liveBefore: 550,
-  });
+  assert.deepEqual(
+    parseRunsQuery({ q: ["a", "b"], state: "done", liveBefore: "550" }),
+    { query: "a", group: "done", liveBefore: 550 },
+  );
+  assert.equal(parseRunsQuery({ state: "Done" }).group, "all");
+  assert.equal(parseRunsQuery({ state: "failed" }).group, "all");
   for (const bad of ["abc", "0", "-3", "1.5"])
     assert.equal(
       parseRunsQuery({ liveBefore: bad }).liveBeforeError,

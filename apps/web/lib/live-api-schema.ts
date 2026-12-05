@@ -4,6 +4,7 @@ import type {
   ResourceSampleSnapshot,
   RunPage,
   RunSnapshot,
+  RunStateCounts,
   RunSummary,
   SavedRecord,
   StepEventSnapshot,
@@ -14,14 +15,16 @@ import type {
 // describe the wire format only, so every response is parsed here before use. Objects are
 // loose: the service may add fields compatibly, and a JSON export must keep them as received.
 
-const states = [
+/** The run states the worker records, in lifecycle order. */
+export const LIVE_RUN_STATES = [
   "queued",
   "running",
   "completed",
   "failed",
   "cancelled",
 ] as const;
-const runState = z.enum(states);
+export type LiveRunState = (typeof LIVE_RUN_STATES)[number];
+const runState = z.enum(LIVE_RUN_STATES);
 const timestamp = z.iso.datetime({ offset: true });
 /** Cursors and sequences are PostgreSQL bigints; JavaScript reads them exactly only up to this. */
 export const MAX_LIVE_CURSOR = Number.MAX_SAFE_INTEGER;
@@ -145,9 +148,17 @@ export const runSummarySchema = z.looseObject(
   runSummaryFields,
 ) satisfies z.ZodType<RunSummary>;
 
+const count = z.number().int().nonnegative();
+
 export const runPageSchema = z.looseObject({
   runs: z.array(runSummarySchema),
   next_cursor: sequence.nullable(),
+  /** Present when the request asked for counts: whole-history figures for the scope. */
+  counts: z
+    .looseObject({ total: count, matched: count })
+    .refine((counts) => counts.matched <= counts.total)
+    .nullable()
+    .optional(),
 }) satisfies z.ZodType<RunPage>;
 
 export const runSnapshotSchema = z.looseObject({
@@ -178,3 +189,44 @@ export type LiveRunSnapshot = z.infer<typeof runSnapshotSchema>;
 export type LiveSavedRecord = z.infer<typeof savedRecordSchema>;
 export type LiveGap = z.infer<typeof gapSchema>;
 export type LiveStepView = z.infer<typeof stepViewSchema>;
+
+const runCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * `GET /v1/live/runs/counts`: every run in the read scope by stored state. The service reads it
+ * in one statement, so a body whose states do not sum to `total`, or whose dates disagree with
+ * `total`, is malformed rather than a partial reading.
+ */
+export const runStateCountsSchema = z
+  .looseObject({
+    total: runCount,
+    queued: runCount,
+    running: runCount,
+    completed: runCount,
+    failed: runCount,
+    cancelled: runCount,
+    first_created_at: timestamp.nullable(),
+    last_created_at: timestamp.nullable(),
+  })
+  .refine(
+    (counts) =>
+      counts.queued +
+        counts.running +
+        counts.completed +
+        counts.failed +
+        counts.cancelled ===
+      counts.total,
+    { message: "State counts do not sum to the total" },
+  )
+  .refine(
+    (counts) =>
+      counts.total === 0
+        ? counts.first_created_at === null && counts.last_created_at === null
+        : counts.first_created_at !== null &&
+          counts.last_created_at !== null &&
+          Date.parse(counts.first_created_at) <=
+            Date.parse(counts.last_created_at),
+    { message: "First and last run dates do not match the total" },
+  ) satisfies z.ZodType<RunStateCounts>;
+
+export type LiveRunStateCounts = z.infer<typeof runStateCountsSchema>;

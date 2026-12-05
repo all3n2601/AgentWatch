@@ -205,9 +205,74 @@ test("record cursors and page sizes are bounded before reaching the service", ()
     assert.equal(parse(bad).success, false, bad);
 
   const list = (query: string) => parseListQuery(new URLSearchParams(query));
-  assert.deepEqual(list("").data, {});
-  assert.deepEqual(list("before=9").data, { before: 9 });
+  const unfiltered = {
+    includeCounts: false,
+    search: undefined,
+    states: undefined,
+  };
+  assert.deepEqual(list("").data, { before: undefined, filter: unfiltered });
+  assert.deepEqual(list("before=9").data, { before: 9, filter: unfiltered });
   assert.equal(list("before=0").success, false);
+});
+
+test("a run-list request's search, states and counts are validated", () => {
+  const list = (query: string) => parseListQuery(new URLSearchParams(query));
+  assert.deepEqual(
+    list("q=fix-slug&state=failed&state=cancelled&include_counts=true").data,
+    {
+      before: undefined,
+      filter: {
+        search: "fix-slug",
+        states: ["failed", "cancelled"],
+        includeCounts: true,
+      },
+    },
+  );
+  assert.equal(list(`q=${"x".repeat(200)}`).success, true);
+  for (const bad of [
+    `q=${"x".repeat(201)}`,
+    "q=nul%00byte",
+    "q=line%0Abreak",
+    "state=done",
+    "state=queued&state=running&state=completed&state=failed&state=cancelled&state=queued",
+    "include_counts=yes",
+  ])
+    assert.equal(list(bad).success, false, bad);
+});
+
+test("run-list filters reach the worker as q, sorted repeated states and include_counts", async () => {
+  const { fetchImpl, requested } = fakeFetch(() =>
+    json({ runs: [], next_cursor: null, counts: { total: 9, matched: 0 } }),
+  );
+  const api = createLiveApi(RUNS_URL, { fetchImpl, enterprise: "unassigned" });
+  const page = await api.runPage(7, undefined, {
+    search: "  review-model ",
+    states: ["failed", "cancelled", "failed"],
+    includeCounts: true,
+  });
+  assert.ok(page.ok);
+  assert.deepEqual(page.data.counts, { total: 9, matched: 0 });
+  const sent = requested[0].searchParams;
+  assert.equal(sent.get("q"), "review-model");
+  assert.deepEqual(sent.getAll("state"), ["cancelled", "failed"]);
+  assert.equal(sent.get("include_counts"), "true");
+  assert.equal(sent.get("before"), "7");
+  assert.equal(sent.get("enterprise"), "unassigned");
+
+  await api.runPage(undefined, undefined, { search: "   " });
+  const blank = requested[1].searchParams;
+  assert.equal(blank.has("q"), false);
+  assert.equal(blank.has("state"), false);
+  assert.equal(blank.has("include_counts"), false);
+});
+
+test("a run page whose matched count exceeds its total is not trusted", async () => {
+  const { fetchImpl } = fakeFetch(() =>
+    json({ runs: [], next_cursor: null, counts: { total: 1, matched: 2 } }),
+  );
+  const page = await createLiveApi(RUNS_URL, { fetchImpl }).runPage();
+  assert.equal(page.ok, false);
+  if (!page.ok) assert.equal(page.kind, "invalid_response");
 });
 
 test("only UUIDs are accepted as live run IDs", () => {

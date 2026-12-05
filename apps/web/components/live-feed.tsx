@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import {
   Activity,
   CircleAlert,
+  CircleCheck,
   Download,
   ExternalLink,
   FileSearch,
@@ -145,34 +146,57 @@ function connectionText(connection: FeedConnection, closed: boolean) {
   }
 }
 
+/** The browser's clock time, with seconds so two checks a minute apart never read the same. */
+const checkTime = (wallMs: number) => new Date(wallMs).toLocaleTimeString();
+
+/**
+ * "Checked 21:14:05 · no new records": when the check settled and what that read returned,
+ * counted from the records the feed actually received.
+ */
 function lateCheckText(check: LateCheck) {
   switch (check.status) {
     case "checking":
       return "Checking the live API for late evidence…";
-    case "checked": {
-      const at = new Date(check.checkedAtWallMs).toLocaleTimeString();
-      return check.newRecords === 0
-        ? `Checked at ${at}: no new evidence.`
-        : `Checked at ${at}: ${check.newRecords} new record${check.newRecords === 1 ? "" : "s"} received.`;
-    }
+    case "checked":
+      return `Checked ${checkTime(check.checkedAtWallMs)} · ${
+        check.newRecords === 0
+          ? "no new records"
+          : `${formatQuantity(check.newRecords, "count")} new record${check.newRecords === 1 ? "" : "s"}`
+      }`;
     case "failed":
-      return `Check failed at ${new Date(check.checkedAtWallMs).toLocaleTimeString()}: ${check.message}`;
+      return `Check failed ${checkTime(check.checkedAtWallMs)} · ${check.message}`;
   }
 }
 
+const LATE_CHECK_ICONS = {
+  checking: LoaderCircle,
+  checked: CircleCheck,
+  failed: CircleAlert,
+} as const satisfies Record<LateCheck["status"], unknown>;
+
 /** The outcome of the last late-evidence check, announced when it changes. */
 function LateCheckResult({ check }: { check: LateCheck | null }) {
+  const Icon = check ? LATE_CHECK_ICONS[check.status] : null;
   return (
     <p
       className={cn(
-        "basis-full text-sm break-words empty:sr-only",
-        check?.status === "failed" ? "text-warning" : "text-ink-muted",
+        "flex basis-full items-start gap-2 text-sm font-medium break-words empty:sr-only",
+        check?.status === "failed" ? "text-warning" : "text-ink",
       )}
       role="status"
       aria-live="polite"
       aria-label="Late evidence check"
     >
-      {check && lateCheckText(check)}
+      {Icon && (
+        <Icon
+          className={cn(
+            "mt-0.5 size-4 shrink-0",
+            check?.status === "checking" && "motion-safe:animate-spin",
+          )}
+          aria-hidden
+        />
+      )}
+      {check && <span className="min-w-0">{lateCheckText(check)}</span>}
     </p>
   );
 }
@@ -856,11 +880,11 @@ function SelectedRun({ runId }: { runId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <CopyChip value={runId} label="run ID" />
           {state && <StepStateBadge state={state} />}
+          {/* The copy chip beside it holds the full run ID. */}
           {live.run && (
-            <p className="min-w-0 text-sm text-ink-muted">
-              {live.run.recordCount} record
-              {live.run.recordCount === 1 ? "" : "s"} received for run{" "}
-              <span className="font-mono break-all">{runId}</span>
+            <p className="min-w-0 text-sm text-ink-muted tabular-nums">
+              {formatQuantity(live.run.recordCount, "count")} record
+              {live.run.recordCount === 1 ? "" : "s"} received
             </p>
           )}
           <Button asChild variant="glass" size="pill" className="ml-auto">

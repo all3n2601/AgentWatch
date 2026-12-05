@@ -18,7 +18,7 @@ export function loadRunsPage(
   const api = serverLiveApi(scope);
   return loadRunsPageWith(
     {
-      runPage: (before) => api.runPage(before),
+      runPage: api.runPage,
       loadExperiments: () => loadExperiments(),
     },
     query,

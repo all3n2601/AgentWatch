@@ -147,7 +147,7 @@ test("an invalid run id reads nothing for either role", async () => {
   assert.deepEqual(reads, []);
 });
 
-const query = { query: "", liveBefore: null };
+const query = { query: "", group: "all" as const, liveBefore: null };
 const livePage = async (): Promise<LiveApiResult<LiveRunPage>> => ({
   ok: true,
   data: page,
@@ -192,7 +192,11 @@ test("an unreadable live page is reported as unavailable for a member too", asyn
     query,
     "enterprise_member",
   );
-  assert.deepEqual(data.live, { status: "unavailable", reason: "down" });
+  assert.deepEqual(data.live, {
+    status: "unavailable",
+    reason: "down",
+    filter: { search: "", group: "all" },
+  });
 });
 
 const ACME = "33333333-3333-4333-8333-333333333333";

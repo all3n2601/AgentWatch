@@ -7,10 +7,9 @@ import type { AttributionPageData, ModelState } from "./attribution-schema";
 import type { LiveRunPage } from "./live-api-schema";
 import { runOutcome, stepTotals } from "./live-status";
 import { stepStates, type LiveRunView, type StepState } from "./live-view";
-import { modelDisplayName } from "./model-overview";
 
 // The enterprise Home's view-model: the newest page of an enterprise's live runs, grouped by
-// the `model` label the SDK sends, with figures for one group. Pure and I/O-free so that the
+// the `model` label the SDK sends (shown exactly as recorded), with figures for one group. Pure and I/O-free so that the
 // loader (live-overview-load-core.ts) only fetches and this module only decides what the
 // fetched evidence supports.
 //
@@ -43,6 +42,10 @@ export type LiveModelGroup = {
   key: string;
   /** The raw label as recorded; null is the unlabelled group. */
   label: string | null;
+  /**
+   * The label exactly as the SDK sent it (never prettified: "qwen3:1.7b" and "Qwen3:1.7B" are
+   * two models), or `NO_MODEL_LABEL`; quoted and numbered only where two would read alike.
+   */
   displayName: string;
   runs: number;
 };
@@ -60,6 +63,8 @@ export type LiveOverview = {
     stepRunLimit: number;
     /** Newest `created_at` over every listed run (not only the selected group). */
     newestRecordedAt: string | null;
+    /** Oldest `created_at` over every listed run: with `newestRecordedAt`, the page's window. */
+    oldestRecordedAt: string | null;
   };
   groups: LiveModelGroup[];
   selected: LiveModelGroup;
@@ -179,13 +184,13 @@ function compareLabels(a: string | null, b: string | null) {
 }
 
 function displayNames(groups: DraftGroup[]): string[] {
-  const base = groups.map((group) =>
-    group.label === null ? NO_MODEL_LABEL : modelDisplayName(group.label),
-  );
+  // The label is shown as recorded. The research dataset's friendly names (modelDisplayName)
+  // are not applied: they would merge labels that differ only in case or spelling.
+  const base = groups.map((group) => group.label ?? NO_MODEL_LABEL);
   const counts = new Map<string, number>();
   for (const name of base) counts.set(name, (counts.get(name) ?? 0) + 1);
-  // A friendly name shared by two labels (or by a label spelled like "No model recorded")
-  // would make the switcher ambiguous: those labelled groups show the quoted raw label.
+  // A label spelled like "No model recorded" would make the switcher ambiguous: that labelled
+  // group shows the quoted raw label.
   const quoted = groups.map((group, index) =>
     group.label !== null && (counts.get(base[index]) ?? 0) > 1
       ? `“${group.label}”`
@@ -629,6 +634,13 @@ export function buildLiveOverview(
         : latest,
     null,
   );
+  const oldest = runs.reduce<string | null>(
+    (earliest, run) =>
+      earliest === null || Date.parse(run.created_at) < Date.parse(earliest)
+        ? run.created_at
+        : earliest,
+    null,
+  );
   return {
     scope: {
       runsListed: runs.length,
@@ -637,6 +649,7 @@ export function buildLiveOverview(
       stepRunsSampled: sample.length,
       stepRunLimit,
       newestRecordedAt: newest,
+      oldestRecordedAt: oldest,
     },
     groups,
     selected,
