@@ -96,6 +96,14 @@ class RateLimitedError(IdentityError):
     """Too many recent failed logins for this email (429)."""
 
 
+class CurrentPasswordError(IdentityError):
+    """A password change presented the wrong current password (400)."""
+
+
+class SessionInvalidError(IdentityError):
+    """The session presented for a password change is no longer live (401)."""
+
+
 def validate_email(email: str) -> str:
     if (
         not email
@@ -454,11 +462,14 @@ class IdentityStore:
                 "SELECT enterprise_id, status FROM users WHERE user_id=%s FOR UPDATE",
                 (target["user_id"],),
             ).fetchone()
-            # Re-check under the row lock: another reset or a newer token may have used it.
+            # Re-check under the row lock: another reset, a newer token or a password change may
+            # have used or expired it. clock_timestamp(), not now(): now() is this transaction's
+            # start, so a token expired (expires_at=now()) by a transaction that began later but
+            # committed while this one waited for the locks would still look valid.
             reset = conn.execute(
                 "SELECT user_id, email FROM invites WHERE token_hash=%s "
-                "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now() "
-                "FOR UPDATE",
+                "AND purpose='password_reset' AND accepted_at IS NULL "
+                "AND expires_at > clock_timestamp() FOR UPDATE",
                 (token_hash,),
             ).fetchone()
             if reset is None or user is None or user["status"] != "active":
@@ -530,9 +541,22 @@ class IdentityStore:
         assert row is not None
         return row
 
-    def set_user_status(self, actor: UUID, user_id: UUID, status: str) -> dict[str, Any]:
+    def set_user_status(
+        self, actor: UUID, user_id: UUID, status: str, *, revoke_keys: bool = False
+    ) -> dict[str, Any]:
+        """Change a user's status; the result is the user plus `keys_revoked`.
+
+        Deactivating revokes the user's sessions and expires their pending reset link. With
+        `revoke_keys` it also revokes, in the same transaction, every active SDK key whose
+        `created_by` is this user (keys belong to the enterprise; their creator is the only
+        user link a key has, so a key with no recorded creator is never revoked here). Each
+        revoked key gets its own `key.revoked` audit event.
+        """
         if status not in USER_STATUSES:
             raise ValueError("user status must be active or deactivated")
+        if revoke_keys and status != "deactivated":
+            raise ValueError("revoke_keys applies only when deactivating a user")
+        keys_revoked = 0
         with self.store.connect() as conn:
             current = conn.execute(
                 "SELECT status FROM users WHERE user_id=%s FOR UPDATE", (user_id,)
@@ -563,15 +587,182 @@ class IdentityStore:
                     "AND accepted_at IS NULL AND expires_at > now()",
                     (user_id,),
                 )
+            if revoke_keys:
+                keys_revoked = self._revoke_keys_created_by(conn, actor, user_id)
+            detail: dict[str, Any] = {"from": current["status"], "to": status}
+            if revoke_keys:
+                detail["keys_revoked"] = keys_revoked
             self.record(
                 conn,
                 "user.status_changed",
                 actor=actor,
                 enterprise_id=row["enterprise_id"],
                 target=str(user_id),
-                detail={"from": current["status"], "to": status},
+                detail=detail,
             )
-        return row
+        return row | {"keys_revoked": keys_revoked}
+
+    def _revoke_keys_created_by(self, conn: Connection, actor: UUID, user_id: UUID) -> int:
+        """Revoke the creator's active keys inside the caller's transaction; return the count."""
+        revoked = conn.execute(
+            "UPDATE api_keys SET revoked_at=now() WHERE created_by=%s AND revoked_at IS NULL "
+            "RETURNING key_id, enterprise_id, name",
+            (user_id,),
+        ).fetchall()
+        for key in revoked:
+            self.record(
+                conn,
+                "key.revoked",
+                actor=actor,
+                enterprise_id=key["enterprise_id"],
+                target=str(key["key_id"]),
+                detail={"name": key["name"], "reason": "creator_deactivated"},
+            )
+        return len(revoked)
+
+    def revoke_user_sessions(self, actor: UUID, user_id: UUID) -> dict[str, Any]:
+        """End every live session of a user now; the result is the user plus `sessions_revoked`.
+
+        The password and any pending reset link are unchanged, so the user can sign in again
+        with their current password. The user row is locked first, as `set_user_status` does,
+        so a sign-in finishing at the same moment either opens its session before the
+        revocation (and loses it) or after it.
+        """
+        with self.store.connect() as conn:
+            user = conn.execute(
+                f"SELECT {USER_COLUMNS} FROM users WHERE user_id=%s FOR UPDATE", (user_id,)
+            ).fetchone()
+            if user is None:
+                raise NotFoundError("User not found")
+            revoked = conn.execute(
+                "UPDATE sessions SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL "
+                "AND expires_at > now()",
+                (user_id,),
+            ).rowcount
+            self.record(
+                conn,
+                "user.sessions_revoked",
+                actor=actor,
+                enterprise_id=user["enterprise_id"],
+                target=str(user_id),
+                detail={"sessions_revoked": revoked},
+            )
+        return user | {"sessions_revoked": revoked}
+
+    def change_password(
+        self, session_token: str, current_password: str, new_password: str
+    ) -> dict[str, Any]:
+        """Change the signed-in user's password and end their other sessions.
+
+        The current password is verified under the same per-email advisory lock and failure
+        count as `login`: a wrong current password is recorded as a `login.failed` row (detail
+        `{"via": "change_password"}`), so it counts toward, and is refused by, the sign-in
+        lockout. On success the argon2id hash is replaced, every other live session of the user
+        is revoked (the presenting session stays live), any unused reset link of the user is
+        expired and `password.changed` is audited, all in one transaction. Locks are taken in
+        the order advisory lock, user row, then session and invite rows, as `reset_password`
+        takes them. The result carries `other_sessions_revoked`.
+
+        A new password equal to the current one is a ValueError, raised after the session and
+        lockout checks (so a dead session is still SessionInvalidError and a locked-out email
+        RateLimitedError) but before the current password is verified or a failure counted.
+        Comparing the two presented strings suffices: the change only goes ahead when
+        `current_password` verifies against the stored hash, and argon2 hashes the exact text.
+        """
+        validate_password(new_password)
+        try:
+            token_hash = hash_token(session_token)
+        except ValueError:
+            raise SessionInvalidError("Session is not live") from None
+        new_hash = hash_password(new_password)
+        verified = False
+        revoked = 0
+        with self.store.connect() as conn:
+            # Read without a lock only to learn whose advisory lock to take.
+            owner = conn.execute(
+                "SELECT u.user_id, u.email FROM sessions s JOIN users u ON u.user_id = s.user_id "
+                "WHERE s.token_hash=%s AND s.revoked_at IS NULL AND s.expires_at > now()",
+                (token_hash,),
+            ).fetchone()
+            if owner is None:
+                raise SessionInvalidError("Session is not live")
+            key = login_key(owner["email"])
+            conn.execute(
+                "SELECT set_config('lock_timeout', %s, true), "
+                "set_config('statement_timeout', %s, true)",
+                (f"{LOGIN_LOCK_TIMEOUT_SECONDS}s", f"{LOGIN_STATEMENT_TIMEOUT_SECONDS}s"),
+            )
+            try:
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (LOGIN_LOCK_NAMESPACE, key)
+                )
+            except LockNotAvailable:
+                raise RateLimitedError("Too many attempts; try again later") from None
+            # Row locks below wait as long as their holders' short transactions run.
+            conn.execute("SELECT set_config('lock_timeout', '0', true)")
+            failures = conn.execute(
+                "SELECT count(*) AS n FROM audit_events WHERE action='login.failed' "
+                "AND target=%s AND at > now() - %s",
+                (key, timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)),
+            ).fetchone()
+            assert failures is not None
+            if failures["n"] >= LOGIN_FAILURE_LIMIT:
+                raise RateLimitedError("Too many failed attempts; try again later")
+            user = conn.execute(
+                "SELECT enterprise_id, status, password_hash FROM users WHERE user_id=%s "
+                "FOR UPDATE",
+                (owner["user_id"],),
+            ).fetchone()
+            # Re-check under the user lock: a deactivation or sign-out everywhere that
+            # committed meanwhile has revoked this session.
+            live = conn.execute(
+                "SELECT 1 FROM sessions WHERE token_hash=%s AND revoked_at IS NULL "
+                "AND expires_at > now() FOR UPDATE",
+                (token_hash,),
+            ).fetchone()
+            if user is None or user["status"] != "active" or live is None:
+                raise SessionInvalidError("Session is not live")
+            if new_password == current_password:
+                raise ValueError("new password must differ from the current password")
+            verified = verify_password(current_password, user["password_hash"])
+            if not verified:
+                self.record(
+                    conn,
+                    "login.failed",
+                    actor=owner["user_id"],
+                    enterprise_id=user["enterprise_id"],
+                    target=key,
+                    detail={"via": "change_password"},
+                )
+            else:
+                conn.execute(
+                    "UPDATE users SET password_hash=%s WHERE user_id=%s",
+                    (new_hash, owner["user_id"]),
+                )
+                revoked = conn.execute(
+                    "UPDATE sessions SET revoked_at=now() WHERE user_id=%s "
+                    "AND revoked_at IS NULL AND expires_at > now() AND token_hash <> %s",
+                    (owner["user_id"], token_hash),
+                ).rowcount
+                # A reset link issued before the change must not replace the password the user
+                # just chose: whoever holds it could otherwise take the account over.
+                conn.execute(
+                    "UPDATE invites SET expires_at=now() WHERE user_id=%s "
+                    "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now()",
+                    (owner["user_id"],),
+                )
+                self.record(
+                    conn,
+                    "password.changed",
+                    actor=owner["user_id"],
+                    enterprise_id=user["enterprise_id"],
+                    target=str(owner["user_id"]),
+                    detail={"other_sessions_revoked": revoked},
+                )
+        # Raised after the with block commits, so the failure is counted.
+        if not verified:
+            raise CurrentPasswordError("Current password is incorrect")
+        return {"other_sessions_revoked": revoked}
 
     def list_users(self, enterprise_id: UUID | None) -> list[dict[str, Any]]:
         """Users of one enterprise, or every user when `enterprise_id` is None."""
@@ -768,15 +959,28 @@ class IdentityStore:
             ).fetchone()
 
     def create_key(self, actor: UUID, enterprise_id: UUID, name: str) -> dict[str, Any]:
-        """Create an SDK key and return its token once; only the token hash is stored."""
+        """Create an SDK key and return its token once; only the token hash is stored.
+
+        A deactivated creator is a conflict. FOR SHARE on the creator's row orders this with
+        `set_user_status`: a deactivation that commits first is seen here, and one that comes
+        later waits for this key to commit, so `revoke_keys` then covers it. Locks are taken in
+        the order user row, enterprise row; `create_invite` and `accept_invite` take the
+        enterprise row first, but only in share mode, and nothing takes an exclusive lock in the
+        other order.
+        """
         if not name.strip() or len(name) > MAX_NAME_LENGTH:
             raise ValueError("key name must be 1 to 200 characters")
         token = mint_token(API_KEY_PREFIX)
         key_id = uuid4()
         prefix = visible_prefix(token)
         with self.store.connect() as conn:
-            if conn.execute("SELECT 1 FROM users WHERE user_id=%s", (actor,)).fetchone() is None:
+            creator = conn.execute(
+                "SELECT status FROM users WHERE user_id=%s FOR SHARE", (actor,)
+            ).fetchone()
+            if creator is None:
                 raise NotFoundError("Creating user not found")
+            if creator["status"] != "active":
+                raise ConflictIdentityError("User is deactivated")
             enterprise = conn.execute(
                 "SELECT status FROM enterprises WHERE enterprise_id=%s FOR SHARE",
                 (enterprise_id,),

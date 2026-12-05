@@ -93,6 +93,11 @@ export function createIdentityFixture() {
   let keys = new Map<string, Key>();
   let audit: AuditEvent[] = [];
   let runEnterprise = new Map<string, string>();
+  /**
+   * A `409` detail the next member key creation answers with, as the worker does when the
+   * creator is deactivated or the enterprise suspended while the request is in flight.
+   */
+  let nextKeyRefusal: string | null = null;
   let counters = {
     user: 0,
     enterprise: 0,
@@ -172,6 +177,7 @@ export function createIdentityFixture() {
     keys = new Map();
     audit = [];
     runEnterprise = new Map();
+    nextKeyRefusal = null;
     counters = {
       user: 0,
       enterprise: 0,
@@ -344,6 +350,46 @@ export function createIdentityFixture() {
       record(target, "password.reset", { enterpriseId: target.enterprise_id });
       return respond(201, newSession(target));
     }
+    if (method === "POST" && action === "change-password") {
+      const found = principalOf(authorization);
+      if (found.kind === "unauthenticated")
+        return respond(401, { detail: "Not authenticated" });
+      if (found.kind === "suspended")
+        return respond(403, { detail: "Account suspended" });
+      const { user } = found.principal;
+      const next = text(body, "new_password") ?? "";
+      if (next.length < 12)
+        return respond(422, {
+          detail: [
+            {
+              loc: ["body", "new_password"],
+              msg: "String should have at least 12 characters",
+            },
+          ],
+        });
+      if (text(body, "current_password") !== user.password) {
+        record(user, "login.failed", {
+          enterpriseId: user.enterprise_id,
+          detail: { via: "change_password" },
+        });
+        return respond(400, { detail: "Current password is incorrect" });
+      }
+      user.password = next;
+      // The caller's session stays; every other session of the user ends, as the worker does.
+      const current = bearerOf(authorization);
+      let ended = 0;
+      for (const [token, session] of sessions)
+        if (session.user_id === user.user_id && token !== current) {
+          sessions.delete(token);
+          ended += 1;
+        }
+      record(user, "password.changed", {
+        enterpriseId: user.enterprise_id,
+        target: user.user_id,
+        detail: { other_sessions_revoked: ended },
+      });
+      return respond(200, { other_sessions_revoked: ended });
+    }
     if (method === "POST" && action === "logout") {
       const token = bearerOf(authorization);
       if (!token || !sessions.has(token))
@@ -444,15 +490,61 @@ export function createIdentityFixture() {
       const status = text(body, "status");
       if (status !== "active" && status !== "deactivated")
         return respond(422, { detail: "status must be active or deactivated" });
+      const revokeKeys = isObject(body) && body.revoke_keys === true;
+      if (revokeKeys && status !== "deactivated")
+        return respond(422, {
+          detail: "revoke_keys applies only when deactivating a user",
+        });
       if (target.user_id === actor.user_id && status === "deactivated")
         return respond(409, { detail: "You cannot deactivate yourself" });
       target.status = status;
+      // The worker revokes the active keys this user created, one audit event each.
+      let keysRevoked = 0;
+      if (revokeKeys)
+        for (const key of keys.values())
+          if (key.created_by === target.user_id && key.revoked_at === null) {
+            key.revoked_at = isoNow();
+            keysRevoked += 1;
+            record(actor, "key.revoked", {
+              enterpriseId: key.enterprise_id,
+              target: key.key_id,
+              detail: { name: key.name, reason: "creator_deactivated" },
+            });
+          }
       record(actor, "user.status_changed", {
         enterpriseId: target.enterprise_id,
         target: target.user_id,
-        detail: { status },
+        detail: { status, ...(revokeKeys && { keys_revoked: keysRevoked }) },
       });
-      return respond(200, adminUserView(target));
+      return respond(200, {
+        ...adminUserView(target),
+        keys_revoked: keysRevoked,
+      });
+    }
+    if (
+      resource === "users" &&
+      id &&
+      sub === "sessions" &&
+      parts[3] === "revoke" &&
+      method === "POST"
+    ) {
+      const target = users.get(id);
+      if (!target) return respond(404, { detail: "Not found" });
+      let ended = 0;
+      for (const [token, session] of sessions)
+        if (session.user_id === target.user_id) {
+          sessions.delete(token);
+          ended += 1;
+        }
+      record(actor, "user.sessions_revoked", {
+        enterpriseId: target.enterprise_id,
+        target: target.user_id,
+        detail: { sessions_revoked: ended },
+      });
+      return respond(200, {
+        ...adminUserView(target),
+        sessions_revoked: ended,
+      });
     }
     if (
       resource === "users" &&
@@ -558,15 +650,12 @@ export function createIdentityFixture() {
       const name = text(body, "name")?.trim() ?? "";
       if (!name || name.length > 80)
         return respond(422, { detail: "name must be 1 to 80 characters" });
-      if (
-        [...keys.values()].some(
-          (key) =>
-            key.enterprise_id === enterpriseId &&
-            key.name === name &&
-            key.revoked_at === null,
-        )
-      )
-        return respond(409, { detail: "A key with that name already exists" });
+      // Like the worker, key names need not be unique; its only 409s are account states.
+      if (nextKeyRefusal !== null) {
+        const detail = nextKeyRefusal;
+        nextKeyRefusal = null;
+        return respond(409, { detail });
+      }
       counters.key += 1;
       const token = `aw_live_TEST_${String(counters.key).padStart(4, "0")}_${"x".repeat(24)}`;
       const key: Key = {
@@ -722,6 +811,11 @@ export function createIdentityFixture() {
         return true;
       }
       respond(200, { enterprise_id: addEnterprise(name, slug).enterprise_id });
+      return true;
+    }
+    if (method === "POST" && parts[0] === "refuse-next-key") {
+      nextKeyRefusal = text(body, "detail") ?? "User is deactivated";
+      respond(204);
       return true;
     }
     if (method === "POST" && parts[0] === "expire-sessions") {

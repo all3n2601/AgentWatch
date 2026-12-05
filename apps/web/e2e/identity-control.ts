@@ -72,6 +72,21 @@ export async function expireAllSessions(request: APIRequestContext) {
   if (!response.ok()) throw new Error("Expiring the sessions failed");
 }
 
+/**
+ * Makes the next member key creation answer `409` with this detail, as the worker does when the
+ * creator is deactivated (or the enterprise suspended) while the request is in flight.
+ */
+export async function refuseNextKeyCreation(
+  request: APIRequestContext,
+  detail: string,
+) {
+  const response = await request.post(
+    `${CONTROL_URL}/identity/refuse-next-key`,
+    { data: { detail } },
+  );
+  if (!response.ok()) throw new Error("Scripting the key refusal failed");
+}
+
 /** Registers one synthetic live run owned by an enterprise (null leaves it unassigned). */
 export async function registerEnterpriseRun(
   request: APIRequestContext,
