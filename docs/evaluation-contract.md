@@ -203,15 +203,19 @@ verdict measured within its protocol, with no deviation, counts. The A07 verdict
 protocol v2 do not qualify. The three protocol v2 verdicts measured on 2026-12-04 were accepted by
 Benoy that day for `eval-contract-v5` (`overhead-evidence-v5`;
 [evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
-`overhead-evidence-v6`, for `eval-contract-v6`: those acceptances were for another contract, so it
-accepts none yet and the gate is `not_evaluated` until verdicts are accepted for v6.
+`overhead-evidence-v7`, for `eval-contract-v6`. `overhead-evidence-v6` accepted nothing, because
+the v5 acceptances were for another contract. v7 accepts the three verdicts measured on
+2026-12-05 under protocol v4 ([evidence](instrumentation-overhead/2026-12-05/README.md)), which
+Benoy accepted that day.
 `overhead-evidence-v5` is kept unchanged as `pipelines/model/overhead-evidence-v5.toml`
 (identifier `8abcd9b6`); pass it with `--overhead-evidence` (`OVERHEAD_EVIDENCE` for `make
-calibrate`) when calibrating under `evaluation-contract-v5.toml`. The v6 declaration's acceptance
-protocol stays `instrumentation-overhead-acceptance-v2` until verdicts measured under protocol v3
-(final sample at run close, `feature/overhead-protocol-v3`, unmerged) are accepted. (v1 was for
-`eval-contract-v3`, v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any
-verdict was accepted, and v5 for `eval-contract-v5` with the three verdicts.) The declaration
+calibrate`) when calibrating under `evaluation-contract-v5.toml`. The v7 declaration's acceptance
+protocol is `instrumentation-overhead-acceptance-v4`. That protocol measures the final sample at
+run close (`feature/overhead-protocol-v3`). It replaced protocol v3, whose Ollama measurement was
+inconclusive with no attempt left. (v1 was for `eval-contract-v3`, v2 for `eval-contract-v4`, v3
+and v4 for `eval-contract-v5` before any verdict was accepted, v5 for `eval-contract-v5` with the
+three verdicts, v6 for `eval-contract-v6` with none, and v7 for `eval-contract-v6` with the three
+protocol v4 verdicts.) The declaration
 names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;

@@ -98,24 +98,54 @@ V5_ACCEPTED = {
 }
 
 
-def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accepts_none(contract):
-    """overhead-evidence-v6 is for eval-contract-v6; the v5 acceptances do not carry over."""
+V7_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-05"
+# The SHA-256 of each protocol v4 verdict file overhead-evidence-v7 accepts.
+V7_ACCEPTED = {
+    "per-step-overhead-verdict.json": (
+        "agent-overhead-v1",
+        "e4abf6c98581cb57cd89552d8cbeae54efed04747f55838e72966801a36d044c",
+    ),
+    "ollama-v1-overhead-verdict.json": (
+        "resource-sampling-overhead-v1",
+        "8ff3e19b5c6e5b56bc971d267a643000b52b86f855d012875f1cdda76a3fae3d",
+    ),
+    "vllm-overhead-verdict.json": (
+        "resource-sampling-overhead-v2",
+        "d0d7b84090b1233c6c668a70c9cbd741a862f868b244ff38316d084a494d9a8b",
+    ),
+}
+
+
+def test_the_committed_declaration_accepts_protocol_v4s_three_measurements(contract):
+    """overhead-evidence-v7 accepts the protocol v4 verdicts for eval-contract-v6, not v5's."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v6" and selection.accepted == ()
+    assert selection.version == "overhead-evidence-v7"
     assert selection.evaluation_contract == contract.version == "eval-contract-v6"
-    assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v2"
+    assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v4"
     required = [(need.protocol, need.host_label) for need in selection.required]
     assert required == PROTOCOL_V2_MEASUREMENTS
+    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
+    # Declared but not given: nothing is counted.
     gate = overhead_gate(contract, selection, [])
-    assert gate["outcome"] == "not_evaluated"
-    assert gate["missing"] == [f"{protocol} on {host}" for protocol, host in required]
-    assert gate["reason"].startswith(f"no accepted verdict for agent-overhead-v1 on {LAPTOP}")
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
+    # The committed protocol v4 verdict files are the accepted ones, and together they pass.
+    files = [V7_VERDICTS / name for name in V7_ACCEPTED]
+    assert {path.name: sha256_of(path) for path in files} == {
+        name: sha for name, (_, sha) in V7_ACCEPTED.items()
+    }
+    assert {(entry.protocol, entry.sha256) for entry in selection.accepted} == set(
+        V7_ACCEPTED.values()
+    )
+    passed = overhead_gate(contract, selection, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
     # The verdicts overhead-evidence-v5 accepted for eval-contract-v5 are given but not counted.
-    files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
-    assert len(files) == 3
-    given = overhead_gate(contract, selection, files)
-    assert given["outcome"] == "not_evaluated" and given["verdicts"] == []
-    assert given["undeclared_files"] == sorted(path.name for path in files)
+    v5_files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
+    assert len(v5_files) == 3
+    given = overhead_gate(contract, selection, v5_files)
+    assert given["outcome"] == "not_evaluated"
+    assert [verdict["outcome"] for verdict in given["verdicts"]] == ["not_evaluated"] * 3
+    assert given["undeclared_files"] == sorted(path.name for path in v5_files)
 
 
 def test_the_kept_v5_declaration_passes_its_three_verdicts_under_eval_contract_v5(contract):

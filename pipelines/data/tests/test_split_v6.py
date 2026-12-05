@@ -138,12 +138,12 @@ def test_v6_changes_only_the_version_and_the_split_selection():
     assert v6 == v5
 
 
-def test_the_overhead_evidence_is_declared_for_eval_contract_v6_and_accepts_none_yet():
+def test_the_overhead_evidence_is_declared_for_eval_contract_v6():
     declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
-        "version": "overhead-evidence-v6",
+        "version": "overhead-evidence-v7",
         "evaluation_contract": "eval-contract-v6",
-        "acceptance_protocol": "instrumentation-overhead-acceptance-v2",
+        "acceptance_protocol": "instrumentation-overhead-acceptance-v4",
         "required": [
             {"protocol": protocol, "host_label": "rtx5070-laptop-wsl2"}
             for protocol in (
@@ -152,8 +152,13 @@ def test_the_overhead_evidence_is_declared_for_eval_contract_v6_and_accepts_none
                 "resource-sampling-overhead-v2",
             )
         ],
-        "accepted": [],
+        "accepted": declaration["accepted"],
     }
+    assert [entry["protocol"] for entry in declaration["accepted"]] == [
+        "agent-overhead-v1",
+        "resource-sampling-overhead-v1",
+        "resource-sampling-overhead-v2",
+    ]
 
 
 def test_split_v6_is_partitioned_with_split_v3_rules():
