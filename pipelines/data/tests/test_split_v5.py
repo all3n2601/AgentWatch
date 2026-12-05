@@ -89,7 +89,7 @@ def test_v5_changes_only_the_split_selection_and_its_schema():
 def test_the_overhead_evidence_is_declared_for_eval_contract_v5():
     declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
-        "version": "overhead-evidence-v6",
+        "version": "overhead-evidence-v7",
         "evaluation_contract": "eval-contract-v5",
         "acceptance_protocol": "instrumentation-overhead-acceptance-v2",
         "required": [
@@ -102,11 +102,8 @@ def test_the_overhead_evidence_is_declared_for_eval_contract_v5():
         ],
         "accepted": declaration["accepted"],
     }
-    # Measurement 2 (resource-sampling-overhead-v1) is not accepted: it ran out of order.
-    assert [entry["protocol"] for entry in declaration["accepted"]] == [
-        "agent-overhead-v1",
-        "resource-sampling-overhead-v2",
-    ]
+    # Measurements 2 and 3 are not accepted: one ran out of order, the other is deviated.
+    assert [entry["protocol"] for entry in declaration["accepted"]] == ["agent-overhead-v1"]
 
 
 def test_split_v5_is_partitioned_with_split_v3_rules():

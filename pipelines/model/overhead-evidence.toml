@@ -10,13 +10,15 @@
 # per-step series 2 on the M2 container beyond the attempt limit) each carry a deviation, and the
 # rest are inconclusive. None of them is accepted. Protocol v2
 # (docs/instrumentation-overhead-protocol-v2.md) was declared for a clean measurement; of its
-# three required measurements, taken on 2026-12-04, measurements 1 and 3 are proposed for
+# three required measurements, taken on 2026-12-04, only measurement 1 is proposed for
 # acceptance below. Measurement 2 (GPU Ollama, resource-sampling-overhead-v1) is not accepted:
 # it ran last, not in the declared order 1, 2, 3, and by the protocol's wording ("with GPU device
 # arguments") it had six attempts, four of which were set aside after the fact as
-# resource-sampling-overhead-v2, beyond the four-attempt limit
-# (docs/instrumentation-overhead/2026-12-04/README.md). So the gate is not_evaluated, and no
-# model can be promoted on this declaration.
+# resource-sampling-overhead-v2, beyond the four-attempt limit. Measurement 3 (GPU vLLM,
+# resource-sampling-overhead-v2) is not accepted: the host check before its attempt 2 shows
+# OneDrive.Sync.Service running, and the protocol requires that no file-sync client runs, so that
+# attempt is deviated (docs/instrumentation-overhead/2026-12-04/README.md). So the gate is
+# not_evaluated, and no model can be promoted on this declaration.
 # Accepted only through approval of PR #132 by the repository owner and sole CODEOWNER, Allen
 # (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, every entry
 # below is a proposal.
@@ -26,9 +28,10 @@
 # eval-contract-v5, the live contract, and names the acceptance protocol and the three
 # measurements protocol v2 requires (docs/instrumentation-overhead-protocol-v2.md). v5
 # (2026-12-04) proposed all three protocol v2 verdicts measured that day; one `make calibrate`
-# run read it. v6 (2026-12-05) withdraws measurement 2 for the reasons above and keeps
-# measurements 1 and 3.
-version = "overhead-evidence-v6"
+# run read it. v6 (2026-12-05) withdrew measurement 2 for the reasons above and kept
+# measurements 1 and 3. v7 (2026-12-05) also withdraws measurement 3, whose attempt 2 is
+# deviated, and keeps measurement 1.
+version = "overhead-evidence-v7"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
 evaluation_contract = "eval-contract-v5"
@@ -51,15 +54,7 @@ host_label = "rtx5070-laptop-wsl2"
 protocol = "agent-overhead-v1"
 contract_version = "opt-contract-v2"
 contract_sha256 = "0981612d"
-reason = "Protocol v2 measurement 1, per-step instrumentation: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget; host checks passed before and after every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-04/README.md). Proposed; accepted only through approval of PR #132 by Allen (all3n2601) and Rohit (r7bb)."
-
-[[accepted]]
-sha256 = "41ea23ee5bb147aad25eb520336a893ee9aafbec76eabcc99b67d860d0083b78"
-host_label = "rtx5070-laptop-wsl2"
-protocol = "resource-sampling-overhead-v2"
-contract_version = "opt-contract-v2"
-contract_sha256 = "0981612d"
-reason = "Protocol v2 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget, run after the first two GPU Ollama attempts; the operator's host checks recorded PASS before and after every attempt and no attempt is marked deviated, but the check before attempt 2 lists OneDrive.Sync.Service and journalctl, which the reviewers are asked to judge against the protocol's host conditions (docs/instrumentation-overhead/2026-12-04/README.md). Proposed; accepted only through approval of PR #132 by Allen (all3n2601) and Rohit (r7bb)."
+reason = "Protocol v2 measurement 1, per-step instrumentation: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget, run first; its three host checks show no browser, file-sync client, game launcher or overlay among the busiest processes and only dwm and VS Code on the GPU, and its attempt notes show no other workload in WSL, so no attempt is recorded as deviated (docs/instrumentation-overhead/2026-12-04/README.md). Proposed; accepted only through approval of PR #132 by Allen (all3n2601) and Rohit (r7bb)."
 
 # Each accepted verdict group replaces `accepted = []` with one table like this:
 # [[accepted]]

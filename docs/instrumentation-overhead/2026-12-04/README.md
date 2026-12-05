@@ -5,11 +5,14 @@ on the RTX 5070 Laptop (WSL2), host label `rtx5070-laptop-wsl2`.
 
 ## Status
 
-- **Measurement 1 (per-step) and measurement 3 (GPU vLLM)** are proposed for acceptance in
-  `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v6`, for `eval-contract-v5`).
+- **Measurement 1 (per-step)** is proposed for acceptance in
+  `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v7`, for `eval-contract-v5`).
 - **Measurement 2 (GPU Ollama, `resource-sampling-overhead-v1`) is not accepted.** It does not
-  meet protocol v2 as written (below). So the `instrumentation_overhead` gate is
-  `not_evaluated`, and no model can be promoted on this evidence.
+  meet protocol v2 as written (below).
+- **Measurement 3 (GPU vLLM, `resource-sampling-overhead-v2`) is not accepted.** Its attempt 2
+  is deviated: a file-sync client was running (below).
+- So the `instrumentation_overhead` gate is `not_evaluated`, and no model can be promoted on
+  this evidence.
 - Proposed by Benoy Joseph (benoyj20). Accepted only through approval of PR #132 by the
   repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner,
   Rohit (r7bb). Until both approve, this is a proposal.
@@ -62,7 +65,7 @@ combined verdict is `within_budget`, with every attempt's 95% interval upper bou
 | File | Attempts | Group | SHA-256 | Status |
 | --- | --- | --- | --- | --- |
 | `per-step-overhead-verdict.json` | 1, 2 | `agent-overhead-v1` | `9d23c12cf204…` | Proposed (measurement 1) |
-| `vllm-overhead-verdict.json` | 5, 6 | `resource-sampling-overhead-v2` | `41ea23ee5bb1…` | Proposed (measurement 3) |
+| `vllm-overhead-verdict.json` | 5, 6 | `resource-sampling-overhead-v2` | `41ea23ee5bb1…` | Not accepted (measurement 3, deviated) |
 | `ollama-with-dcgm-overhead-verdict.json` | 3, 4 | `resource-sampling-overhead-v2` | `4a4195fc2200…` | Set aside, never counted |
 | `ollama-with-gpm-overhead-verdict.json` | 7, 8 | `resource-sampling-overhead-v2` | `6814835d4be7…` | Set aside, never counted |
 | `ollama-v1-overhead-verdict.json` | 9, 10 | `resource-sampling-overhead-v1` | `deaa9837836a…` | Not accepted (measurement 2) |
@@ -93,6 +96,39 @@ again. A new measurement 2 needs a new protocol version declared first (naming
 `resource-sampling-overhead-v1`, the allowed order and how these attempts count), then a fresh
 measurement under it.
 
+## Why measurement 3 is not accepted
+
+Protocol v2 requires, for every attempt, that no browser, game launcher, game overlay or
+file-sync client runs, and that an attempt whose host check fails is not started.
+
+- The operator's check before vLLM attempt 2 (`host-checks/vllm-2-before.txt`, 23:19:44 UTC)
+  lists `OneDrive.Sync.Service` among the busiest Windows processes, yet recorded `RESULT:
+  PASS`. A file-sync client was running, so attempt 2 is deviated.
+- `vllm-overhead-verdict.json` shows `deviated: false`, because the deviation was not given
+  when the verdict was computed.
+
+Under the strict rule a combined verdict that includes a deviated attempt is not accepted, so
+measurement 3 stays unaccepted. `journalctl` is also the busiest WSL process in the notes before
+that attempt (`attempts/vllm/attempt-2/notes.txt`, 70.7% by `ps`'s lifetime average); it is
+recorded here and was not needed for the decision.
+
+## Measurement 1's records
+
+Measurement 1's records were checked in the same way: the host checks before attempts 1 and 2
+and after attempt 2 (`per-step-*.txt`) and the attempt notes (`attempts/per-step/`).
+
+- **Windows.** No browser, file-sync client, game launcher or overlay appears among the busiest
+  processes. The busiest are PowerShell (the check itself), VS Code, Logitech's options agent
+  and plugin service, `claude`, `nvcontainer`, `ipf_helper`, `explorer` and
+  `com.docker.backend`.
+- **Windows open.** VS Code and the Windows input host.
+- **GPU 3D use.** Only `dwm` and VS Code.
+- **WSL.** Only system services (`systemd`, `systemd-journal`, `networkd-dispatcher`,
+  `systemd-udevd`, `unattended-upgrades`, `snapd`) and `bash`.
+
+No deviation is recorded, so measurement 1 stays proposed. Each check lists only the ten
+busiest processes, so the checks show what was busy, not everything that was running.
+
 ## Host checks
 
 The operator's session ran a host check before every attempt and after the last attempt of
@@ -111,16 +147,10 @@ Every check recorded `RESULT: PASS`:
 - **GPU 3D use.** Only `dwm` and VS Code, apart from `explorer` at 0.02% before vLLM
   attempt 2.
 
-Two observations for the reviewers to judge against the protocol's host conditions ("no
-browser, game launcher, game overlay or file-sync client running"; "nothing else running in
-WSL"):
-
-- `OneDrive.Sync.Service` is among the busiest Windows processes in the checks before vLLM
-  attempt 2 (`vllm-2-before.txt`) and around the last GPU Ollama attempt
-  (`ollama-v1-2-before.txt`, `ollama-v1-2-after.txt`). Each check lists only the ten busiest
-  processes, so the checks do not show whether it ran during other attempts.
-- `journalctl` is the busiest WSL process in the notes before vLLM attempt 2
-  (`attempts/vllm/attempt-2/notes.txt`, 70.7% by `ps`'s lifetime average).
+`OneDrive.Sync.Service` is among the busiest Windows processes in the checks before vLLM
+attempt 2 (`vllm-2-before.txt`) and around the last GPU Ollama attempt
+(`ollama-v1-2-before.txt`, `ollama-v1-2-after.txt`); it makes measurement 3 deviated (above),
+and measurement 2 is not accepted for other reasons as well.
 
 Browsers, Teams, Excel and the Ollama tray app were closed before the first check. No attempt
 was marked deviated when its verdict was computed.

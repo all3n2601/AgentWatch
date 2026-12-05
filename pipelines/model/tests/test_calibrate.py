@@ -527,9 +527,12 @@ def test_without_evidence_both_evidence_gates_block_promotion(tmp_path):
     gates = read(tmp_path / "out" / "report.json")["gates"]
     overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
     assert overhead["outcome"] == "not_evaluated"
-    # The committed declaration proposes two of the three required verdicts; neither was given,
-    # and measurement 2 has none.
-    assert overhead["missing"] == ["resource-sampling-overhead-v1 on rtx5070-laptop-wsl2"]
+    # The committed declaration proposes one of the three required verdicts, not given here;
+    # measurements 2 and 3 have none.
+    assert overhead["missing"] == [
+        "resource-sampling-overhead-v1 on rtx5070-laptop-wsl2",
+        "resource-sampling-overhead-v2 on rtx5070-laptop-wsl2",
+    ]
     assert "was not given" in overhead["reason"]
     assert latency["outcome"] == "not_evaluated"
     assert latency["expected_model"] == served_pair()
