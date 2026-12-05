@@ -1,13 +1,24 @@
 [project]
 name = "agentwatch-sdk"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Python SDK for AgentWatch"
 requires-python = ">=3.13,<3.15"
 # 2.12 is the first release that honors Field(exclude_if=...), which keeps an undeclared
 # RunCreate.sampling_interval_seconds off the wire (2.11 silently serializes it as null).
 dependencies = ["pydantic>=2.12,<3"]
 
+# hatchling is pinned because its version is recorded in the wheel (WHEEL: Generator) and can
+# change the bytes; bump it deliberately and rebuild.
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
+
+# The version lives once, in agentwatch_sdk/__init__.py (`__version__`), and the build reads it.
+[tool.hatch.version]
+path = "src/agentwatch_sdk/__init__.py"
+
+# Ship the importable package only: no examples, README, tests or bytecode.
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentwatch_sdk"]
+exclude = ["**/__pycache__", "*.pyc"]

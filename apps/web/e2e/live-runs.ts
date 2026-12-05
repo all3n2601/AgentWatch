@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  at,
   runSnapshot,
   runSummary,
   savedRecord,
@@ -11,7 +12,7 @@ import type { FixtureRun, FixtureState } from "./fixture-control";
 // Builders for synthetic live runs served by the fixture API in browser tests.
 
 export { resourceSample } from "../tests/live-fixtures";
-export { stepEvent };
+export { at, stepEvent };
 export const newRunId = () => randomUUID();
 
 type Payload = { record_type: string };
@@ -66,7 +67,18 @@ export function fixtureRun(
   {
     sequence = 1,
     state = "running",
-  }: { sequence?: number; state?: string } = {},
+    model,
+    createdAt,
+  }: {
+    sequence?: number;
+    state?: string;
+    /** The registration's model label; omitted leaves the field absent. */
+    model?: string | null;
+    createdAt?: string;
+  } = {},
 ): FixtureRun {
-  return { summary: runSummary(runId, sequence, state), states };
+  return {
+    summary: runSummary(runId, sequence, state, { model, createdAt }),
+    states,
+  };
 }

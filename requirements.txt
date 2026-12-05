@@ -26,6 +26,12 @@ anyio==4.15.1
     # via
     #   starlette
     #   watchfiles
+argon2-cffi==25.1.0
+    # via agentwatch-worker
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
+cffi==2.1.1
+    # via argon2-cffi-bindings
 click==8.5.0
     # via uvicorn
 fastapi==0.141.1
@@ -59,6 +65,8 @@ psycopg-binary==3.3.6 ; implementation_name != 'pypy'
     # via psycopg
 pyarrow==22.0.0
     # via agentwatch-data
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via cffi
 pydantic==2.13.5
     # via
     #   agentwatch-features

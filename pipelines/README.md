@@ -258,6 +258,11 @@ make rule-baseline SPLIT=data/datasets/splits/steps-v1.2+5954f97ef8b2/split-v1+5
 | Error handling | every stage | Timeouts on every command; per-run rejection with reasons; a failed build writes nothing; refused inputs never fall back to older data. |
 | Data versioning | `integrity.py`, `pipelines/versioning`, `data/*.dvc` | See below. |
 
+The extractor's API source (`--source api:...`, or `AGENTWATCH_DATASET_API_URL` in the DAG) sends no
+credential, so a worker in the default `required` auth mode answers it `401`. Builds from local
+run directories are unaffected. The extractor is part of the frozen replay label fingerprint, so
+changing it needs a label-version decision (see ADR 0016, gap 9).
+
 ## Data versioning with DVC
 
 Two stores are versioned: `data/evidence/` (raw runs, append-only) and `data/datasets/`

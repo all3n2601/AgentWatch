@@ -1,0 +1,329 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  pageOverflow,
+  seriousA11yViolations,
+  unscrollableOverflow,
+} from "./audit";
+import {
+  mainNavigation,
+  MEMBER_NAV,
+  signInAsAdmin,
+  signUpMember,
+} from "./auth-helpers";
+import {
+  registerHomeRun,
+  resetAuthFixture,
+  SEEDED_ENTERPRISE,
+  seedEnterprise,
+  takeAuthLiveListDown,
+} from "./identity-control";
+import { restoreSdkFixture, tamperSdkFixture } from "./sdk-fixture";
+
+// Layout and accessibility of the sign-in, member Settings and admin pages at 390, 768,
+// 1280 and 200% zoom (the auth-layout-* projects in playwright.config.ts): no page-level
+// horizontal scroll, wide content only inside labelled regions, and no serious or critical
+// axe-core finding (WCAG 2.x A/AA). Synthetic fixture accounts only.
+
+test.beforeEach(async ({ request }) => resetAuthFixture(request));
+
+async function expectFits(page: Page, name: string) {
+  const { scrollWidth, clientWidth } = await pageOverflow(page);
+  expect(
+    scrollWidth,
+    `${name}: the page scrolls sideways (${scrollWidth} > ${clientWidth} px)`,
+  ).toBeLessThanOrEqual(clientWidth);
+  expect(await unscrollableOverflow(page), name).toEqual([]);
+  expect(await seriousA11yViolations(page), name).toEqual([]);
+}
+
+test("sign-in pages fit and pass the accessibility scan", async ({ page }) => {
+  await page.goto("/login");
+  // At 200% zoom the form may sit below the fold; it must be one scroll away, not cut off.
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await signIn.scrollIntoViewIfNeeded();
+  await expect(signIn).toBeInViewport();
+  await expectFits(page, "login");
+
+  // The error state is the longest text the page shows.
+  await page
+    .getByLabel("Email")
+    .fill("someone-with-a-long-address@a-long-enterprise-name.test");
+  await page.locator("#password").fill("wrong-password-TEST");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByText("The email or password is incorrect."),
+  ).toBeVisible();
+  await expectFits(page, "login with error");
+
+  await page.goto("/login?reason=suspended");
+  await expectFits(page, "login suspended notice");
+  await page.goto("/accept-invite?token=aw_invite_TEST_0001");
+  await expectFits(page, "accept invite");
+  await page.goto("/accept-invite");
+  await expectFits(page, "incomplete invite");
+});
+
+test("member Settings fits, with the one-time key notice open", async ({
+  page,
+  request,
+}) => {
+  await signUpMember(
+    page,
+    request,
+    "member-with-a-long-address@acme-research.test",
+  );
+  const navigation = mainNavigation(page);
+  for (const name of MEMBER_NAV)
+    await expect(
+      navigation.getByRole("link", { name, exact: true }),
+    ).toBeAttached();
+
+  await page.goto("/settings");
+  await expect(
+    page.getByRole("heading", { level: 1, name: /settings/i }),
+  ).toBeVisible();
+  await expectFits(page, "settings account");
+
+  await page.goto("/settings?view=keys");
+  await expect(page.getByLabel("Key name")).toBeVisible();
+  await expectFits(page, "settings keys empty");
+
+  await page
+    .getByLabel("Key name")
+    .fill("a-long-descriptive-service-name-for-the-ci-pipeline");
+  await page.getByRole("button", { name: "Create key" }).click();
+  await expect(page.getByTestId("new-key-token")).toBeVisible();
+  await expectFits(page, "settings keys with the new key notice");
+
+  await page.getByRole("button", { name: "I have saved the key" }).click();
+  await page.getByRole("button", { name: /^Revoke key / }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectFits(page, "settings revoke sheet");
+});
+
+test("member SDK tab fits, ready and with a damaged package", async ({
+  page,
+  request,
+}) => {
+  restoreSdkFixture();
+  try {
+    await signUpMember(
+      page,
+      request,
+      "member-with-a-long-address@acme-research.test",
+    );
+    await page.goto("/settings?view=sdk");
+    await expect(page.getByTestId("sdk-sha256")).toBeVisible();
+    await expectFits(page, "settings sdk ready");
+
+    // The longest unavailable text, and the tab without its download.
+    tamperSdkFixture();
+    await page.goto("/settings?view=sdk");
+    await expect(
+      page.getByText("does not match its manifest", { exact: false }),
+    ).toBeVisible();
+    await expectFits(page, "settings sdk integrity failure");
+  } finally {
+    restoreSdkFixture();
+  }
+});
+
+test("admin pages fit, with the invite link notice open", async ({ page }) => {
+  await signInAsAdmin(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Platform admin" }),
+  ).toBeVisible();
+  await expectFits(page, "admin enterprises");
+
+  await page.goto(`/admin/enterprises/${SEEDED_ENTERPRISE.enterpriseId}`);
+  await expect(
+    page.getByRole("heading", { level: 1, name: SEEDED_ENTERPRISE.name }),
+  ).toBeVisible();
+  await expectFits(page, "admin enterprise");
+
+  await page
+    .getByLabel("Invitee's email")
+    .fill("a-new-member-with-a-long-address@acme-research.test");
+  await page.getByRole("button", { name: "Create invite" }).click();
+  await expect(page.getByTestId("revealed-link")).toBeVisible();
+  await expectFits(page, "admin enterprise with the invite link notice");
+
+  await page.goto("/admin/audit");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Audit log" }),
+  ).toBeVisible();
+  await expectFits(page, "admin audit");
+});
+
+/**
+ * Every link and button in the page's main landmark is at least 44 CSS pixels tall. A control
+ * that is drawn smaller (the 3D campus's stage chips) counts when its `::after` hit area is
+ * absolutely positioned and at least 44 pixels tall. That reads only the pseudo-element's
+ * computed height and position: a hit area that an ancestor clips (as `overflow-x-clip` clips
+ * the "Agent gateway" chip at 390 px) would still pass, so this is not a visibility check.
+ */
+async function expectTargetsAtLeast44(page: Page, name: string) {
+  const small = await page.locator("main").evaluate((main) =>
+    [...main.querySelectorAll<HTMLElement>("a[href], button")]
+      .filter((element) => element.getClientRects().length > 0)
+      .map((element) => {
+        const hit = getComputedStyle(element, "::after");
+        const hitArea =
+          hit.position === "absolute" ? parseFloat(hit.height) : 0;
+        return {
+          label: (element.textContent ?? "").trim().slice(0, 40),
+          height: Math.max(element.getBoundingClientRect().height, hitArea),
+        };
+      })
+      .filter(({ height }) => height < 43.5),
+  );
+  expect(small, `${name}: targets under 44 px`).toEqual([]);
+}
+
+/**
+ * No text of the page title block overlaps a stage chip of the campus: in the one-screen layout
+ * the block floats over the scene, so a long title would otherwise run under the chips.
+ */
+async function expectHeaderClearOfStageChips(page: Page, name: string) {
+  const overlaps = await page.evaluate(() => {
+    const block = document.querySelector("main h1")?.parentElement;
+    const legend = document.querySelector(
+      'ul[aria-label="Traffic legend"]',
+    )?.parentElement;
+    if (!block || !legend) return ["no title block or legend"];
+    const boxes = [...block.children, ...legend.children].map((child) =>
+      child.getBoundingClientRect(),
+    );
+    return [
+      ...document.querySelectorAll<HTMLElement>(
+        'ul[aria-label="Pipeline stages"] button',
+      ),
+    ]
+      .filter((chip) => {
+        const chipBox = chip.getBoundingClientRect();
+        return boxes.some(
+          (box) =>
+            box.width > 0 &&
+            box.left < chipBox.right &&
+            box.right > chipBox.left &&
+            box.top < chipBox.bottom &&
+            box.bottom > chipBox.top,
+        );
+      })
+      .map((chip) => chip.getAttribute("aria-label") ?? "");
+  });
+  expect(
+    overlaps,
+    `${name}: the title block or legend runs under stage chips`,
+  ).toEqual([]);
+}
+
+test("the enterprise Home fits in every state and passes the accessibility scan", async ({
+  page,
+  request,
+}) => {
+  // One test seeds seven runs and checks every state of the page, which takes over the default
+  // 30 s on a CI runner, so it gets three times as long.
+  test.slow();
+  const longLabel =
+    "Mödel 模型 with spaces — a deliberately very long label that must wrap at every width";
+  const unbrokenLabel = "ünbröken".repeat(16);
+  for (const [model, sequence] of [
+    ["qwen3:1.7b", 1],
+    ["qwen3:1.7b", 2],
+    ["llama3:8b", 3],
+    ["none", 4],
+    [longLabel, 5],
+    [null, 6],
+    // The longest label the SDK accepts (128 characters), with nowhere to break.
+    [unbrokenLabel, 7],
+  ] as const)
+    await registerHomeRun(request, SEEDED_ENTERPRISE.enterpriseId, {
+      model,
+      sequence,
+      state: sequence === 2 ? "failed" : "completed",
+      steps: [
+        { type: "tool", queueSeconds: 1, executionSeconds: 2 },
+        { type: "model_call", queueSeconds: 0.25, executionSeconds: 3 },
+      ],
+      // A truncated attribution page on one run gives the page its coverage notes.
+      attributionRows: sequence === 1 ? 257 : sequence === 2 ? 3 : undefined,
+    });
+  await signUpMember(
+    page,
+    request,
+    "member-with-a-long-address@acme-research.test",
+  );
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Home" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  // The 3D campus (or its static picture) is part of every layout checked here.
+  await expect(
+    page.getByRole("list", { name: "Pipeline stages" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/excess wait is not measured for live runs\./),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Coverage notes" }),
+  ).toBeVisible();
+  await expectFits(page, "home with coverage notes");
+  await expectHeaderClearOfStageChips(page, "home");
+  await expectTargetsAtLeast44(page, "home");
+
+  // The unlabelled group and the long label are the switcher's widest links.
+  await page.goto("/?unlabelled=1");
+  await expect(page.getByTestId("live-home-scope")).toContainText(
+    "no model recorded",
+  );
+  await expectFits(page, "home, no model recorded");
+  await page.goto(`/?model=${encodeURIComponent(longLabel)}`);
+  await expect(page.getByTestId("live-home-scope")).toContainText(
+    "deliberately",
+  );
+  await expectFits(page, "home, long model label");
+  await expectHeaderClearOfStageChips(page, "home, long model label");
+  await expectTargetsAtLeast44(page, "home, long model label");
+  await page.goto(`/?model=${encodeURIComponent(unbrokenLabel)}`);
+  await expect(page.getByTestId("live-home-scope")).toContainText("ünbröken");
+  await expectFits(page, "home, unbroken 128-character label");
+  await expectHeaderClearOfStageChips(
+    page,
+    "home, unbroken 128-character label",
+  );
+
+  // Worker down: the unavailable page.
+  await takeAuthLiveListDown(request);
+  await page.goto("/");
+  await expect(
+    page.getByText("Your recorded runs could not be read"),
+  ).toBeVisible();
+  await expectFits(page, "home unavailable");
+});
+
+test("the empty enterprise Home and an admin's scoped Home fit", async ({
+  page,
+  request,
+}) => {
+  const other = await seedEnterprise(request, "Globex Labs", "globex-labs");
+  await registerHomeRun(request, other, {
+    model: "globex-model",
+    sequence: 1,
+    steps: [{ type: "tool" }],
+  });
+  await signUpMember(page, request, "member-with-a-long-address@acme.test");
+  await page.goto("/");
+  await expect(page.getByText("No runs recorded yet")).toBeVisible();
+  await expectFits(page, "home empty");
+  await expectTargetsAtLeast44(page, "home empty");
+
+  await page.context().clearCookies();
+  await signInAsAdmin(page);
+  await page.goto(`/?enterprise=${other}`);
+  await expect(page.getByTestId("live-home-scope")).toBeVisible();
+  await expectFits(page, "admin scoped home");
+  await expectTargetsAtLeast44(page, "admin scoped home");
+});

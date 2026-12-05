@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { evidenceUrl, stepsOf } from "./dashboard-data";
+import { formatQuantity } from "./measurement-format";
 import { experimentSchema, type Experiment } from "./experiment-schema";
 import type { LiveRunSummary } from "./live-feed-data";
 import {
@@ -458,6 +459,43 @@ export function parseRunsView(
   return RUNS_VIEWS.find((option) => option === view) ?? RUNS_VIEWS[0];
 }
 
+const count = (value: number) => formatQuantity(value, "count");
+
+function savedScope(data: RunsPageData) {
+  switch (data.saved.source) {
+    case "restricted":
+      return null;
+    case "filtered_out":
+      return "saved project history excluded under the enterprise filter";
+    case "database":
+      return `${count(data.saved.rows.length)} saved runs (newest history page)`;
+    case "local":
+      return `${count(data.saved.rows.length)} local artifact files (history unavailable)`;
+  }
+}
+
+/** The Runs page's scope line: what the list covers, and what it deliberately leaves out. */
+export function runsScopeLine(data: RunsPageData) {
+  const saved = savedScope(data);
+  const live =
+    data.live.status === "ready"
+      ? `${count(data.live.rows.length)} live runs (${
+          data.liveBefore === null ? "newest page" : "older page"
+        })`
+      : "live runs unavailable";
+  return `${saved ? `${saved} · ` : ""}${live} · filters apply to loaded runs`;
+}
+
+/** What the page tells the viewer when the live list cannot be read. */
+export function liveUnavailableDetail(data: RunsPageData): string {
+  const reason = data.live.status === "unavailable" ? data.live.reason : "";
+  const saved =
+    data.saved.source === "database" || data.saved.source === "local"
+      ? "The list shows saved runs only."
+      : "No saved runs apply to this view, so the list is empty until live runs can be read.";
+  return `${reason} ${saved}`;
+}
+
 export type LiveRunsResult =
   | { status: "ready"; rows: RunsPageRow[]; nextCursor: number | null }
   | { status: "unavailable"; reason: string };
@@ -465,14 +503,21 @@ export type LiveRunsResult =
 export type RunsPageData = {
   saved: {
     rows: RunsPageRow[];
-    /** "local" means run history was unreachable and local artifacts are shown. */
-    source: "database" | "local";
+    /**
+     * "local" means run history was unreachable and local artifacts are shown;
+     * "restricted" means saved research history does not apply to this account;
+     * "filtered_out" means an enterprise filter excludes it (saved project history
+     * has no enterprise, so it cannot match one).
+     */
+    source: "database" | "local" | "restricted" | "filtered_out";
     warnings: string[];
     nextCursor: number | null;
   };
   live: LiveRunsResult;
   /** The live-run cursor this page was read at; null for the newest page. */
   liveBefore: number | null;
+  /** The enterprise filter applied to the live list (a platform admin's); kept across live pages. */
+  enterprise?: string;
 };
 
 const olderHistorySchema = z.object({

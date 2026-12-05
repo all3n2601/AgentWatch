@@ -19,12 +19,25 @@ from agentwatch_sdk.live import (
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.store import ConflictError, RunStore
 
 MAX_RECORDS = 100_000
 MAX_STEPS = 1000
 MAX_PENDING = 256
 GAP_EXPIRY_SECONDS = 300
+# Default for `LiveStore.lock` only, so internal callers stay unscoped; public methods take no default.
+UNSCOPED = Scope("all")
+# Stands in for a NULL enterprise_id in live_runs_request_per_enterprise (migration 0007);
+# it must equal the sentinel there, and no real enterprise may use it.
+NIL_ENTERPRISE_ID = UUID(int=0)
+# The COALESCE expression must match the live_runs_request_per_enterprise index so the lookup
+# does not scan the table while `create` holds the global creation lock.
+REGISTRATION_LOOKUP_SQL = (
+    "SELECT run_id,registration=%s AS identical FROM live_runs "
+    "WHERE COALESCE(enterprise_id, %s::uuid) = COALESCE(%s::uuid, %s::uuid) "
+    "AND request_id=%s"
+)
 
 
 class MissingRunError(Exception):
@@ -48,15 +61,32 @@ class LiveStore:
         conn.execute("SET LOCAL lock_timeout = '3s'")
 
     @staticmethod
-    def lock(conn: Connection, run_id: UUID) -> dict:
+    def lock(conn: Connection, run_id: UUID, scope: Scope = UNSCOPED) -> dict:
+        """Lock one run row; a run outside `scope` is reported exactly like a missing run.
+
+        The unscoped default exists only for internal callers that run after a scoped write
+        authorized the run id or offline (`live_features`); every public method requires a scope.
+        """
+        predicate, params = scope.predicate("enterprise_id")
         row = conn.execute(
             "SELECT sequence,run_id,request_id,registration,state,revision,reason,cleanup_requested,"
-            "unfinished_steps,created_at,updated_at FROM live_runs WHERE run_id=%s FOR UPDATE",
-            (run_id,),
+            f"unfinished_steps,created_at,updated_at FROM live_runs WHERE run_id=%s AND {predicate} "
+            "FOR UPDATE",
+            (run_id, *params),
         ).fetchone()
         if row is None:
             raise MissingRunError("Live run not found")
         return row
+
+    def require_in_scope(self, run_id: UUID, scope: Scope) -> None:
+        """Raise MissingRunError unless `run_id` exists inside `scope`; takes no row lock."""
+        predicate, params = scope.predicate("enterprise_id")
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT 1 FROM live_runs WHERE run_id=%s AND {predicate}", (run_id, *params)
+            ).fetchone()
+        if row is None:
+            raise MissingRunError("Live run not found")
 
     @staticmethod
     def expire(conn: Connection, run_id: UUID) -> None:
@@ -67,7 +97,7 @@ class LiveStore:
             (run_id, GAP_EXPIRY_SECONDS),
         )
 
-    def create(self, registration: RunCreate) -> dict:
+    def create(self, registration: RunCreate, enterprise_id: UUID | None) -> dict:
         # RunCreate omits an undeclared sampling_interval_seconds, so the stored and compared
         # payload of such a registration matches rows stored before that field existed.
         payload = registration.model_dump(mode="json")
@@ -75,8 +105,14 @@ class LiveStore:
             # Serialize creation retries before assigning the server-owned run UUID.
             conn.execute("SELECT pg_advisory_xact_lock(730502)")
             row = conn.execute(
-                "SELECT run_id,registration=%s AS identical FROM live_runs WHERE request_id=%s",
-                (Jsonb(payload), registration.request_id),
+                REGISTRATION_LOOKUP_SQL,
+                (
+                    Jsonb(payload),
+                    NIL_ENTERPRISE_ID,
+                    enterprise_id,
+                    NIL_ENTERPRISE_ID,
+                    registration.request_id,
+                ),
             ).fetchone()
             if row:
                 if not row["identical"]:
@@ -84,8 +120,9 @@ class LiveStore:
                 return {"run_id": str(row["run_id"]), "created": False}
             run_id = uuid4()
             conn.execute(
-                "INSERT INTO live_runs(run_id,request_id,registration) VALUES (%s,%s,%s)",
-                (run_id, registration.request_id, Jsonb(payload)),
+                "INSERT INTO live_runs(run_id,request_id,registration,enterprise_id) "
+                "VALUES (%s,%s,%s,%s)",
+                (run_id, registration.request_id, Jsonb(payload), enterprise_id),
             )
             # Imported locally: policy_store imports MissingRunError from this module.
             from agentwatch_worker.policy_store import PolicyStore
@@ -179,14 +216,14 @@ class LiveStore:
                 break
             validate_transition(previous, event)
             conn.execute(
-                "UPDATE live_records SET disposition='applied' WHERE record_id=%s",
-                (row["record_id"],),
+                "UPDATE live_records SET disposition='applied' WHERE run_id=%s AND record_id=%s",
+                (run_id, row["record_id"]),
             )
             previous = event
 
-    def ingest(self, run_id: UUID, batch: LiveBatch) -> dict:
+    def ingest(self, run_id: UUID, batch: LiveBatch, scope: Scope) -> dict:
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             known_steps = {
                 r["step_id"]
@@ -209,8 +246,8 @@ class LiveStore:
                 is_step = isinstance(record, StepEvent)
                 record_id = record.event_id if is_step else record.sample_id
                 existing = conn.execute(
-                    "SELECT payload=%s AS identical FROM live_records WHERE record_id=%s",
-                    (Jsonb(payload), record_id),
+                    "SELECT payload=%s AS identical FROM live_records WHERE run_id=%s AND record_id=%s",
+                    (Jsonb(payload), run_id, record_id),
                 ).fetchone()
                 if existing:
                     if not existing["identical"]:
@@ -276,7 +313,8 @@ class LiveStore:
             if added:
                 conn.execute("UPDATE live_runs SET updated_at=now() WHERE run_id=%s", (run_id,))
             acknowledgements = conn.execute(
-                "SELECT record_id,disposition FROM live_records WHERE record_id=ANY(%s)", (ids,)
+                "SELECT record_id,disposition FROM live_records WHERE run_id=%s AND record_id=ANY(%s)",
+                (run_id, ids),
             ).fetchall()
             gaps = self.gaps(conn, run_id)
         return {
@@ -308,17 +346,18 @@ class LiveStore:
             for r in rows
         ]
 
-    def change(self, run_id: UUID, change: RunChange) -> dict:
+    def change(self, run_id: UUID, change: RunChange, scope: Scope) -> dict:
         payload = change.model_dump(mode="json")
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             existing = conn.execute(
-                "SELECT run_id,payload=%s AS identical,revision FROM live_run_changes WHERE change_id=%s",
-                (Jsonb(payload), change.change_id),
+                "SELECT payload=%s AS identical,revision FROM live_run_changes "
+                "WHERE run_id=%s AND change_id=%s",
+                (Jsonb(payload), run_id, change.change_id),
             ).fetchone()
             if existing:
-                if str(existing["run_id"]) != str(run_id) or not existing["identical"]:
+                if not existing["identical"]:
                     raise ConflictError("Run change UUID reused with different content")
                 return {"run_id": str(run_id), "revision": existing["revision"], "changed": False}
             if row["revision"] != change.expected_revision:
@@ -356,9 +395,9 @@ class LiveStore:
             )
         return {"run_id": str(run_id), "revision": revision, "changed": True}
 
-    def get(self, run_id: UUID, after: int = 0, limit: int = 256) -> dict:
+    def get(self, run_id: UUID, after: int = 0, limit: int = 256, *, scope: Scope) -> dict:
         with self.connect() as conn:
-            row = self.lock(conn, run_id)
+            row = self.lock(conn, run_id, scope)
             self.expire(conn, run_id)
             rows = conn.execute(
                 "SELECT sequence,record_id,payload,disposition,received_at FROM live_records "
@@ -383,13 +422,15 @@ class LiveStore:
                 "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
             }
 
-    def list_runs(self, before: int | None, limit: int) -> dict:
+    def list_runs(self, before: int | None, limit: int, *, scope: Scope) -> dict:
+        # The scope is in the SQL, so next_cursor is taken only from rows the caller may see.
+        predicate, params = scope.predicate("enterprise_id")
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT run_id,registration,state,revision,cleanup_requested,created_at,updated_at,"
-                "sequence FROM live_runs WHERE (%s::bigint IS NULL OR sequence<%s) "
+                f"sequence FROM live_runs WHERE {predicate} AND (%s::bigint IS NULL OR sequence<%s) "
                 "ORDER BY sequence DESC LIMIT %s",
-                (before, before, limit + 1),
+                (*params, before, before, limit + 1),
             ).fetchall()
         return {
             "runs": rows[:limit],

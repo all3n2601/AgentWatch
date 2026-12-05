@@ -17,12 +17,12 @@ import { resetFixtureApi } from "./fixture-control";
 const TOUCH_TARGET_PX = 44;
 
 const NAVIGATION = [
-  "Overview",
+  "Home",
   "Runs",
   "Experiments",
   "Compare",
   "Data quality",
-  "Live runs",
+  "Live",
   "Controls",
   "Settings",
 ];

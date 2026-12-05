@@ -1,6 +1,8 @@
 import { loadExperiments } from "@/lib/experiments";
+import { guardedRoute } from "@/lib/route-guard";
 export const dynamic = "force-dynamic";
-export async function GET(request: Request) {
+/** Saved run history is platform research data: admin only. */
+export const GET = guardedRoute("admin", async (request: Request) => {
   const raw = new URL(request.url).searchParams.get("before");
   const before = raw === null ? undefined : Number(raw);
   if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) {
@@ -13,4 +15,4 @@ export async function GET(request: Request) {
   } catch {
     return Response.json({ error: "History unavailable" }, { status: 503 });
   }
-}
+});

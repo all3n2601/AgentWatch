@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch live ingestion API",
-    "description": "Bounded incremental ingestion and UUID-specific polling. See docs/live-ingestion.md for lifecycle, retry, gap and cleanup semantics.",
+    "description": "Bounded incremental ingestion and UUID-specific polling. See docs/live-ingestion.md for lifecycle, retry, gap and cleanup semantics. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -30,6 +30,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreateResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -124,6 +144,23 @@
         "operationId": "list_runs_v1_live_runs_get",
         "parameters": [
           {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "required": false,
@@ -161,6 +198,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -217,6 +274,23 @@
             }
           },
           {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
+          },
+          {
             "name": "after",
             "in": "query",
             "required": false,
@@ -248,6 +322,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -301,7 +395,7 @@
           "live lifecycle"
         ],
         "summary": "Get Run Policy",
-        "description": "Concurrency policy versions active while this run was open (queued or running), oldest first. Links record configuration only and are not evidence of enforcement. `versions` is empty for runs that are not coding-agent runs or that were registered before policy tracking.",
+        "description": "Concurrency policy versions active while this run was open (queued or running), oldest first. Links record configuration only and are not evidence of enforcement. `versions` is empty for runs that are not coding-agent runs or that were registered before policy tracking. `operator`, `reason` and `request_id` are platform operator context: they are null for enterprise members and SDK keys and shown to platform principals.",
         "operationId": "get_run_policy_v1_live_runs__run_id__policy_get",
         "parameters": [
           {
@@ -313,6 +407,23 @@
               "format": "uuid",
               "title": "Run Id"
             }
+          },
+          {
+            "name": "enterprise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enterprise"
+            }
           }
         ],
         "responses": {
@@ -322,6 +433,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -405,6 +536,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BatchResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -528,6 +679,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1465,6 +1636,20 @@
               }
             ],
             "title": "Sampling Interval Seconds"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "additionalProperties": false,
@@ -1596,6 +1781,20 @@
               }
             ],
             "title": "Sampling Interval Seconds"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "type": "object",

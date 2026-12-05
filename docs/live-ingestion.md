@@ -9,6 +9,17 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 
 ## Transport and producer flow
 
+Every route below needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`) or a member
+session records and reads the runs of its own enterprise, and a platform principal reads all
+runs or one enterprise's. A run of another enterprise is `404`, exactly like an unknown UUID.
+An absent credential is `401` in the default `required` mode and the platform service in `open`
+mode (local development only; the worker refuses to start in `open` mode when the database holds
+an enterprise account unless `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`). A run's policy view
+(`GET /v1/live/runs/{UUID}/policy`) returns `operator`, `reason` and `request_id` as `null` to
+members and SDK keys and in full to platform principals. Principals, modes, the route access table and the
+per-enterprise `request_id` rule are in
+[ingestion-api](ingestion-api.md#authentication-and-tenancy).
+
 1. `POST /v1/live/runs` with a retained `request_id`, `task_id`, lowercase SHA-256
    `configuration_digest`, unique `clock_ids` and resource/service registrations. The digest
    identifies configuration; the service cannot verify the underlying inputs. Resources are
@@ -25,6 +36,19 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
    undeclared interval is omitted from the stored registration, so retrying a registration
    created before the field existed stays an exact retry; reusing a `request_id` with a
    different (or newly declared) interval returns `409`.
+
+   Optional `model` labels the model the producer ran: 1 to 128 characters with a non-blank
+   character and no control, format, line-separator or unassigned characters, otherwise `422`.
+   The agent runner sends its configured model name; the SDK and worker never guess one, so a
+   run registered without it has no model recorded. Like the interval, an unset label is omitted
+   from the stored registration, so retrying a registration created before the field existed
+   stays an exact retry; reusing a `request_id` with a different (or newly declared) `model`
+   returns `409`. The label is the producer's claim, not a verified model identity. The web Home
+   groups an enterprise's runs by it and lists runs without one as "No model recorded" (see the
+   [operator runbook](enterprise-accounts.md#enterprise-home)). Registration
+   bodies are strict, so a worker that predates the field answers `422` to a registration that
+   carries it (the agent runner always sends its model name): upgrade the worker before its
+   producers.
 2. `POST /v1/live/runs/{UUID}/state` with a retained `change_id`, `expected_revision`, `state`
    and explicit nullable `reason`. Revision zero starts queued. Allowed transitions are
    queued → running → completed/failed/cancelled, or queued → failed/cancelled. Failure and
@@ -34,7 +58,9 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 3. `POST /v1/live/runs/{UUID}/records` with `{"records": [...]}` containing StepEvent and/or
    ResourceSample. Run/task/clock/resource/service must match registration. The batch is
    atomic: one invalid record or identity conflict rolls back all additions. Record UUIDs
-   share one namespace across live runs and record types.
+   share one namespace across record types within a run. Since migration `0007` they are
+   unique per run, so the same UUID in another run, even of the same enterprise, is a separate
+   record (before `0007` it was `409`).
 4. Poll `GET /v1/live/runs/{UUID}?after=0&limit=256` for current run/validated step states,
    derived timings, closure/change history, gaps and a bounded record page. Drain pages using
    `next_cursor`; retain the largest received record `sequence` for later polls, including
@@ -89,10 +115,15 @@ start ticks are checked even on pending evidence. Completed steps cannot receive
 exact retries remain valid. Completed runs cannot receive new step events; registered late
 samples are permitted.
 
-Errors: `400` unparseable body/invalid Content-Length, `413` body size, `408` body timeout,
-`422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
+Errors: `401` absent, malformed, unknown, revoked or expired credential, `403` a principal the
+route does not allow or one whose enterprise is suspended, `404` unknown run or one outside the
+caller's enterprise, `400` unparseable body/invalid Content-Length, `413` body size, `408` body
+timeout, `422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
 `503` database unavailable or lock/statement timeout, and `500` unexpected internal storage
-failures. Oversized declared lengths are rejected before requesting a body/100 Continue.
+failures. Oversized declared lengths are rejected before requesting a body/100 Continue; a chunked body
+without a length is read only until it exceeds the cap, then refused with `413`. The body bounds
+run before authentication, so an unauthenticated caller can receive `400`, `408` or `413`, and
+malformed JSON can receive `422` before the credential is checked.
 Compressed bodies are not decompressed. Large integer/deep nesting parser limits can produce
 `400`; data parsed successfully but incompatible with the request envelope produces `422`.
 NUL/unpaired-surrogate text and timestamps outside the UTC datetime range are rejected as
@@ -194,7 +225,11 @@ states and the latency measurement are in [attribution serving](attribution-serv
   is set only when more rows exist: drain with it, then keep polling with the largest
   `sequence` received. Out-of-range values return `422`. A run's rows commit in `sequence`
   order (its inserts are serialized), so that cursor never skips a row.
-- `GET /v1/live/attribution/model` returns the same `model` object on its own.
+- `GET /v1/live/attribution/model` returns the same `model` object on its own; it is platform-only.
+- Attribution pages follow run scope: a member or key reads the attributions of its own
+  enterprise's runs and a foreign UUID is `404`, with no attribution work done for it. The
+  per-run `model` object and learned-model readings in those pages are visible to the run's own
+  enterprise; the model status route (and any future promotion or audit route) is platform-only.
 
 An unknown UUID returns `404` (`Live run not found`); the service never substitutes another
 run. A run that exists but has no terminal step returns `200` with an empty `attributions`
@@ -280,6 +315,7 @@ does not establish a cause, so never describe it causally.
 from uuid import uuid4
 from agentwatch_sdk import LiveClient, RunCreate, RunChange
 
+# The key (Settings > SDK keys) is read from AGENTWATCH_API_KEY; pass api_key= to override.
 client = LiveClient("http://127.0.0.1:8090", timeout_seconds=10)
 registration = RunCreate(
     contract_version="live-contracts-v1",
@@ -289,6 +325,7 @@ registration = RunCreate(
     clock_ids=[producer_clock_id],
     resources=[],  # Register actual targets before emitting resource records.
     sampling_interval_seconds=producer_sampling_interval_seconds,  # Omit if not sampling.
+    model="qwen3:1.7b",  # Optional label of the model that ran; omit if there is none.
 )
 run_id = client.create_run(registration).run_id
 client.change_state(run_id, RunChange(
@@ -298,7 +335,12 @@ snapshot = client.get_run(run_id)
 ```
 
 The task/configuration/clock variables must come from actual producer settings; this snippet
-creates no measured telemetry. Retain each change object before sending, for idempotent retries.
+creates no measured telemetry. [`packages/sdk-python/examples/record_run.py`](../packages/sdk-python/examples/record_run.py)
+is a complete minimal run (register, one step, finish) that the tests run against a real worker.
+A key the worker refuses raises `AgentWatchAuthError` (an `HTTPError` for `401` or `403`) whose
+message names `AGENTWATCH_API_KEY`; the key never appears in it. The client reads the key once,
+rejects one containing whitespace or non-ASCII characters before sending, and does not forward it
+across a redirect; see the [SDK README](../packages/sdk-python/README.md). Retain each change object before sending, for idempotent retries.
 Benoy/Akshayaa can emit shared `StepEvent`, `ResourceSample` and `LiveBatch` models. Meghana can
 consume `RunSnapshot`, `RunPage` and `BatchResult` types after validating external responses;
 wire types alone cannot validate runtime measurements. Regenerate schemas/types with
@@ -314,21 +356,37 @@ still need explicit contract/version coordination.
 
 ## Migration, recovery and verification
 
+**After migration `0007` (enterprise identity), rolling the application back is not safe.** The
+pre-`0007` application has no authentication and no tenant isolation, so a rollback removes
+ALL of both, and its `request_id` lookup becomes ambiguous (it can return another enterprise's
+run) once enterprises share ids. Roll back the application alone only on a private
+single-operator network before any enterprise data exists; otherwise restore the backup taken
+before the upgrade. See [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md) and the
+Recovery paragraph of [ingestion API](ingestion-api.md#authentication-and-tenancy). The rest of
+this section describes the migrations before `0007`.
+
 Startup applies ordered `0002_live_lifecycle.sql` under existing migration locking and
 transactionality. It adds live tables/indexes without rewriting runs/spans/samples. Back up
-before deployment. For application rollback, retain added tables and migration records;
-the old application ignores them. Never drop history or rewrite an applied migration. A failed
+before deployment. For application rollback across migrations before `0007`, retain added
+tables and migration records; the old application ignores them. Never drop history or rewrite an applied migration. A failed
 migration transaction rolls back; repair its cause and restart. Operational backup/restore
 verification remains D04, distinct from B01's populated-schema upgrade regression.
 Live queries select explicit columns so additive future table columns do not leak into the
 wire response or break an application rollback. Audit migration `0003_remove_duplicate_live_step_index.sql`
 removes only the redundant step index; the unique constraint supplies the same index ordering.
 The populated-0002 upgrade preserves evidence and retry/conflict behavior. Existing migration
-files remain unchanged. An application rollback needs no index restoration because the unique
-index remains available to both application versions.
+files remain unchanged. For migrations before `0007`, an application rollback needs no index
+restoration because the unique index remains available to both application versions.
 
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,
 rollback, cancellation, gaps, late evidence, availability, pagination, concurrent creation
-and populated-schema upgrades. Synthetic fixtures are test-only evidence. This API inherits
-the current local ingestion deployment boundary; authenticated shared deployment is B04 work.
+and populated-schema upgrades. Synthetic fixtures are test-only evidence. Authentication,
+enterprise scoping, the SDK-key and session store and the first-admin command are implemented in
+the worker (tests `test_auth.py`, `test_identity_*.py`, `test_tenancy_*.py`; migration `0007`;
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)); the web sign-in and admin pages that
+use it are described in the [operator runbook](enterprise-accounts.md). The SDK API-key header,
+the `model` label and the enterprise Home (grouped by that label) are done. Not done: assigning
+existing runs to an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
+infer the other enterprises' aggregate volume). Containerized deployment of the worker remains
+B04 work.

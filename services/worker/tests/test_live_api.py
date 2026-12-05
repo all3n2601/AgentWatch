@@ -1,12 +1,15 @@
 """Synthetic live specification fixtures, isolated PostgreSQL history tests."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from importlib.resources import files
 from uuid import uuid4
 
 import psycopg
 import pytest
 from agentwatch_sdk.live import RunCreate
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_store import LiveStore
 from psycopg.types.json import Jsonb
 
@@ -84,7 +87,7 @@ def test_create_retry_and_concurrent_identity(client, registration):
     store = LiveStore(client.app.state.store)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(
-            pool.map(lambda _: store.create(RunCreate.model_validate(registration)), [0, 1])
+            pool.map(lambda _: store.create(RunCreate.model_validate(registration), None), [0, 1])
         )
     assert len({r["run_id"] for r in results}) == 1
     assert sum(r["created"] for r in results) == 1
@@ -136,6 +139,85 @@ def test_sub_nanosecond_interval_is_rejected_at_registration(client, registratio
     assert client.post("/v1/live/runs", json=sub_nanosecond).status_code == 422
 
 
+def test_registration_with_model_round_trips_and_appears_in_summary_and_snapshot(
+    client, registration
+):
+    created = client.post("/v1/live/runs", json=registration | {"model": "qwen3:1.7b"})
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+    assert snapshot(client, run_id)["registration"]["model"] == "qwen3:1.7b"
+    listed = client.get("/v1/live/runs").json()["runs"]
+    assert [r["registration"]["model"] for r in listed] == ["qwen3:1.7b"]
+
+
+def test_unset_model_is_omitted_and_stored_registration_is_byte_identical(client, registration):
+    explicit_null = registration | {"model": None}
+    created = client.post("/v1/live/runs", json=explicit_null)
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+    with client.app.state.store.connect() as conn:
+        stored = conn.execute(
+            "SELECT registration::text AS registration FROM live_runs WHERE run_id = %s",
+            (run_id,),
+        ).fetchone()["registration"]
+    assert "model" not in json.loads(stored)
+    assert "model" not in snapshot(client, run_id)["registration"]
+    # The same registration without the key is the identical request.
+    retry = client.post("/v1/live/runs", json=registration)
+    assert (retry.status_code, retry.json()) == (200, {"run_id": run_id, "created": False})
+
+
+def test_retry_of_a_registration_stored_without_the_model_is_idempotent(client, registration):
+    # A row written before the field existed holds registration JSON without the key.
+    run_id = uuid4()
+    with client.app.state.store.connect() as conn:
+        conn.execute(
+            "INSERT INTO live_runs(run_id,request_id,registration) VALUES (%s,%s,%s)",
+            (run_id, registration["request_id"], Jsonb(registration)),
+        )
+    retry = client.post("/v1/live/runs", json=registration)
+    assert (retry.status_code, retry.json()) == (200, {"run_id": str(run_id), "created": False})
+    assert client.post("/v1/live/runs", json=registration | {"model": None}).json() == retry.json()
+    # Newly declaring a model changes the registration, so the request_id conflicts.
+    assert client.post("/v1/live/runs", json=registration | {"model": "m"}).status_code == 409
+
+
+def test_same_request_id_different_model_is_409(client, registration):
+    declared = registration | {"model": "qwen3:1.7b"}
+    assert client.post("/v1/live/runs", json=declared).status_code == 201
+    assert client.post("/v1/live/runs", json=declared).status_code == 200
+    assert client.post("/v1/live/runs", json=registration | {"model": "llama3"}).status_code == 409
+    assert client.post("/v1/live/runs", json=registration).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "",
+        "   ",
+        "a" * 129,
+        "bad\nlabel",
+        "bad\x00label",
+        "bad\x1b[31mlabel",
+        "bad\x7flabel",
+        "bad\u202elabel",
+        "bad\u2028label",
+        "bad\x85label",
+        7,
+        ["qwen3"],
+    ],
+)
+def test_model_with_control_characters_or_over_limit_is_422(client, registration, label):
+    response = client.post("/v1/live/runs", json=registration | {"model": label})
+    assert response.status_code == 422
+    assert client.get("/v1/live/runs").json()["runs"] == []
+
+
+def test_model_at_the_limit_is_accepted(client, registration):
+    response = client.post("/v1/live/runs", json=registration | {"model": "a" * 128})
+    assert response.status_code == 201
+
+
 def test_ordering_prefix_retry_and_timing(client, live):
     queued, running, completed = event(live), event(live, 1, "running"), event(live, 2, "completed")
     response = post(client, live, completed)
@@ -180,8 +262,11 @@ def test_identity_scope_and_metric_conflicts(client, live, registration):
         "run_id"
     ]
     assert post(client, other, first).status_code == 409
-    assert post(client, other, first | {"run_id": other}).status_code == 409
     assert snapshot(client, other)["records"] == []
+    # Record identities are per run: the same sample UUID is a separate record in another run.
+    assert post(client, other, first | {"run_id": other}).status_code == 200
+    assert len(snapshot(client, other)["records"]) == 1
+    assert len(snapshot(client, live)["records"]) == 1
 
 
 @pytest.mark.parametrize("availability", ["missing", "unsupported", "malformed", "unavailable"])
@@ -428,7 +513,7 @@ def test_concurrent_step_retries_apply_once(client, live):
     store = LiveStore(client.app.state.store)
     batch = LiveBatch.model_validate({"records": [event(live)]})
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: store.ingest(UUID(live), batch), [0, 1]))
+        results = list(pool.map(lambda _: store.ingest(UUID(live), batch, Scope("all")), [0, 1]))
     assert sum(r["added"] for r in results) == 1
     assert len(snapshot(client, live)["records"]) == 1
 
@@ -457,13 +542,17 @@ def test_migration_preserves_populated_legacy_history(client, evidence, live):
     assert snapshot(client, live)["state"] == "queued"
     assert client.get(f"/v1/runs/{live}").status_code == 404
     with client.app.state.store.connect() as conn:
-        assert len(conn.execute("SELECT version FROM schema_migrations").fetchall()) == 6
+        applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations")}
+    shipped = {
+        item.name
+        for item in files("agentwatch_worker").joinpath("migrations").iterdir()
+        if item.name.endswith(".sql")
+    }
+    assert applied == shipped
 
 
 def test_migration_upgrades_existing_schema(client, evidence):
     # Create an independent legacy schema populated before 0002 is applied.
-    from importlib.resources import files
-
     from agentwatch_worker.store import RunStore
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
@@ -497,7 +586,8 @@ def test_migration_upgrades_existing_schema(client, evidence):
                         "clock_ids": ["clock"],
                         "resources": [],
                     }
-                )
+                ),
+                None,
             )["created"]
             is True
         )

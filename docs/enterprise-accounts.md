@@ -1,0 +1,458 @@
+# Enterprise accounts: operator runbook
+
+This page is for the person who runs AgentWatch for enterprises: creating the first admin,
+configuring web sign-in, inviting people, resetting passwords, and knowing what a signed-in
+member can and cannot see. The design is in the
+[enterprise accounts spec](superpowers/specs/2026-12-02-enterprise-accounts-design.md), the
+decision and its known gaps in [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md), the
+worker's HTTP behaviour in the [ingestion API](ingestion-api.md#authentication-and-tenancy), and
+the status of each item in the [project checklist](project-checklist.md#enterprise-identity-and-tenant-isolation-in-the-worker--2026-12-02).
+
+Status (2026-12-02): the worker side (PR 1), the web sign-in and admin dashboard (PR 2) and the
+SDK key, `model` label and SDK download (PR 3) and the enterprise Home (PR 4) are implemented on
+branches that are not merged. The run publisher and the dataset extractor's API source
+still present no credential (see the known limits).
+
+## What runs where
+
+The worker owns identity, sessions, SDK keys, the audit log and tenant filtering, all in the
+same PostgreSQL database as the runs. The web app is a client of it. After sign-in the web
+server keeps the worker's session token in an `HttpOnly`, `SameSite=Lax` cookie named
+`aw_session` (`Secure` in a production build) and sends it to the worker as the bearer on every
+call. Browser JavaScript never sees the token. The web server's proxy only checks that the
+cookie exists; every page, route handler and Server Action asks the worker who the session
+belongs to, so a forged or expired cookie never grants access.
+
+## Settings
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `DATABASE_URL` | worker, `make create-admin` | PostgreSQL DSN. |
+| `AGENTWATCH_AUTH_MODE` | worker | `required` (default): every request needs a bearer. `open` is for local development only and the worker refuses to start in it once any enterprise exists. Leave it unset. |
+| `AGENTWATCH_SERVICE_TOKEN` | worker; web server only with `AGENTWATCH_WEB_AUTH=off` | Optional platform service secret (at least 16 characters, use 32 random bytes; guesses are not rate limited). A production web build ignores it. |
+| `AGENTWATCH_API_KEY` | Python SDK, agent runner and CLI, attribution-latency measurement | The bearer these producers send: an enterprise SDK key (Settings > SDK keys) to record into that enterprise, or the worker's `AGENTWATCH_SERVICE_TOKEN` value for platform-level producers. Unset or empty sends no header. A value with whitespace or non-ASCII characters stops the client at construction. Never commit it. |
+| `AGENTWATCH_API_URL` | web server, SDK example, agent CLI | Worker base URL, for example `http://127.0.0.1:8090`. Must not contain a username or password (it fails closed and logs once). |
+| `AGENTWATCH_SDK_DIR` | web server | Directory with the SDK wheel and `manifest.json` built by `make sdk-wheel`; default `../../dist/sdk` from `apps/web`. Not a secret. See [Building the SDK wheel](#building-the-sdk-wheel). |
+| `AGENTWATCH_SDK_API_URL` | web server | Optional. The address SDK users can reach the worker on (it need not equal `AGENTWATCH_API_URL`, which is where the web server reaches it). The SDK tab puts it in the first-run `export AGENTWATCH_API_URL=...` command; unset, the tab shows the placeholder `https://<worker-address-from-your-administrator>`. Plain `http` or `https` address only: no username, password, query or fragment, at most 200 characters. An invalid value is ignored with one warning in the web server log (the value is not logged) and the placeholder is shown. Not a secret. |
+| `AGENTWATCH_HOME_COOLDOWN_SECONDS` | web server | Optional. Seconds the enterprise Home reuses a successful load for the same signed-in user, scope and model group (default 5; `0` turns the reuse off; a value outside 0 to 60 is ignored). Per web-server process; see [Enterprise Home](#what-a-home-view-costs-and-how-it-is-limited). Not a secret. |
+| `AGENTWATCH_WEB_AUTH` | web server | `required` (default) or `off` (lowercase; any other value stops the server). `off` makes every visitor a platform admin and is for local development only: `make dev-web` sets it. A production build in `off` mode logs a warning and sends no credential. See [Local development with web sign-in off](#local-development-with-web-sign-in-off). |
+| `AGENTWATCH_WEB_PUBLIC_URL` | web server | The public origin of the web app, scheme and host only, for example `https://agentwatch.example.com`. Invite and reset links are built from it. Required in production: without it the dashboard refuses to create an invite or reset link rather than trust the request's `Host` header. Development and `off` mode fall back to the request's host. Not a secret. |
+| `AGENTWATCH_ADMIN_PASSWORD` | `make create-admin` only | The first admin's password, read from the shell environment (the Makefile does not load `.env`). Unset it to be prompted. Never commit a value. |
+
+`.env.example` documents each with a placeholder. The web server reads the root `.env` through
+`apps/web/next.config.ts`; a value already in the shell wins.
+
+## Local development with web sign-in off
+
+The web app now defaults to `AGENTWATCH_WEB_AUTH=required`, so **every** way of starting it needs
+a signed-in account unless you opt out: `next start`, `pnpm dev` and `pnpm --filter
+@agentwatch/web dev` (the root `package.json` `dev` script and the design-system page's
+instructions) all land on `/login` now. For local development use `make dev-web`, or set
+`AGENTWATCH_WEB_AUTH=off` yourself, and run the worker in `open` mode (`make dev-worker`).
+
+`off` has no account: every visitor is treated as a platform admin in the UI and the web server
+presents `AGENTWATCH_SERVICE_TOKEN` to the worker when one is set. The worker's admin routes need
+a real platform-admin session, which `off` mode cannot provide, so in `off` mode:
+
+- the Admin link, `/admin/**` (answers 404), the Settings "Open Admin" link and the Runs and Live
+  enterprise selector are not offered, and invites, resets and key revocation are unavailable;
+- the pages that read local files (experiments, Data quality, Controls, the assistant and
+  insights) still open for everyone.
+
+To use the admin pages, run the web app with `AGENTWATCH_WEB_AUTH` unset and sign in as a platform
+admin (see below). Do not set `off` on a deployed host: a production build logs a warning and
+sends no worker credential, but it still opens **every page that reads local files** (dataset,
+experiments, assistant, insights) to any anonymous visitor, not only the UI shell.
+
+## First platform admin
+
+No account exists by default. With the worker's database reachable:
+
+```bash
+AGENTWATCH_ADMIN_PASSWORD='<a long random password>' make create-admin EMAIL=you@example.com
+```
+
+The command migrates the schema, creates one `platform_admin` and never prints the password. It
+fails with "A user with that email already exists" if you run it twice. There is no operator
+command yet to reset the last admin's password when no admin session is left; keep a second
+admin or a database backup (ADR 0016, gap 10).
+
+Start the worker with the default `required` mode and the web app with `AGENTWATCH_WEB_AUTH`
+unset (or `required`):
+
+```bash
+uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --port 8090
+
+export AGENTWATCH_API_URL=http://127.0.0.1:8090
+export AGENTWATCH_WEB_PUBLIC_URL=http://127.0.0.1:3000
+pnpm --filter @agentwatch/web build
+pnpm --filter @agentwatch/web start
+```
+
+Open the web app and sign in at `/login`. An admin lands on `/admin`.
+
+## Creating an enterprise and inviting people
+
+1. `/admin` > Create an enterprise: a name (up to 80 characters) and a slug (lowercase letters,
+   digits and hyphens, 2 to 39 characters, starting with a letter or digit).
+2. Open the enterprise, then Invite a member: enter the invitee's email and choose Create invite.
+   The page shows the invite link **once**. AgentWatch sends no email; copy the link and send it
+   over a channel you trust. The worker stores only a hash of the token, so after you dismiss
+   the notice or reload there is no way to show it again: create a new invite instead.
+   A link is valid for 7 days and works once. Anyone holding it can create the account for that
+   email until it expires, and invites cannot be listed or revoked yet (ADR 0016, gap 13).
+3. The invitee opens the link, chooses a password of at least 12 characters, and is signed in on
+   Home. The enterprise page then lists them under Users.
+4. A member creates SDK keys under Settings > SDK keys. A key is shown once, to the member who
+   creates it; admins see only each key's visible prefix. Give the key to the producer as
+   `AGENTWATCH_API_KEY` (or `LiveClient(url, api_key=...)`); the SDK sends it as
+   `Authorization: Bearer aw_live_...` and the run is recorded under the key's enterprise. A
+   revoked key or a suspended enterprise gets `401` or `403` on the next request; the SDK raises
+   `AgentWatchAuthError`, whose message never contains the key. See the
+   [SDK README](../packages/sdk-python/README.md).
+
+## Building the SDK wheel
+
+The Python SDK is distributed as one wheel built from `packages/sdk-python`. Build it when you
+cut a release, on a machine with [uv](https://docs.astral.sh/uv/) and the release commit checked
+out:
+
+```sh
+make sdk-wheel
+```
+
+This writes two files to `dist/sdk/` (gitignored; no wheel is ever committed), or to
+`SDK_WHEEL_DIR=<dir>` if you set it:
+
+- `agentwatch_sdk-<version>-py3-none-any.whl`, containing only the `agentwatch_sdk` package.
+- `manifest.json` with `filename`, `version`, `sha256`, `size_bytes`, `requires_python` and
+  `built_from_commit`. The commit ends in `-dirty` when `packages/sdk-python` has uncommitted
+  changes, so a wheel built from a modified tree is never labelled as the clean commit.
+
+The build is reproducible given the same toolchain: every timestamp in the wheel comes from
+`SOURCE_DATE_EPOCH`, which defaults to the commit time of `HEAD`. The same commit, the same
+`SOURCE_DATE_EPOCH`, the same uv and the pinned build backend (`hatchling==1.33.0` in the SDK's
+`[build-system]`, recorded in the wheel as `Generator`) give the same SHA-256; a different uv or
+hatchling can change the bytes. The manifest records the commit, not the toolchain, so
+`make sdk-wheel` prints the uv and hatchling versions it used (kept in the build log, for
+example `uv 0.13.1; hatchling 1.33.0`). Set `SOURCE_DATE_EPOCH` yourself to build outside a git
+checkout (the script refuses to guess a clock). The wheel is built in a scratch directory and
+moved into place before the manifest, so a failed or interrupted build never leaves a
+half-written wheel; a wheel from an older version is removed after the new manifest is written.
+The version is declared once, in `packages/sdk-python/src/agentwatch_sdk/__init__.py`.
+Treat `built_from_commit` as an opaque label: it can be `unknown` (the build could not ask git)
+or end in `-dirty` (the SDK sources had uncommitted changes), so do not parse it as a bare commit.
+
+Give the web server the directory through `AGENTWATCH_SDK_DIR` (mount or copy `dist/sdk` next to
+it; the default `../../dist/sdk` resolves from `apps/web`). The web app serves the wheel to
+signed-in members and platform admins and checks its SHA-256 against the manifest on every
+download, as described next. When the directory, manifest or wheel is absent, unreadable or does
+not match, the SDK tab says the package is unavailable instead of serving anything, and the rest
+of the app is unaffected.
+
+## The SDK download
+
+A member's Settings has an **SDK** tab (next to Account and SDK keys). It shows the wheel's
+version, the Python requirement recorded in the wheel (for example `<3.15,>=3.13`), its file
+name and size, the build label from the manifest (`built_from_commit`, shown as given: it can
+be `unknown` or end in `-dirty`) and its SHA-256, with a copy button and a download button. Under
+that are the install commands (`pip install ./<file>` and `uv pip install ./<file>`) and the first
+run: create a key on the SDK keys tab, save the example script, set `AGENTWATCH_API_URL` and
+`AGENTWATCH_API_KEY`, and run it with an optional `--model` label. The tab shows the address from
+`AGENTWATCH_SDK_API_URL` in the environment commands when an operator set it, and otherwise an
+unmistakable placeholder (`https://<worker-address-from-your-administrator>`) that is not a valid
+command until replaced; the worker's own address is never shown. The script and commands on the tab are the text of
+`packages/sdk-python/examples/record_run.py`, kept identical by a test.
+
+`GET /api/sdk/wheel` serves the file to any signed-in member or platform admin (`401` JSON with
+no session, `403` for a suspended account). For each request it reads the manifest, reads the
+wheel once, compares its size and SHA-256 with the manifest and returns those same bytes with
+`Content-Disposition: attachment`, `X-Content-SHA256` and `Cache-Control: no-store`. The file
+name comes only from the manifest and only when it matches
+`agentwatch_sdk-<version>-py3-none-any.whl`, a bare name read from inside `AGENTWATCH_SDK_DIR`
+(on POSIX systems the file is opened with `O_NOFOLLOW`, so a symlink is refused; where the
+platform has no `O_NOFOLLOW`, such as Windows, that guard is not applied); the request chooses nothing. Failures answer `503` with JSON
+`{error, kind}` and no wheel bytes:
+
+| `kind` | Cause | The tab says |
+|---|---|---|
+| `not_built` | No directory or no `manifest.json` | The package has not been built on this server; ask your administrator, and an operator builds it with `make sdk-wheel` (see [Building the SDK wheel](#building-the-sdk-wheel)) |
+| `unreadable` | Manifest unparseable, oversized or of the wrong shape, or the wheel cannot be opened | The package could not be read; ask your administrator |
+| `integrity` | The manifest names something other than a bare wheel name, or the wheel is absent, a symlink (POSIX only), over 32 MiB, or differs in size or SHA-256 | The package does not match its manifest; ask your administrator to rebuild it |
+
+The check protects against a stale, truncated or damaged file, for example a rebuild that
+replaced the wheel but not yet the manifest. It is not a signature: whoever can write
+`AGENTWATCH_SDK_DIR` can write both files, and the checksum does not prove who built the
+package. The wheel is reproducible only given the same toolchain (see above), so two builds on
+different machines can differ. Downloads are not audited: the worker's audit log has no event
+for them yet.
+
+## Enterprise Home
+
+A member's Home (`/`) shows their enterprise's own recorded live runs grouped by the `model` label
+the SDK sent with each registration. A run sent without a label is its own group, **No model
+recorded**; it is never merged into a model or guessed. One link per group (the model switcher,
+hidden when there is only one group) selects it with `?model=<label>` or, for the unlabelled
+group, `?unlabelled=1`; an unknown `?model=` value falls back to the group with the most runs (ties: the
+group with the newest run). A member's
+`?enterprise=` is ignored, and the worker pins every read to their enterprise, so another
+enterprise's runs and labels never reach the page.
+
+A platform admin without a scope still sees the project's research-dataset Home. With
+`?enterprise=<id>` (or `unassigned`, the runs recorded before accounts) the admin sees that
+scope's live Home; the Enterprise selector in the top bar, now also on Home, sets it. With web
+auth `off` an admin's `?enterprise=` is honoured the same way, and the scope is named by its id
+because the enterprise list is a worker admin route.
+
+What the page covers is stated on it and is bounded:
+
+- Run counts and run states come from the newest 50 runs of the scope (one list page); when more
+  exist the scope line says older runs are not counted.
+- Step-level figures (call types, queue and execution time, attributions) come from the newest 20
+  runs of the selected group only, read as one run snapshot and one attribution page each, at
+  most four reads at a time and none started after 20 s. The scope line says how many of those runs
+  actually contributed ("14 of the newest 20 runs"). A step or attribution page that could not be
+  read, or one that holds more rows than were read, is named in a Coverage notes panel and the
+  figure is shown as "at least"; it is never shown as zero.
+- Run states are completed, failed, cancelled and in progress, as recorded. A live run records
+  how it ended, not whether its task passed, so there is no pass or fail figure.
+- Unavailable, with the reason shown, never zero or borrowed from the dataset: the largest
+  observed slowdown (it needs a clean-replay baseline of the same workload), the task's pass or
+  fail result, host telemetry coverage, the rule baseline and the learned model while their
+  attribution pages cannot be read or hold no rows. The rule baseline is a rule verdict
+  (`rules-v1` can only name `cpu_sandbox`), not a measured stage count; the learned model is
+  shown only when the page reports it promoted, and as a classifier output rather than a
+  calibrated confidence.
+- Queue time and execution wall time are summed only over finished steps that measured them and
+  are kept apart from the attribution readings; execution wall time is when a step ran, not pure
+  useful work.
+
+The page is rendered on the server when it is opened and does not refresh itself; reload it to
+read again. The dataset Home's assistant and release wording are not shown on this page.
+
+The page draws the same 3D campus as the dataset Home (the static picture when WebGL is
+unavailable), fed by `lib/live-campus-status.ts` from the figures above and not by the dataset's
+`lib/campus-status.ts`. What each building says:
+
+- **Agent gateway:** "N runs listed", the newest-N sample (never "all runs"), the runs in the
+  selected model group and, when step details were read, "Steps recorded" (every step the read
+  runs reported, including untimed and unfinished ones) with "Step figures from: M of the newest
+  N runs of <model>", the scope line's own wording.
+- **Model runtime, Retrieval, CPU tool:** the number of model, retrieval and tool calls the
+  sampled runs recorded, stated with the runs it covers ("12 model calls recorded across 5 of 20
+  sampled runs") and as "at least" when a sampled run's steps could not be read or steps wait for
+  a missing revision, or "Unavailable" when step details could not be read at all; a call type
+  with no calls is a measured zero. The building chip's accessible name carries the same text,
+  so it is never read as a count over the group's listed runs. These buildings carry no colour and
+  read "Not judged": excess wait is measured against a clean-replay baseline, a live run is
+  recorded once and has none, so "Excess wait" is "Unavailable" and the roads between the
+  buildings carry plain beads. The rule baseline's verdict is not used here (it names only
+  `cpu_sandbox` and is not per stage).
+- **Complete:** the run states as recorded (completed, failed, cancelled, in progress) and the
+  share of completed or failed runs that failed (cancelled and in-progress runs are listed and
+  left out of the share). It is coloured with the dataset campus's failure-share thresholds
+  (display emphasis, not a quality gate) only once a run has completed or failed. The exit road
+  flags that failed share; nothing is called "passed".
+
+The caption under the scene reads "Recorded runs, not live traffic; excess wait is not measured
+for live runs." Selecting a building opens its card on the page; it links nowhere.
+
+Shared interfaces this changed, for reviewers: `CampusLiveScene` (`components/widgets/campus-live-scene.tsx`)
+takes a required `caption: string` in place of `releaseName` (`components/model-overview.tsx`, the
+dataset Home, is the only other caller and passes `Recorded in <release>, not live traffic`, the
+text it showed before), plus optional `legendItems` (default `DATASET_LEGEND_ITEMS`, the four
+dataset items) and `legendClassName`; `StageStatus` (`lib/campus-status.ts`) gains the optional
+`statusWord`, shown on a stage card's badge instead of "No data" when set (no dataset stage sets
+it, and `campusStages` and `campusTraffic` behave as before); the scene's stage chips and its
+pause and back buttons gain an invisible 44 px hit area (classes only); `KeyValueList` values
+may wrap long unbroken text. The page-level scope sentence sits in a panel under the scene (not
+in the floating title block) so a long model label cannot run under a building chip, and
+`liveScopeLine` and the campus cards share `stepCoverageText` (`lib/live-home-view.ts`).
+
+### What a Home view costs and how it is limited
+
+An uncached view makes up to 1 list + 20 snapshot + 20 attribution reads (41 requests) to the
+worker. Each request opens its own database connections (the worker has no connection pool), a
+snapshot read locks the run's row, and an attribution read may compute and write rows. The worker
+has no rate limit of its own, so the web server limits what one signed-in user can start. These
+limits are per web-server process: a deployment with several web servers multiplies them, and
+there is no worker-side limit behind them. No load test has been run, so no latency or connection
+count is claimed.
+
+- **One load per user.** While a user's load is running, any other Home request by the same user
+  (another model, another scope, anything that does not resolve to the same group) makes no worker
+  read and shows "Your Home is still loading from another request. Reload in a few seconds." It is
+  a status page, not an error, an empty Home or zeros. Requests are compared by the group they
+  resolve to, not by their `?model=` text, so any number of junk `?model=` values are the same
+  request as no model and share the running load and its result. Telling groups apart needs the
+  run list, so a request that arrives while the list is being read waits for that one read.
+- **A short reuse of a settled load.** A successful result with no read notes is reused for 5
+  seconds for the same user, scope and resolved group (`AGENTWATCH_HOME_COOLDOWN_SECONDS`, default
+  5, `0` turns it off, at most 64 entries per process, oldest dropped first). This is a deliberate
+  exception to "nothing is cached": figures can be up to the cooldown old, and a failure, an empty
+  Home or a result with read notes is never kept, so an error is not served again. The entry is
+  never shared across users, scopes or groups. Every request first goes through the page's session
+  check (`requirePageSession`, which asks the worker who the session belongs to on each request),
+  so a revoked or suspended session is refused before the reuse is consulted.
+- **First-requester caveat.** A request that joins a running load, or is served from the reuse
+  window, shows reads made with the first request's session. It is always the same user id, and
+  the reads were started within the 20 s read deadline of the first request, and a reused result
+  is at most the 5 s reuse window older than that.
+- The loads of different users are independent: one user's load never blocks, or is shared with,
+  another's.
+
+
+## Suspending, deactivating and revoking
+
+- **Suspend an enterprise** (enterprise page > Status): every member session and SDK key of that
+  enterprise is refused on the next request, recorded runs are kept. A signed-in member's next
+  page load goes to `/login?reason=suspended`, which says the account or enterprise is
+  suspended; signing in again shows the generic "email or password is incorrect" message, because
+  the worker does not reveal why. Reactivate with one click; members sign in again.
+  Suspending also expires every unused invite and password-reset link of that enterprise, so
+  reactivating does not bring old links back; issue new ones.
+- **Deactivate a user** (Users table): revokes that user's sessions and expires their unused
+  password-reset link and every unused invite or reset link they issued (reactivating does not
+  bring any of them back; issue new ones). An invite whose creator is deactivated is also refused
+  when accepted. It does not revoke
+  the SDK keys they created (ADR 0016, gap 14); revoke those yourself.
+- **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
+  it on its next use. Revocation is permanent; the key stays listed as revoked.
+- Every one of these is a confirm step in the UI, and each writes an audit event.
+
+## Password reset
+
+There is no self-service recovery and no email. A platform admin opens the enterprise page,
+chooses Reset password on the user, confirms, and copies the link shown once (same handling as
+an invite; valid 7 days, single use, a newer reset supersedes an unused older one). The user
+opens `/reset-password?token=...`, chooses a new password, and is signed in. Resetting revokes
+all of that user's other sessions. A reset does not clear a sign-in lockout (10 failures per
+15 minutes per email, ADR 0016, gaps 8 and 11), but the reset's own session does not consult it.
+An admin can reset another admin. Because the admin who issues a reset link also sees the link,
+an admin can reset **any** user, including another admin, open the link, and sign in as them.
+The `password.reset` audit event is recorded with the target user as its actor, so the audit
+log shows that a reset happened but cannot show who redeemed the link; the earlier
+`password.reset_requested` event names the admin who issued it. Treat reset links as
+credentials (ADR 0016, gap 10).
+
+## Audit log
+
+`/admin/audit` lists events newest first (`login.succeeded`, `login.failed`, `enterprise.created`,
+`enterprise.status_changed`, `invite.created`, `invite.accepted`, `user.status_changed`,
+`password.reset_requested`, `password.reset`, `key.created`, `key.revoked`) with the actor's
+email, target and detail. Tokens and passwords are never recorded, and the page hides
+secret-looking detail values as a second line of defence. Failed sign-ins also land here and are
+unbounded (ADR 0016, gap 12).
+
+## Behind a reverse proxy or CDN
+
+Server Actions (sign-in, sign-out, the admin and key forms) are protected by Next.js comparing
+the request's `Origin` header with its `Host` (or `X-Forwarded-Host`). If your proxy forwards
+the public host in `X-Forwarded-Host`, nothing is needed. If it forwards its own internal host
+instead, the browser's `Origin` and the server's host differ and **every form is refused until
+you list the public host** in `apps/web/next.config.ts`:
+
+```ts
+experimental: {
+  serverActions: { allowedOrigins: ["agentwatch.example.com"] },
+},
+```
+
+Write each entry as the host the browser shows, including a port when it is not the default
+(`agentwatch.example.com:8443`); `*.example.com` matches one subdomain label. The setting is not
+read from an environment variable and is not set in this repository, so a proxied deployment
+must add it. Failure is closed: the forms refuse rather than skip the check. Serve the app over
+HTTPS in production: the session cookie is `Secure` in a production build, and browsers accept it
+over plain HTTP only for `localhost` and `127.0.0.1`. When running more than one web instance,
+set the same `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` on each so action references decrypt everywhere.
+
+Set `AGENTWATCH_WEB_PUBLIC_URL` to that same public origin so invite links point at it.
+
+## What a member can and cannot see
+
+A member belongs to one enterprise and sees only that enterprise's live runs; a run of another
+enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is ignored.
+
+| | Member | Platform admin |
+|---|---|---|
+| Home | Their enterprise's recorded runs by model (see [Enterprise Home](#enterprise-home)) | The project overview; one enterprise's (or the unassigned) live Home with the selector or `?enterprise=` |
+| Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
+| Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
+| Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
+| Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403, except that an SDK key can read the active concurrency policy (`GET /v1/policies/concurrency/{target}`, operator detail hidden) because an agent runner reads it before it starts | Available |
+| `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
+
+## Known limits
+
+Read these before exposing the app to an enterprise.
+
+### Worker limits (ADR 0016, "Known gaps and limits", gaps 1 to 18)
+
+1. Counts are not fully hidden: global `sequence` values let one enterprise infer the others'
+   aggregate volume until opaque per-scope cursors exist.
+2. A member or SDK key can read the learned-model reading and `model` status object inside the
+   attribution pages of its own enterprise's runs; the model status route stays platform-only.
+3. A suspended enterprise's members cannot call sign-out; the web app still clears their cookie,
+   but the worker session lives until the enterprise is reactivated or the session expires.
+4. The hashing concurrency limit (4 slots) and its 2-second `429` wait are per worker process,
+   so more `workers` means more simultaneous argon2 work; login serialization is per email.
+5. Platform admins and the platform service can ingest into, change and read any enterprise's run.
+6. The audit log is append-only by convention only; no trigger or revoked privilege stops an
+   `UPDATE` or `DELETE` by a database role.
+7. `/docs`, `/redoc` and `/openapi.json` are public, and malformed JSON can get `422` before the
+   credential is checked; the body-size and timeout middleware runs before authentication.
+8. Ten failed sign-ins for an invitee's email before the invite is accepted leave that email rate
+   limited; the new user gets a session on accepting but cannot sign in again for 15 minutes.
+9. Of the in-repo clients only the web app, the Python SDK (and so the agent runner and CLI
+   through `LiveClient`), and the attribution-latency measurement send a credential, from
+   `AGENTWATCH_API_KEY` (the measurement reads a platform-only route, so it needs the service
+   token). The run publisher (`agentwatch_worker.publish`) and the dataset extractor's API
+   source (`agentwatch_data.extract`, used by `python -m agentwatch_data.build --source api:...` and by
+   the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set) do not yet and get `401` from a
+   `required` worker; builds from local run directories are unaffected. The Go CLI only prints
+   its version and never calls the worker. The SDK sends the key
+   over plain `http://` if you give it one: use `https://` off a private network.
+10. Password recovery is an admin-issued reset only; there is no operator command to reset the
+    last platform admin when no admin session is left.
+11. The sign-in lockout (10 failures per 15 minutes per email, unknown emails included) can be
+    sustained against any account, including every admin, and there is no per-source limit or
+    unlock command; admins with a live session keep access meanwhile.
+12. Every failed sign-in appends a `login.failed` audit row without a credential, so anyone who
+    can reach the worker can grow `audit_events` and push admin events off the first audit pages.
+13. Invites cannot be listed or revoked and last 7 days, including a platform admin invite.
+14. SDK keys outlive their creator: deactivating a user does not revoke the keys they made.
+15. `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters and its guesses are not throttled; use
+    32 random bytes and keep the worker off untrusted networks.
+16. The per-request cost of resolving a credential (an extra connection and a `last_seen_at`
+    write) has not been measured.
+17. Record and change ids are unique per run, not per enterprise, so the same UUID in two runs is
+    accepted as two records (it was `409` before migration `0007`).
+18. Tenants share global advisory locks (live run creation, policy changes) and have no quotas on
+    runs, records, keys or users, so one enterprise's burst can delay another's.
+
+### Web limits
+
+- Sessions end after 12 hours idle or 7 days. A page that has been open longer notices on its
+  next navigation or refresh. A request refreshes the idle timer only when the user is active
+  and the enterprise is not suspended, so a token that keeps polling a suspended enterprise does
+  not stay alive to be revived by reactivation.
+- A member's run page shows the route error, not "not found", when the live API fails; only a
+  not-found answer is a 404.
+- Admin pages show the first 10 recent runs of an enterprise and say so; the run page is not
+  filtered by `?enterprise=` (a run is read by its id); the enterprise list is read twice per
+  admin page load.
+- A member's run page shows the run's own concurrency policy (the linked versions and what the
+  runner applied) but not the operator's current policy: that row reads "Not shown to
+  enterprise accounts" because its route is admin-only. The enterprise Home does not add a
+  member-aware panel, so this stays open.
+- The enterprise Home reads a bounded sample (the newest 50 runs, step figures from the newest
+  20 of one model), not every run; exact counts need a worker aggregate that does not exist. It
+  does not refresh itself, and an uncached load costs up to 41 worker requests (see
+  [Enterprise Home](#enterprise-home)). The per-user limit and the 5 s reuse are per web-server
+  process, there is no worker-side rate limit, and no load test has been run. It has no pass or
+  fail figure, and its 3D campus does not judge excess wait (not measured for live runs).
+- Per-source login rate limiting is not built (needs the web server to forward the client
+  address as a trusted principal).
+- The browser checks use a scripted worker; the real worker was exercised by hand once (see the
+  checklist for the date and what was covered, and what was not). No load or latency
+  measurement of sign-in or of the per-request session lookup exists.

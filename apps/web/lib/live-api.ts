@@ -117,7 +117,17 @@ export function createLiveApi(
   {
     fetchImpl = fetch,
     timeoutMs = LIVE_API_TIMEOUT_MS,
-  }: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+    enterprise,
+  }: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    /**
+     * Filters the run list to one enterprise or `unassigned`, a platform admin's view; callers
+     * pass a value validated by `parseEnterpriseScope`. The worker pins members to their own
+     * enterprise and ignores it, so callers do not send it for members.
+     */
+    enterprise?: string;
+  } = {},
 ) {
   async function get<T>(
     path: string,
@@ -169,6 +179,7 @@ export function createLiveApi(
     ): Promise<LiveApiResult<LiveRunPage>> {
       const query = new URLSearchParams({ limit: String(LIVE_RUN_LIST_LIMIT) });
       if (before !== undefined) query.set("before", String(before));
+      if (enterprise !== undefined) query.set("enterprise", enterprise);
       return get(`?${query}`, runPageSchema, signal);
     },
     /** The run's current snapshot with one page of records after `after`. */

@@ -98,6 +98,13 @@ def test_runner_registers_its_sampling_interval(mean_task, server, tmp_path):
     assert journaled["payload"]["sampling_interval_seconds"] == 0.07
 
 
+def test_runner_registers_the_models_name_as_the_run_label(mean_task, server, tmp_path):
+    outcome = make_runner(mean_task, server, ScriptedModel(SOLVE_MEAN), tmp_path).run()
+    assert server.only_run().registration.model == "scripted-test-double"
+    (journaled,) = [e for e in journal_entries(outcome) if e["kind"] == "registration"]
+    assert journaled["payload"]["model"] == "scripted-test-double"
+
+
 def test_model_receives_tool_results_and_allowlisted_definitions(mean_task, server, tmp_path):
     model = ScriptedModel(SOLVE_MEAN)
     make_runner(mean_task, server, model, tmp_path).run()

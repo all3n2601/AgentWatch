@@ -14,7 +14,8 @@ from agentwatch_sdk.policy import SUPPORTED_TARGETS, PolicyChange, PolicyVersion
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from agentwatch_worker.live_store import MissingRunError
+from agentwatch_worker.auth import Scope
+from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.store import ConflictError, RunStore
 
 # Lock order is always 730502 (live run creation) before 730503 (policy) to avoid deadlock.
@@ -56,6 +57,16 @@ def baseline(target: str) -> dict[str, Any]:
         "controlled_services": definition["controlled_services"],
         "enforcement_scope": definition["enforcement_scope"],
     }
+
+
+# Who changed a policy, why, and the request that did it are platform operator context. The
+# run policy view shows them only to platform principals; enterprises see what was configured.
+OPERATOR_DETAIL_FIELDS = ("operator", "reason", "request_id")
+
+
+def without_operator_detail(version: dict[str, Any]) -> dict[str, Any]:
+    """A rendered version with the operator fields nulled (the response model allows null)."""
+    return version | dict.fromkeys(OPERATOR_DETAIL_FIELDS)
 
 
 def present(row: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +257,15 @@ class PolicyStore:
                 (run_id, target, version),
             )
 
-    def run_policy(self, run_id: UUID) -> dict[str, Any]:
+    def run_policy(
+        self, run_id: UUID, scope: Scope, *, include_operator_detail: bool = False
+    ) -> dict[str, Any]:
+        """The policy versions linked to a run; a run outside `scope` is reported as missing.
+
+        `operator`, `reason` and `request_id` are null unless `include_operator_detail`, which
+        callers set for platform principals only.
+        """
+        LiveStore(self.store).require_in_scope(run_id, scope)
         # O02 has a single target; a run's applicability is decided by its registration.
         (target,) = SUPPORTED_TARGETS
         with self.connect() as conn:
@@ -274,7 +293,10 @@ class PolicyStore:
                         f"Data integrity error: run {run_id} is linked to a missing policy "
                         f"version {link['version']}"
                     )
-                versions.append(present(row))
+                rendered = present(row)
+                versions.append(
+                    rendered if include_operator_detail else without_operator_detail(rendered)
+                )
         return {
             "run_id": str(run_id),
             "target": target,

@@ -54,9 +54,146 @@ Linux pressure/cgroup measurements or explicit unavailable values with nanosecon
 
 New runs return 201. Repeated identical imports return 200 and counts of newly added telemetry.
 Conflicting identities return 409, invalid contracts return 422, and missing runs return 404.
+A `POST` body over 16 MiB (`LEGACY_MAX_BODY_BYTES`, about twice the largest contract-valid run)
+returns 413, and a body not received within 10 seconds returns 408 (`400` for an invalid
+`Content-Length`). These bounds run before authentication, so an unauthenticated caller can
+receive them. A declared `Content-Length` over the cap is refused before the body is requested;
+a chunked body without one is read only until it exceeds the cap, so at most the cap plus one
+chunk is held in memory. Every response in this document except those of `/healthz`, `/readyz`
+and the documentation routes assumes a credential; see the next section.
 Database failures return 503 without exposing connection details. Empty optional telemetry batches
 are permitted; list requests accept 1–100 runs. The dashboard initially loads 100 and offers
 older-page loading when a cursor is available.
+
+## Authentication and tenancy
+
+The worker resolves every request to one principal from an `Authorization: Bearer <token>`
+header. `AGENTWATCH_AUTH_MODE` selects what an absent header means:
+
+| Mode | Absent `Authorization` header | Use |
+|---|---|---|
+| `required` (default) | `401` | Any shared or production deployment |
+| `open` | The platform service principal | Local development only, on a database with no enterprise accounts; `make dev-worker` sets it for that command alone |
+
+A malformed value of `AGENTWATCH_AUTH_MODE` or `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES`, or an
+`AGENTWATCH_SERVICE_TOKEN` shorter than 16 or longer than 512 characters, or not valid UTF-8,
+stops the worker at startup before any migration runs. Use at least 32 random bytes for the service token; attempts
+to guess it are not rate limited. In `open` mode the worker logs a warning at every startup and,
+after migrating, refuses to start (`RuntimeError`) when the `enterprises` table has any row,
+because every caller without a header could then read and change those enterprises' runs. To
+accept that exposure on a private single-operator network, set
+`AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`; the worker then starts and logs a second warning.
+`required` mode is unaffected. A presented token is always checked, even in `open`
+mode: an unknown, revoked or expired token is `401` there too. Tokens are random, opaque and
+stored only as hashes. Passwords use argon2id (12 to 256 characters). A credential is never
+echoed in a response or a log.
+
+| Principal | Credential | Resolved from |
+|---|---|---|
+| Enterprise member | `aw_sess_...` session token from `POST /v1/auth/login` or `accept-invite` | `sessions`, 7 days absolute and 12 hours idle |
+| SDK key | `aw_live_...` key from `POST /v1/enterprise/keys` | `api_keys`, until revoked |
+| Platform admin | `aw_sess_...` session of a user with role `platform_admin` | `sessions` |
+| Platform service | `AGENTWATCH_SERVICE_TOKEN` (or no header in `open` mode) | The environment; its runs belong to no enterprise |
+
+The Python SDK's `LiveClient` sends a bearer from its `api_key` argument, else
+`AGENTWATCH_API_KEY`, and sends no header when neither is set. Give a producer an SDK key to
+record into one enterprise; give it the platform service token to record unassigned runs (the
+agent runner and CLI read the same variable). The run publisher behind `make record-*` and
+`make import-runs` (`agentwatch_worker.publish`) and the dataset extractor's API source send no
+credential and get `401` from a `required` worker. A `401` or `403` raises
+`AgentWatchAuthError` naming the variable, never the key. See the
+[SDK README](../packages/sdk-python/README.md).
+
+| Route | Member | SDK key | Platform admin | Platform service |
+|---|---|---|---|---|
+| `GET /healthz`, `GET /readyz`, `/docs`, `/redoc`, `/openapi.json` | public | public | public | public |
+| `POST /v1/auth/login`, `POST /v1/auth/accept-invite`, `POST /v1/auth/reset-password` | public | public | public | public |
+| `POST /v1/auth/logout`, `GET /v1/auth/me` | yes | no | yes | no |
+| `/v1/admin/*` (enterprises, enterprise key list, users, password reset, invites, key revoke, audit) | no | no | yes | no |
+| `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
+| `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
+| `GET /v1/policies/concurrency/{target}` (the active version) | no | yes, with `operator`, `reason` and `request_id` null | yes | yes |
+| `/v1/policies/concurrency/{target}/versions` (history and changes), `GET /v1/live/attribution/model` | no | no | yes | yes |
+| `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
+
+`?enterprise=` accepts an enterprise UUID or `unassigned` and is honoured only for platform
+principals; members and keys are pinned to their own enterprise and the value is ignored.
+Runs recorded before accounts existed, and runs posted by a platform principal, have no
+enterprise ("unassigned") and are visible only to platform principals.
+
+`GET /v1/live/runs/{UUID}/policy` shows a member or SDK key each linked policy version's target,
+version, action, limits, `restored_from`, controlled services, enforcement scope and creation
+time, with the platform operator's `operator`, `reason` and `request_id` set to `null`. Platform
+principals see those three fields.
+
+Failures: `401` for an absent (in `required` mode), malformed, unknown, revoked or expired
+credential, with `WWW-Authenticate: Bearer` and one message for every cause; `403` for an
+authenticated principal the route does not allow, or a member or SDK key of a suspended
+enterprise (checked on every request, so suspension and revocation take effect on the next call;
+deactivating a user revokes that user's sessions, so their tokens then get `401`); `404` for a run outside the caller's enterprise, identical to a run that does not
+exist; `429` with `Retry-After` for sign-in. Dependencies run before body validation, so an
+unauthenticated well-formed request is `401`, but malformed JSON can receive `422` before the
+credential is checked, and the body-size bounds above run first.
+
+A live run's `request_id` is unique per enterprise (unassigned runs form one more scope), so
+two enterprises may register the same `request_id` and receive different runs. Records and
+changes are keyed by `(run_id, record_id)` and `(run_id, change_id)`, so retried journals
+replay in each enterprise without conflict. Run history recorded before migration `0007` is
+not rewritten.
+
+Request bodies are capped before parsing: 1 MiB for `/v1/live/` and `/v1/policies/`, 16 KiB for
+`/v1/auth/`, `/v1/admin/` and `/v1/enterprise/`, and 16 MiB for legacy `/v1/runs`; each has a
+10-second receive timeout (`408`). `login`, `accept-invite` and `reset-password` cost one argon2 operation each:
+at most 4 run at once per worker process, a request that cannot get a slot within 2 seconds is
+`429`. The first 10 failed sign-ins for one email within 15 minutes return `401`; attempts after
+them return `429` until the window passes, whether or not the email exists. A failed sign-in is
+audited with the lowercase email as its target when the typed value is a valid email, and
+otherwise only as `hash:` plus 16 hex characters of its SHA-256; the failure count uses the
+same value. A password typed into the email field is therefore not stored, unless it happens to
+pass the email check (exactly one `@`, no spaces, at most 254 characters). Anyone who can reach
+the worker can therefore keep an account, including a platform admin, from signing in (admins
+with a live session keep access until it expires). The hashing limit is per process and the
+lockout is per database; see the known gaps in
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md).
+
+Bootstrap, with no default account: run `make create-admin EMAIL=you@example.com` once
+(password from `AGENTWATCH_ADMIN_PASSWORD` or a prompt). The admin signs in, creates an
+enterprise, and creates an invite; the response carries the invite token once, to be copied
+to the invitee (no email is sent). The invitee accepts it with a password, signs in, and creates
+SDK keys; a key is shown once at creation.
+
+Password reset is issued by a platform admin: `POST /v1/admin/users/{user_id}/password-reset`
+returns `{token, email, expires_at}` once (`201`, `Cache-Control: no-store`; `404` for an
+unknown user, `409` for a deactivated user or one of a suspended enterprise). The admin copies
+the token to the user (no email is sent), who submits `{token, password}` to the public
+`POST /v1/auth/reset-password` (`201` with a session as `login` returns; `400` for an unknown,
+expired, used or wrong-purpose token). A reset token lasts 7 days, is stored only as a hash, is
+single use, and is superseded by a newer one for the same user; it works only on
+`reset-password`, and invite tokens work only on `accept-invite`. Resetting sets the new
+argon2id hash, revokes every session of that user and writes `password.reset_requested` and
+`password.reset` audit events (never the token or password). A platform admin can be reset by
+another admin or by themselves. A lockout from failed sign-ins is counted from append-only audit
+rows and is not cleared by a reset, but the reset returns a session directly. There is no
+operator command yet to reset the last platform admin when no admin session is left.
+`GET /v1/admin/enterprises/{enterprise_id}/keys` lists one enterprise's keys (`visible_prefix`,
+never a secret; revoked keys included; `404` for an unknown enterprise).
+
+The web sign-in, invite, password-reset and admin pages that call these routes are described in
+the [enterprise accounts runbook](enterprise-accounts.md). Not part of the worker change, and not
+available yet: the Python SDK `api_key` argument and `model` label, the enterprise Home, and assigning existing runs to
+an enterprise. The in-repo clients (`publish`, the agent CLI, the dashboard's server fetches,
+the Python SDK) do not send an `Authorization` header yet, so against a worker in `required`
+mode they receive `401`; use `make dev-worker` (`open` mode) for local work until those
+changes land. The sign-in, admin and enterprise routes are described in
+[identity OpenAPI](../api/openapi/identity.json) and the live, policy and attribution routes in
+their documents; the legacy `/v1/runs*` routes and the health and documentation routes are in no
+published OpenAPI document.
+
+Recovery: rolling the worker back to a pre-`0007` version removes all authentication and tenant
+scoping, and once two enterprises share a `request_id` its registration lookup can return another
+enterprise's run. Roll back the application alone only on a private single-operator network
+before any enterprise data exists; otherwise restore the backup taken before the upgrade (ADR
+0016, upgrade and recovery).
 
 ## Dashboard behavior
 
@@ -78,7 +215,7 @@ AGENTWATCH_TEST_DATABASE_URL=postgresql://agentwatch:agentwatch_dev@localhost:54
 Each database test creates and removes its own uniquely named schema; it does not clear run history.
 CI supplies a dedicated PostgreSQL service and runs these checks automatically.
 
-This is a local development API for completed CPU/coding experiments, without authentication or
-live run state. Generalized agent intake, running/completed lifecycle, automatic updates, and model
-evaluation will be added next. The current UI still distinguishes observed queue delays from
-hardware saturation and does not claim calibrated ML confidence.
+This API stores completed CPU/coding experiments and live run state. Access is authenticated and
+scoped to an enterprise as described above; local development runs the worker in `open` mode, in
+which an absent header is the platform service. The current UI still distinguishes observed queue
+delays from hardware saturation and does not claim calibrated ML confidence.

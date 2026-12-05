@@ -1,4 +1,4 @@
-"""Export the live, policy and attribution router OpenAPI and matching TypeScript contracts."""
+"""Export the live, policy, attribution and identity router OpenAPI and the TypeScript contracts."""
 
 import json
 import re
@@ -7,8 +7,22 @@ from pathlib import Path
 from fastapi.openapi.utils import get_openapi
 
 from agentwatch_worker.attribution_api import router as attribution_router
+from agentwatch_worker.identity_api import admin_router, auth_router, enterprise_router
 from agentwatch_worker.live_api import router
 from agentwatch_worker.policy_api import router as policy_router
+
+# Credentials are plain bearer headers and the documents carry no securitySchemes, so each says so.
+BEARER_NOTE = (
+    "In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key "
+    "(`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, "
+    "or the platform service token. See docs/ingestion-api.md for principals and route access."
+)
+PLATFORM_BEARER_NOTE = (
+    "In the default `required` mode every route needs `Authorization: Bearer <token>` of a "
+    "platform principal: a platform-admin session token from `POST /v1/auth/login` or the "
+    "platform service token. SDK keys and enterprise member sessions are refused with 403. See "
+    "docs/ingestion-api.md for principals and route access."
+)
 
 
 def openapi_document() -> dict:
@@ -17,7 +31,8 @@ def openapi_document() -> dict:
         version="live-contracts-v1",
         routes=router.routes,
         description="Bounded incremental ingestion and UUID-specific polling. "
-        "See docs/live-ingestion.md for lifecycle, retry, gap and cleanup semantics.",
+        "See docs/live-ingestion.md for lifecycle, retry, gap and cleanup semantics. "
+        + BEARER_NOTE,
     )
 
 
@@ -26,7 +41,8 @@ def policy_openapi_document() -> dict:
         title="AgentWatch concurrency policy API",
         version="live-contracts-v1",
         routes=policy_router.routes,
-        description="Versioned manual concurrency policy with append-only audit history.",
+        description="Versioned manual concurrency policy with append-only audit history. "
+        + PLATFORM_BEARER_NOTE,
     )
 
 
@@ -36,7 +52,25 @@ def attribution_openapi_document() -> dict:
         version="live-contracts-v1",
         routes=attribution_router.routes,
         description="UUID-specific polling of stored step attributions and the serving model's "
-        "status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules.",
+        "status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. "
+        + BEARER_NOTE
+        + " `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member "
+        "sessions get 403 there.",
+    )
+
+
+def identity_openapi_document() -> dict:
+    return get_openapi(
+        title="AgentWatch identity API",
+        version="live-contracts-v1",
+        routes=[*auth_router.routes, *admin_router.routes, *enterprise_router.routes],
+        description="Sign-in, invites, password resets, platform administration and enterprise SDK "
+        "keys. `POST /v1/auth/login`, `POST /v1/auth/accept-invite` and "
+        "`POST /v1/auth/reset-password` need no credential and return a session token; "
+        "every other route needs `Authorization: Bearer <token>` of a session: "
+        "`/v1/admin/*` a platform-admin session, `/v1/enterprise/keys*` an enterprise member "
+        "session, `/v1/auth/logout` and `/v1/auth/me` either. SDK keys are refused. See "
+        "docs/ingestion-api.md for principals, modes and route access.",
     )
 
 
@@ -131,6 +165,9 @@ def main() -> None:
     )
     (root / "packages/sdk-typescript/src/attribution.ts").write_text(
         attribution_typescript_document(attribution_document, document)
+    )
+    (root / "api/openapi/identity.json").write_text(
+        json.dumps(identity_openapi_document(), indent=2) + "\n"
     )
 
 

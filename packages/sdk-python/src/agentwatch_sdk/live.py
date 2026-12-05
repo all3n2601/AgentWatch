@@ -2,6 +2,7 @@
 
 import math
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -20,8 +21,22 @@ def postgres_text(value: str) -> str:
     return value
 
 
+def label_text(value: str) -> str:
+    """Display-safe text: no control, format, separator or unassigned characters."""
+    postgres_text(value)
+    for character in value:
+        category = unicodedata.category(character)
+        if category[0] == "C" or category in {"Zl", "Zp"}:
+            raise ValueError("Text must not contain control characters")
+    return value
+
+
 Identifier = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(postgres_text)
+]
+# A producer-chosen model name (for example "qwen3:1.7b"), recorded as given and never guessed.
+ModelLabel = Annotated[
+    str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(label_text)
 ]
 Reason = Annotated[
     str, Field(min_length=1, max_length=512, pattern=r"\S"), AfterValidator(postgres_text)
@@ -93,6 +108,10 @@ class RunCreate(LiveModel):
     sampling_interval_seconds: SamplingIntervalSeconds | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # An optional label for the model the producer ran. Omitted from dumps when None for the
+    # same reason as the interval: unlabelled registrations stay byte-identical to rows stored
+    # before the field existed, and a retry that adds, drops or changes it is a 409 conflict.
+    model: ModelLabel | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def registrations(self) -> Self:

@@ -20,6 +20,7 @@ from agentwatch_sdk.policy import RunPolicy
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
 from agentwatch_worker.attribution_api import attribute_after_ingest
+from agentwatch_worker.auth import AUTH_ERRORS, PLATFORM_KINDS, Caller, EnterpriseFilter, read_scope
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.policy_store import PolicyStore
@@ -43,6 +44,7 @@ router = APIRouter(
     prefix="/v1/live/runs",
     tags=["live lifecycle"],
     responses={
+        **AUTH_ERRORS,
         422: {
             "model": ErrorResponse,
             "description": "Invalid request or semantic validation failure",
@@ -66,9 +68,9 @@ def store(request: Request) -> LiveStore:
     response_model=CreateResult,
     responses={**WRITE_ERRORS, 200: {"model": CreateResult}},
 )
-def create_run(registration: RunCreate, request: Request, response: Response):
+def create_run(registration: RunCreate, request: Request, response: Response, caller: Caller):
     try:
-        result = store(request).create(registration)
+        result = store(request).create(registration, caller.write_enterprise_id())
     except ConflictError as error:
         raise HTTPException(409, str(error)) from error
     response.status_code = 201 if result["created"] else 200
@@ -78,21 +80,25 @@ def create_run(registration: RunCreate, request: Request, response: Response):
 @router.get("", response_model=RunPage)
 def list_runs(
     request: Request,
+    caller: Caller,
+    enterprise: EnterpriseFilter = None,
     before: int | None = Query(None, gt=0, le=MAX_CURSOR),
     limit: int = Query(50, ge=1, le=100),
 ):
-    return store(request).list_runs(before, limit)
+    return store(request).list_runs(before, limit, scope=read_scope(caller, enterprise))
 
 
 @router.get("/{run_id}", response_model=RunSnapshot, responses=MISSING_RUN)
 def get_run(
     run_id: UUID,
     request: Request,
+    caller: Caller,
+    enterprise: EnterpriseFilter = None,
     after: int = Query(0, ge=0, le=MAX_CURSOR),
     limit: int = Query(256, ge=1, le=256),
 ):
     try:
-        return store(request).get(run_id, after, limit)
+        return store(request).get(run_id, after, limit, scope=read_scope(caller, enterprise))
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
 
@@ -104,11 +110,18 @@ def get_run(
     description="Concurrency policy versions active while this run was open (queued or "
     "running), oldest first. Links record configuration only and are not evidence of "
     "enforcement. `versions` is empty for runs that are not coding-agent runs or that were "
-    "registered before policy tracking.",
+    "registered before policy tracking. `operator`, `reason` and `request_id` are platform "
+    "operator context: they are null for enterprise members and SDK keys and shown to "
+    "platform principals.",
 )
-def get_run_policy(run_id: UUID, request: Request):
+def get_run_policy(
+    run_id: UUID, request: Request, caller: Caller, enterprise: EnterpriseFilter = None
+):
     try:
-        return PolicyStore(request.app.state.store).run_policy(run_id)
+        scope = read_scope(caller, enterprise)
+        return PolicyStore(request.app.state.store).run_policy(
+            run_id, scope, include_operator_detail=caller.kind in PLATFORM_KINDS
+        )
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
 
@@ -116,9 +129,11 @@ def get_run_policy(run_id: UUID, request: Request):
 @router.post(
     "/{run_id}/records", response_model=BatchResult, responses={**WRITE_ERRORS, **MISSING_RUN}
 )
-def ingest_records(run_id: UUID, batch: LiveBatch, request: Request, background: BackgroundTasks):
+def ingest_records(
+    run_id: UUID, batch: LiveBatch, request: Request, background: BackgroundTasks, caller: Caller
+):
     try:
-        result = store(request).ingest(run_id, batch)
+        result = store(request).ingest(run_id, batch, caller.read_scope(None))
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
     except ConflictError as error:
@@ -134,9 +149,11 @@ def ingest_records(run_id: UUID, batch: LiveBatch, request: Request, background:
 @router.post(
     "/{run_id}/state", response_model=ChangeResult, responses={**WRITE_ERRORS, **MISSING_RUN}
 )
-def change_run(run_id: UUID, change: RunChange, request: Request, background: BackgroundTasks):
+def change_run(
+    run_id: UUID, change: RunChange, request: Request, background: BackgroundTasks, caller: Caller
+):
     try:
-        result = store(request).change(run_id, change)
+        result = store(request).change(run_id, change, caller.read_scope(None))
     except MissingRunError as error:
         raise HTTPException(404, str(error)) from error
     except ConflictError as error:

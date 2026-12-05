@@ -244,3 +244,16 @@ test("attributions are read by the selected UUID with the cursor and page limit"
     limit: ATTRIBUTION_PAGE_LIMIT,
   });
 });
+
+test("the run list is filtered by enterprise only when a scope is given", async () => {
+  const { fetchImpl, requested } = fakeFetch(() =>
+    json({ runs: [], next_cursor: null }),
+  );
+  await createLiveApi(RUNS_URL, { fetchImpl }).runPage();
+  assert.equal(requested[0].searchParams.has("enterprise"), false);
+  await createLiveApi(RUNS_URL, {
+    fetchImpl,
+    enterprise: "unassigned",
+  }).runPage();
+  assert.equal(requested[1].searchParams.get("enterprise"), "unassigned");
+});

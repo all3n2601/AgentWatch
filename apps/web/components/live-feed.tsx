@@ -762,10 +762,13 @@ function RunList({
   runs,
   list,
   current,
+  enterprise,
 }: {
   runs: LiveRunSummary[];
   list: RunListFeed;
   current: string | null;
+  /** The admin's enterprise filter, kept when a run is chosen from the list. */
+  enterprise?: string;
 }) {
   return (
     <GlassPanel
@@ -789,7 +792,7 @@ function RunList({
               return (
                 <li key={run.runId}>
                   <Link
-                    href={routes.live(run.runId)}
+                    href={routes.live(run.runId, enterprise)}
                     aria-current={selected ? "page" : undefined}
                     className={cn(
                       "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-xl border border-transparent px-3 py-2 text-ink outline-none transition-colors hover:bg-glass-strong focus-visible:ring-[3px] focus-visible:ring-brand/40",
@@ -905,8 +908,15 @@ function SelectedRun({ runId }: { runId: string }) {
  * The Live runs page body: the newest runs beside the selected run's tabs. `requested` is
  * the `?liveRun=` UUID, or null to follow the newest run when the list first loads.
  */
-export function LiveFeed({ requested }: { requested: string | null }) {
-  const { list, firstNewest } = useRunList();
+export function LiveFeed({
+  requested,
+  enterprise,
+}: {
+  requested: string | null;
+  /** A platform admin's validated enterprise filter for the run list; undefined for members. */
+  enterprise?: string;
+}) {
+  const { list, firstNewest } = useRunList(enterprise);
   const requestedValid = requested === null || isLiveRunId(requested);
   // An explicit selection is read directly by UUID, so it need not be on the newest page.
   const selectedId = requested ?? firstNewest;
@@ -916,7 +926,12 @@ export function LiveFeed({ requested }: { requested: string | null }) {
   );
   return (
     <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)] fit:h-full fit:min-h-0 fit:grid-rows-[minmax(0,1fr)]">
-      <RunList runs={runs} list={list} current={selectedId} />
+      <RunList
+        runs={runs}
+        list={list}
+        current={selectedId}
+        enterprise={enterprise}
+      />
       <div className="min-w-0 fit:min-h-0">
         {!requestedValid ? (
           <ErrorState

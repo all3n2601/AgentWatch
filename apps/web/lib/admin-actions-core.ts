@@ -1,0 +1,316 @@
+import { inviteUrl, resetUrl, type LinkOrigin } from "./admin-links";
+import type { IdentityApi, IdentityFailure } from "./identity-api";
+import { WorkerUnavailableError, type Session } from "./session-core";
+
+// The logic behind the platform admin Server Actions. The identity API, the session check, the
+// link origin and the page refresh are passed in so tests can drive them; `admin-actions.ts`
+// binds the real ones. Every action starts with the admin check and returns before any worker
+// call when the session is not a platform admin. An invite or reset token is returned to the
+// caller once, inside a link, and is never logged, stored or put in a message.
+
+/** Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate). */
+export const ENTERPRISE_NAME_MAX_LENGTH = 80;
+export const ENTERPRISE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}$/;
+export const ENTERPRISE_SLUG_HINT =
+  "2 to 39 characters: lowercase letters, digits and hyphens, starting with a letter or digit.";
+export const INVITE_EMAIL_MIN_LENGTH = 3;
+export const INVITE_EMAIL_MAX_LENGTH = 254;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+
+export type EnterpriseStatus = "active" | "suspended";
+export type UserStatus = "active" | "deactivated";
+
+/** The result of a confirmed or one-click change. `message` is what the page announces. */
+export type AdminResult =
+  { status: "ok"; message: string } | { status: "error"; message: string };
+
+/** A one-time link for an invite or a password reset. */
+export type LinkResult =
+  | {
+      status: "ok";
+      /** The full link, with its token. Held in component state only; never stored. */
+      link: string;
+      /** ISO time from the worker after which the link no longer works. */
+      expiresAt: string;
+      email: string;
+      message?: string;
+    }
+  | { status: "error"; message: string };
+
+export type CreateEnterpriseState =
+  | { status: "idle" }
+  | { status: "ok"; enterpriseId: string; name: string; message: string }
+  | {
+      status: "error";
+      message: string;
+      field?: "name" | "slug";
+      /** What was typed, so the form can refill it. */
+      name?: string;
+      slug?: string;
+    };
+
+export type InviteState =
+  | { status: "idle" }
+  | Extract<LinkResult, { status: "ok" }>
+  | {
+      status: "error";
+      message: string;
+      field?: "email";
+      email?: string;
+    };
+
+type Identity = Pick<
+  IdentityApi,
+  | "createEnterprise"
+  | "setEnterpriseStatus"
+  | "setUserStatus"
+  | "createPasswordReset"
+  | "createInvite"
+  | "revokeAnyKey"
+>;
+
+type Deps = {
+  identity: Identity;
+  /**
+   * The shared session guard. It redirects or throws when nobody is signed in, which stops
+   * the action; a worker outage is caught here and reported.
+   */
+  requireSession: () => Promise<Pick<Session, "user">>;
+  /** Re-renders the page's server data so the lists reflect the change. */
+  refresh: () => void;
+  /** The trusted origin for invite and reset links (lib/admin-links.ts `resolveLinkOrigin`). */
+  linkOrigin: () => Promise<LinkOrigin>;
+};
+
+const NOT_ADMIN = "Only platform admins can do that.";
+const UNAVAILABLE =
+  "The account service is unavailable right now. Try again in a moment.";
+const NOT_FOUND =
+  "That record no longer exists. Refresh the page to see the current list.";
+
+/**
+ * Wording for a worker failure. A conflict or a rejected request carries the worker's own
+ * text (it never echoes request values), such as the refusal to deactivate yourself; the
+ * rest are fixed so a transport detail never reaches the page.
+ */
+function failureText(failure: IdentityFailure): string {
+  switch (failure.kind) {
+    case "unauthenticated":
+      return "Your session has expired. Sign in again.";
+    case "forbidden":
+      return "This account cannot do that.";
+    case "not_found":
+      return NOT_FOUND;
+    case "rate_limited":
+      return "Too many requests. Try again shortly.";
+    case "conflict":
+    case "invalid_request":
+      return failure.message;
+    default:
+      return UNAVAILABLE;
+  }
+}
+
+const isUuid = (value: string) => UUID_PATTERN.test(value);
+const text = (form: FormData, name: string) => {
+  const value = form.get(name);
+  return typeof value === "string" ? value.trim() : "";
+};
+
+export function createAdminActions({
+  identity,
+  requireSession,
+  refresh,
+  linkOrigin,
+}: Deps) {
+  /** The reason this call cannot go ahead, or null for a platform admin. */
+  async function refusal(): Promise<string | null> {
+    let session: Pick<Session, "user">;
+    try {
+      session = await requireSession();
+    } catch (error) {
+      if (error instanceof WorkerUnavailableError) return UNAVAILABLE;
+      throw error;
+    }
+    return session.user.role === "platform_admin" ? null : NOT_ADMIN;
+  }
+
+  async function createEnterprise(
+    _previous: CreateEnterpriseState,
+    form: FormData,
+  ): Promise<CreateEnterpriseState> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+
+    const name = text(form, "name");
+    const slug = text(form, "slug").toLowerCase();
+    if (!name || name.length > ENTERPRISE_NAME_MAX_LENGTH)
+      return {
+        status: "error",
+        field: "name",
+        name,
+        slug,
+        message: name
+          ? `Use at most ${ENTERPRISE_NAME_MAX_LENGTH} characters for the name.`
+          : "Enter the enterprise's name.",
+      };
+    if (!ENTERPRISE_SLUG_PATTERN.test(slug))
+      return {
+        status: "error",
+        field: "slug",
+        name,
+        slug,
+        message: `The slug must be ${ENTERPRISE_SLUG_HINT}`,
+      };
+
+    const result = await identity.createEnterprise({ name, slug });
+    if (!result.ok)
+      return {
+        status: "error",
+        name,
+        slug,
+        message: failureText(result),
+      };
+    refresh();
+    return {
+      status: "ok",
+      enterpriseId: result.data.enterprise_id,
+      name: result.data.name,
+      message: `Enterprise “${result.data.name}” was created.`,
+    };
+  }
+
+  async function setEnterpriseStatus(
+    enterpriseId: string,
+    status: EnterpriseStatus,
+  ): Promise<AdminResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(enterpriseId)) return { status: "error", message: NOT_FOUND };
+    if (status !== "active" && status !== "suspended")
+      return { status: "error", message: "Unknown enterprise status." };
+
+    const result = await identity.setEnterpriseStatus(enterpriseId, status);
+    if (!result.ok) return { status: "error", message: failureText(result) };
+    refresh();
+    return {
+      status: "ok",
+      message:
+        status === "suspended"
+          ? `Enterprise “${result.data.name}” is suspended. Its users and keys are refused until it is reactivated.`
+          : `Enterprise “${result.data.name}” is active again.`,
+    };
+  }
+
+  async function setUserStatus(
+    userId: string,
+    status: UserStatus,
+  ): Promise<AdminResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(userId)) return { status: "error", message: NOT_FOUND };
+    if (status !== "active" && status !== "deactivated")
+      return { status: "error", message: "Unknown user status." };
+
+    const result = await identity.setUserStatus(userId, status);
+    if (!result.ok) return { status: "error", message: failureText(result) };
+    refresh();
+    return {
+      status: "ok",
+      message:
+        status === "deactivated"
+          ? `${result.data.email} is deactivated and signed out.`
+          : `${result.data.email} is active again.`,
+    };
+  }
+
+  async function revokeKey(keyId: string): Promise<AdminResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(keyId)) return { status: "error", message: NOT_FOUND };
+
+    const result = await identity.revokeAnyKey(keyId);
+    if (!result.ok) {
+      // The key may have been revoked or removed elsewhere, so the list is out of date.
+      if (result.kind === "not_found") refresh();
+      return { status: "error", message: failureText(result) };
+    }
+    refresh();
+    return {
+      status: "ok",
+      message: `Key “${result.data.name}” was revoked.`,
+    };
+  }
+
+  async function createPasswordReset(userId: string): Promise<LinkResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(userId)) return { status: "error", message: NOT_FOUND };
+    // Resolved before the worker call: a reset issued without a usable origin could not be
+    // delivered, and its token would be lost.
+    const origin = await linkOrigin();
+    if (!origin.ok) return { status: "error", message: origin.message };
+
+    const result = await identity.createPasswordReset(userId);
+    if (!result.ok) return { status: "error", message: failureText(result) };
+    return {
+      status: "ok",
+      link: resetUrl(origin.origin, result.data.token),
+      expiresAt: result.data.expires_at,
+      email: result.data.email,
+    };
+  }
+
+  async function createInvite(
+    enterpriseId: string,
+    _previous: InviteState,
+    form: FormData,
+  ): Promise<InviteState> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(enterpriseId)) return { status: "error", message: NOT_FOUND };
+
+    const email = text(form, "email");
+    if (
+      email.length < INVITE_EMAIL_MIN_LENGTH ||
+      email.length > INVITE_EMAIL_MAX_LENGTH ||
+      !EMAIL_SHAPE.test(email)
+    )
+      return {
+        status: "error",
+        field: "email",
+        email,
+        message: "Enter the invitee's email address, such as name@company.com.",
+      };
+    const origin = await linkOrigin();
+    if (!origin.ok) return { status: "error", email, message: origin.message };
+
+    // The enterprise is the page's, and the role is always member: platform admins are
+    // created from the command line, never invited from this form.
+    const result = await identity.createInvite({
+      email,
+      role: "enterprise_member",
+      enterprise_id: enterpriseId,
+    });
+    if (!result.ok)
+      return { status: "error", email, message: failureText(result) };
+    return {
+      status: "ok",
+      link: inviteUrl(origin.origin, result.data.token),
+      expiresAt: result.data.expires_at,
+      email: result.data.email,
+    };
+  }
+
+  return {
+    createEnterprise,
+    setEnterpriseStatus,
+    setUserStatus,
+    revokeKey,
+    createPasswordReset,
+    createInvite,
+  };
+}

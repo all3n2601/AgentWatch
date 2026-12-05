@@ -37,9 +37,27 @@ export const SECTION_PATHS = {
 
 export type Section = keyof typeof SECTION_PATHS;
 
+/**
+ * The platform admin area (app/(workspace)/admin). Deliberately not in `SECTION_PATHS`, which
+ * holds single-segment workspace sections.
+ */
+export const ADMIN_PATHS = {
+  admin: "/admin",
+  audit: "/admin/audit",
+} as const satisfies Record<string, Route>;
+
+/** Pages that work without a session (proxy-core.ts `PUBLIC_PATHS`). */
+export const AUTH_PATHS = {
+  login: "/login",
+  acceptInvite: "/accept-invite",
+  resetPassword: "/reset-password",
+} as const satisfies Record<string, Route>;
+
 /** Query parameters of the Runs page link; typed from the selection so they cannot drift. */
 export type RunsQueryParams = Partial<Record<SelectionParam, string>> & {
   liveBefore?: string;
+  /** A platform admin's enterprise filter (lib/enterprise-scope.ts). */
+  enterprise?: string;
 };
 
 const withQuery = (path: string, query: Record<string, string | undefined>) => {
@@ -53,13 +71,43 @@ const withQuery = (path: string, query: Record<string, string | undefined>) => {
 export const routes = {
   section: (section: Section): Route => SECTION_PATHS[section],
   overview: (model?: string) => withQuery("/", { model }),
+  /**
+   * Home for an enterprise's live runs. The unlabelled group has its own flag, so no label
+   * value is reserved ("none" is an ordinary label); `unlabelled` wins over `model`.
+   * `enterprise` is a platform admin's scope (lib/enterprise-scope.ts).
+   */
+  liveOverview: ({
+    model,
+    unlabelled,
+    enterprise,
+  }: {
+    model?: string;
+    unlabelled?: boolean;
+    enterprise?: string;
+  } = {}) =>
+    withQuery("/", {
+      model: unlabelled ? undefined : model,
+      unlabelled: unlabelled ? "1" : undefined,
+      enterprise,
+    }),
+  /** Settings; `view` opens one of a member's tabs (components/pages/settings/sections.ts). */
+  settings: (view?: "account" | "keys" | "sdk") =>
+    withQuery("/settings", { view }),
   /** The Runs page: its selection parameters (lib/runs-page.ts) and live-run cursor. */
   runs: (query: RunsQueryParams = {}) => withQuery("/runs", query),
   run: (runId: string, tab?: RunTab) =>
     withQuery(`/runs/${encodeURIComponent(runId)}`, { tab }),
   compare: (run?: string, baseline?: string) =>
     withQuery("/compare", { run, baseline }),
-  live: (liveRun?: string) => withQuery("/live", { liveRun }),
+  live: (liveRun?: string, enterprise?: string) =>
+    withQuery("/live", { liveRun, enterprise }),
+  adminEnterprise: (enterpriseId: string) =>
+    `/admin/enterprises/${encodeURIComponent(enterpriseId)}` as Route,
+  /** The audit log; `before` is the previous page's `next_cursor` (older events). */
+  adminAudit: (before?: number) =>
+    withQuery("/admin/audit", {
+      before: before === undefined ? undefined : String(before),
+    }),
   liveExport: (runId: string) =>
     `/api/live/runs/${encodeURIComponent(runId)}/export`,
 };

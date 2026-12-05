@@ -55,9 +55,11 @@ from agentwatch_injectors.base import BoundedInjector, InjectorCleanupError
 from agentwatch_injectors.inference import loopback_url
 from agentwatch_injectors.prefill import PrefillFloodInjector
 from agentwatch_sdk import LiveClient
-from agentwatch_sdk.live import ResourceRegistration
+from agentwatch_sdk.client import resolve_api_key
+from agentwatch_sdk.live import ModelLabel, ResourceRegistration
 from agentwatch_worker.nvml import NvmlDevice, NvmlUnavailable
 from agentwatch_worker.ollama import ollama_base_url
+from pydantic import TypeAdapter, ValidationError
 
 from agentwatch_agent.admission import (
     DEFAULT_MAX_QUEUE_LENGTH,
@@ -256,6 +258,33 @@ def model_backend(value: str) -> str:
     return value
 
 
+MODEL_LABEL = TypeAdapter(ModelLabel)
+
+
+def checked_model_name(name: str) -> str:
+    """The name if the live API will accept it as the run's `model` label, else ValueError.
+
+    The runner registers the model's name as the label, so a name the contract refuses (for
+    example an over-long vLLM served name) would otherwise fail only at registration. The name
+    is not echoed: it may be long or contain control characters.
+    """
+    try:
+        return MODEL_LABEL.validate_python(name)
+    except ValidationError:
+        raise ValueError(
+            f"the model name ({len(name)} characters) must be 1 to 128 characters, not blank, "
+            "without control characters; set --model, AGENTWATCH_LLM_MODEL or VLLM_MODEL to a "
+            "shorter name"
+        ) from None
+
+
+def model_label(value: str) -> str:
+    try:
+        return checked_model_name(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def add_model_arguments(command: argparse.ArgumentParser) -> None:
     """The model server a command talks to; --model defaults per backend."""
     command.add_argument(
@@ -266,6 +295,7 @@ def add_model_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         "--model",
+        type=model_label,
         help="Model name (default: AGENTWATCH_LLM_MODEL for Ollama, VLLM_MODEL for vLLM)",
     )
     command.add_argument(
@@ -348,10 +378,10 @@ def admission_controller(args: argparse.Namespace, model: ChatModel) -> Admissio
 
 def build_model(args: argparse.Namespace) -> ChatModel:
     if args.model_backend == "vllm":
-        name = args.model or os.environ.get("VLLM_MODEL", DEFAULT_VLLM_MODEL)
+        name = checked_model_name(args.model or os.environ.get("VLLM_MODEL", DEFAULT_VLLM_MODEL))
         # vLLM fixes the context at startup; placement readings check it matches num_ctx.
         return VllmChatModel(args.vllm_url, name, num_ctx=DEFAULT_CHAT_OPTIONS.get("num_ctx"))
-    name = args.model or os.environ.get("AGENTWATCH_LLM_MODEL", DEFAULT_MODEL)
+    name = checked_model_name(args.model or os.environ.get("AGENTWATCH_LLM_MODEL", DEFAULT_MODEL))
     return OllamaChatModel(args.ollama_url, name)
 
 
@@ -1812,6 +1842,14 @@ def check_redaction_command(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    # Every command that talks to the live API builds a LiveClient, which reads the API key once;
+    # a malformed key (a trailing newline, say) is refused here, not as a traceback from
+    # whichever command builds its client first.
+    try:
+        resolve_api_key()
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     if args.command == "run":
         return run_command(args)
     if args.command == "batch":

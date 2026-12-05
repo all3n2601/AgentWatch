@@ -1,7 +1,11 @@
 """Synchronous producer client. Retry with the same identities after uncertain outcomes."""
 
 import math
+import os
 import re
+from email.message import Message
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
@@ -27,6 +31,11 @@ from agentwatch_sdk.policy import (
 )
 
 MAX_RESPONSE_BYTES = 8_388_608
+API_KEY_VARIABLE = "AGENTWATCH_API_KEY"
+# Visible ASCII only: a space, control character or non-ASCII byte in a header value is either
+# rejected by the HTTP stack or lets a pasted newline smuggle in a second header.
+MAX_API_KEY_CHARACTERS = 512
+API_KEY_PATTERN = re.compile(rf"[\x21-\x7e]{{1,{MAX_API_KEY_CHARACTERS}}}")
 POLICY_TARGET_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
@@ -36,14 +45,101 @@ def _policy_path(target: str) -> str:
     return f"/v1/policies/concurrency/{target}"
 
 
+class AgentWatchAuthError(HTTPError):
+    """The worker answered 401 or 403. An HTTPError, so callers that branch on `code` still work.
+
+    The message names the status and where the key comes from, never the key itself. When the
+    request was redirected (`url` differs from `requested_url`) it says so: the key is not
+    forwarded across a redirect, so a plain http address that a proxy sends to https ends here
+    with a 401 that is not the key's fault.
+    """
+
+    def __init__(self, url: str, status: int, key_sent: bool, requested_url: str | None = None):
+        if status == 401:
+            problem = (
+                "rejected the API key (unknown, revoked or expired)"
+                if key_sent
+                else "requires an API key, but no API key was sent"
+            )
+        else:
+            problem = (
+                "refused the request: the API key's enterprise is suspended or the key may not "
+                "use this route"
+                if key_sent
+                else "refused the request, and no API key was sent"
+            )
+        if requested_url is not None and url != requested_url:
+            # The rejection came from the redirect target, which never saw the key.
+            problem = f"answered {status} to a redirected request"
+            advice = _redirect_advice(url, requested_url, key_sent)
+        else:
+            advice = (
+                f"Set {API_KEY_VARIABLE} or pass api_key= with a current SDK key from "
+                "Settings > SDK keys."
+            )
+        super().__init__(url, status, f"AgentWatch {problem}. {advice}", Message(), None)
+
+
+def _redirect_advice(final_url: str, requested_url: str, key_sent: bool) -> str:
+    """Explain a redirected 401/403 using only the final URL's scheme, host and path.
+
+    The query string and any userinfo are dropped so a redirect target cannot put a secret into
+    an error message.
+    """
+    final = urlsplit(final_url)
+    host = final.hostname or "?"
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = f":{final.port}" if final.port is not None else ""
+    except ValueError:
+        port = ""
+    origin = f"{final.scheme}://{host}{port}"
+    request_path = urlsplit(requested_url).path
+    api_path = (
+        final.path[: -len(request_path)]
+        if request_path and final.path.endswith(request_path)
+        else final.path
+    )
+    forwarded = "The API key was not forwarded to the new address. " if key_sent else ""
+    return (
+        f"The request was redirected to {origin}{final.path}. {forwarded}"
+        f"Use {origin}{api_path.rstrip('/')} as AGENTWATCH_API_URL (or pass it as base_url)"
+        f"{' and keep the same API key' if key_sent else ''}."
+    )
+
+
+def _checked_api_key(api_key: object, source: str) -> str:
+    """The key as given, or ValueError naming `source`; the value is never echoed."""
+    if type(api_key) is not str or API_KEY_PATTERN.fullmatch(api_key) is None:
+        raise ValueError(
+            f"{source} must be 1 to {MAX_API_KEY_CHARACTERS} visible ASCII characters without "
+            "spaces; check it for a trailing newline or stray whitespace"
+        )
+    return api_key
+
+
+def resolve_api_key(api_key: str | None = None) -> str | None:
+    """`api_key`, else a non-empty `AGENTWATCH_API_KEY`, else None; invalid text is a ValueError."""
+    if api_key is not None:
+        return _checked_api_key(api_key, "api_key")
+    if os.environ.get(API_KEY_VARIABLE):
+        return _checked_api_key(os.environ[API_KEY_VARIABLE], API_KEY_VARIABLE)
+    return None
+
+
 class LiveClient:
     """timeout_seconds bounds socket inactivity, not total request elapsed time.
 
     A peer continuously delivering small chunks can take longer. Response bytes are bounded;
     orchestration that needs a total deadline must enforce one outside this synchronous client.
+
+    The API key is `api_key`, else `AGENTWATCH_API_KEY` (an empty variable counts as unset), read
+    once at construction; with neither, no Authorization header is sent. It is sent as a bearer
+    token only to `base_url`, never forwarded across a redirect, and kept out of `repr`.
     """
 
-    def __init__(self, base_url: str, timeout_seconds: float = 10):
+    def __init__(self, base_url: str, timeout_seconds: float = 10, api_key: str | None = None):
         if (
             isinstance(timeout_seconds, bool)
             or not math.isfinite(timeout_seconds)
@@ -52,6 +148,13 @@ class LiveClient:
             raise ValueError("timeout_seconds must be finite and positive")
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self._api_key = resolve_api_key(api_key)
+
+    def __repr__(self) -> str:
+        return (
+            f"LiveClient(base_url={self.base_url!r}, timeout_seconds={self.timeout_seconds!r}, "
+            f"api_key={'<set>' if self._api_key is not None else None})"
+        )
 
     def _request[Model: ResponseModel](
         self, path: str, response_type: type[Model], payload: LiveModel | None = None
@@ -60,8 +163,21 @@ class LiveClient:
         request = Request(
             self.base_url + path, data=body, headers={"Content-Type": "application/json"}
         )
-        with urlopen(request, timeout=self.timeout_seconds) as response:
-            result = response.read(MAX_RESPONSE_BYTES + 1)
+        if self._api_key is not None:
+            # Unredirected: urllib copies ordinary headers onto a redirect, which could hand the
+            # key to a host the operator never configured.
+            request.add_unredirected_header("Authorization", f"Bearer {self._api_key}")
+        try:
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                result = response.read(MAX_RESPONSE_BYTES + 1)
+        except HTTPError as error:
+            if error.code in (401, 403):
+                error.close()  # release the connection before replacing the error
+                requested_url = self.base_url + path
+                raise AgentWatchAuthError(
+                    error.url or requested_url, error.code, self._api_key is not None, requested_url
+                ) from None
+            raise
         if len(result) > MAX_RESPONSE_BYTES:
             raise ValueError("Live API response exceeds SDK limit")
         return response_type.model_validate_json(result)

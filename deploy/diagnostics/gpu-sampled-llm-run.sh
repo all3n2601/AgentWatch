@@ -2,7 +2,11 @@
 # A01 access probe: run the instrumented agent runner (services/agent) while nvidia-smi samples
 # the GPU at a 250 ms target interval. This is a diagnostic for measurement access, not the
 # AgentWatch GPU sampler (planned under A04); its GPU samples are not ingested or
-# step-correlated. The runner reports its own steps to the live API, which must be running.
+# step-correlated. The runner reports its own steps to the live API, which must be running in
+# AGENTWATCH_AUTH_MODE=open, or the runner must have AGENTWATCH_API_KEY set (the worker's
+# AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key); the probe checks the live and
+# concurrency-policy routes (the runner reads the policy before it starts) before sampling
+# starts.
 #
 # Usage: OLLAMA_URL=http://127.0.0.1:11435 deploy/diagnostics/gpu-sampled-llm-run.sh [NAME]
 # Optional: AGENTWATCH_API_URL (default http://127.0.0.1:8090), AGENT_TASK (default
@@ -21,6 +25,52 @@ fields=timestamp,index,name,pstate,utilization.gpu,utilization.memory,memory.use
 : "${OLLAMA_URL:?Set OLLAMA_URL to the Docker Ollama endpoint, e.g. http://127.0.0.1:11435}"
 if ! curl -fsS --max-time 5 "$api_url/readyz" >/dev/null; then
   echo "The live API at $api_url is not ready (GET /readyz failed); start the worker API and PostgreSQL first." >&2
+  exit 2
+fi
+# The agent runner presents AGENTWATCH_API_KEY when set, so a worker that requires a credential
+# would fail it mid-run if the key were missing or wrong. Probe an authenticated route the same
+# way first. The key goes to curl through a stdin config, not argv, so `ps` never shows it.
+if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
+  # Visible ASCII without quote or backslash, so the value cannot alter the curl config line.
+  # A glob over the value itself (command substitution would strip a trailing newline unseen),
+  # in the C locale so a non-ASCII character cannot fall inside the range.
+  key_problem=$(
+    LC_ALL=C
+    case $AGENTWATCH_API_KEY in
+      (*[!\!-~]* | *\"* | *\\*) echo rejected ;;
+    esac
+  )
+  if [ -n "$key_problem" ]; then
+    echo "AGENTWATCH_API_KEY must be visible ASCII without spaces, quotes or backslashes; check it for a trailing newline." >&2
+    exit 2
+  fi
+fi
+# The HTTP status of GET <path> with the same credential the agent runner will present.
+probe_status() {
+  if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
+    printf 'header = "Authorization: Bearer %s"\n' "$AGENTWATCH_API_KEY" |
+      curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 5 "$api_url$1"
+  else
+    curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url$1"
+  fi
+}
+live_status=$(probe_status "/v1/live/runs?limit=1")
+if [ "$live_status" = 401 ] || [ "$live_status" = 403 ]; then
+  echo "The live API at $api_url refused the probe (status $live_status on GET /v1/live/runs). Export AGENTWATCH_API_KEY (the worker's AGENTWATCH_SERVICE_TOKEN value) so the agent runner can send it, or start the worker with AGENTWATCH_AUTH_MODE=open, only on a single-operator private network with no enterprise data (see docs/gpu-measurement-access.md)." >&2
+  exit 2
+elif [ "$live_status" != 200 ]; then
+  echo "The live API at $api_url answered GET /v1/live/runs with status $live_status; expected 200." >&2
+  exit 2
+fi
+# The agent runner reads the active concurrency policy before it starts and exits 4 when it
+# cannot, so check that route with the same credential before any sampling begins.
+policy_path=/v1/policies/concurrency/coding-agent
+policy_status=$(probe_status "$policy_path")
+if [ "$policy_status" = 401 ] || [ "$policy_status" = 403 ]; then
+  echo "The live API at $api_url refused GET $policy_path (status $policy_status). The agent runner reads the concurrency policy before it starts, so export the worker's AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key as AGENTWATCH_API_KEY, or run the agent with --no-policy." >&2
+  exit 2
+elif [ "$policy_status" != 200 ]; then
+  echo "The live API at $api_url answered GET $policy_path with status $policy_status; expected 200." >&2
   exit 2
 fi
 if [ -e "$out" ]; then

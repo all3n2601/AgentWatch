@@ -17,6 +17,11 @@ const ROOT_ENV_KEYS = [
   "AGENTWATCH_INSIGHTS_URL",
   "AGENTWATCH_INSIGHTS_MODEL",
   "AGENTWATCH_INSIGHTS_API_KEY",
+  "AGENTWATCH_WEB_AUTH",
+  "AGENTWATCH_WEB_PUBLIC_URL",
+  "AGENTWATCH_SERVICE_TOKEN",
+  "AGENTWATCH_SDK_DIR",
+  "AGENTWATCH_SDK_API_URL",
 ] as const;
 
 function loadRootEnv(file = path.resolve(process.cwd(), "../../.env")) {
@@ -45,6 +50,17 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@agentwatch/ui"],
   // Links are checked against the app's routes at typecheck time (lib/routes.ts).
   typedRoutes: true,
+  // Invite and reset links carry a token in the URL: no Referer leaves these pages, and
+  // nothing about them is cached.
+  async headers() {
+    return ["/login", "/accept-invite", "/reset-password"].map((source) => ({
+      source,
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+      ],
+    }));
+  },
   async redirects() {
     return [
       { source: "/overview", destination: "/", permanent: false },

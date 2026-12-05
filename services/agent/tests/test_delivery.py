@@ -19,6 +19,7 @@ from agentwatch_agent.delivery import (
 )
 from agentwatch_agent.session import CancellationState, RunSession
 from agentwatch_agent.steps import StepRecorder, new_trace_id
+from agentwatch_sdk import AgentWatchAuthError
 from agentwatch_sdk.live import ResourceRegistration, RunChange, RunCreate
 
 NO_SLEEP = RetryPolicy(attempts=3, initial_backoff_seconds=0, max_backoff_seconds=0)
@@ -159,6 +160,16 @@ def test_non_retryable_status_is_raised_as_rejection(server, tmp_path):
     with pytest.raises(LiveRejectedError) as error:
         RunSession.open(server, registration(), Journal(tmp_path / "j.jsonl"), NO_SLEEP)
     assert (error.value.status, error.value.detail) == (422, "Invalid")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_sdk_auth_error_is_a_non_retryable_rejection_naming_the_variable(server, tmp_path, status):
+    server.failures = [AgentWatchAuthError("http://fake-live", status, key_sent=True)] * 3
+    with pytest.raises(LiveRejectedError) as error:
+        RunSession.open(server, registration(), Journal(tmp_path / "j.jsonl"), NO_SLEEP)
+    assert error.value.status == status
+    assert "AGENTWATCH_API_KEY" in error.value.detail
+    assert server.calls.count("create_run") == 1
 
 
 def test_retries_are_bounded(server, tmp_path):
