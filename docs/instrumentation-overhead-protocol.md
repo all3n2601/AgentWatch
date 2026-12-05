@@ -135,6 +135,16 @@ starts its own sampler, which reads once immediately, and the ~55 ms workload en
 second round, so no gap is measured. That is a property of the workload, not missing evidence.
 Coverage for sustained sampling comes from `sampling-overhead` and from full runs.
 
+From `agent-runner-v5` (2026-12-04), stopping a sampler takes one final round after the last
+step ends. It is off the declared cadence, so interval summaries and `coverage` exclude it
+from the gaps, early, late and missed rounds and report it separately (`final_round`): it never
+adds a gap, and `agent-overhead-v1` coverage stays `not_evaluated`. It is real instrumentation
+work, so it is included in round counts, round cost and the instrumented runner CPU. Overhead
+results recorded before it do not cover it; the overhead must be re-measured before a model
+trained on data recorded with `agent-runner-v5` is promoted. Protocol v3 was declared for
+that and ended inconclusive for GPU Ollama; the re-measurement is judged under protocol v4
+(`docs/instrumentation-overhead-protocol-v4.md`, declared in PR #137).
+
 ## Identical settings for paired GPU runs
 
 Benoy records these for every GPU attempt. Both conditions already run within one invocation,
@@ -190,5 +200,6 @@ goes to Rohit for O01.
 - `agent-overhead-v1`'s workload is shorter than one sampling interval, so it measures
   per-step instrumentation cost, not sustained sampling.
 - In `sampling-overhead`, each sampled request starts its own sampler, which reads once
-  immediately. Sampling is therefore front-loaded compared with a long run.
+  immediately and, from `agent-runner-v5`, once more when it stops after the request. Sampling
+  is therefore denser around the request than in a long run.
 - Live delivery under sustained sampling is not measured by either command.

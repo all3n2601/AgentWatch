@@ -41,6 +41,12 @@ class Contract:
     max_abstention_rate: float
     abstention_rate_scopes: tuple[str, ...]
     min_gain_over_rules_mixed: float
+    held_out_injection_methods: int
+    max_median_wall_time_increase: float
+    max_attribution_latency_p95_seconds: float
+    # Declared, not enforced by any check: reports carry it beside the recorded evaluations of
+    # their test tasks (`test_split_uses`).
+    max_promotion_evaluations_per_test_split: int
 
 
 def section(parsed: dict, name: str) -> dict:
@@ -69,6 +75,19 @@ def positive_count(parsed: dict, table: str, key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ContractError(f"Evaluation contract [{table}] {key} must be a positive integer")
     return value
+
+
+def positive_number(parsed: dict, table: str, key: str) -> float:
+    value = section(parsed, table).get(key)
+    if not is_number(value) or value <= 0:
+        raise ContractError(f"Evaluation contract [{table}] {key} must be a positive number")
+    return float(value)
+
+
+def unseen_tasks_required(parsed: dict) -> None:
+    # The unseen-tasks gate implements the requirement as every contract version states it.
+    if section(parsed, "splits").get("require_unseen_tasks") is not True:
+        raise ContractError("Evaluation contract [splits] require_unseen_tasks must be true")
 
 
 def calibration_fit_split(parsed: dict) -> str:
@@ -115,6 +134,7 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
     for key in ("version", "status"):
         if not isinstance(parsed.get(key), str):
             raise ContractError(f"Evaluation contract is missing {key}")
+    unseen_tasks_required(parsed)
     return Contract(
         version=parsed["version"],
         status=parsed["status"],
@@ -135,4 +155,12 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
         max_abstention_rate=share(parsed, "calibration", "max_abstention_rate"),
         abstention_rate_scopes=abstention_scopes(parsed),
         min_gain_over_rules_mixed=share(parsed, "classification", "min_gain_over_rules_mixed"),
+        held_out_injection_methods=positive_count(parsed, "splits", "held_out_injection_methods"),
+        max_median_wall_time_increase=share(parsed, "overhead", "max_median_wall_time_increase"),
+        max_attribution_latency_p95_seconds=positive_number(
+            parsed, "overhead", "max_attribution_latency_p95_seconds"
+        ),
+        max_promotion_evaluations_per_test_split=positive_count(
+            parsed, "promotion", "max_promotion_evaluations_per_test_split"
+        ),
     )

@@ -14,7 +14,7 @@ import pytest
 from agentwatch_attribution.inputs import MODEL_INPUTS
 from agentwatch_attribution.rules import Rules, load_rules
 from agentwatch_attribution.served_model import ModelPrediction, ServedModel
-from agentwatch_features import FEATURE_NAMES, FeatureRow
+from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FeatureRow, FeatureRowV2
 from agentwatch_features.live import TelemetryStatus as FeatureTelemetryStatus
 from agentwatch_sdk.attribution import AttributionRecord, ModelOutcome, StepState, TelemetryStatus
 from agentwatch_worker.attribution import (
@@ -68,8 +68,10 @@ def feature_row(
     throttled_usec: float | None = 1000.0,
     coverage: float | None = 1.0,
     executed: bool = True,
-) -> FeatureRow:
-    """A consistent step-features-v1 row; resource readings imply present telemetry."""
+    counters: bool = True,
+) -> FeatureRowV2:
+    """A consistent step-features-v2 row; resource readings imply present telemetry, and
+    `counters` gives an executed step all three counter brackets."""
     duration = (
         queue_seconds + execution_seconds
         if queue_seconds is not None and execution_seconds is not None
@@ -89,7 +91,8 @@ def feature_row(
         "duration_seconds": duration,
         "cpu_seconds": cpu_seconds,
     }
-    return FeatureRow.model_validate(
+    bracketed = executed and counters
+    return FeatureRowV2.model_validate(
         {
             "contract_version": "live-contracts-v1",
             "record_type": "feature_row",
@@ -97,7 +100,7 @@ def feature_row(
             "task_id": "fixture-task-v1",
             "step_id": "tool-1",
             "step_type": "tool",
-            "feature_version": "step-features-v1",
+            "feature_version": "step-features-v2",
             "source_event_ids": ["00000000-0000-4000-8000-000000000e01"],
             "source_sample_ids": ["00000000-0000-4000-8000-000000000501"] if present else [],
             "window": {
@@ -122,12 +125,19 @@ def feature_row(
                 "cgroup_available": present and throttled_usec is not None,
                 "telemetry_sample_count": sample_count,
                 "telemetry_coverage": coverage,
+                "cpu_psi_stall_fraction": 0.2 if bracketed else None,
+                "cgroup_psi_stall_fraction": 0.1 if bracketed else None,
+                "cgroup_cpu_usage_rate": 0.8 if bracketed else None,
+                "cpu_window_seconds": 2.25 if bracketed else None,
             },
+            "counter_sample_ids": [f"00000000-0000-4000-8000-00000000060{n}" for n in range(6)]
+            if bracketed
+            else [],
         }
     )
 
 
-def never_executed_row() -> FeatureRow:
+def never_executed_row() -> FeatureRowV2:
     """A step cancelled before it started: no window, no execution, missing telemetry."""
     return feature_row(
         queue_seconds=None,
@@ -168,7 +178,7 @@ def unpromoted(tmp_path: Path) -> ModelService:
 
 
 def record_for(
-    row: FeatureRow, step_state: str, rules: Rules, service: ModelService
+    row: FeatureRowV2, step_state: str, rules: Rules, service: ModelService
 ) -> dict[str, object]:
     record = build_attribution(row, step_state, rules, service.status, service.served)
     # Everything stored and returned must survive strict JSON: no NaN or infinity anywhere.
@@ -190,7 +200,28 @@ def test_model_input_row_has_every_input_and_passes_non_live_inputs_as_missing()
     assert set(inputs) == set(MODEL_INPUTS)
     assert NOT_LIVE_INPUTS == ("workload_iterations", "tests_per_step", "worker_capacity")
     assert all(inputs[name] is None for name in NOT_LIVE_INPUTS)
-    assert {name: inputs[name] for name in FEATURE_NAMES} == row.features.model_dump()
+    assert {name: inputs[name] for name in FEATURE_NAMES_V2} == row.features.model_dump()
+    assert list(inputs) == list(MODEL_INPUTS)
+
+
+def test_a_step_features_v1_row_is_refused_as_model_input() -> None:
+    """Served pairs take the 18 steps-v1.4 inputs; a v1 row lacks the four counter inputs."""
+    v2 = feature_row().model_dump(mode="json")
+    v1 = {key: value for key, value in v2.items() if key != "counter_sample_ids"}
+    v1 |= {
+        "feature_version": "step-features-v1",
+        "features": {name: v2["features"][name] for name in FEATURE_NAMES},
+    }
+    with pytest.raises(ValueError, match="do not equal MODEL_INPUTS"):
+        model_input_row(FeatureRow.model_validate(v1))
+
+
+def test_missing_counter_brackets_are_listed_missing(
+    rules: Rules, unpromoted: ModelService
+) -> None:
+    record = record_for(feature_row(counters=False), "completed", rules, unpromoted)
+    assert record["missing_inputs"] == [*NOT_LIVE_INPUTS, *FEATURE_NAMES_V2[-4:]]
+    assert model_of(record)["outcome"] in {"predicted", "abstained"}
 
 
 def test_completed_step_gets_rules_and_model(rules: Rules, unpromoted: ModelService) -> None:
@@ -201,7 +232,7 @@ def test_completed_step_gets_rules_and_model(rules: Rules, unpromoted: ModelServ
     assert record["run_id"] == str(RUN)
     assert record["step_id"] == "tool-1"
     assert record["step_state"] == "completed"
-    assert record["feature_version"] == "step-features-v1"
+    assert record["feature_version"] == "step-features-v2"
     assert record["feature_row"] == row.model_dump(mode="json")
     assert record["telemetry_status"] == "present"
     assert record["missing_inputs"] == list(NOT_LIVE_INPUTS)
@@ -266,6 +297,10 @@ def test_step_that_never_executed_still_gets_both_and_lists_every_missing_input(
         "cpu_pressure_max_avg10",
         "cgroup_throttled_usec_delta",
         "telemetry_coverage",
+        "cpu_psi_stall_fraction",
+        "cgroup_psi_stall_fraction",
+        "cgroup_cpu_usage_rate",
+        "cpu_window_seconds",
     ]
     assert record["rules"] == {"version": rules.version, "verdict": "none"}
     assert model_of(record)["outcome"] == "not_scored_step_state"

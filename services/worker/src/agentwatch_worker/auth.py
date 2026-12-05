@@ -118,6 +118,12 @@ class AuthConfig:
             raise ValueError(
                 f"{SERVICE_TOKEN_VARIABLE} must be at least {MIN_SERVICE_TOKEN_LENGTH} characters"
             )
+        if service_token is not None and len(service_token) > MAX_PRESENTED_TOKEN_LENGTH:
+            # `bearer_token` refuses anything longer on every request, so such a token would
+            # start the worker and then answer 401 to everything with nothing pointing at why.
+            raise ValueError(
+                f"{SERVICE_TOKEN_VARIABLE} must be at most {MAX_PRESENTED_TOKEN_LENGTH} characters"
+            )
         if service_token is not None:
             # os.environ turns undecodable bytes into lone surrogates; such a token can never
             # match a presented one, so it must stop startup rather than silently disable itself.
@@ -243,6 +249,17 @@ def forbidden() -> HTTPException:
 
 def require_platform(p: Annotated[Principal, Depends(principal)]) -> Principal:
     if p.kind not in PLATFORM_KINDS:
+        raise forbidden()
+    return p
+
+
+def require_policy_reader(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    """The active concurrency policy's readers: platform principals and SDK keys.
+
+    An agent runner reads the policy before it starts a run, and it may hold an enterprise SDK
+    key. Members have no use for it, and the policy's history and changes stay platform-only.
+    """
+    if p.kind not in (*PLATFORM_KINDS, "sdk_key"):
         raise forbidden()
     return p
 

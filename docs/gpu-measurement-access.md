@@ -47,7 +47,8 @@ bash deploy/diagnostics/measurement-access.sh
 # (or an enterprise SDK key) as AGENTWATCH_API_KEY, or run the worker in open mode (single
 # operator, private network, no enterprise data; it refuses to start beside enterprise accounts):
 #   AGENTWATCH_AUTH_MODE=open uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --port 8090
-# The probe checks GET /readyz, then GET /v1/live/runs?limit=1 with that key if set, and stops
+# The probe checks GET /readyz, then GET /v1/live/runs?limit=1 and
+# GET /v1/policies/concurrency/coding-agent with that key if set, and stops
 # before sampling on a 401. Set AGENTWATCH_API_URL if the API is elsewhere.
 bash deploy/diagnostics/gpu-sampled-llm-run.sh a01-my-run
 python3 -I deploy/diagnostics/summarize_gpu_run.py .data/a01-my-run

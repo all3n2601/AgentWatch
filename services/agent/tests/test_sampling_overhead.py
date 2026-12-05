@@ -4,6 +4,7 @@ import json
 
 import pytest
 from agent_test_doubles import FakeGpu
+from agentwatch_agent.config import RUNNER_VERSION
 from agentwatch_agent.sampling_limits import INTERVAL_FIELDS, LIMITS, judge_sampling
 from agentwatch_agent.sampling_overhead import (
     PROTOCOL,
@@ -166,3 +167,14 @@ def test_service_samplers_are_saved_alongside_host_samplers(mean_task, tmp_path)
     )
     assert len(report["sampling_coverage"]["samplers"]) == 2 * 3
     assert report["sampling_coverage"]["limits"]["samplers"] == 6
+
+
+def test_report_records_the_runner_version_and_each_samplers_final_round(mean_task, tmp_path):
+    report = measure(mean_task, tmp_path, lambda payload: RESPONSE)
+    # The protocol string is unchanged, so only the runner version tells attempts recorded
+    # before and after the final round apart.
+    assert report["protocol"] == PROTOCOL
+    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v5"
+    # One sampler per sampled request, each with its final round.
+    assert report["sampling"]["final_rounds"] == 3
+    assert len(report["sampling_coverage"]["samplers"]) == 3

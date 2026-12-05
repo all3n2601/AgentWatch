@@ -165,7 +165,9 @@ def test_a_held_out_method_on_a_training_task_is_refused(tmp_path, method):
 
 
 def test_a_v2_assignment_is_refused(tmp_path):
-    with pytest.raises(AssignmentError, match="needs a split-v3 assignment"):
+    with pytest.raises(
+        AssignmentError, match="needs a split-v3 or split-v4 or split-v5 assignment"
+    ):
         partition_v3([row("fix-mean-empty", "a")], load_assignment(), FRACTIONS)
 
 

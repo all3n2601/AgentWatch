@@ -137,12 +137,12 @@ def test_every_model_request_and_test_job_is_admitted_under_the_policy(mean_task
     assert saved["cleanup"]["admission_permits_held"] == 0
     assert ADMISSION_LIMITATION in saved["limitations"]
     configuration = saved["configuration"]
-    assert configuration["runner_version"] == RUNNER_VERSION == "agent-runner-v4"
+    assert configuration["runner_version"] == RUNNER_VERSION == "agent-runner-v5"
     assert configuration["admission"]["queue_bounds"]["test_jobs"]["max_queue_length"] == 8
     assert configuration["admission"]["enforcement_scope"] == "runner_process"
 
     report = coverage_report(outcome.evidence_path.parent)
-    assert report["method"] == "coverage-v5"
+    assert report["method"] == "coverage-v6"
     steps = {entry["step_id"]: entry for entry in report["steps"]}
     timing = steps["verify-tests"]["timing"]
     assert timing["admission"] == "admitted"

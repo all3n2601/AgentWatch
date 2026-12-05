@@ -7,7 +7,8 @@ thresholds and the mitigation trade-off are declared in
 the check was run on any model.
 
 ```sh
-make bias-check SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
+make bias-check SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
 ```
 
 ## Slices and measure
@@ -45,6 +46,12 @@ artefact of a lower overall rate). The trade-off is explicit: up-weighting the s
 conditions shifts errors toward the dominant clean and baseline steps.
 
 ## Results (2026-11-15, `split-v3+932b2df410a7`, `bias-v1+…`)
+
+Archival: these models trained on the 14 `step-features-v1` inputs of dataset v1, so they
+rebuild only at a commit up to `8267eb8`, `main` before `step-features-v2`. There run the
+command above without `EVALUATION_CONTRACT`: `eval-contract-v3` is the default and
+`evaluation-contract-v3.toml` does not exist there
+([model training](model-training.md#running-it)).
 
 Unweighted `training-v2+fd027e8a` against condition-weighted `training-v3+71c4dd58` (correct rate,
 steps):

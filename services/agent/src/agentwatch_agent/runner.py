@@ -524,7 +524,9 @@ class AgentRunner:
             # A background thread that died after the last checkpoint still decides the run.
             state, reason = self._absorb_background_errors(errors, state, reason)
             # End steps before stopping threads and removing the workspace, so their finish
-            # ticks do not include shutdown or cleanup time.
+            # ticks do not include shutdown or cleanup time. Stopping a sampler takes its
+            # final round, so every step, terminal by now, has a reading at or after its
+            # finish; the flusher stops last and `_finish` delivers it before the close.
             self._attempt(errors, lambda: self._end_unfinished(steps, state, reason))
             self._attempt(errors, background.close)
             state, reason = self._absorb_background_errors(errors, state, reason)

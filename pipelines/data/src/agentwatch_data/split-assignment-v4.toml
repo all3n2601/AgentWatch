@@ -1,0 +1,27 @@
+# Frozen split-v4 assignment (eval-contract-v4). A change to this file requires split-v5 and a
+# new test split. It keeps every split-v3 rule (ADR 0012) and changes only test_task_groups; see
+# docs/adr/0019-split-v4-second-test-task.md. Decided on 2026-12-04, before any model was trained
+# or scored on the rows of fix-config-precedence, fix-fahrenheit-offset or fix-slug-case.
+version = "split-v4"
+
+# Only rows of these feature definitions are split, as in split-v3.
+feature_versions = ["step-features-v1"]
+
+# A row using one of these methods must be on a declared test task; on any other task the split
+# is refused. Unchanged from split-v3.
+held_out_injection_methods = ["worker_queue_blocker", "prefill-flood-openai-chat-v1"]
+
+# fix-config-precedence joins fix-window-count as a recorded test task, so test holds two task
+# groups. Its split-v1 hash position (0.721) would otherwise put the whole task in validation.
+# fix-median-even stays declared and unseen; it has no replay rows yet. The training tasks are
+# fix-mean-empty, fix-fahrenheit-offset and fix-slug-case, by hash position as before.
+test_task_groups = ["fix-window-count", "fix-median-even", "fix-config-precedence"]
+
+# The A06 natural-overload sweeps stay held out of every split, unchanged from split-v3.
+[held_out_protocol]
+version = "natural-overload-sweep-v1"
+sha256 = [
+  "22e26dc7536fe5e88e3d9ea9f01445a754788ce587b1626d6a4eb055ec4524b9",
+  "1608deee2a3bcb5245b07d73e13e73dcd1e82702ef14aa683ecd94144e0f18cd",
+  "a16b2a1469fbccb94b715ab9718b482b3539776d994efa7e1c4fb4964ddad25e",
+]

@@ -1,9 +1,20 @@
+import json
 import math
+from importlib.resources import files
 
 import pytest
 from agentwatch_attribution.inputs import MODEL_INPUTS
 from agentwatch_data.schema import feature_columns
-from agentwatch_model.features import FEATURES, FeatureError, feature_matrix, preprocessing_contract
+from agentwatch_features import FEATURE_VERSION, FEATURE_VERSION_V2
+from agentwatch_model.features import (
+    COUNTER_INPUTS,
+    FEATURES,
+    STEP_FEATURES_V1_INPUTS,
+    FeatureError,
+    feature_matrix,
+    inputs_for_feature_versions,
+    preprocessing_contract,
+)
 from training_fixtures import featured_row
 
 
@@ -45,3 +56,32 @@ def test_preprocessing_contract_records_what_serving_must_reproduce():
     assert contract["missing_values"].startswith("NaN")
     assert contract["booleans"] == "true is 1.0, false is 0.0"
     assert contract["training_version"] == "training-v1+abc" and contract["dataset_version"] == "d"
+
+
+def test_each_recorded_feature_definition_names_its_own_inputs():
+    """A pair is scored with the inputs of the one feature definition it was trained on: the
+    14 step-features-v1 inputs (the frozen M03/M04 pair) are the first 14 current inputs."""
+    assert inputs_for_feature_versions([FEATURE_VERSION_V2]) == FEATURES
+    assert inputs_for_feature_versions([FEATURE_VERSION]) == STEP_FEATURES_V1_INPUTS
+    assert STEP_FEATURES_V1_INPUTS == FEATURES[:14] and FEATURES[14:] == COUNTER_INPUTS
+    v1_contract = json.loads(
+        (files("agentwatch_data") / "contracts" / "steps-v1.3.json").read_text()
+    )
+    v1_columns = [c["name"] for c in v1_contract["columns"] if c["role"] == "feature"]
+    assert list(STEP_FEATURES_V1_INPUTS) == v1_columns
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [None, [], ["step-features-v9"], [FEATURE_VERSION, FEATURE_VERSION_V2], FEATURE_VERSION, [1]],
+)
+def test_no_single_known_feature_definition_has_no_inputs(recorded):
+    with pytest.raises(ValueError, match="is not exactly one of"):
+        inputs_for_feature_versions(recorded)
+
+
+def test_a_matrix_of_given_inputs_reads_only_those_columns():
+    row = dict.fromkeys(STEP_FEATURES_V1_INPUTS, 1.0) | {"cgroup_available": True}
+    assert feature_matrix([row], STEP_FEATURES_V1_INPUTS).shape == (1, 14)
+    with pytest.raises(FeatureError, match="cpu_psi_stall_fraction"):
+        feature_matrix([row])

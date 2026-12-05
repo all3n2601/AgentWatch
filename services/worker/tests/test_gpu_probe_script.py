@@ -13,7 +13,8 @@ REFUSED_MESSAGE = "refused the probe"
 
 @pytest.fixture
 def probe(tmp_path):
-    """Run the script with a `curl` that answers 200 to /readyz and 401 to the probe route."""
+    """Run the script with a `curl` that answers 200 to /readyz, `live` to the live route and
+    `policy` to the policy route (both 401 unless given)."""
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     log = tmp_path / "curl.log"
@@ -23,17 +24,22 @@ def probe(tmp_path):
         'echo "ARGS: $*" >> "$STUB_LOG"\n'
         'if [[ " $* " == *" -K "* ]]; then cat >> "$STUB_LOG"; fi\n'
         'for argument in "$@"; do [[ $argument == *readyz ]] && exit 0; done\n'
-        "printf 401\n"
+        'for argument in "$@"; do\n'
+        '  if [[ $argument == *policies* ]]; then printf "${STUB_POLICY_STATUS:-401}"; exit 0; fi\n'
+        "done\n"
+        'printf "${STUB_LIVE_STATUS:-401}"\n'
     )
     stub.chmod(0o755)
 
-    def run(key: str | None) -> tuple[int, str, str]:
+    def run(key: str | None, live: int = 401, policy: int = 401) -> tuple[int, str, str]:
         environment = {
             "PATH": f"{stub_dir}:{os.environ['PATH']}",
             "HOME": str(tmp_path),
             "STUB_LOG": str(log),
             "OLLAMA_URL": "http://127.0.0.1:1",
             "AGENTWATCH_API_URL": "http://127.0.0.1:1",
+            "STUB_LIVE_STATUS": str(live),
+            "STUB_POLICY_STATUS": str(policy),
         }
         if key is not None:
             environment["AGENTWATCH_API_KEY"] = key
@@ -56,6 +62,20 @@ def test_a_well_formed_key_reaches_curl_through_stdin_not_argv(probe):
     assert REFUSED_MESSAGE in stderr and REJECTED_MESSAGE not in stderr
     assert 'header = "Authorization: Bearer aw_live_abc-123.XYZ"' in log
     assert not any("aw_live_abc" in line for line in log.splitlines() if line.startswith("ARGS"))
+
+
+def test_a_key_the_policy_route_refuses_is_refused_before_the_run(probe):
+    code, stderr, log = probe("aw_live_abc-123.XYZ", live=200, policy=403)
+    assert code == 2
+    assert "refused GET /v1/policies/concurrency/coding-agent (status 403)" in stderr
+    assert "--no-policy" in stderr and "aw_live_abc" not in stderr
+    assert log.count("Bearer aw_live_abc-123.XYZ") == 2  # the live route and the policy route
+
+
+def test_an_unexpected_policy_status_is_refused_not_ignored(probe):
+    code, stderr, _ = probe("aw_live_abc-123.XYZ", live=200, policy=500)
+    assert code == 2
+    assert "status 500; expected 200" in stderr
 
 
 def test_no_key_sends_no_header(probe):

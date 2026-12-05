@@ -1,4 +1,4 @@
-"""Replay release rows: labels joined to step-features-v1, tested with synthetic experiments only."""
+"""Replay release rows: labels joined to step-features-v2, tested with synthetic experiments only."""
 
 import json
 from datetime import UTC, datetime
@@ -18,6 +18,7 @@ from agentwatch_data.replay_rows import (
 )
 from agentwatch_data.schema import SCHEMA_VERSION, feature_columns, validate_rows
 from replay_fixtures import (
+    COUNTER_RATES,
     DEFAULT_STEPS,
     configuration_digest,
     live_id,
@@ -77,11 +78,43 @@ def row_for(rows: list[dict], index: int, step_id: str) -> dict:
     return next(r for r in rows if r["replay_index"] == index and r["step_id"] == step_id)
 
 
+V2_COUNTERS = {
+    "cpu_psi_stall_fraction": COUNTER_RATES["cpu.psi.some.total_usec.v1"],
+    "cgroup_psi_stall_fraction": COUNTER_RATES["cpu.cgroup.psi.some.total_usec.v1"],
+    "cgroup_cpu_usage_rate": COUNTER_RATES["cpu.cgroup.usage_usec.v1"],
+}
+
+
+def test_counter_features_bracket_every_labeled_step_from_the_tool_hosts_counters(tmp_path, config):
+    rows, rejections = experiment_rows(experiment(tmp_path, counters=True), config)
+    assert rows and all(not found for found in rejections.values())
+    for row in rows:
+        for name, rate in V2_COUNTERS.items():
+            assert row[name] == pytest.approx(rate), (row["step_id"], name)
+        # The bracket covers the step and ends within one sampling interval after it.
+        assert row["execution_seconds"] <= row["cpu_window_seconds"]
+        assert row["cpu_window_seconds"] <= row["execution_seconds"] + 0.25
+    model = row_for(rows, CONTENDED, "model-call-1")
+    # step-features-v1 has no reading for a model call: its samples are on the tool host.
+    assert model["telemetry_status"] == "empty" and model["cpu_pressure_available"] is False
+    assert model["cpu_psi_stall_fraction"] == pytest.approx(0.1)
+
+
+def test_counters_change_no_step_features_v1_column(tmp_path, config):
+    with_counters, _ = experiment_rows(experiment(tmp_path / "a", counters=True), config)
+    without, _ = experiment_rows(experiment(tmp_path / "b"), config)
+    v1_columns = feature_columns()[:14]
+    assert [{n: r[n] for n in v1_columns} for r in with_counters] == [
+        {n: r[n] for n in v1_columns} for r in without
+    ]
+    assert all(r[name] is None for r in without for name in feature_columns()[14:])
+
+
 def test_labeled_steps_get_features_from_their_own_replay(tmp_path, config):
     directory = experiment(tmp_path)
     rows, rejections = experiment_rows(directory, config)
 
-    assert rows and all(r["feature_version"] == "step-features-v1" for r in rows)
+    assert rows and all(r["feature_version"] == "step-features-v2" for r in rows)
     assert {r["kind"] for r in rows} == {"agent_replay"}
     assert [(r["replay_index"], r["step_id"]) for r in rows] == [
         (index, step_id) for index in LABELED_REPLAYS for step_id in LEAF_STEPS
@@ -248,6 +281,29 @@ def test_missing_feature_row_rejects_only_that_step(tmp_path, config):
     (rejection,) = rejections["replay_features"]
     assert rejection.origin == origin(CONTENDED, "tool-call-1")
     assert rejection.reason.startswith("feature_row_missing:")
+
+
+def test_an_overflowing_counter_rejects_only_the_step_it_brackets(tmp_path, config):
+    directory = experiment(tmp_path, counters=True)
+    path = journal_path(directory, CONTENDED)
+    lines = read_lines(path)
+    host = [
+        line["payload"]
+        for line in lines
+        if line["kind"] == "record"
+        and line["payload"].get("metric") == "cpu.psi.some.total_usec.v1"
+    ]
+    # The last reading closes the last step's bracket (tool-call-1); its gain has no finite rate.
+    max(host, key=lambda payload: payload["tick_ns"])["value"] = 1e308
+    write_lines(path, lines)
+
+    rows, rejections = experiment_rows(directory, config)
+    assert len(rows) == 2 * len(LABELED_REPLAYS) - 1
+    assert (CONTENDED, "model-call-1") in {(r["replay_index"], r["step_id"]) for r in rows}
+    (rejection,) = rejections["replay_features"]
+    assert rejection.origin == origin(CONTENDED, "tool-call-1")
+    assert rejection.reason.startswith("feature_row_missing:")
+    assert "step-features-v2 validation" in rejection.reason
 
 
 def test_swapped_journals_never_attribute_features_to_the_wrong_replay(tmp_path, config):

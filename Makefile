@@ -62,7 +62,7 @@ add-evidence: ## Validate recorded run directories or replay experiment director
 dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential)
 	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)
 
-VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.3.pbtxt
+VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.4.pbtxt
 LATEST_RELEASE = $(DATA).releases --output $(DATASET_OUTPUT)
 
 validate-dataset: ## Check the newest published release with the TFDV quality gate (Python 3.13; exits 1 on anomalies)
@@ -105,10 +105,11 @@ optimization-gates: ## Judge an optimization experiment against the contract's g
 	$(if $(EXPERIMENT),,$(error Set EXPERIMENT to an optimization experiment directory))
 	$(DATA).optimization_gates "$(EXPERIMENT)" --contract $(OPTIMIZATION_CONTRACT) $(if $(OVERHEAD_VERDICT),--overhead-verdict "$(OVERHEAD_VERDICT)") $(if $(ADMISSION_VERDICT),--admission-verdict "$(ADMISSION_VERDICT)")
 
-overhead-verdict: ## Judge one host's saved overhead, sampling-overhead or admission-overhead attempts against the contract's instrumentation or admission overhead budget (ATTEMPTS="a.json b.json" HOST_LABEL=name; paths with spaces: run the module directly)
+overhead-verdict: ## Judge one host's saved overhead, sampling-overhead or admission-overhead attempts against the contract's instrumentation or admission overhead budget (ATTEMPTS="a.json b.json" HOST_LABEL=name ACCEPTANCE_PROTOCOL=the protocol they were measured under; deviated attempts or paths with spaces: run the module directly)
 	$(if $(ATTEMPTS),,$(error Set ATTEMPTS to overhead.json or sampling-overhead.json files))
 	$(if $(HOST_LABEL),,$(error Set HOST_LABEL to a short name for the host the attempts were measured on))
-	$(DATA).overhead_verdict $(ATTEMPTS) --contract $(OPTIMIZATION_CONTRACT) --host-label "$(HOST_LABEL)"
+	$(if $(ACCEPTANCE_PROTOCOL),,$(error Set ACCEPTANCE_PROTOCOL to the acceptance protocol the attempts were measured under: instrumentation-overhead-acceptance-v1 or -v2))
+	$(DATA).overhead_verdict $(ATTEMPTS) --contract $(OPTIMIZATION_CONTRACT) --host-label "$(HOST_LABEL)" --acceptance-protocol "$(ACCEPTANCE_PROTOCOL)"
 
 RULE_BASELINE_OUTPUT ?= .data/rule-baseline
 
@@ -160,9 +161,18 @@ model-pipeline-run: ## Run the model pipeline image; outputs and MLflow land in 
 
 CALIBRATION_OUTPUT ?= .data/calibration
 
+# Evidence for the overhead and latency gates (docs/evaluation-contract.md): OVERHEAD_VERDICTS is a
+# space-separated list of overhead-verdict.json files the overhead-evidence.toml declaration accepts;
+# it is split on spaces, so give relative paths without spaces (for other paths, run the module with
+# --overhead-verdict). LATENCY_REPORT and LATENCY_SHA256 name an attribution-latency report of the
+# calibrated pair; each is passed only when set, so giving one without the other exits 2.
+OVERHEAD_VERDICTS ?=
+LATENCY_REPORT ?=
+LATENCY_SHA256 ?=
+
 calibrate: ## Calibrate the trained candidates on validation and score abstention on test (SPLIT=the split train-candidates used; blocked runs exit 1)
 	@test -n "$(SPLIT)" || { echo "Set SPLIT to the split train-candidates used: make calibrate SPLIT=<split.json>" >&2; exit 2; }
-	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT)
+	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)") $(if $(LATENCY_SHA256),--attribution-latency-sha256 "$(LATENCY_SHA256)")
 
 HELD_OUT_SCORES_OUTPUT ?= .data/a06-scoring/scores
 SWEEP_ROOT ?= data/held-out/a06-20261111/capacity-sweeps
