@@ -186,6 +186,9 @@ What this shows, without claiming more:
   latency, the expected model pair.
 - Slices: by experiment condition, and steps with any missing feature against complete steps,
   with a per-feature count of missing readings (accuracy, abstention rate and calibrated ECE).
+  `missing_features.by_class` counts, per labelled class, the scored steps, those missing any
+  feature and those missing each feature, so a class whose evidence is missing more often than
+  the overall rate (such as `cpu_sandbox`'s counter features) is visible.
 - While the calibration is unfitted, every calibrated metric (ECE, mean confidence, slice ECE)
   is null and the raw-score values are reported under `_uncalibrated` names; calibration and
   abstention are inconclusive. A measured

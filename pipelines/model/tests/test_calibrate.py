@@ -244,6 +244,19 @@ def test_missing_features_are_reported_as_their_own_slice(tmp_path):
     assert missing["missing_any"]["steps"] == 30 and missing["complete"]["steps"] == 90
     assert missing["steps_missing_each_feature"]["queue_seconds"] == 30
     assert missing["missing_any"]["ece_calibrated"] is not None
+    # The same counts per labelled class add up to the overall ones.
+    by_class = missing["by_class"]
+    expected = {}
+    for row in test:
+        expected[row["label_resource"]] = expected.get(row["label_resource"], 0) + 1
+    assert {label: block["steps"] for label, block in by_class.items()} == expected
+    assert sum(block["missing_any"] for block in by_class.values()) == 30
+    for label, block in by_class.items():
+        rows = [row for row in test if row["label_resource"] == label]
+        assert block["missing_each_feature"]["queue_seconds"] == sum(
+            row["queue_seconds"] is None for row in rows
+        )
+        assert block["missing_each_feature"]["cpu_seconds"] == 0
 
 
 def test_early_stopping_on_the_fit_split_is_recorded_as_a_limitation(tmp_path):
