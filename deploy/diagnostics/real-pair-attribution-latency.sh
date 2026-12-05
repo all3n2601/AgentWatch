@@ -35,6 +35,9 @@ calibration=$(cd "$2" && pwd)
 # history: latency_database.py refuses a shared name, a non-loopback host and any URL parameter
 # that could choose another database or server. After `uv sync` it also refuses a database that
 # already holds runs.
+# libpq also reads these from the environment, and they could point a connection at another
+# server, database or service than the URL names; the checks and the worker use the URL alone.
+unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS   PGTARGETSESSIONATTRS PGLOADBALANCEHOSTS
 script_dir=$(cd "$(dirname "$0")" && pwd)
 database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
 if ! database_name=$(python3 "$script_dir/latency_database.py" url "$database_url"); then
@@ -184,9 +187,12 @@ if ! uv sync --frozen --all-packages >"$out/uv-sync.log" 2>&1; then
   echo "uv sync failed; see $out/uv-sync.log" >&2
   exit 2
 fi
-if ! refusal=$("$python_bin" "$script_dir/latency_database.py" empty "$database_url" 2>&1); then
-  echo "$refusal" >&2
-  echo "refused=$refusal" >>"$out/session.txt"
+# The reason goes to the terminal only: a failing check could print host paths, which the
+# evidence folder must not hold.
+"$python_bin" "$script_dir/latency_database.py" empty "$database_url"
+check_status=$?
+if [ "$check_status" -ne 0 ]; then
+  echo "refused=database check failed with exit status $check_status (reason on the terminal)"     >>"$out/session.txt"
   exit 2
 fi
 
@@ -246,14 +252,20 @@ forward_signal() {
   fi
 }
 wait_for_tool() {
-  local code
+  local code again
   while :; do
     wait "$tool_pid"
     code=$?
-    # A trapped signal interrupts `wait` (status above 128) while the tool is still finishing.
-    if [ "$code" -gt 128 ] && kill -0 "$tool_pid" 2>/dev/null; then
-      continue
+    [ "$code" -le 128 ] && return "$code"
+    # Above 128: a trapped signal interrupted `wait`, or the tool ended on a signal.
+    if kill -0 "$tool_pid" 2>/dev/null; then
+      continue # still finishing its report
     fi
+    # It exited, perhaps just after the interrupted wait. Bash keeps a reaped child's status, so
+    # one more wait returns it; 127 means it was already returned, and `code` is that status.
+    wait "$tool_pid"
+    again=$?
+    [ "$again" -ne 127 ] && code=$again
     return "$code"
   done
 }
@@ -271,6 +283,10 @@ else
   "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}" &
 fi
 tool_pid=$!
+# A signal that arrived before the tool's process ID was known is passed on now.
+if [ -n "$stop_signal" ]; then
+  kill -s TERM "$tool_pid" 2>/dev/null
+fi
 wait_for_tool
 status=$?
 trap - TERM HUP INT

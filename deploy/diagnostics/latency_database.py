@@ -55,9 +55,9 @@ def database_name(url_text: str) -> str:
         raise Refused(
             f"Name the host and database in the URL only, without a {chosen[0]} parameter"
         )
-    # libpq reads a comma-separated host list; one loopback host only.
-    hosts = url.netloc.rpartition("@")[2]
-    if "," in hosts or not url.hostname:
+    # libpq splits the user from the host at the first "@" and reads "," as a host list, while
+    # urlsplit splits at the last "@": allow one "@" and no "," so both read the same host.
+    if url.netloc.count("@") > 1 or "," in url.netloc or not url.hostname:
         raise Refused("The database URL must name one loopback host, such as 127.0.0.1")
     if not is_loopback(url.hostname):
         raise Refused(
@@ -88,12 +88,39 @@ def require_no_runs(connection) -> None:
             )
 
 
+def require_local_connection(info, name: str) -> None:
+    """Refuse a connection that libpq did not make to the named database on this machine.
+
+    The URL check cannot see libpq's environment (PGHOSTADDR, PGSERVICE and the like; the
+    wrapper unsets them), so the connection actually made is checked too: a Unix-domain socket,
+    or a loopback address."""
+    from psycopg import NotSupportedError
+
+    host = info.host or ""
+    if not host.startswith("/"):
+        try:
+            address = info.hostaddr or host
+        except NotSupportedError:  # libpq before 12 cannot report the address; judge the host
+            address = host
+        if not is_loopback(address):
+            raise Refused(
+                f"The measurement database connection went to {address!r}, not a loopback "
+                "address; unset PGHOST, PGHOSTADDR and PGSERVICE"
+            )
+    if info.dbname != name:
+        raise Refused(
+            f"The connection opened database {info.dbname!r}, not the URL's {name!r}; unset "
+            "PGDATABASE and PGSERVICE"
+        )
+
+
 def check_empty(url_text: str) -> None:
     import psycopg
 
-    database_name(url_text)
+    name = database_name(url_text)
     try:
         with psycopg.connect(url_text, connect_timeout=CONNECT_TIMEOUT_SECONDS) as connection:
+            require_local_connection(connection.info, name)
             require_no_runs(connection)
     except psycopg.Error as error:
         raise Refused(
