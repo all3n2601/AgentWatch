@@ -151,6 +151,7 @@ The metric registry (`METRICS` in `agentwatch_sdk.live`) accepts:
 | `gpu.gpm.{graphics_active,sm_util,sm_occupancy,tensor_active,dram_bw_util,fp32_util,fp16_util}.v1` | `inference` | percent 0–100 | NVML GPM activity over the Windows-side exporter's latest window |
 | `gpu.gpm.pcie_tx.v1`, `gpu.gpm.pcie_rx.v1` | `inference` | mebibytes_per_second ≥ 0 | PCIe throughput over that window |
 | `inference.server_cgroup.cpu.psi.some.total_usec.v1`, `….psi.full.total_usec.v1` | `inference` | microseconds ≥ 0 | Cumulative PSI `some` and `full` stall time of the model server container's own cgroup, read at each model call's edges |
+| `inference.server_cgroup.read_seconds.v1` | `inference` | seconds ≥ 0 | How long that edge reading's read took, between the ticks around it |
 
 The three cumulative CPU counters (A04, [ADR 0005](adr/0005-cpu-counters-retrieval-timing-and-step-correlation.md))
 measure a window by their increase across it; any decrease is a reset with no delta. Host PSI
@@ -170,8 +171,9 @@ exporter's latest window, ending before the sample's tick, and a window is never
 Model server cgroup entries (agent-runner-v6,
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) are not sampled on the
 cadence: the runner reads them just before each model call starts and just after it ends, on
-the call's own inference resource, so their increase between a call's two readings covers that
-call; they include any competing request the server handled. New signals (for
+the call's own inference resource, at the midpoint tick of each read, with the read's duration,
+so their increase between a call's two readings covers that call; they include any competing
+request the server handled. New signals (for
 example retrieval) need new versioned names; a definition never changes meaning in place. The change is additive, but an older
 service refuses metrics it does not define, and **every** agent `run` sends all of them
 (the model server cgroup entries only with a cgroup reader configured): it

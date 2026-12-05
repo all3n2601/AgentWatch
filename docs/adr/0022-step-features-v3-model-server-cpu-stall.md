@@ -1,8 +1,8 @@
 # 0022: step-features-v3 reads the model server's cgroup CPU stall at each model call's edges
 
 Date: December 5, 2026. Status: proposed on the local branch `feature/model-server-cpu-stall`
-(not pushed or reviewed). Adds runner `agent-runner-v6`, coverage method `coverage-v7`, two
-live-contracts-v1 metrics, the Compose service `model-server-cgroup-reader` and feature version
+(not pushed; review findings of 2026-12-05 applied). Adds runner `agent-runner-v6`, coverage
+method `coverage-v7`, three live-contracts-v1 metrics, the Compose service `model-server-cgroup-reader` and feature version
 `step-features-v3`. Keeps `step-features-v1`, `step-features-v2`, every dataset schema, split
 assignment and evaluation contract unchanged.
 
@@ -55,27 +55,45 @@ the cgroup counters describe the runner.
   `AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL`), the runner resolves `--model-server-container`
   (default `agentwatch-ollama-1` or `agentwatch-vllm-1` by backend) during setup, before the run
   is registered, with `docker inspect` (`docker`, then `docker.exe`; 10 s timeout, no shell; the
-  helper `docker_inspect` is now shared with `vllm_launch`). It is `resolved` only if the
-  container is running and publishes the model endpoint's port on loopback, so the cgroup read is
-  the server the run calls. Evidence keeps the ID, `StartedAt` and the reason when unresolved.
+  helper `docker_inspect` is now shared with `vllm_launch`; the name is passed after `--` and
+  must be nonblank and not start with `-`). It is `resolved` only if the model endpoint's host is
+  loopback (`localhost` or a loopback address; a remote endpoint is never resolved, because a
+  local container publishing the same port number is not the server the run calls), the
+  container's ID is exactly 64 lowercase hex characters, and the container is running and
+  publishes the endpoint's port on loopback. Evidence keeps the endpoint host, the ID,
+  `StartedAt`, and the reason when unresolved.
 - **Readings, per model call.** Just before a model call's step starts (after any admission
   wait) and just after it ends (right after the terminal event, before the placement read), the
-  runner takes a tick and reads the reader within 0.2 s. Each reading is two ResourceSamples of
-  the call's own inference resource at that tick:
+  runner reads the reader within 0.2 s, taking a tick just before and just after the read. The
+  reading's tick is their midpoint, so each total is within half the read's duration of its
+  tick. Each reading is three ResourceSamples of the call's own inference resource at that tick:
   `inference.server_cgroup.cpu.psi.some.total_usec.v1` and
   `inference.server_cgroup.cpu.psi.full.total_usec.v1` (class `inference`, microseconds, minimum
-  0). They are bracketing counter readings on the call's edges, not samples on the cadence; a
+  0), and `inference.server_cgroup.read_seconds.v1` (seconds, minimum 0), the read's duration
+  between its two ticks (measured whenever a read was made, even one that failed). They are
+  bracketing counter readings on the call's edges, not samples on the cadence; a
   call shorter than the 0.25 s sampling interval is covered. Tool and retrieval steps get none.
 - **Never zero for missing.** A reading that cannot be measured is emitted with a reason:
   `unavailable` (container unresolved, reader unreachable or timed out, cgroup gone, or a cgroup
   ID different from the call's start reading, which is a restart or recreation during the call),
   `unsupported` (no `cpu.pressure`, or no `full` line) or `malformed` (a reply or file that does
-  not parse, a total that is not a whole non-negative count). Nothing is read when no reader is
+  not parse, a total that is not a whole non-negative count). Every transport or HTTP failure,
+  including a truncated reply, is `unavailable` for that reading and never fails the run. Nothing is read when no reader is
   configured, and evidence says `not_configured`.
-- **Versions.** `agent-runner-v6`; `RunConfiguration.model_call_counters` names the two metrics
-  when a reader is configured, so a configured run has another configuration digest. The sample
-  budget counts 4 records per allowed model call. Evidence adds `model_server_cpu` (identity,
-  availability counts, read cost) and each model call's start and end reading.
+- **Bounds, declared on 2026-12-05 before any reading was recorded.** A bracket is used only if
+  both reads' durations are measured and together at most 10% of the span between the two
+  midpoint ticks (`MAX_READ_SHARE_OF_SPAN`), so the timing error is at most 5% of the span. A
+  stall fraction above 1.05 (`STALL_FRACTION_TOLERANCE`), which that error cannot produce, is
+  null, not kept. Under contention the end read can approach the 0.2 s timeout; on a 0.5 s call
+  that would otherwise give a fraction near 1.3. `step-features-v3` and `coverage-v7` declare
+  the same values (a contract test compares them); `coverage-v7` reports why each fraction is
+  null.
+- **Versions.** `agent-runner-v6`; `RunConfiguration.model_call_metrics` names the three
+  metrics when a reader is configured, so a configured run has another configuration digest. The
+  sample budget counts 6 records per allowed model call (`config.model_call_records`, used by the
+  runner, the configuration and the capacity sweep). Evidence adds `model_server_cpu` (identity,
+  availability counts, `read_latency`: reads, timeouts, median, p95 and maximum read seconds;
+  and read cost) and each model call's start and end reading.
   `coverage-v7` keeps these readings out of `sampling`, the cadence limits and every step
   window, and reports them per model call, matched by the ticks the evidence records.
 - **`step-features-v3`** (`agentwatch_features.live_v3`) is every `step-features-v2` input,
@@ -84,11 +102,13 @@ the cgroup counters describe the runner.
   among the readings of the step's own resource, service and clock, then tied to this call: the
   start reading is not older than the step's submission, and neither reading is more than 1 s
   from the edge it bounds. The value is the counter's gain over the bracket span in
-  microseconds. It is null for every other step type, for journals without the readings (every
-  run before `agent-runner-v6` and runs without a reader), and for any missing, unmeasured,
-  decreasing, distant or zero-span bracket, so existing journals still yield a v3 row for every
-  step with a v2 row. `FeatureRowV3` adds `model_server_sample_ids`. A model call still waiting
-  for its end reading is listed in `open_bracket_step_ids`.
+  microseconds, under the bounds above. It is null for every other step type, for journals
+  without the readings (every run before `agent-runner-v6` and runs without a reader), and for
+  any missing, unmeasured, decreasing, distant, zero-span, slowly read or impossible bracket, so
+  existing journals still yield a v3 row for every step with a v2 row. A feature row carries no
+  reason for a null; the coverage report does. `FeatureRowV3` adds `model_server_sample_ids`
+  (the readings, then the reads' durations). A started model call still waiting for its end
+  reading is listed in `open_bracket_step_ids`.
 
 **Consequences.**
 
@@ -105,7 +125,11 @@ the cgroup counters describe the runner.
   then refused at load), worker serving of v3 with the open-bracket rule above, and the web view.
   `split-assignment-v6.toml` and every frozen contract stay as they are.
 - **Recording.** Only runs recorded with the reader running and configured carry the inputs.
-  The ~79k existing rows keep them null; LightGBM treats them as missing. Whether enough new
+  The ~79k existing rows keep them null; LightGBM treats them as missing. Missing readings may
+  cluster on contended runs: a starved reader or runner answers slowly, so reads time out or
+  exceed the read-share bound exactly when contention is high. A pilot must report the null rate
+  per condition (`model_server_cpu.read_latency` and the coverage reasons) before the inputs
+  are trusted; a model could otherwise learn missingness itself as the contention signal. Whether enough new
   runs of the weak case exist to learn from them is a data question for the next dataset.
 - **Overhead.** The readings add about 1 ms of reader time per model call (half inside the call's
   queue time, half before the next step is submitted) plus a `docker inspect` during setup. This
@@ -123,8 +147,8 @@ the cgroup counters describe the runner.
 - The stall is the container's: it includes competing requests the server handled during the
   call, and the reads themselves (about 1 ms against calls of 0.2 s or more). It says the server
   waited for CPU, not which process caused it.
-- Each reading's tick is taken just before the read, so each edge's counter value is about a
-  millisecond later than its tick; the span uses the ticks.
+- A total is read at an unknown instant inside its read; with midpoint ticks and the read-share
+  bound the span's error is at most 5%, and the fraction keeps that uncertainty.
 - A call ended by cancellation is closed after the run stops and has no end reading (null).
 - A restart between runs is caught by resolution and the cgroup ID; a restart between two calls
   is not an error (each call has its own pair of readings). A counter that only grew past its

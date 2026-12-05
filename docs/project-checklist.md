@@ -395,7 +395,7 @@ These can be completed before adding an agent.
   recorded with `agent-runner-v5` can be promoted; earlier overhead results do not cover the
   final round.
 - [ ] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
-  `feature/model-server-cpu-stall`, local, not pushed or reviewed;
+  `feature/model-server-cpu-stall`, local, not pushed; reviewed by an agent;
   [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)): on split-v6 validation
   (`steps-v1.4+5b53b93abed8`), CPU-slowed model calls whose sandbox cgroup stall reads below
   0.01 are 44 steps at recall 0.27, 32 of 77 `cpu_sandbox` misses; no v2 input sees the model
@@ -424,6 +424,17 @@ These can be completed before adding an agent.
   model trained on `agent-runner-v6` data can be promoted; and nothing uses `step-features-v3`
   yet: it needs `steps-v1.5`, a `split-v7`, `eval-contract-v7`, 20 `MODEL_INPUTS` and v3
   serving (ADR 0022).
+  2026-12-05 (same branch, review fixes, local): each edge reading's tick is its read's
+  midpoint and the read's duration is a third registered metric
+  (`inference.server_cgroup.read_seconds.v1`); declared before any data, a bracket whose two
+  reads together exceed 10% of its span, or whose stall fraction exceeds 1.05, gives null in
+  `step-features-v3` and a reason in `coverage-v7`. A truncated or broken reader reply is an
+  `unavailable` reading, never a runner error; a non-loopback model endpoint is never tied to a
+  local container; container IDs must be 64 lowercase hex characters and container names are
+  passed after `--`; `model_server_cpu.read_latency` reports reads, timeouts and read-time
+  percentiles, because missing readings may cluster on contended runs (the pilot must report the
+  null rate per condition). Full suite in WSL Ubuntu: 4,564 passed, 32 skipped (the same 28
+  Docker sandbox and 4 DVC-data skips); Ruff check clean and the touched files formatted.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

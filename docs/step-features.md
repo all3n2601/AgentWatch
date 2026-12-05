@@ -179,18 +179,26 @@ is idle, so v2's counters cannot see the server waiting for CPU; these can.
 For each metric, the bracket is found with v2's rule (`bracket_stream`), but only among
 readings of the step's own resource, service and clock, and then tied to this call: the start
 reading must not precede the step's submission, and neither reading may be more than 1 s
-(`MAX_EDGE_GAP_NS`) from the edge it bounds. A value is null, never zero, for every step that is
+(`MAX_EDGE_GAP_NS`) from the edge it bounds. Each reading's tick is its read's midpoint, and
+the runner records the read's duration (`inference.server_cgroup.read_seconds.v1`) at the same
+tick. Declared before any reading was recorded (ADR 0022): both durations must be measured and
+together at most 10% of the bracket span (`MAX_READ_SHARE_OF_SPAN`), and a fraction above 1.05
+(`1 + STALL_FRACTION_TOLERANCE`) is null rather than kept. A value is null, never zero, for every step that is
 not a model call, for model calls in journals without these readings (every run before
 `agent-runner-v6`, and runs without a reader), and when a bracketing reading is absent, not
 measured (an unreachable reader, a container restarted during the call, a kernel without
-`full`), decreasing, too far from its edge, or the bracket has zero length. So every step with
-a v2 row has a v3 row. Values are finite and at least 0; a measured zero gain stays `0.0`.
+`full`), decreasing, too far from its edge, read too slowly against the span, or the bracket
+has zero length. So every step with a v2 row has a v3 row. Values are finite, at least 0 and at
+most 1.05; a measured zero gain stays `0.0`. A row carries no reason for a null; the agent's
+coverage report does.
 
 `FeatureRowV3` keeps every v2 envelope field and meaning and adds `model_server_sample_ids`:
-the start and end reading of each model server feature with a value, in the metric order above.
+the start and end reading of each model server feature with a value, in the metric order above,
+then the reads' durations they used.
 It rejects these features on any step other than an executed model call, and a feature without
 its two readings. `compute_feature_rows_v3` lists a model call whose end reading has not
-arrived in `open_bracket_step_ids`, beside v2's waiting steps; a call ended by cancellation
+arrived in `open_bracket_step_ids`, beside v2's waiting steps (a call that never started never
+waits); a call ended by cancellation
 never gets one, so a live scorer would wait for it until the run closes.
 
 ## Verification and limitations
