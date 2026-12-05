@@ -44,7 +44,7 @@ content_sha256 = "a73ff8c41c392721b34c99ac80998d1f6d46dca480c2d619827f22db9ba1da
 [[task]]
 name = "fix-duration-hours"
 revision = 1
-content_sha256 = "c46ca26468d528446bc291e1feb6000d495b42c46b57501a5b56285838301b71"
+content_sha256 = "04a135b93ef0f365e1b11c261c5adb5254ef2e1a79f420c515d5ffaf36843fe9"
 
 [[task]]
 name = "fix-limit-default"
@@ -69,4 +69,4 @@ content_sha256 = "3298181021f6f59d15d981b0431a47029ac1c63e4297137bd94b6019a5d656
 [[task]]
 name = "fix-tag-spaces"
 revision = 1
-content_sha256 = "bf5f0c5e15116f361562fbb31974c9f7cd57324a3f8e1b2c743a09748036940c"
+content_sha256 = "0a1b12b3af1ff3fe2725f150cdb1f9da743a7a595a97a23ba4bf9dc16ea402bd"

@@ -9,7 +9,7 @@ from agentwatch_sandbox.project_tests import run_project_tests
 
 CORRECT_PATCH = {
     "fix-config-precedence": "environment-over-file",
-    "fix-duration-hours": "add-hours",
+    "fix-duration-hours": "hour-is-3600-seconds",
     "fix-export-separator": "join-with-comma",
     "fix-fahrenheit-offset": "scale-then-add-offset",
     "fix-limit-default": "default-limit-fifty",
@@ -20,7 +20,7 @@ CORRECT_PATCH = {
     "fix-price-rounding": "round-half-up",
     "fix-rank-ties": "score-down-then-name-up",
     "fix-slug-case": "lowercase-words",
-    "fix-tag-spaces": "collapse-spaces",
+    "fix-tag-spaces": "lowercase-trim-and-single-inner-spaces",
     "fix-window-count": "include-final-window",
 }
 # The reference document that states the behavior the correct patch implements.

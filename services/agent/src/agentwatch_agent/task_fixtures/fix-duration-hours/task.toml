@@ -8,8 +8,8 @@ pass.
 """
 
 [[patches]]
-id = "add-hours"
-description = "Accept h as a unit of 3600 seconds"
+id = "hour-is-3600-seconds"
+description = "Accept h as a unit of 3600 seconds, so 2h is 7200 seconds as documented"
 file = "units.py"
 find = """
 UNIT_SECONDS = {"s": 1, "m": 60}
@@ -19,8 +19,8 @@ UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 """
 
 [[patches]]
-id = "add-hours-of-sixty-seconds"
-description = "Accept h as a unit of 60 seconds"
+id = "hour-is-60-seconds"
+description = "Accept h as a unit of 60 seconds, so 2h is 120 seconds"
 file = "units.py"
 find = """
 UNIT_SECONDS = {"s": 1, "m": 60}
