@@ -461,6 +461,15 @@ These can be completed before adding an agent.
   group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
   passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
   `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (branch `feature/overhead-protocol-v3`, stacked on `feature/overhead-protocol-v2`):
+  [protocol `instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md),
+  declared before any measurement under it. It keeps v2's rule, gate rule, attempts and host
+  conditions, and restarts the attempt count. It measures the instrumentation with the final sample
+  at run close (`feature/final-sample-at-run-close`), and it states measurement 2's arguments
+  exactly: GPU Ollama with no `--dcgm-url` and no `--gpm-file` (`resource-sampling-overhead-v1`).
+  v2's wording ("with GPU device arguments") contradicted its protocol and led to four uncounted
+  Ollama attempts on 2026-12-04. `overhead_verdict` defaults to v3 and still re-judges v1 and v2.
+  No v3 measurement yet.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
