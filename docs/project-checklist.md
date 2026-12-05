@@ -374,6 +374,31 @@ These can be completed before adding an agent.
   1.05 to 9.79 s), which only the `interval_max` check flags. The series differ in several host
   conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
   as the protocol expects. Open: full-run coverage on other hosts.
+- [ ] Give every step a resource sample at or after its finish. 2026-12-04 (branch
+  `feature/final-sample-at-run-close`, PR #135): the sampler thread
+  stopped at run close without another round, so a step finishing in the run's last interval
+  had no later reading. A read-only check of the recorded journals in the split-v4 evidence
+  store found 4,930 of 18,920 executed tool steps finishing after their run's last sample, by
+  up to 0.42 s (in one replay, `verify-tests` finished at tick 1.726 s and the last of 7 rounds
+  was at 1.654 s, with a 0.25 s interval). `agent-runner-v5`: stopping a sampler now takes one
+  final round of every probe after every step has ended and before the run's close is
+  recorded, in `run`, `experiment` replays, sweeps (through the runner), `overhead` (a failed
+  or cancelled repetition now ends its step before the sampler stops) and `sampling-overhead`.
+  The final round emits ordinary measured or unavailable records; evidence reports it under
+  `resource_sampling.final_round`, and `coverage-v6` and the interval summaries keep it out of
+  the cadence statistics. Regression tests: `services/agent/tests/test_resources.py` (final
+  round after the last finish, cadence exclusion, unavailable probe, idempotent stop, failed
+  thread or final round), `test_runner.py` (completed, failed and cancelled runs),
+  `test_overhead.py` and `test_coverage.py`; 1,371 agent tests passed in WSL. 2026-12-05
+  (recording): `replay-batch-20261205` recorded 384 experiments with this runner, and every
+  source run recorded a final sampling round (the recording is described in PR #138). This
+  changes instrumentation, so the instrumentation overhead had to be re-measured before any
+  model trained on data recorded with `agent-runner-v5` can be promoted; earlier overhead
+  results do not cover the final round. Protocol v3 was declared for that and ended
+  inconclusive for GPU Ollama; the re-measurement is judged under
+  `instrumentation-overhead-acceptance-v4` (declared in PR #137, accepted in PR #138), which
+  that PR reports as within budget. Open: those protocol PRs are not merged, so this is not yet
+  promotion evidence.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

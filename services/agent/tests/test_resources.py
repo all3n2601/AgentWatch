@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from agent_test_doubles import FakeGpu
 from agentwatch_agent.clock import MonotonicClock
-from agentwatch_agent.resources import CpuProbe, GpuProbe, ResourceSampler
+from agentwatch_agent.resources import CpuProbe, GpuProbe, ResourceSampler, interval_summary
 from agentwatch_sdk.live import ResourceRegistration
 from agentwatch_worker.nvml import NvmlUnavailable
 
@@ -203,7 +203,7 @@ def test_background_sampling_reports_achieved_intervals(tmp_path):
     assert summary["declared_interval_seconds"] == 0.01
     assert summary["observed_interval_median_seconds"] > 0
     assert summary["availability_counts"]["cpu.psi.some.avg10.v1"] == {
-        "unsupported": summary["sample_rounds"]
+        "unsupported": summary["rounds_read"]
     }
     assert instance.error is None
     assert summary["resources"][0]["resource_id"] == "tool-host-1"
@@ -313,6 +313,185 @@ class ScriptedClock(MonotonicClock):
 
     def tick(self):
         return next(self.ticks)
+
+
+# Long enough that the sampling thread never reads a second time during a test.
+IDLE_INTERVAL_SECONDS = 3600
+
+
+def started_sampler(probes, clock=None):
+    """A running sampler whose thread has finished its immediate first round and now waits."""
+    samples = []
+    instance = ResourceSampler(
+        samples.append,
+        run_id=uuid4(),
+        task_id="fix-mean-empty-r1",
+        clock=clock or MonotonicClock("sampler-clock"),
+        probes=probes,
+        interval_seconds=IDLE_INTERVAL_SECONDS,
+    )
+    instance.__enter__()
+    while instance.summary()["rounds_read"] < 1 and instance.error is None:
+        pass
+    return instance, samples
+
+
+def test_stopping_takes_a_final_round_after_the_last_step_finished(tmp_path):
+    clock = MonotonicClock("sampler-clock")
+    cpu = CpuProbe(RESOURCE, tmp_path / "no-proc", tmp_path / "cgroup")
+    instance, samples = started_sampler([cpu, GpuProbe(GPU_RESOURCE, FakeGpu)], clock)
+    step_finished_tick = clock.tick()
+    instance.stop()
+    final = instance.summary()["final_round"]
+    assert final["status"] == "taken" and final["reason"] is None
+    # Every probe read again at or after the step's finish, in the same clock domain.
+    for resource_id in ("tool-host-1", "gpu-1"):
+        last = max(s.tick_ns for s in samples if s.resource_id == resource_id)
+        assert last >= step_finished_tick
+    assert [(t["resource_id"], t["clock_id"]) for t in final["ticks"]] == [
+        ("tool-host-1", "sampler-clock"),
+        ("gpu-1", "sampler-clock"),
+    ]
+    assert {t["tick_ns"] for t in final["ticks"]} == {
+        s.tick_ns for s in samples if s.tick_ns >= step_finished_tick
+    }
+    # Ordinary records: 10 per round, in the normal format and availability vocabulary.
+    summary = instance.summary()
+    assert (summary["sample_rounds"], summary["rounds_read"]) == (1, 2)
+    assert len(samples) == 10 * summary["rounds_read"]
+    assert {s.record_type for s in samples} == {"resource_sample"}
+    assert final["seconds_after_last_scheduled_round"] >= 0
+
+
+def test_final_round_is_kept_out_of_the_interval_statistics():
+    interval_ns = IDLE_INTERVAL_SECONDS * 1_000_000_000
+    # The thread's first round, two more on the declared cadence (taken here while the thread
+    # waits), then the final round 3 ms after the last of them.
+    ticks = [0, interval_ns, 2 * interval_ns, 2 * interval_ns + 3_000_000]
+    instance, samples = started_sampler([GpuProbe(GPU_RESOURCE, FakeGpu)], ScriptedClock(ticks))
+    instance.sample_once()
+    instance.sample_once()
+    instance.stop()
+    summary = instance.summary()
+    # Counted as a round, the 3 ms gap would be an early round and the cadence would look
+    # irregular; reported apart, the cadence is exactly the declared one.
+    assert interval_summary(ticks, IDLE_INTERVAL_SECONDS)["early_rounds"] == 1
+    assert summary["sample_rounds"] == 3
+    assert summary["observed_interval_median_seconds"] == IDLE_INTERVAL_SECONDS
+    assert summary["observed_interval_max_seconds"] == IDLE_INTERVAL_SECONDS
+    assert (summary["early_rounds"], summary["late_rounds"]) == (0, 0)
+    assert (summary["expected_rounds"], summary["missed_rounds"]) == (3, 0)
+    assert summary["final_round"]["seconds_after_last_scheduled_round"] == pytest.approx(0.003)
+    assert summary["final_round"]["ticks"][0]["tick_ns"] == ticks[-1]
+    # The final round is still a round read: its readings and cost are counted.
+    assert summary["rounds_read"] == 4
+    assert summary["availability_counts"]["gpu.nvml.utilization.gpu.v1"] == {"measured": 4}
+    assert len(samples) == 20
+
+
+@pytest.mark.parametrize(
+    ("error", "availability"),
+    [
+        (NvmlUnavailable("NVML could not initialize: driver not loaded"), "unavailable"),
+        (NvmlUnavailable("NVML library was not found", unsupported=True), "unsupported"),
+    ],
+)
+def test_final_round_records_an_unreadable_probe_as_it_is_never_as_zero(error, availability):
+    def opener():
+        raise error
+
+    instance, samples = started_sampler([GpuProbe(GPU_RESOURCE, opener)])
+    instance.stop()
+    (final_tick,) = [t["tick_ns"] for t in instance.summary()["final_round"]["ticks"]]
+    final_samples = [s for s in samples if s.tick_ns == final_tick]
+    assert len(final_samples) == 5
+    assert {(s.availability, s.value, s.reason) for s in final_samples} == {
+        (availability, None, str(error))
+    }
+
+
+def test_stopping_twice_takes_one_final_round_and_closes_probes_once():
+    device = FakeGpu()
+    instance, samples = started_sampler([GpuProbe(GPU_RESOURCE, lambda: device)])
+    instance.__exit__(None, None, None)
+    after_first_stop = (len(samples), instance.summary())
+    instance.stop()
+    instance.__exit__(None, None, None)
+    assert (len(samples), instance.summary()) == after_first_stop
+    assert after_first_stop[1]["rounds_read"] == 2
+    assert device.closed == 1
+
+
+class FailingProbe:
+    """Reads normally `good_reads` times, then raises like a probe with a bug."""
+
+    resource = GPU_RESOURCE
+    metrics = (("gpu.nvml.utilization.gpu.v1", "percent"),)
+    scope = "test double"
+
+    def __init__(self, good_reads, error=None):
+        self.good_reads = good_reads
+        self.error = error or RuntimeError("probe bug")
+        self.closed = 0
+
+    def read(self):
+        if self.good_reads == 0:
+            raise self.error
+        self.good_reads -= 1
+        return [(self.metrics[0], (1.0, "measured", None))]
+
+    def describe(self):
+        return {}
+
+    def close(self):
+        self.closed += 1
+
+
+def test_no_final_round_after_the_sampling_thread_failed():
+    probe = FailingProbe(good_reads=0)
+    instance, samples = started_sampler([probe])
+    instance.stop()
+    final = instance.summary()["final_round"]
+    assert (final["status"], final["reason"]) == ("not_taken", "The sampling thread had failed")
+    assert isinstance(instance.error, RuntimeError)
+    assert samples == [] and probe.closed == 1
+
+
+def test_a_failing_final_round_is_reported_and_raised_through_error():
+    probe = FailingProbe(good_reads=1)
+    instance, samples = started_sampler([probe])
+    instance.stop()
+    final = instance.summary()["final_round"]
+    assert (final["status"], final["reason"]) == ("failed", "The final round raised RuntimeError")
+    # The probe's tick was taken before its read failed; no record carries it.
+    assert len(final["ticks"]) == 1 and len(samples) == 1
+    assert isinstance(instance.error, RuntimeError)
+    assert probe.closed == 1
+
+
+def test_an_interrupted_final_round_still_closes_every_probe_once():
+    device = FakeGpu()
+    interrupted = FailingProbe(good_reads=1, error=KeyboardInterrupt())
+    instance, _ = started_sampler([interrupted, GpuProbe(GPU_RESOURCE, lambda: device)])
+    with pytest.raises(KeyboardInterrupt):
+        instance.stop()
+    final = instance.summary()["final_round"]
+    assert (final["status"], final["reason"]) == (
+        "failed",
+        "The final round raised KeyboardInterrupt",
+    )
+    # The interrupt propagates; it is not recorded as a sampler error for the run to re-raise.
+    assert instance.error is None
+    instance.stop()
+    assert (interrupted.closed, device.closed) == (1, 1)
+
+
+def test_stopping_a_sampler_that_never_started_takes_no_round():
+    device = FakeGpu()
+    instance, samples = make_sampler([GpuProbe(GPU_RESOURCE, lambda: device)])
+    instance.stop()
+    assert instance.summary()["final_round"]["status"] == "not_taken"
+    assert samples == [] and device.closed == 1
 
 
 def test_summary_counts_late_and_missed_rounds():
