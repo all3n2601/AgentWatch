@@ -55,6 +55,7 @@ from agentwatch_injectors.base import BoundedInjector, InjectorCleanupError
 from agentwatch_injectors.inference import loopback_url
 from agentwatch_injectors.prefill import PrefillFloodInjector
 from agentwatch_sdk import LiveClient
+from agentwatch_sdk.client import resolve_api_key
 from agentwatch_sdk.live import ModelLabel, ResourceRegistration
 from agentwatch_worker.nvml import NvmlDevice, NvmlUnavailable
 from agentwatch_worker.ollama import ollama_base_url
@@ -1841,6 +1842,14 @@ def check_redaction_command(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    # Every command that talks to the live API builds a LiveClient, which reads the API key once;
+    # a malformed key (a trailing newline, say) is refused here, not as a traceback from
+    # whichever command builds its client first.
+    try:
+        resolve_api_key()
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     if args.command == "run":
         return run_command(args)
     if args.command == "batch":

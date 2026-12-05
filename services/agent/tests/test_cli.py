@@ -1043,3 +1043,12 @@ def test_an_over_long_configured_model_name_fails_before_the_run_starts(
 def test_a_model_name_within_the_limit_is_accepted():
     args = cli.parser().parse_args(["run", "--task", "t", "--model", "m" * 128])
     assert cli.build_model(args).name == "m" * 128
+
+
+@pytest.mark.parametrize("command", [["run", "--task", "fix-mean-empty"], ["tasks"]])
+def test_a_malformed_api_key_is_an_error_and_exit_2_not_a_traceback(command, monkeypatch, capsys):
+    monkeypatch.setenv("AGENTWATCH_API_KEY", "aw_live_abc\r\n")
+    assert cli.main(command) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("error: AGENTWATCH_API_KEY must be")
+    assert "aw_live_abc" not in error
