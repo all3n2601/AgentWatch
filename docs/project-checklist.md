@@ -450,7 +450,8 @@ These can be completed before adding an agent.
   series.
   2026-12-04 (branch `feature/overhead-protocol-v2`, local, not pushed):
   [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
-  declared by Benoy before any measurement under it. It keeps v1's budget, decision rule and
+  declared before any measurement under it, proposed by Benoy and accepted only through
+  approval of PR #128 by all3n2601 and r7bb (not yet given). It keeps v1's budget, decision rule and
   coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM sampling
   on the laptop to all be `within_budget`, restarts the attempt count, and declares the host
   conditions; a deviated attempt cannot count. `overhead_verdict` now records the acceptance
@@ -461,6 +462,11 @@ These can be completed before adding an agent.
   group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
   passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
   `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (same branch, PR #128 review fixes): the v2 doc names who proposed it and who
+  accepts it and its verdicts, and adds dated clarifications that loosen nothing (measurement 2's
+  ten-metric probe set, failed host checks and stopped attempts, v2 neither confirms nor replaces
+  v1). `evaluate()`'s `protocol` is now a required keyword argument (`test_overhead_verdict.py`,
+  71 passed in WSL Ubuntu). Still no v2 measurement.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 

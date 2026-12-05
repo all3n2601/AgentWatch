@@ -1,7 +1,12 @@
 # Instrumentation overhead acceptance protocol, version 2
 
-Status: declared 2026-12-04, before any measurement under it. Decided by Benoy (repository
-owner). Protocol version `instrumentation-overhead-acceptance-v2`. Version 1 is
+Status: declared 2026-12-04, before any measurement under it. Proposed by Benoy Joseph
+(benoyj20). Accepted only through approval of PR #128 by the repository owner and sole
+CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both
+approve, this is a proposal. A v2 verdict counts as promotion evidence only when the same two
+accept it, in writing, on the PR that records the verdict (see
+[Clarifications](#clarifications-2026-12-05)). Protocol version
+`instrumentation-overhead-acceptance-v2`. Version 1 is
 [`instrumentation-overhead-acceptance-v1`](instrumentation-overhead-protocol.md), kept
 unchanged with its results in [the A07 report](instrumentation-overhead-report.md).
 
@@ -66,6 +71,8 @@ are `within_budget`. It fails if any is `over_budget`. Otherwise it is inconclus
 Measurement 1 ran in a 1-CPU M2 container under v1. Here it runs in WSL Ubuntu on the laptop
 (16 CPUs). The two hosts are not combined.
 
+Measurement 2's required probe set is stated in [Clarifications](#clarifications-2026-12-05).
+
 ## Attempts
 
 As in v1:
@@ -117,3 +124,70 @@ keeps the deviation in the attempt notes.
 - `agent-overhead-v1` measures per-step cost around a short fixture, not sustained sampling.
 - The display compositor and an idle editor share the GPU in every attempt. That is declared
   here, not a deviation, and it is part of the measured conditions.
+
+## Clarifications (2026-12-05)
+
+Clarified after review, before any v2 verdict was accepted. Nothing had been measured under v2
+when these were written. They add detail and loosen nothing: the budget, decision rule, CV
+limit, coverage limits, 30-pair rule, attempt limits and measurement order are as declared on
+2026-12-04. The text above is as declared, except the ownership wording in the status line.
+
+**Ownership.** On 2026-12-04 the status line read "Decided by Benoy (repository owner)". That
+was wrong: the repository owner and sole CODEOWNER is Allen (all3n2601). The status line now
+says who proposed v2 and how it is accepted.
+
+**Who accepts a v2 verdict as promotion evidence.** Only the repository owner, Allen
+(all3n2601), and the promotion-check owner, Rohit (r7bb), each in writing on the PR that records
+the verdict, that is, the PR that adds it to `accepted` in
+`pipelines/model/overhead-evidence.toml`. Until both have accepted it there, a v2 verdict is
+reported but is not promotion evidence. A verdict whose group is `deviated`, or that was not
+computed with `--acceptance-protocol instrumentation-overhead-acceptance-v2`, cannot be
+accepted.
+
+**Measurement 2's probe set.** The table's "with GPU device arguments", inherited from v1, does
+not select the protocol. `sampling-overhead` always samples the host CPU probe and the NVML GPU
+probe. Its GPU device arguments, `--dcgm-url` and `--gpm-file` (or `AGENTWATCH_DCGM_URL` and
+`AGENTWATCH_GPM_FILE`), add service probes, and any service probe, like the vLLM backend, makes
+the attempt `resource-sampling-overhead-v2`. So measurement 2 runs the Ollama backend with
+neither argument set. Each of its attempts must record protocol `resource-sampling-overhead-v1`
+and exactly these ten metrics in `sampling.availability_counts`, which the verdict reports as
+`probe_metrics`:
+
+- `cpu.psi.some.avg10.v1`, `cpu.psi.some.total_usec.v1`, `cpu.cgroup.throttled_usec.v1`,
+  `cpu.cgroup.usage_usec.v1`, `cpu.cgroup.psi.some.total_usec.v1`;
+- `gpu.nvml.utilization.gpu.v1`, `gpu.nvml.utilization.memory.v1`,
+  `gpu.nvml.memory.used_bytes.v1`, `gpu.nvml.power.usage_watts.v1`, `gpu.nvml.clock.sm_mhz.v1`.
+
+No `inference.vllm.*`, `gpu.dcgm.*` or `gpu.gpm.*` metric may appear. The `gpu.nvml.*` counts
+must show measured readings: when NVML cannot be opened the probe still lists these metrics, as
+unavailable, so the names alone do not show that the GPU was sampled. An attempt with another
+probe set is not measurement 2. Measurement 3 runs the vLLM backend, so it shows the 16
+`inference.vllm.*` metrics as well; as in v1, attempts are combined only when their probe sets
+match.
+
+**Failed host checks and stopped attempts.**
+
+- Every host check is kept in the attempt notes, including a failed one, with its time and the
+  condition that failed. As declared, a failed check starts nothing and uses no attempt.
+- An attempt starts when its measurement command is launched. From then on it counts against
+  the attempt limit, whatever happens, and it is reported.
+- An attempt is not stopped because a host condition broke. As declared above, it finishes and
+  is marked deviated.
+- An attempt that stops before finishing (operator interrupt, crash, or infrastructure failure)
+  is recorded with its status and reason. `sampling-overhead` saves it as `cancelled` or
+  `failed`, and the verdict reports it as `not_evaluated`. `overhead` saves no file when it
+  fails, so the attempt notes record it. It uses one of the four attempts. Only an
+  infrastructure failure allows the extra two attempts, as in v1.
+- Stopping an attempt and starting again until a clean run appears is refused. A stopped attempt
+  is never replaced or left out; the next attempt takes the next number, within the limit of
+  four.
+
+**v2 and v1 results.** A v2 result neither confirms nor replaces a v1 result. Measurement 1
+moves from a 1-CPU M2 container to WSL Ubuntu with 16 CPUs, so the two describe different hosts,
+and the v1 verdicts stay as reported in [the A07 report](instrumentation-overhead-report.md),
+deviations included.
+
+**Limitation: host conditions are self-reported.** The host check is the operator's own record.
+`overhead_verdict` does not read it: an attempt is marked deviated only through `--deviated`.
+Whoever accepts a verdict reads the attempt notes, including the host checks, before accepting
+it.
