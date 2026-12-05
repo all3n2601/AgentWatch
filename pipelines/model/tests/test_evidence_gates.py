@@ -393,7 +393,7 @@ def test_a_malformed_latency_run_record_is_not_evaluated(tmp_path, contract, cha
     assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
 
 
-@pytest.mark.parametrize("status", [None, 1])
+@pytest.mark.parametrize("status", [None, 1, "", "  "])
 def test_a_latency_report_without_a_run_status_is_not_evaluated(tmp_path, contract, status):
     report = latency_report(IDENTITY, contract.version, status=None)
     if status is not None:

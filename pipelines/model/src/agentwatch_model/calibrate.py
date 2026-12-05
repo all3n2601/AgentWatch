@@ -461,14 +461,29 @@ def load_rows(
     return rows
 
 
-def served_identity(preprocessing: dict, candidates: dict, config: CalibrationConfig) -> dict:
-    """The evaluated pair, keyed as the worker reports a loaded model's identity."""
+def served_identity(
+    preprocessing: dict, candidates: dict, config: CalibrationConfig
+) -> dict[str, str]:
+    """The evaluated pair, keyed as the worker reports a loaded model's identity.
+
+    Every value must be a nonempty string: a pair that cannot name itself is a broken candidates
+    folder (a configuration error), not missing latency evidence.
+    """
     files = {f"{key}_sha256": sha256 for key, sha256 in candidates["model_files"].items()}
-    return {
+    identity = {
         "training_version": preprocessing.get("training_version"),
         "calibration_version": config.version,
         **files,
     }
+    unnamed = sorted(
+        key for key, value in identity.items() if not isinstance(value, str) or not value.strip()
+    )
+    if unnamed:
+        raise CalibrationError(
+            f"The candidates' preprocessing.json and report do not name the pair's "
+            f"{', '.join(unnamed)}; a latency report cannot be matched to it"
+        )
+    return identity
 
 
 def evidence_gates(

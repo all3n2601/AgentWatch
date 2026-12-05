@@ -407,7 +407,7 @@ def read_latency_report(evidence: LatencyEvidence) -> tuple[dict, str]:
     return read_json_object(raw, evidence.path.name), actual
 
 
-def check_latency_identity(report: dict, contract: Contract, expected: dict[str, str]) -> None:
+def check_latency_identity(report: dict, contract: Contract, expected: dict[str, object]) -> None:
     """The report's version, contract and limit, and the model it measured."""
     if report.get("report_version") != LATENCY_REPORT_VERSION:
         raise EvidenceUnusable(
@@ -475,12 +475,14 @@ def run_consistency(report: dict) -> tuple[list[str], bool, int]:
 
 
 def latency_gate(
-    contract: Contract, evidence: LatencyEvidence | None, expected_model: dict[str, str]
+    contract: Contract, evidence: LatencyEvidence | None, expected_model: dict[str, object]
 ) -> dict:
     """The attribution-latency gate from one declared report of the evaluated model pair.
 
     `expected_model` maps served-identity fields (training_version, calibration_version,
-    classifier_sha256, regressor_sha256) to the evaluated pair's values.
+    classifier_sha256, regressor_sha256) to the evaluated pair's values. A value that is not a
+    nonempty string never matches, so the gate stays `not_evaluated`; calibrate refuses such a
+    pair as a configuration error before it gets here.
     """
     threshold = contract.max_attribution_latency_p95_seconds
     gate: dict = {
@@ -519,8 +521,10 @@ def latency_gate(
         )
         return gate_outcome(gate, "not_evaluated", reason)
     # Every attribution-latency-v1 report the worker writes now records `status`. One without it
-    # (written before the field existed) cannot show that its run completed, so it never counts.
-    if not isinstance(gate["report"]["status"], str):
+    # (written before the field existed), or with a blank one, cannot show that its run
+    # completed, so it never counts.
+    status = gate["report"]["status"]
+    if not isinstance(status, str) or not status.strip():
         reason = (
             f"{evidence.path.name}: its status {gate['report']['status']!r} does not record "
             "whether the run completed"

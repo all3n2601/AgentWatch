@@ -79,6 +79,7 @@ def write_candidates(
     test_scorer: Scorer = overconfident,
     status: str = "evaluated",
     early_stopping: str = "validation",
+    training_version: str | None = "training-v1+synthetic",
 ) -> None:
     """The files an M03 attempt leaves in its output directory, as calibration reads them."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -95,9 +96,10 @@ def write_candidates(
             json_text(
                 {
                     "probability_columns": list(COLUMNS),
-                    "training_version": "training-v1+synthetic",
                     "model_files": model_files,
                 }
+                # None leaves the key out, as a broken candidates folder would.
+                | ({} if training_version is None else {"training_version": training_version})
             ),
         ),
     }
