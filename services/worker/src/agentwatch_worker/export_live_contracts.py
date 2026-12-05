@@ -1,4 +1,4 @@
-"""Export the live, policy, attribution and identity router OpenAPI and the TypeScript contracts."""
+"""Export the live, policy, attribution, analysis and identity router OpenAPI and TypeScript contracts."""
 
 import json
 import re
@@ -11,6 +11,7 @@ from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.identity_api import admin_router, auth_router, enterprise_router
 from agentwatch_worker.live_api import router
 from agentwatch_worker.policy_api import router as policy_router
+from agentwatch_worker.run_analysis_api import router as analysis_router
 
 # Credentials are plain bearer headers and the documents carry no securitySchemes, so each says so.
 BEARER_NOTE = (
@@ -57,6 +58,17 @@ def attribution_openapi_document() -> dict:
         + BEARER_NOTE
         + " `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member "
         "sessions get 403 there.",
+    )
+
+
+def analysis_openapi_document() -> dict:
+    return get_openapi(
+        title="AgentWatch live run analysis API",
+        version="live-contracts-v1",
+        routes=analysis_router.routes,
+        description="Read-only analyses of the caller's live runs: unusually slow runs and where "
+        "their extra seconds went, and the step paths of passed and failed runs. See "
+        "docs/live-ingestion.md (Run analyses) for the rules and their limits. " + BEARER_NOTE,
     )
 
 
@@ -156,6 +168,10 @@ def attribution_typescript_document(attribution_document: dict, live_document: d
     )
 
 
+def analysis_typescript_document(analysis_document: dict, live_document: dict) -> str:
+    return dependent_typescript_document(analysis_document, live_document, "docs/live-ingestion.md")
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[4]
     document = openapi_document()
@@ -172,6 +188,11 @@ def main() -> None:
     )
     (root / "packages/sdk-typescript/src/attribution.ts").write_text(
         attribution_typescript_document(attribution_document, document)
+    )
+    analysis_document = analysis_openapi_document()
+    (root / "api/openapi/analysis.json").write_text(json.dumps(analysis_document, indent=2) + "\n")
+    (root / "packages/sdk-typescript/src/analysis.ts").write_text(
+        analysis_typescript_document(analysis_document, document)
     )
     (root / "api/openapi/identity.json").write_text(
         json.dumps(identity_openapi_document(), indent=2) + "\n"

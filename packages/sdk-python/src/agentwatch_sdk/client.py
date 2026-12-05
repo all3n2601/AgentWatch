@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
+from agentwatch_sdk.analysis import PathReport, SlowRunReport
 from agentwatch_sdk.live import (
     MAX_CURSOR,
     MAX_RUN_SEARCH_LENGTH,
@@ -270,3 +271,20 @@ class LiveClient:
     def run_state_counts(self) -> RunStateCounts:
         """Every run the credential may read, counted by state; not limited to one list page."""
         return self._request("/v1/live/runs/counts", RunStateCounts)
+
+    def slow_runs(self) -> SlowRunReport:
+        """Ended runs the credential may read that were unusually slow for their task, model
+        server and limit setting, and where their extra seconds went."""
+        return self._request("/v1/live/analysis/slow-runs", SlowRunReport)
+
+    def run_paths(self, task: str | None = None, model_server: str | None = None) -> PathReport:
+        """Tasks with their passed and failed counts and, for `task`, the most common passed and
+        failed step paths side by side; `model_server` keeps runs on that server only."""
+        params: list[tuple[str, str]] = []
+        for name, value in (("task", task), ("model_server", model_server)):
+            if value is not None:
+                if type(value) is not str or not value.strip() or len(value) > 128:
+                    raise ValueError(f"{name} must be a non-blank string of at most 128")
+                params.append((name, value))
+        query = "?" + urlencode(params) if params else ""
+        return self._request("/v1/live/analysis/paths" + query, PathReport)

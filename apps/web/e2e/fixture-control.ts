@@ -187,3 +187,18 @@ export async function attributionReads(
   );
   return z.array(z.number()).parse(await response.json());
 }
+
+/**
+ * One scripted run analysis answer (`PUT /__control/analysis`): what `GET
+ * /v1/live/analysis/<kind>` answers for one scope key (fixture-identity.ts `scopeKey`) and, for
+ * paths, one `task` and `model_server` query. A status other than 200 scripts a failure.
+ */
+export const analysisScriptSchema = z.object({
+  kind: z.enum(["slow-runs", "paths"]),
+  scope: z.string(),
+  task: z.string().nullable().default(null),
+  model_server: z.string().nullable().default(null),
+  status: z.number().int().default(200),
+  body: z.unknown(),
+});
+export type AnalysisScript = z.input<typeof analysisScriptSchema>;

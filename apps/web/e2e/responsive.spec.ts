@@ -19,6 +19,7 @@ const TOUCH_TARGET_PX = 44;
 const NAVIGATION = [
   "Home",
   "Runs",
+  "Analysis",
   "Experiments",
   "Compare",
   "Data quality",

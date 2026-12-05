@@ -1,8 +1,11 @@
 import type { APIRequestContext } from "@playwright/test";
 import { z } from "zod";
-import { AUTH_FIXTURE_API_PORT } from "./fixture-control";
+import {
+  AUTH_FIXTURE_API_PORT,
+  requestLogEntrySchema,
+} from "./fixture-control";
 import { SEEDED_ENTERPRISE } from "./fixture-identity";
-import type { FixtureRun } from "./fixture-control";
+import type { AnalysisScript, FixtureRun } from "./fixture-control";
 import {
   attributionItem,
   attributionRecord,
@@ -223,4 +226,30 @@ export async function setAnalysisMode(
 export async function auditActions(request: APIRequestContext) {
   const response = await request.get(`${CONTROL_URL}/identity/audit-actions`);
   return z.array(z.string()).parse(await response.json());
+}
+
+/**
+ * Scripts what one run analysis answers for one scope (an enterprise id, "unassigned" or "all")
+ * until the next reset; `status` other than 200 scripts a failure with `body` as its detail.
+ */
+export async function scriptAnalysis(
+  request: APIRequestContext,
+  script: AnalysisScript,
+) {
+  const response = await request.put(`${CONTROL_URL}/analysis`, {
+    data: script,
+  });
+  if (!response.ok())
+    throw new Error(`Scripting the ${script.kind} analysis failed`);
+}
+
+/** The paths of every request the auth web server made to this API since the last reset. */
+export async function authFixtureRequestPaths(request: APIRequestContext) {
+  const response = await request.get(`${CONTROL_URL}/requests`);
+  if (!response.ok())
+    throw new Error("Reading the auth fixture request log failed");
+  return z
+    .array(requestLogEntrySchema)
+    .parse(await response.json())
+    .map((entry) => entry.path);
 }

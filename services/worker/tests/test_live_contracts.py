@@ -9,6 +9,8 @@ from agentwatch_features.live import validate_interval
 from agentwatch_sdk.client import LiveClient
 from agentwatch_sdk.live import LiveBatch, ResourceSample, RunCreate, StepEvent
 from agentwatch_worker.export_live_contracts import (
+    analysis_openapi_document,
+    analysis_typescript_document,
     attribution_openapi_document,
     identity_openapi_document,
     openapi_document,
@@ -26,6 +28,14 @@ def test_published_live_contracts_match_router():
     assert json.loads((ROOT / "api/openapi/live.json").read_text()) == document
     assert (ROOT / "packages/sdk-typescript/src/live.ts").read_text() == typescript_document(
         document
+    )
+
+
+def test_published_analysis_contracts_match_router():
+    document = analysis_openapi_document()
+    assert json.loads((ROOT / "api/openapi/analysis.json").read_text()) == document
+    assert (ROOT / "packages/sdk-typescript/src/analysis.ts").read_text() == (
+        analysis_typescript_document(document, openapi_document())
     )
 
 
@@ -49,6 +59,7 @@ def test_every_guarded_operation_documents_credential_errors():
         openapi_document(),
         policy_openapi_document(),
         attribution_openapi_document(),
+        analysis_openapi_document(),
         identity_openapi_document(),
     ):
         for path, operations in document["paths"].items():

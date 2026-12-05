@@ -355,6 +355,23 @@ def test_sdk_reads_state_counts_of_its_own_enterprise_only(worker_url, tenants):
     assert (other.total, other.first_created_at) == (0, None)
 
 
+def test_sdk_reads_the_run_analyses_of_its_own_enterprise(worker_url, tenants):
+    sdk = LiveClient(worker_url, api_key=tenants.first.key_token)
+    sdk.create_run(sdk_registration("qwen3:1.7b"))
+
+    slow = sdk.slow_runs()
+    assert (slow.analysed_runs, slow.slow_run_count) == (0, 0)  # a queued run has not ended
+    paths = sdk.run_paths("sdk-e2e-v1", model_server="vllm")
+    assert (paths.task_id, paths.model_server, paths.comparable) == (
+        "sdk-e2e-v1",
+        "vllm",
+        False,
+    )
+    for bad in ("", " ", "x" * 129):
+        with pytest.raises(ValueError):
+            sdk.run_paths(bad)
+
+
 def test_retry_with_the_same_key_is_idempotent_and_a_changed_model_conflicts(worker_url, tenants):
     sdk = LiveClient(worker_url, api_key=tenants.first.key_token)
     registration = sdk_registration("qwen3:1.7b")
