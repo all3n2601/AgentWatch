@@ -152,14 +152,16 @@ test("an unreachable sign-in service is reported, not thrown", async () => {
   assert.deepEqual(h.calls, []);
 });
 
-test("a duplicate key name (409) is a field error that keeps the typed name", async () => {
-  const h = harness({ identity: { createOwnKey: failure("conflict") } });
+test("a conflict (409) shows the worker's message and keeps the typed name", async () => {
+  const h = harness({
+    identity: { createOwnKey: failure("conflict", "Enterprise is suspended") },
+  });
   const state = await create(h, "ci");
   assert.deepEqual(state, {
     status: "error",
     field: "name",
     name: "ci",
-    message: "A key named “ci” already exists. Choose a different name.",
+    message: "Enterprise is suspended",
   });
   assert.deepEqual(h.refreshes, []);
 });

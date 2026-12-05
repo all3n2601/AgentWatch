@@ -33,8 +33,9 @@ and `registration.json` (the identity, gates and bias outcome). Serving must ref
 whose `registration.json` has `blocks_promotion: true` ([serving
 contract](model-serving-contract.md)).
 
-**Today no model is eligible** (contract gates are `not_evaluated` and the bias check fails on
-test), so only `attribution-candidate` fills and Slack reports "not eligible" with the reasons.
+**Today no model is eligible** (contract gates do not pass, as no overhead or latency evidence
+is declared and dataset v1 cannot pass the unseen-tasks or held-out-method gates, and the bias
+check fails on test), so only `attribution-candidate` fills and Slack reports "not eligible" with the reasons.
 
 **Rollback.** MLflow's database does not outlive a CI run, so the registry's "keep the champion
 unless the new model is at least as good" comparison is not applied across runs. The champion

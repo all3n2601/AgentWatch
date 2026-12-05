@@ -2,17 +2,43 @@ import shutil
 import subprocess
 
 import pytest
+from agentwatch_agent.retrieval import DocumentIndex
 from agentwatch_agent.tasks import TaskDefinitionError, content_sha256, load_task, task_names
 from agentwatch_agent.workspace import Workspace
 from agentwatch_sandbox.project_tests import run_project_tests
 
 CORRECT_PATCH = {
     "fix-config-precedence": "environment-over-file",
+    "fix-duration-hours": "hour-is-3600-seconds",
+    "fix-export-separator": "join-with-comma",
     "fix-fahrenheit-offset": "scale-then-add-offset",
+    "fix-limit-default": "default-limit-fifty",
     "fix-mean-empty": "return-none-for-empty",
     "fix-median-even": "average-middle-pair",
+    "fix-page-offset": "count-pages-from-one",
+    "fix-password-minimum": "at-least-minimum",
+    "fix-price-rounding": "round-half-up",
+    "fix-rank-ties": "score-down-then-name-up",
     "fix-slug-case": "lowercase-words",
+    "fix-tag-spaces": "lowercase-trim-and-single-inner-spaces",
     "fix-window-count": "include-final-window",
+}
+# The reference document that states the behavior the correct patch implements.
+CONTRACT_DOCUMENT = {
+    "fix-config-precedence": "configuration.md",
+    "fix-duration-hours": "durations.md",
+    "fix-export-separator": "export.md",
+    "fix-fahrenheit-offset": "conversions.md",
+    "fix-limit-default": "options.md",
+    "fix-mean-empty": "statistics-contract.md",
+    "fix-median-even": "median-contract.md",
+    "fix-page-offset": "pagination.md",
+    "fix-password-minimum": "passwords.md",
+    "fix-price-rounding": "rounding.md",
+    "fix-rank-ties": "leaderboard.md",
+    "fix-slug-case": "slugs.md",
+    "fix-tag-spaces": "tags.md",
+    "fix-window-count": "windowing.md",
 }
 
 
@@ -42,6 +68,14 @@ def test_fixture_tests_fail_unpatched_pass_only_with_the_documented_patch(name):
     assert outcomes.pop(None) == "failed"
     assert outcomes.pop(CORRECT_PATCH[name]) == "passed"
     assert set(outcomes.values()) == {"failed"}
+
+
+@pytest.mark.parametrize("name", sorted(CORRECT_PATCH))
+def test_searching_the_task_title_finds_its_contract_document_first(name):
+    """The model sees the title, so the documented behavior is reachable through search_docs."""
+    task = load_task(name)
+    hits = DocumentIndex.from_directory(task.docs_dir).search(task.title)
+    assert hits and hits[0].passage.document == CONTRACT_DOCUMENT[name]
 
 
 def copy_tasks(tmp_path):

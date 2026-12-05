@@ -1,4 +1,6 @@
+import hashlib
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
@@ -35,6 +37,8 @@ from test_dataset_end_to_end import build_rows
 
 DATA_CARD = Path(__file__).resolve().parents[3] / "docs" / "data-card.md"
 CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "src" / "agentwatch_data" / "contracts"
+# SHA-256 of contracts/steps-v1.3.json (LF line endings) as committed with dataset v1.
+STEPS_V1_3_SHA256 = "6acfdedbac3822d32d9438a5ea2cf8e8a44afe67a021e0a0fbb546afa2560f8e"
 
 
 def test_column_names_are_unique():
@@ -231,15 +235,22 @@ NEW_IN_V1_3 = [
     "control_exceeded_noise",
     "configuration_sha256",
 ]
+# steps-v1.4: the step-features-v2 counter features (ADR 0020)
+NEW_IN_V1_4 = [
+    "cpu_psi_stall_fraction",
+    "cgroup_psi_stall_fraction",
+    "cgroup_cpu_usage_rate",
+    "cpu_window_seconds",
+]
 
 
 def v1_2_columns() -> tuple[Column, ...]:
     return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.2.json").read_text("utf-8")))
 
 
-def test_schema_version_is_v1_3():
-    assert SCHEMA_VERSION == "steps-v1.3"
-    assert contract()["schema_version"] == "steps-v1.3"
+def test_schema_version_is_v1_4():
+    assert SCHEMA_VERSION == "steps-v1.4"
+    assert contract()["schema_version"] == "steps-v1.4"
 
 
 def test_empty_string_is_allowed_only_where_declared():
@@ -262,9 +273,9 @@ def test_frozen_v1_2_contract_still_parses_without_allow_empty():
     assert len(v1_2_columns()) == 40
 
 
-def test_v1_3_appends_the_new_columns_after_the_v1_2_ones():
+def test_v1_3_and_v1_4_append_their_columns_after_the_v1_2_ones():
     names = [column.name for column in COLUMNS]
-    assert names == [column.name for column in v1_2_columns()] + NEW_IN_V1_3
+    assert names == [column.name for column in v1_2_columns()] + NEW_IN_V1_3 + NEW_IN_V1_4
 
 
 def test_v1_3_column_changes():
@@ -286,7 +297,7 @@ def test_v1_3_column_changes():
 @pytest.mark.parametrize(
     ("name", "dtype", "role", "nullable", "allowed"),
     [
-        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v1")),
+        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v2")),
         ("task_group", "string", Role.ID, False, None),
         ("experiment", "string", Role.ID, True, None),
         ("plan_sha256", "string", Role.ID, True, None),
@@ -319,12 +330,53 @@ def test_experiment_design_columns_are_leaky():
     assert design | {"experiment"} <= LEAKY_COLUMNS
 
 
-def test_feature_columns_are_the_fourteen_v1_2_features():
-    assert feature_columns() == V1_2_FEATURES
-    assert feature_columns() == [c.name for c in v1_2_columns() if c.role == Role.FEATURE]
+def test_feature_columns_are_the_fourteen_v1_2_features_then_the_v2_counters():
+    assert feature_columns() == V1_2_FEATURES + NEW_IN_V1_4
+    assert feature_columns()[:14] == [c.name for c in v1_2_columns() if c.role == Role.FEATURE]
 
 
 def test_frozen_contract_matches_contract():
     frozen = (CONTRACTS_DIR / f"{SCHEMA_VERSION}.json").read_text(encoding="utf-8")
     assert frozen == json_text(contract())
     assert all("allow_empty" in column for column in json.loads(frozen)["columns"])
+
+
+# steps-v1.4: step-features-v2 counter features appended (ADR 0020)
+
+
+def v1_3_columns() -> tuple[Column, ...]:
+    return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.3.json").read_text("utf-8")))
+
+
+def test_v1_4_keeps_every_v1_3_column_except_the_feature_versions_it_holds():
+    old, new = v1_3_columns(), columns_from(contract())
+    assert new[: len(old)] != old  # only feature_version's allowed values differ
+    for before, after in zip(old, new, strict=False):
+        if before.name == "feature_version":
+            assert before.allowed == ("steps-v1.2", "step-features-v1")
+            assert after.allowed == ("steps-v1.2", "step-features-v2")
+            before, after = replace(before, allowed=None), replace(after, allowed=None)
+        assert after == before, before.name
+
+
+@pytest.mark.parametrize("name", NEW_IN_V1_4)
+def test_v2_counter_columns_are_nullable_non_negative_unbounded_features(name):
+    column = COLUMNS_BY_NAME[name]
+    assert (column.dtype, column.role, column.nullable) == ("float64", Role.FEATURE, True)
+    assert (column.minimum, column.maximum, column.allowed) == (0, None, None)
+    assert check_value(column, None) is None  # missing stays null, never zero
+    assert check_value(column, 0.0) is None
+    assert check_value(column, 1.5) is None  # stall fractions and core counts may exceed 1
+    assert check_value(column, -0.1) is not None
+    assert check_value(column, float("inf")) is not None
+    assert name not in LEAKY_COLUMNS
+
+
+def test_frozen_v1_3_contract_is_unchanged():
+    """steps-v1.3 releases are read with this file; v1.4 must never rewrite it."""
+    text = (CONTRACTS_DIR / "steps-v1.3.json").read_text(encoding="utf-8")
+    document = json.loads(text)
+    assert document["schema_version"] == "steps-v1.3"
+    assert len(document["columns"]) == 51
+    # read_text gives universal newlines, so the hash is of the LF text.
+    assert hashlib.sha256(text.encode()).hexdigest() == STEPS_V1_3_SHA256

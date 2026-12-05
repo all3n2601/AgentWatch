@@ -121,7 +121,9 @@ export function createKeyActions({ identity, requireSession, refresh }: Deps) {
         status: "error",
         field: "name",
         name,
-        message: `A key named “${name}” already exists. Choose a different name.`,
+        // The worker's only conflict here is a suspended enterprise (key names are not unique),
+        // so say what it said rather than blaming the name.
+        message: result.message || "That conflicts with current data.",
       };
     if (result.kind === "invalid_request")
       return {

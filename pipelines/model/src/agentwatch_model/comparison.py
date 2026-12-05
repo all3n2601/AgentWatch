@@ -2,8 +2,10 @@
 
 The model and rules-v1 predictions cover the same scored rows, so every comparison is like for
 like, and both are scored on mixed steps by mixed-scoring-v1. Gates are pass, fail,
-inconclusive or not_evaluated; calibration and abstention are left to M04 rather than read from
-raw LightGBM scores.
+inconclusive or not_evaluated. The unseen-tasks and held-out-method gates are judged on the
+split's rows (generalization_gates). Calibration and abstention are left to M04 rather than read
+from raw LightGBM scores, and M04 also judges the overhead and latency gates from declared
+evidence files (evidence_gates), since latency evidence must name the calibrated pair.
 """
 
 from collections.abc import Sequence
@@ -11,6 +13,10 @@ from collections.abc import Sequence
 from agentwatch_attribution.rules import Rules
 
 from agentwatch_model.contract import Contract
+from agentwatch_model.generalization_gates import (
+    held_out_injection_method_gate,
+    unseen_tasks_gate,
+)
 from agentwatch_model.metrics import (
     class_scores,
     confusion_matrix,
@@ -25,7 +31,6 @@ from agentwatch_model.mixed import (
     single_class,
 )
 from agentwatch_model.report import (
-    NOT_EVALUATED_FOR_RULES,
     clean_gates,
     dataset_version,
     identity,
@@ -41,10 +46,12 @@ MODEL_NOT_EVALUATED = {
         "calibrated confidence."
     ),
     "abstention": "M04 chooses the abstention threshold on the validation split.",
-    "unseen_tasks": NOT_EVALUATED_FOR_RULES["unseen_tasks"],
-    "held_out_injection_method": NOT_EVALUATED_FOR_RULES["held_out_injection_method"],
-    "instrumentation_overhead": NOT_EVALUATED_FOR_RULES["instrumentation_overhead"],
-    "attribution_latency": NOT_EVALUATED_FOR_RULES["attribution_latency"],
+    "instrumentation_overhead": (
+        "M04 (make calibrate) judges it from the declared A07 overhead verdicts."
+    ),
+    "attribution_latency": (
+        "M04 (make calibrate) judges it from a latency report that measured the calibrated pair."
+    ),
 }
 EXPLORATORY_REASON = (
     "Exploratory run on the validation split with the leakage check skipped; no gate is evaluated."
@@ -178,11 +185,16 @@ def build_model_report(
     fractions: list[float],
     rule_labels: list[str],
     *,
+    validation: list[dict],
     evaluation: bool,
     resamples: int,
     seed: int,
 ) -> dict:
-    """Metrics for the model and the rules on the same rows, and each contract gate."""
+    """Metrics for the model and the rules on the same rows, and each contract gate.
+
+    `validation` is the validation split's rows; with train and the scored rows it decides the
+    unseen-tasks and held-out-method gates.
+    """
     model_metrics = classification(contract, scored, model_labels, resamples, seed)
     rules_metrics = classification(contract, scored, rule_labels, resamples, seed)
     # Joint-only mixed steps are never scored, for classification or regression.
@@ -206,6 +218,13 @@ def build_model_report(
         ),
         "mixed_contention_gain": mixed_gain_gate(
             contract, scored, model_labels, rule_labels, absent
+        ),
+    }
+    splits = {"train": train, "validation": validation, "test": scored}
+    gates |= {
+        "unseen_tasks": unseen_tasks_gate(contract, splits, model_labels, rule_labels),
+        "held_out_injection_method": held_out_injection_method_gate(
+            contract, splits, model_labels, rule_labels
         ),
     }
     gates |= {

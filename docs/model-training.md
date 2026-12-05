@@ -4,11 +4,19 @@ Status: the packaged default (`training.toml`, used by `make train-candidates` a
 is `training-v3+71c4dd58`: `training-v2+fd027e8a`, chosen on validation by the declared tuning run
 (on test it does not improve on `training-v1`; see [Tuning and
 training-v2](#tuning-and-training-v2)), trained with condition-balancing weights that the [model
-bias check](model-bias.md) adopted on validation. The frozen evaluated pair, which held-out scoring
-and the serving contract pin, is `training-v1+a34ea0be`, trained and evaluated on dataset v1
+bias check](model-bias.md) adopted on validation. Since `steps-v1.4` the models take the 18
+`step-features-v2` inputs, so `make train-candidates` trains on `steps-v1.4` releases only.
+Evaluation 1 on dataset v4 (`split-v5+c98bdd1fd1b1`) is in
+[Results on dataset v4](#results-on-dataset-v4-development-evidence); it is **development
+evidence**, not held-out evidence, because its test tasks were evaluated before and shaped the
+design ([test-split uses](evaluation-contract.md#test-split-uses)). The frozen evaluated pair,
+which held-out scoring pins, is `training-v1+a34ea0be`, trained and evaluated on dataset v1
 (`steps-v1.3+aafae73eb211`, split `split-v3+932b2df410a7`, `eval-contract-v3` `1cab0cbe`, accepted);
 see [Results on dataset v1](#results-on-dataset-v1). It passes every gate it evaluates and blocks
-promotion only because six gates are `not_evaluated`. Earlier: the interim `steps-v1.2+5954f97ef8b2`
+promotion only because six gates are `not_evaluated`. It has the 14 `step-features-v1` inputs:
+this code still scores it ([Held-out A06 scoring](#held-out-a06-scoring)), but its training and
+calibration commands are archival and rebuild only at a commit before `step-features-v2` (see
+Running it). Serving refuses it. Earlier: the interim `steps-v1.2+5954f97ef8b2`
 split is blocked by the leakage check, and on `split-v2+febe942a2b59` a run is a `failed` attempt
 because that test split mixes two feature definitions. Steps labeled `mixed` are scored by
 `mixed-scoring-v1` (see Running it). What serving must reproduce, and what each prediction means, is
@@ -48,12 +56,30 @@ reproducible on the same LightGBM version and platform; both versions are record
 make train-candidates SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
-The defaults are the current contract (`eval-contract-v3`, which makes `split-v3` splits) and
-frozen schema (`steps-v1.3.pbtxt`). A split made under another contract is refused with the
-contract to pass. To rerun on a `split-v2` split, pass
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2` split, pass
-the files it was made with: `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
-VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
+The defaults are the current contract (`eval-contract-v5`, which makes `split-v5` splits) and
+frozen schema (`steps-v1.4.pbtxt`). A split made under another contract is refused with the
+contract to pass, and a release checked against another frozen schema is refused by name.
+
+**Archival commands.** The models train on the 18 `step-features-v2` inputs. A `steps-v1.3`
+release (datasets v1 to v3) has no counter feature, so training, tuning, the bias check and the
+figures on its splits fail here (`FeatureError`), and `make calibrate` refuses an M03 attempt
+trained on other inputs, naming them. Where each older result rebuilds:
+
+- **Dataset v1 (`split-v3+932b2df410a7`, `eval-contract-v3`):** at `8267eb8` (`main` before
+  `step-features-v2`), whose default contract is `eval-contract-v3` and default frozen schema
+  `steps-v1.3.pbtxt`, so its commands need no `EVALUATION_CONTRACT` or `VALIDATION_SCHEMA`
+  (`evaluation-contract-v3.toml` does not exist there). For a `split-v2` split pass
+  `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`, and for a `steps-v1.2`
+  split `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
+  VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
+- **Evaluation 1 on dataset v3 (`split-v4+4191d0481638`, `eval-contract-v4`):** no `main`
+  commit rebuilds it yet. `split-v4` and `eval-contract-v4` arrive with #130 (and the gates it
+  reports with #127). It becomes rebuildable at the `main` commit that squash-merges #127 and
+  #130, before this pull request; that commit is to be named here at merge
+  (`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v4.toml` there).
+
+The pair the dataset v1 commands wrote is still scored by this code
+([Held-out A06 scoring](#held-out-a06-scoring)).
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
 [the rule baseline](rule-baseline.md) (`mixed-scoring-v1`). A mixed step has no single class to
@@ -96,7 +122,9 @@ set to `accepted`), in a Linux container (`ghcr.io/astral-sh/uv:python3.13-bookw
 OpenMP; LightGBM 4.7.0, NumPy 2.5.4). To reproduce, after rebuilding the split as in
 [the rule baseline](rule-baseline.md#results-on-dataset-v1). PR #70 was squash-merged as
 `386d494` on `main`; its data and model implementation is identical to `f229a4c`, so that
-main commit provides the merged source for reproduction:
+main commit provides the merged source for reproduction (so does `8267eb8`, the last `main`
+before `step-features-v2`; this branch's code does not train on these 14 inputs, see Running
+it). On those commits `eval-contract-v3` and `steps-v1.3.pbtxt` are the defaults:
 
 ```sh
 make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
@@ -165,9 +193,47 @@ How far these results reach:
 - **Validation is shared.** The same 273 validation steps chose both early-stopping iterations
   and, in M04, the calibration; see [ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md).
 
+## Results on dataset v4 (development evidence)
+
+Evaluation 1 on dataset v4 (`steps-v1.4+0281b301593d`, `split-v5+c98bdd1fd1b1`,
+`eval-contract-v5` `53d7fd29`), run on 2026-12-04 with `training-v3+71c4dd58` and
+`calibration-v1+08119e78` (`make train-candidates`, `make calibrate`, `make bias-check`). The
+numbers below are copied from the attempt's reports, which stay in the operator's
+`.data/eval-1-split-v5-c98bdd1fd1b1/` and are not committed: candidates `report.json`
+SHA-256 `c9844d60c765…` (MLflow `bdb930de39c44fbfb584044254767246`, classifier `5f5124fc89b2…`),
+calibration `report.json` `f5d691b151f2…` (MLflow `33afe6154fd14d1fa8a2492adcd9fcaa`, test
+predictions `030f710092b0…`) and bias `report.json` `1be271bfec9b…` (MLflow
+`86e252f1844a4d408bcb7e30ed0dbbf0`).
+
+**These are development evidence, not independent held-out evidence.** `split-v5` keeps
+`split-v4`'s three test tasks (`fix-window-count`, `fix-config-precedence`, `fix-median-even`) on
+the same evidence store, and `step-features-v2` was designed after the `cpu_sandbox` weakness was
+first seen on `split-v4`'s test rows ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)).
+Six recorded evaluations on `split-v3` and `split-v4` had already scored these test tasks
+(`fix-window-count` in all six), and this was the first of two on `split-v5`
+([test-split uses](evaluation-contract.md#test-split-uses)). A promotion claim needs a test split
+frozen from newly measured runs.
+
+| Measure | Result | Contract |
+|---|---|---|
+| Macro F1, four classes, after abstention (rules-v1 on the same 12,691 steps) | 0.894 (0.202); M03 before calibration 0.895 | Gain over rules ≥ 0: pass |
+| `cpu_sandbox` recall per test task (M03, before abstention) | `fix-config-precedence` 0.705 (183 steps), `fix-window-count` 0.795; `fix-median-even` has none | Reported, not gated |
+| Macro F1 per unseen test task (M03, before abstention) | `fix-config-precedence` 0.905, `fix-window-count` 0.875, `fix-median-even` 0.984 (its two classes) | Unseen tasks: pass |
+| Prefill-flood (`prefill-flood-openai-chat-v1`) `inference` recall, 84 steps | 0.964 | Held-out method: pass |
+| Calibration ECE (10 bins) | 0.004 | ≤ 0.05: pass |
+| Abstention | 0.13% of steps | ≤ 20%: pass |
+| Excess-latency MAE | 0.069 | ≤ 0.10: pass |
+| Bias check on test, worst disparity | 0.081 (unweighted settings), 0.074 (weighted, `training-v3`) | ≤ 0.10: pass for both |
+
+Nine contract gates pass; instrumentation overhead and attribution latency were
+`not_evaluated` in this attempt. `cpu_sandbox` remains the weakest class (recall 0.732 over the
+310 test steps after abstention), and its counter features are missing more often than other
+classes' ([data card](data-card.md#dataset-v4-steps-v140281b301593d)).
+
 ## Tuning and training-v2
 
 ```sh
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make tune-candidates SPLIT=$SPLIT   # validation only; writes .data/tuning/{report.json,training-v2.toml}
 make train-candidates SPLIT=$SPLIT  # training.toml (training-v2), scored once on test
 make calibrate SPLIT=$SPLIT
@@ -239,6 +305,7 @@ read as more than descriptive.
 ## Result figures and SHAP
 
 ```sh
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 make model-analysis SPLIT=$SPLIT   # default: selected=.data/candidates; add others as name=folder
 ```
 
@@ -297,8 +364,17 @@ are `not_evaluated`.
 - Joint-only mixed steps are left out of every gate, including the regression error and its
   constant references.
 - Calibration and abstention are left to [M04](model-calibration.md); raw LightGBM probabilities are not calibrated
-  confidence. Unseen tasks, held-out injection methods, overhead and latency are not evaluated,
-  with the same reasons as the rule baseline.
+  confidence.
+- Unseen tasks and held-out injection method (from 2026-12-04, PR #127): judged on the
+  split's train, validation and test rows, read generically from `task_group` (or `task_id`)
+  and `injection_method`, with per-test-group and per-method model and rule metrics that are
+  reported, not gated. Rules and outcomes are in
+  [the evaluation contract](evaluation-contract.md#generalization-and-evidence-gates). On data
+  shaped like dataset v1 (one training and one test task group, no row of a held-out method)
+  unseen tasks is `inconclusive` and held-out injection method `fail`, so promotion stays
+  blocked; the pipeline has not been rerun on dataset v1 itself since.
+- Instrumentation overhead and attribution latency are `not_evaluated` here: M04 judges them
+  from declared evidence files.
 
 ## Held-out A06 scoring
 
@@ -306,10 +382,16 @@ are `not_evaluated`.
 make agent-capacity-sweep-steps SWEEP=data/held-out/a06-20261111/capacity-sweeps/<sweep folder>
 make sweep-truth STEPS=.data/a06-scoring/steps/<sweep folder>
 uv run --package agentwatch-data python -m agentwatch_data.splits \
-  --release data/datasets/steps-v1.3+aafae73eb211
+  --release data/datasets/steps-v1.3+aafae73eb211 \
+  --contract pipelines/model/evaluation-contract-v3.toml \
+  --frozen-schema pipelines/validation/schema/steps-v1.3.pbtxt
 SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
-make train-candidates SPLIT=$SPLIT    # M03, into .data/candidates
-make calibrate SPLIT=$SPLIT           # M04, into .data/calibration
+export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
+export VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt   # dataset v1's schema
+# The frozen M03/M04 folders, .data/candidates and .data/calibration. Rebuilding them needs
+# `make train-candidates SPLIT=$SPLIT` and `make calibrate SPLIT=$SPLIT` at 8267eb8, run there
+# without the two exports above (v3 and steps-v1.3 are its defaults, and
+# evaluation-contract-v3.toml does not exist there); see Running it. This code only scores them.
 make score-held-out TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT
 ```
 
@@ -337,9 +419,15 @@ and every one must match (label, and each class probability within 1e-9); M04's
 `predictions.jsonl` must hold exactly the steps its report counts (`scored_steps` plus
 `joint_only_steps_not_scored`, as M04 records a prediction for every test step), each a
 test-split step, and every one must match after the same temperature step held-out scoring uses (label, abstention,
-calibrated confidence and each calibrated class probability within 1e-9). It builds `steps-v1.3`
-feature rows from each run's journal and scores model calls whose truth is a class; root, tool
-and retrieval steps, and model calls the rule leaves null, are counted by reason. The split's
+calibrated confidence and each calibrated class probability within 1e-9). It builds
+`step-features-v2` rows from each run's journal and scores model calls whose truth is a class;
+root, tool and retrieval steps, and model calls the rule leaves null, are counted by reason.
+The pair is scored with the inputs of the one feature definition its `preprocessing.json`
+records (`feature_versions`): the frozen pair records `step-features-v1`, so it reads its 14
+inputs, which `step-features-v2` computes unchanged, from those rows and from `split-v3`'s rows,
+which have no counter column. A pair recording no single known feature definition, or whose
+`features` are not that definition's inputs, is a setup error (exit 2). The report's
+`model.frozen` names the `feature_versions` and `inputs` used. The split's
 rows are read only for those checks (all three splits for the leakage check, validation and
 test for the two reproduction checks) and to decide which task groups are seen (train). The
 regressor is not scored. The A06 evidence is never used for training, calibration or tuning,
@@ -348,7 +436,7 @@ rates, with 95% intervals that resample whole batches. Its limitations include o
 from the rules: `rules-v1` covers only `none` and `cpu_sandbox` and never predicts
 `inference`, so its `inference` miss rate is 1.000 by construction, not a measured weakness.
 
-The report's `feature_availability` shows, for every model feature in `FEATURES` order, how
+The report's `feature_availability` shows, for each of the scored pair's inputs in order, how
 the scored held-out steps (overall and per configuration) compare with the train split: `rows`,
 `missing_fraction` (null or NaN, the values the classifier receives as NaN; a measured zero is
 present), `distinct_values` among present values, and `most_common_fraction`, the share of
@@ -375,7 +463,9 @@ predictions as the 2026-11-12 attempt `20261112T222540Z-d3316f`, which ran befor
 ### Feature shift on held-out rows
 
 ```sh
-make held-out-feature-availability TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT
+make held-out-feature-availability TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT \
+  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml \
+  VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt
 ```
 
 `held-out-feature-availability` extends the report's `feature_availability` above, with the same

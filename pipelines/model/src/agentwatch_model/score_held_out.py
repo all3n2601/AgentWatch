@@ -325,7 +325,7 @@ def score_rows(
             "scored_steps": len(rows),
             "feature_availability": {
                 "definition": FEATURE_AVAILABILITY_DEFINITION,
-                "features": feature_availability(rows, train),
+                "features": feature_availability(rows, train, model.inputs),
             },
             "truths": {
                 summary["sweep_folder"]: {name: summary[name] for name in TRUTH_IDENTITY_FIELDS}
