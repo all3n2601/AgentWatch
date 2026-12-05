@@ -20,12 +20,18 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="bash is required to run th
 
 
 def run_script(
-    tmp_path: Path, *arguments: str, database: str | None = DATABASE
+    tmp_path: Path,
+    *arguments: str,
+    database: str | None = DATABASE,
+    contract: str | None = None,
 ) -> tuple[subprocess.CompletedProcess, Path, Path]:
     repo = tmp_path / "repo"
     script = repo / "deploy" / "diagnostics" / SCRIPT.name
     script.parent.mkdir(parents=True)
     shutil.copy(SCRIPT, script)
+    live_contract = repo / "pipelines" / "model" / "evaluation-contract.toml"
+    live_contract.parent.mkdir(parents=True)
+    live_contract.write_text('version = "eval-contract-v0"\n')
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "calls.log"
@@ -36,10 +42,13 @@ def run_script(
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"AGENTWATCH_LATENCY_DATABASE_URL", "OLLAMA_URL"}
+        if key
+        not in {"AGENTWATCH_LATENCY_DATABASE_URL", "AGENTWATCH_LATENCY_CONTRACT", "OLLAMA_URL"}
     } | {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
     if database is not None:
         environment["AGENTWATCH_LATENCY_DATABASE_URL"] = database
+    if contract is not None:
+        environment["AGENTWATCH_LATENCY_CONTRACT"] = contract
     completed = subprocess.run(
         [BASH, str(script), *arguments],
         capture_output=True,
@@ -140,4 +149,17 @@ def test_missing_pair_folders_and_an_unanswering_model_server_are_refused(tmp_pa
     assert "is not answering" in completed.stderr
     assert calls.read_text().startswith("curl ")
     assert "uv " not in calls.read_text()
+    assert not (repo / ".data").exists()
+
+
+def test_a_missing_evaluation_contract_is_refused_before_any_request(tmp_path: Path) -> None:
+    candidates, calibration = pair(tmp_path)
+
+    completed, repo, calls = run_script(
+        tmp_path, candidates, calibration, "vllm", contract="pipelines/model/missing.toml"
+    )
+
+    assert completed.returncode == 2
+    assert "AGENTWATCH_LATENCY_CONTRACT must name an evaluation contract file" in completed.stderr
+    assert not calls.exists()
     assert not (repo / ".data").exists()

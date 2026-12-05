@@ -7,12 +7,19 @@ the first real model pair: real agent runs on the GPU laptop, the live worker se
 and the dashboard's poll interval. The 2026-11-18 reports in this folder measured the synthetic
 test pair and can never count for a real pair. The run procedure is in
 [attribution serving](../attribution-serving.md#measuring-a-real-pair-on-real-agent-runs).
+The session ran on 2026-12-04 under `eval-contract-v5`, and its report names `eval-contract-v5`.
+The live contract has been `eval-contract-v6` since 2026-12-05
+([ADR 0021](../adr/0021-split-v6-two-new-test-tasks.md)), with the same limit, and the latency
+tools name the live contract unless told otherwise. A re-run for this `eval-contract-v5` pair
+must pass the v5 contract: `AGENTWATCH_LATENCY_CONTRACT=pipelines/model/evaluation-contract-v5.toml`
+for the session script (`--contract` for `agentwatch_worker.agent_run_latency`), or the gate
+refuses the report for a calibration under `evaluation-contract-v5.toml`.
 
 ## Model pair
 
 - **Which pair.** The first classifier, regressor and calibration trained on `step-features-v2`
-  (18 model inputs) and calibrated under `eval-contract-v5`. It does not exist yet, so its
-  identity is not written here.
+  (18 model inputs) and calibrated under `eval-contract-v5`. It did not exist when this was
+  declared; its identity was added below before the session, as the next item requires.
 - **Identity fixed before the session.** The script's `preflight` mode starts the worker with the
   pair folders, checks that the worker serves them and writes `pair-identity.json`
   (`training_version`, `calibration_version` and the SHA-256 of the classifier, regressor,
@@ -147,4 +154,7 @@ proxy counters. It changes no promotion state.
 
 ## Results
 
-Not measured yet.
+Measured on 2026-12-04 under `eval-contract-v5`, after the pair identity commit (`2b7879d`). The
+report holds host paths, so it is kept with the operator's evidence; its SHA-256 and summary are
+in the [project checklist](../project-checklist.md) (Milestone 5, 2026-12-04,
+`feature/real-pair-attribution-latency`).

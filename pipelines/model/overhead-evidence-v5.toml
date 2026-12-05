@@ -1,0 +1,67 @@
+# Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts.
+# `make calibrate` reads this file (agentwatch_model.evidence_gates); meaning and change policy
+# are in docs/evaluation-contract.md#instrumentation-overhead-evidence.
+# Decision (Benoy, repository owner, 2026-12-04, before any model was scored for promotion):
+# strict. Only a verdict measured within its protocol, with no deviation (no attempt beyond the
+# protocol's limit, no new series after host conditions changed, and no other application on
+# the measured GPU), counts. None of the A07 verdicts recorded so far qualifies: the three
+# within_budget ones (GPU vLLM sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond
+# the attempt limit, and per-step series 2 on the M2 container beyond the attempt limit) each
+# carry a deviation, and the rest are inconclusive. None of them is accepted. Protocol v2
+# (docs/instrumentation-overhead-protocol-v2.md) was declared for a clean measurement; its three
+# required verdicts, measured on 2026-12-04, are accepted below.
+# Bump `version` with every change to this file, and record why each verdict counts.
+# v1 declared the strict, empty selection for eval-contract-v3, v2 for eval-contract-v4 and v3 for
+# eval-contract-v5. v4 (2026-12-04, before any verdict was accepted) keeps it empty for
+# eval-contract-v5, the live contract, and names the acceptance protocol and the three
+# measurements protocol v2 requires (docs/instrumentation-overhead-protocol-v2.md). v5
+# (2026-12-04, Benoy) accepts the three protocol v2 verdicts measured that day.
+version = "overhead-evidence-v5"
+# The evaluation contract these verdicts are accepted for; another contract version needs its
+# own declaration.
+evaluation_contract = "eval-contract-v5"
+# The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
+acceptance_protocol = "instrumentation-overhead-acceptance-v2"
+# The gate passes only when each of these has an accepted verdict, given to `make calibrate`,
+# that is within_budget with no deviated attempt; any over_budget one fails it, and a missing
+# one keeps it not_evaluated. Each accepted verdict must be for one of these, at most one each.
+required = [
+  # 1. Per-step instrumentation, in WSL Ubuntu on the laptop.
+  { protocol = "agent-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
+  # 2. Sustained sampling against the pinned GPU Ollama.
+  { protocol = "resource-sampling-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
+  # 3. Sustained sampling against vLLM at its cfg-default settings.
+  { protocol = "resource-sampling-overhead-v2", host_label = "rtx5070-laptop-wsl2" },
+]
+[[accepted]]
+sha256 = "9d23c12cf20476555426c26971f34775bc6d79fc65b87c82d60491c3dc34cb2f"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "agent-overhead-v1"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v2 measurement 1, per-step instrumentation: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget; host checks passed before and after every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-04/README.md)."
+
+[[accepted]]
+sha256 = "deaa9837836a1db273a949c0d1db6bf8961f61d2ce34cfc09a7711b5303c271d"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v1"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v2 measurement 2, GPU Ollama: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget; host checks passed before and after every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-04/README.md). It ran after measurement 3, not before: four earlier Ollama attempts were given a DCGM URL or the GPM file, which makes the run resource-sampling-overhead-v2, so they are not this measurement; they are reported and not counted. Accepted by Benoy on 2026-12-04 with that order recorded."
+
+[[accepted]]
+sha256 = "41ea23ee5bb147aad25eb520336a893ee9aafbec76eabcc99b67d860d0083b78"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v2"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v2 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes: measured 2026-12-04 under instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2), from a clean clone at 88faaa5; two planned attempts, both within_budget; host checks passed before and after every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-04/README.md)."
+
+# Each accepted verdict group replaces `accepted = []` with one table like this:
+# [[accepted]]
+# sha256 = "<SHA-256 of the overhead-verdict.json file>"
+# host_label = "<the group's host_label, one of the required measurements'>"
+# protocol = "<the group's measurement protocol, one of the required measurements'>"
+# contract_version = "<the optimization contract the verdict was judged under>"
+# contract_sha256 = "<that contract's 8-digit identifier in the verdict>"
+# reason = "<why this verdict counts toward promotion>"

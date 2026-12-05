@@ -31,7 +31,11 @@ from agentwatch_worker.agent_run_latency import (
     serve_proxy,
     stop_signals_raise,
 )
-from agentwatch_worker.attribution_latency import MeasurementAborted
+from agentwatch_worker.attribution_latency import (
+    LatencyLimit,
+    MeasurementAborted,
+    load_latency_limit,
+)
 
 SERVING_KEY = "c" * 64
 TERMINAL_RECEIVED_AT = "2026-12-04T00:00:00.000000Z"
@@ -47,6 +51,8 @@ IDENTITY = {
     "calibration_sha256": "4" * 64,
 }
 PAIR = {"candidates_dir": "pair/candidates", "calibration_dir": "pair/calibration"}
+ROOT = Path(__file__).resolve().parents[3]
+V5_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v5.toml"
 RECORDS = re.compile(r"/v1/live/runs/([^/]+)/records")
 STATE = re.compile(r"/v1/live/runs/([^/]+)/state")
 ATTRIBUTIONS = re.compile(r"/v1/live/runs/([^/]+)/attributions")
@@ -330,6 +336,7 @@ def measure(
     launcher: FakeLauncher,
     clock: FakeClock | None = None,
     expected: dict[str, str] = IDENTITY,
+    limit: LatencyLimit | None = None,
     **changes: object,
 ) -> dict:
     clock = clock or FakeClock()
@@ -344,6 +351,7 @@ def measure(
         sleep=clock.sleep,
         revision=lambda: dict(REVISION),
         serve=launcher.serve,
+        limit=limit,
     )
 
 
@@ -414,6 +422,44 @@ def test_the_promotion_gate_counts_a_completed_report_only_for_the_measured_pair
     assert passed["outcome"] == "pass", passed.get("reason")
     assert passed["steps_measured"] == report["steps"] >= gates.MIN_LATENCY_STEPS
     assert other["outcome"] == "not_evaluated"
+
+
+def test_a_report_naming_the_kept_v5_contract_counts_for_a_v5_calibration_only(
+    tmp_path: Path,
+) -> None:
+    """A split-v5 pair is calibrated under evaluation-contract-v5.toml, so its session names v5."""
+    gates = pytest.importorskip("agentwatch_model.evidence_gates")
+    contract_module = pytest.importorskip("agentwatch_model.contract")
+    v5 = contract_module.load_contract(V5_CONTRACT)
+    live = contract_module.load_contract(contract_module.DEFAULT_CONTRACT)
+    assert (v5.version, live.version) == ("eval-contract-v5", "eval-contract-v6")
+    gated = {
+        key: IDENTITY[key]
+        for key in ("training_version", "calibration_version", "classifier_sha256")
+    }
+
+    def judged(report: dict, contract) -> dict:
+        path = tmp_path / f"{len(list(tmp_path.iterdir()))}.json"
+        path.write_text(json.dumps(report, indent=2))
+        evidence = gates.LatencyEvidence(path, hashlib.sha256(path.read_bytes()).hexdigest())
+        return gates.latency_gate(contract, evidence, gated)
+
+    kept = measure(
+        StubLiveApi(),
+        FakeLauncher(),
+        limit=load_latency_limit(V5_CONTRACT),
+        runs_per_task=RUNS_FOR_GATE,
+    )
+    default = measure(StubLiveApi(), FakeLauncher(), runs_per_task=RUNS_FOR_GATE)
+
+    assert "(eval-contract-v5)" in kept["limit_source"]
+    assert "(eval-contract-v6)" in default["limit_source"]
+    passed = judged(kept, v5)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    for report, contract in ((kept, live), (default, v5)):
+        refused = judged(report, contract)
+        assert refused["outcome"] == "not_evaluated"
+        assert f"does not name {contract.version}" in refused["reason"]
 
 
 def test_a_step_never_visible_is_counted_and_makes_the_result_inconclusive() -> None:

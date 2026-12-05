@@ -1,0 +1,34 @@
+# Frozen split-v6 assignment (eval-contract-v6). A change to this file requires split-v7 and a
+# new test split. It is split-v5 (ADR 0020) with only test_task_groups changed: two of the four
+# second-set tasks join the test task groups; see docs/adr/0021-split-v6-two-new-test-tasks.md.
+# Decided on 2026-12-05, before any run of the four new tasks was recorded.
+version = "split-v6"
+
+# Only rows of these feature definitions are split, unchanged from split-v5.
+feature_versions = ["step-features-v2"]
+
+# A row using one of these methods must be on a declared test task; on any other task the split
+# is refused. Unchanged from split-v5.
+held_out_injection_methods = ["worker_queue_blocker", "prefill-flood-openai-chat-v1"]
+
+# split-v5's three test task groups plus fix-duration-hours and fix-page-offset, the first two of
+# the four new tasks when sorted by sha256("split-v6:" + name). fix-price-rounding and
+# fix-limit-default are absent, so they train (split-v1 hash positions 0.604 and 0.524). A
+# declared group with no rows in a release places nothing, as fix-median-even did before its
+# runs were recorded.
+test_task_groups = [
+  "fix-window-count",
+  "fix-median-even",
+  "fix-config-precedence",
+  "fix-duration-hours",
+  "fix-page-offset",
+]
+
+# The A06 natural-overload sweeps stay held out of every split, unchanged from split-v5.
+[held_out_protocol]
+version = "natural-overload-sweep-v1"
+sha256 = [
+  "22e26dc7536fe5e88e3d9ea9f01445a754788ce587b1626d6a4eb055ec4524b9",
+  "1608deee2a3bcb5245b07d73e13e73dcd1e82702ef14aa683ecd94144e0f18cd",
+  "a16b2a1469fbccb94b715ab9718b482b3539776d994efa7e1c4fb4964ddad25e",
+]

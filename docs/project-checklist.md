@@ -1242,6 +1242,68 @@ frozen evaluation sets without tuning against them.
   `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
   for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
+  2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
+  `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), decided by the
+  operator's session on Benoy's standing instruction before any run of the four second-set tasks
+  was recorded. The four were sorted by `sha256("split-v6:" + name)`; the first two,
+  `fix-duration-hours` and `fix-page-offset`, join `split-v5`'s three test task groups, and
+  `fix-price-rounding` and `fix-limit-default` train. Every other rule and threshold is unchanged;
+  `eval-contract-v5` is kept as `evaluation-contract-v5.toml` (`53d7fd29`), and
+  `run_pipeline.sh` passes it to keep reproducing the evaluated model. The overhead declaration is
+  `overhead-evidence-v6`, for `eval-contract-v6`, with no accepted verdict; the worker's latency
+  reports name `eval-contract-v6` by default;
+  `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v6.toml`. A release without the new tasks
+  is placed exactly as `split-v5` places it (`test_split_v6.py`; `test_dataset_splits.py` makes
+  and reads splits end to end under both contracts). Verified in WSL Ubuntu with synthetic
+  fixtures: `pipelines/data/tests`, `pipelines/model/tests`, the worker latency tests and
+  `services/agent/tests/test_experiment.py` 2,218 passed, none skipped; Ruff check and format
+  clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists;
+  evaluations on `split-v6` share `split-v5`'s promotion budget (evaluation 1 used, 4 left) until a
+  test split holds only newly measured runs; overhead verdicts must be accepted for
+  `eval-contract-v6` (protocol v3 when measured).
+  2026-12-05 (same branch, review fixes, local): the budget is shared, not restarted; the latency
+  tools take `--contract` (default the live contract), so a split-v5 pair is measured naming
+  `eval-contract-v5` (`AGENTWATCH_LATENCY_CONTRACT` in the session script); `overhead-evidence-v5`
+  is kept as `overhead-evidence-v5.toml` (`8abcd9b6`) and still passes its three verdicts under
+  `evaluation-contract-v5.toml` (`test_evidence_gates.py`); `make calibrate` takes
+  `OVERHEAD_EVIDENCE`, and `run_pipeline.sh` passes the v5 file. Verified in WSL Ubuntu
+  with synthetic fixtures: the same targeted tests plus the worker's agent-run latency tests and
+  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py`, 2,245 passed, none skipped;
+  Ruff check and format clean.
+
+  **2026-12-05, first `split-v6` model (evaluation 2 of the shared budget; 3 left).**
+
+  - **Recording.** `replay-batch-20261205` used the 8 second-set tasks, 4 rounds and 384
+    experiments on GPU Ollama `qwen3:1.7b`, with `agent-runner-v5` (final sample at run close).
+    - It was declared before recording, with a count-only stop rule.
+    - All 384 ran their 14 replays. 363 passed every check.
+    - 21 failed only `stable_baseline` (16 of them with 16 CPU workers). They were kept and are
+      rejected by the build.
+  - **Dataset v5.** Release `steps-v1.4+5b53b93abed8` has 79,416 rows and 1,268 rejections, from
+    778 evidence entries (384 new).
+    - The TFDV gate passed, and a second build was identical.
+    - Every new source run recorded a final sampling round.
+    - The split is `split-v6+ae8fa086c3b4`: train 41,899 rows, validation 12,857, test 24,310 in
+      5 task groups. Leakage, class balance and independence passed.
+  - **Model.** `training-v3+71c4dd58` with `calibration-v1+08119e78`.
+    - Macro F1 0.908 on test, against 0.209 for the rules.
+    - F1 on unseen test tasks ranged from 0.881 to 0.984. The two new test tasks scored 0.930
+      (`fix-page-offset`) and 0.911 (`fix-duration-hours`).
+    - Recall on the held-out prefill flood was 0.96. No bias slice was flagged.
+    - Its weakest class is `cpu_sandbox`, with recall 0.74 to 0.86 per test task.
+  - **Evidence and promotion.**
+    - The real-pair latency report (vLLM `cfg-default`, `eval-contract-v6`, code `ca295d4`) has
+      p95 1.76 s over 203 steps, with no step never visible.
+    - The overhead gate uses the three protocol v4 verdicts accepted in `overhead-evidence-v7`.
+    - The final calibration passes all 11 gates, so promotion is not blocked.
+  - **Registration.** Registered as `agentwatch-attribution` version 1 in the local registry
+    that stands in for GCP, as champion. That registry is new, so the model was not compared
+    with the 2026-12-04 model, which was judged under `eval-contract-v5`.
+  - **Where the outputs are.** In the operator's
+    `.data/eval-2-split-v6-ae8fa086c3b4/`, not committed.
+  - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
+    entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
+    `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

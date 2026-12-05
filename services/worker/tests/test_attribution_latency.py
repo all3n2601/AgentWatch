@@ -17,10 +17,10 @@ import pytest
 from agentwatch_attribution.rules import load_rules
 from agentwatch_worker import attribution_latency
 from agentwatch_worker.attribution_latency import (
-    LIMIT_P95_SECONDS,
-    LIMIT_SOURCE,
+    DEFAULT_CONTRACT,
     MeasurementAborted,
     Transport,
+    load_latency_limit,
     measure,
     p95_within_limit,
     summarize,
@@ -31,6 +31,8 @@ from fastapi.testclient import TestClient
 from pair_fixtures import write_synthetic_pair
 
 ROOT = Path(__file__).resolve().parents[3]
+V5_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v5.toml"
+LIMIT_SOURCE_SUFFIX = "[overhead] max_attribution_latency_p95_seconds"
 SERVING_KEY = "c" * 64
 TERMINAL_RECEIVED_AT = "2026-11-18T00:00:00.000000Z"
 COMMITTED_AT = "2026-11-18T00:00:00.040000Z"
@@ -300,24 +302,69 @@ def test_report_names_workload_as_synthetic_and_never_claims_promotion() -> None
 
 
 def test_p95_within_limit_true_and_false_cases() -> None:
-    assert LIMIT_P95_SECONDS == 15.0
-    assert p95_within_limit(summarize([1.0, 15.0]), never_visible=0) is True
+    within = partial(p95_within_limit, limit_seconds=15.0)
+    assert within(summarize([1.0, 15.0]), never_visible=0) is True
     # Rank 19 of 20 is 15.0 exactly: one slower step in 20 still passes, two do not.
-    assert p95_within_limit(summarize([15.0] * 19 + [99.0]), never_visible=0) is True
-    assert p95_within_limit(summarize([15.0] * 18 + [15.000001] * 2), never_visible=0) is False
-    assert p95_within_limit(summarize([15.000001]), never_visible=0) is False
+    assert within(summarize([15.0] * 19 + [99.0]), never_visible=0) is True
+    assert within(summarize([15.0] * 18 + [15.000001] * 2), never_visible=0) is False
+    assert within(summarize([15.000001]), never_visible=0) is False
     # Inconclusive: nothing visible, or any step that never became visible.
-    assert p95_within_limit(summarize([]), never_visible=0) is None
-    assert p95_within_limit(summarize([]), never_visible=4) is None
-    assert p95_within_limit(summarize([1.0, 2.0]), never_visible=1) is None
+    assert within(summarize([]), never_visible=0) is None
+    assert within(summarize([]), never_visible=4) is None
+    assert within(summarize([1.0, 2.0]), never_visible=1) is None
 
 
-def test_declared_limit_matches_the_evaluation_contract() -> None:
+def test_the_default_limit_is_the_live_contract_s() -> None:
     contract = tomllib.loads((ROOT / "pipelines/model/evaluation-contract.toml").read_text())
-    assert contract["version"] == attribution_latency.CONTRACT_VERSION == "eval-contract-v5"
-    assert contract["overhead"]["max_attribution_latency_p95_seconds"] == LIMIT_P95_SECONDS
-    # The latency gate counts a report only when its limit_source names the live contract.
-    assert f"({contract['version']})" in LIMIT_SOURCE
+    limit = load_latency_limit()
+    assert DEFAULT_CONTRACT == ROOT / "pipelines/model/evaluation-contract.toml"
+    assert limit.contract_version == contract["version"] == "eval-contract-v6"
+    assert limit.p95_seconds == contract["overhead"]["max_attribution_latency_p95_seconds"] == 15.0
+    # The latency gate counts a report only when its limit_source names the contract.
+    assert limit.source == (
+        f"pipelines/model/evaluation-contract.toml (eval-contract-v6) {LIMIT_SOURCE_SUFFIX}"
+    )
+
+
+def test_a_kept_contract_is_named_when_given() -> None:
+    limit = load_latency_limit(V5_CONTRACT)
+    assert (limit.contract_version, limit.p95_seconds) == ("eval-contract-v5", 15.0)
+    assert limit.source == (
+        f"pipelines/model/evaluation-contract-v5.toml (eval-contract-v5) {LIMIT_SOURCE_SUFFIX}"
+    )
+
+
+def test_the_report_names_the_given_contract_and_defaults_to_the_live_one() -> None:
+    stub = StubLiveApi(status=model_status("ready_not_promoted", not_promoted=True))
+    live = run(stub, FakeClock(), steps=1)
+    assert "(eval-contract-v6)" in live["limit_source"]
+    assert "eval-contract-v6 attribution-latency gate" in live["note"]
+    stub = StubLiveApi(status=model_status("ready_not_promoted", not_promoted=True))
+    kept = run(stub, FakeClock(), steps=1, limit=load_latency_limit(V5_CONTRACT))
+    assert kept["limit_source"] == load_latency_limit(V5_CONTRACT).source
+    assert kept["limit_p95_seconds"] == 15.0
+    assert "eval-contract-v5 attribution-latency gate" in kept["note"]
+    assert set(kept) == set(live)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not toml [",
+        'version = "eval-contract-v6"\n',
+        'version = "contract-6"\n[overhead]\nmax_attribution_latency_p95_seconds = 15.0\n',
+        'version = "eval-contract-v6"\n[overhead]\nmax_attribution_latency_p95_seconds = 0\n',
+        'version = "eval-contract-v6"\n[overhead]\nmax_attribution_latency_p95_seconds = true\n',
+    ],
+)
+def test_a_contract_without_a_version_or_a_positive_limit_is_refused(tmp_path, text) -> None:
+    path = tmp_path / "contract.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="Evaluation contract"):
+        load_latency_limit(path)
+    assert not tmp_path.joinpath("missing.toml").exists()
+    with pytest.raises(ValueError, match="cannot be read"):
+        load_latency_limit(tmp_path / "missing.toml")
 
 
 @pytest.mark.parametrize(
@@ -435,7 +482,11 @@ def test_a_malformed_response_is_reported_without_echoing_its_content() -> None:
 
 
 def main_with(
-    monkeypatch: pytest.MonkeyPatch, transport: Transport, output: Path, steps: int = 3
+    monkeypatch: pytest.MonkeyPatch,
+    transport: Transport,
+    output: Path,
+    steps: int = 3,
+    extra: tuple[str, ...] = (),
 ) -> int:
     """`main` over the stub transport and a fake clock, never the network or real sleeps."""
     clock = FakeClock()
@@ -458,6 +509,7 @@ def main_with(
             "--step-duration-seconds=0.004",
             "--visible-timeout-seconds=3.0",
             f"--output={output}",
+            *extra,
         ]
     )
 
@@ -493,6 +545,34 @@ def test_main_marks_a_completed_run_completed(
     assert report["status"] == "completed"
     assert report["p95_within_limit"] is True
     assert len(report["per_step"]) == 2
+
+
+def test_main_names_the_contract_given_with_contract(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    output = tmp_path / "v5.json"
+
+    extra = (f"--contract={V5_CONTRACT}",)
+    assert main_with(monkeypatch, StubLiveApi(), output, steps=2, extra=extra) == 0
+
+    report = json.loads(output.read_text())
+    assert report["limit_source"] == load_latency_limit(V5_CONTRACT).source
+
+
+def test_main_refuses_an_unreadable_contract_before_any_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    output = tmp_path / "none.json"
+    extra = (f"--contract={tmp_path / 'missing.toml'}",)
+    stub, requests = StubLiveApi(), []
+
+    def transport(method: str, path: str, payload: bytes | None) -> bytes:
+        requests.append(path)
+        return stub(method, path, payload)
+
+    assert main_with(monkeypatch, transport, output, extra=extra) == 2
+
+    assert requests == [] and not output.exists()
 
 
 @pytest.mark.parametrize("fails", [True, False])

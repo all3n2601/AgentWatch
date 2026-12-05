@@ -157,15 +157,17 @@ CALIBRATION_OUTPUT ?= .data/calibration
 # Evidence for the overhead and latency gates (docs/evaluation-contract.md): OVERHEAD_VERDICTS is a
 # space-separated list of overhead-verdict.json files the overhead-evidence.toml declaration accepts;
 # it is split on spaces, so give relative paths without spaces (for other paths, run the module with
-# --overhead-verdict). LATENCY_REPORT and LATENCY_SHA256 name an attribution-latency report of the
-# calibrated pair.
+# --overhead-verdict). OVERHEAD_EVIDENCE is the declaration, which must be for EVALUATION_CONTRACT
+# (overhead-evidence-v5.toml for evaluation-contract-v5.toml). LATENCY_REPORT and LATENCY_SHA256
+# name an attribution-latency report of the calibrated pair.
+OVERHEAD_EVIDENCE ?= pipelines/model/overhead-evidence.toml
 OVERHEAD_VERDICTS ?=
 LATENCY_REPORT ?=
 LATENCY_SHA256 ?=
 
 calibrate: ## Calibrate the trained candidates on validation and score abstention on test (SPLIT=the split train-candidates used; blocked runs exit 1)
 	@test -n "$(SPLIT)" || { echo "Set SPLIT to the split train-candidates used: make calibrate SPLIT=<split.json>" >&2; exit 2; }
-	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)" --attribution-latency-sha256 "$(LATENCY_SHA256)")
+	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) --overhead-evidence $(OVERHEAD_EVIDENCE) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)" --attribution-latency-sha256 "$(LATENCY_SHA256)")
 
 HELD_OUT_SCORES_OUTPUT ?= .data/a06-scoring/scores
 SWEEP_ROOT ?= data/held-out/a06-20261111/capacity-sweeps

@@ -22,7 +22,7 @@ from test_split_v3 import FEATURES, FRACTIONS, PROTOCOL, row, v3_text
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGED_V3 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v3.toml"
 PACKAGED_V4 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v4.toml"
-# eval-contract-v4 is kept beside the live eval-contract-v5 (ADR 0020).
+# eval-contract-v4 is kept beside the live contract (ADR 0020).
 V4_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v4.toml"
 V3_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v3.toml"
 TRAINING_TASKS = ("fix-mean-empty", "fix-fahrenheit-offset", "fix-slug-case")
@@ -80,7 +80,7 @@ def test_split_v4_is_partitioned_with_split_v3_rules():
         v4_text(feature_versions="[]"),
         v4_text(extra="1"),
         v4_text().split("[held_out_protocol]")[0],
-        v4_text(version='"split-v6"'),
+        v4_text(version='"split-v7"'),
     ],
 )
 def test_an_invalid_v4_assignment_is_rejected(tmp_path, text):

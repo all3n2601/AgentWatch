@@ -59,18 +59,19 @@ from agentwatch_sdk.attribution import AttributionItem, ModelStatusView
 from agentwatch_sdk.live import TERMINAL_STATES, BatchResult, CreateResult
 
 from agentwatch_worker.attribution_latency import (
-    LIMIT_P95_SECONDS,
-    LIMIT_SOURCE,
+    DEFAULT_CONTRACT,
     MAX_RESPONSE_BYTES,
     REPORT_VERSION,
     REQUEST_TIMEOUT_SECONDS,
     HttpTransport,
+    LatencyLimit,
     MeasurementAborted,
     Transport,
     check_base_url,
     code_revision,
     error_summary,
     iter_new_pages,
+    load_latency_limit,
     machine,
     p95_within_limit,
     server_side_seconds,
@@ -769,12 +770,15 @@ def measure_agent_runs(
     sleep: Callable[[float], None] = time.sleep,
     revision: Callable[[], dict[str, object]] = code_revision,
     serve: Callable[[RecordingProxy], AbstractContextManager[str]] = serve_proxy,
+    limit: LatencyLimit | None = None,
 ) -> dict[str, object]:
     """Run the declared agent runs and report each terminal step's visible latency.
 
-    Raises NotStarted before any agent runs, or MeasurementAborted carrying a failed report.
+    `limit` is the contract the report names; None reads the live contract. Raises NotStarted
+    before any agent runs, or MeasurementAborted carrying a failed report.
     """
     settings.validate()
+    limit = load_latency_limit() if limit is None else limit
     status = read_served_status(api)
     check_served_pair(status, expected_identity)
     proxy = RecordingProxy(forward, clock)
@@ -799,8 +803,8 @@ def measure_agent_runs(
             "machine": machine(),
             "code_revision": revision(),
             "started_at": started_at.isoformat(),
-            "limit_p95_seconds": LIMIT_P95_SECONDS,
-            "limit_source": LIMIT_SOURCE,
+            "limit_p95_seconds": limit.p95_seconds,
+            "limit_source": limit.source,
             "agent_runs": [asdict(run) for run in session.agent_runs],
             "proxy": {
                 "unparsed_bodies": proxy.unparsed_bodies,
@@ -858,7 +862,9 @@ def measure_agent_runs(
             "holding its attribution"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(client, len(never_visible)),
+        "p95_within_limit": p95_within_limit(
+            client, len(never_visible), limit_seconds=limit.p95_seconds
+        ),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -910,6 +916,13 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--agent-log-dir", type=Path, required=True)
     parser.add_argument(
+        "--contract",
+        type=Path,
+        default=DEFAULT_CONTRACT,
+        help="Evaluation contract whose latency limit the report names (default: the live one); "
+        "pass the contract the pair was calibrated under",
+    )
+    parser.add_argument(
         "--preflight-only",
         action="store_true",
         help="Check the served pair, print its identity as JSON and run no agent",
@@ -938,6 +951,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     api = HttpTransport(settings.base_url)
     try:
         settings.validate()
+        limit = load_latency_limit(arguments.contract)
         if shutil.which(settings.agent_command[0]) is None:
             raise NotStarted(f"The agent command {settings.agent_command[0]!r} was not found")
         if not arguments.preflight_only and arguments.output.exists():
@@ -956,6 +970,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 api=api,
                 forward=HttpForwarder(settings.base_url),
                 launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
+                limit=limit,
             )
     except MeasurementAborted as aborted:
         print(f"Latency measurement failed: {aborted}", file=sys.stderr)

@@ -8,8 +8,9 @@ One `time.monotonic()` clock times each step, from just before the request that 
 terminal record to the poll response that contains its attribution. The first poll is sent one
 poll interval after that request starts, as for a dashboard whose previous poll had just
 returned, so the figure includes a whole poll interval. That figure's nearest-rank p95 is
-compared with the evaluation contract's limit (`LIMIT_SOURCE`). The server-side figure,
-`committed_at - step_terminal_received_at`, comes from the database clock and is reported
+compared with the evaluation contract's limit (`load_latency_limit`: the live contract unless
+`--contract` names a kept one, which the report's `limit_source` then names). The server-side
+figure, `committed_at - step_terminal_received_at`, comes from the database clock and is reported
 separately; client and server clocks are never compared. A step that never becomes visible
 within the declared timeout is a failure and makes the gate inconclusive (`null`), never a pass.
 The report does not change any promotion state.
@@ -26,9 +27,11 @@ import json
 import math
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
@@ -57,15 +60,14 @@ from agentwatch_sdk.live import (
 from pydantic import ValidationError
 
 REPORT_VERSION = "attribution-latency-v1"
-# The current contract's [overhead] max_attribution_latency_p95_seconds; a test pins the version
-# and the value to pipelines/model/evaluation-contract.toml. The attribution_latency promotion
-# gate counts a report only if its limit_source names the contract the pair is evaluated under.
-CONTRACT_VERSION = "eval-contract-v5"
-LIMIT_P95_SECONDS = 15.0
-LIMIT_SOURCE = (
-    f"pipelines/model/evaluation-contract.toml ({CONTRACT_VERSION}) "
-    "[overhead] max_attribution_latency_p95_seconds"
-)
+# The repository checkout the tools run from, and its live evaluation contract. The
+# attribution_latency promotion gate counts a report only if its limit_source names the contract
+# the pair is evaluated under, so a pair calibrated under a kept contract (such as
+# evaluation-contract-v5.toml) is measured with `--contract` naming that file.
+REPOSITORY = Path(__file__).resolve().parents[4]
+DEFAULT_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+CONTRACT_VERSION = re.compile(r"eval-contract-v[1-9][0-9]*")
+LIMIT_KEY = "max_attribution_latency_p95_seconds"
 LIMIT_PERCENT = 95
 MEDIAN_PERCENT = 50
 MAX_STEPS = 1000  # The live API's steps-per-run bound.
@@ -85,7 +87,7 @@ SYNTHETIC_PRESSURE_PERCENT = 5.0
 SYNTHETIC_THROTTLED_USEC_PER_SAMPLE = 100
 NOTE = (
     "Synthetic workload through the real live API on one machine. This report is one input to "
-    f"the {CONTRACT_VERSION} attribution-latency gate and does not change any promotion state; "
+    "the {contract_version} attribution-latency gate and does not change any promotion state; "
     "model_status is copied as the worker reported it."
 )
 FAILED_NOTE = (
@@ -156,12 +158,53 @@ def summarize(latencies_seconds: list[float]) -> Statistics:
     }
 
 
-def p95_within_limit(client_latency: Statistics, never_visible: int) -> bool | None:
+def p95_within_limit(
+    client_latency: Statistics, never_visible: int, *, limit_seconds: float
+) -> bool | None:
     """True or false against the declared limit (inclusive); None when inconclusive."""
     p95 = client_latency["p95"]
     if never_visible or p95 is None:
         return None
-    return p95 <= LIMIT_P95_SECONDS
+    return p95 <= limit_seconds
+
+
+@dataclass(frozen=True)
+class LatencyLimit:
+    """The evaluation contract a report names and that contract's attribution-latency limit."""
+
+    contract_version: str
+    p95_seconds: float
+    source: str  # the report's limit_source: "<contract path> (<version>) [overhead] <key>"
+
+
+def contract_label(path: Path) -> str:
+    """The contract's path as reports name it: repository-relative inside the checkout."""
+    resolved = path.resolve()
+    if resolved.is_relative_to(REPOSITORY):
+        return resolved.relative_to(REPOSITORY).as_posix()
+    return str(path)
+
+
+def load_latency_limit(path: Path = DEFAULT_CONTRACT) -> LatencyLimit:
+    """The version and [overhead] latency limit of an evaluation contract file."""
+    try:
+        parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"Evaluation contract {path} cannot be read: {error}") from error
+    version = parsed.get("version")
+    if not isinstance(version, str) or not CONTRACT_VERSION.fullmatch(version):
+        raise ValueError(f"Evaluation contract {path} has no eval-contract-v<N> version")
+    overhead = parsed.get("overhead")
+    limit = overhead.get(LIMIT_KEY) if isinstance(overhead, dict) else None
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int | float)
+        or not math.isfinite(limit)
+        or limit <= 0
+    ):
+        raise ValueError(f"Evaluation contract {path} has no positive [overhead] {LIMIT_KEY}")
+    source = f"{contract_label(path)} ({version}) [overhead] {LIMIT_KEY}"
+    return LatencyLimit(version, float(limit), source)
 
 
 def code_revision() -> dict[str, object]:
@@ -538,11 +581,16 @@ def measure(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     revision: Callable[[], dict[str, object]] = code_revision,
+    limit: LatencyLimit | None = None,
 ) -> dict[str, object]:
-    """Drive `steps` synthetic steps through the live API and report their visible latency."""
+    """Drive `steps` synthetic steps through the live API and report their visible latency.
+
+    `limit` is the contract the report names; None reads the live contract.
+    """
     validate_settings(
         base_url, steps, poll_interval_seconds, step_duration_seconds, visible_timeout_seconds
     )
+    limit = load_latency_limit() if limit is None else limit
     api = transport if transport is not None else HttpTransport(base_url)
     started_at = datetime.now(UTC)
     run = LatencyRun(
@@ -585,8 +633,8 @@ def measure(
             "machine": machine(),
             "code_revision": revision(),
             "started_at": started_at.isoformat(),
-            "limit_p95_seconds": LIMIT_P95_SECONDS,
-            "limit_source": LIMIT_SOURCE,
+            "limit_p95_seconds": limit.p95_seconds,
+            "limit_source": limit.source,
         }
 
     try:
@@ -630,7 +678,9 @@ def measure(
             "poll response holding the step's attribution, poll interval included"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(client, len(never_visible)),
+        "p95_within_limit": p95_within_limit(
+            client, len(never_visible), limit_seconds=limit.p95_seconds
+        ),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -645,7 +695,7 @@ def measure(
         ],
         "model_outcomes": dict(sorted(outcomes.items())),
         "per_step": [step.as_report() for step in per_step],
-        "note": NOTE,
+        "note": NOTE.format(contract_version=limit.contract_version),
     }
 
 
@@ -660,6 +710,12 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--step-duration-seconds", type=float, required=True)
     parser.add_argument("--visible-timeout-seconds", type=float, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--contract",
+        type=Path,
+        default=DEFAULT_CONTRACT,
+        help="Evaluation contract whose latency limit the report names (default: the live one)",
+    )
     return parser.parse_args(argv)
 
 
@@ -687,6 +743,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             arguments.poll_interval_seconds,
             arguments.step_duration_seconds,
             arguments.visible_timeout_seconds,
+            limit=load_latency_limit(arguments.contract),
         )
     except MeasurementAborted as aborted:
         print(f"Latency measurement failed: {aborted}", file=sys.stderr)
