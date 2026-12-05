@@ -647,6 +647,21 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   `test_competing_replies_without_token_counts_are_recorded_as_missing` in
   `services/injectors/tests/test_injectors.py`). None of the 108 recorded competing-chat logs in
   `data/evidence/` and `data/held-out/a06-20261111/` had a 0 total.
+  2026-12-04 (branch `feature/prefill-flood-agent-experiment`, local, not pushed): a second
+  source of held-out-method rows. `agentwatch_agent experiment --inference-method prefill-flood`
+  runs the flood as a replay experiment's inference injector, so its rows carry
+  `prefill-flood-openai-chat-v1` with `step-features-v1` features. It needs the vLLM backend, a
+  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even`;
+  `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
+  512 prompt tokens, and refuses the other method's injector settings; `experiment.json` records
+  the versioned method ID (`services/agent/tests/test_experiment.py`; `services/agent/tests`
+  1,375 passed, 5 skipped in WSL Ubuntu; Ruff clean). `prefill-batch-20261204` was recorded with this branch
+  before those refusals and the versioned ID existed: its 20 experiments ran on
+  `fix-median-even` (a test task, so they are allowed) at the defaults, and their
+  `experiment.json` records the method as `prefill-flood`. No dataset or label code reads that
+  field (rows take the method from the injection logs, which name
+  `prefill-flood-openai-chat-v1`), so the stored experiments stay as recorded. Open: review and
+  merge; every held-out row so far is from one task on vLLM.
 
 **Exit test:** Known isolated workloads exercise each resource and a clean control. Measurements
 and attribution identify the affected class. Real GPU validation uses real inference hardware;
