@@ -597,7 +597,14 @@
             "title": "Serving Key"
           },
           "feature_version": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Feature Version"
           }
         },
@@ -607,11 +614,10 @@
           "reason",
           "identity",
           "not_promoted",
-          "serving_key",
-          "feature_version"
+          "serving_key"
         ],
         "title": "ModelStatusView",
-        "description": "The serving model's status. `identity` is set whenever a pair was loaded, refused ones\nincluded; `not_promoted` is None when none was. `serving_key` identifies the rules version\nand model configuration that rows written now carry, and `feature_version` the feature\ndefinition they are computed with: the served pair's, or the current one when none is\nserved."
+        "description": "The serving model's status. `identity` is set whenever a pair was loaded, refused ones\nincluded; `not_promoted` is None when none was. `serving_key` identifies the rules version\nand model configuration that rows written now carry, and `feature_version` the feature\ndefinition they are computed with: the served pair's, or step-features-v2 when none is\nserved. A worker from before step-features-v3 omits `feature_version`; absent or None means\nstep-features-v2."
       },
       "RulesVerdictView": {
         "properties": {

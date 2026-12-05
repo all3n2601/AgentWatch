@@ -28,6 +28,7 @@ import {
   CURRENT_KEY,
   EARLIER_KEY,
   featureRow,
+  modelStatus,
   scored,
   SERVED_FEATURE_VERSION,
   UNCERTAIN,
@@ -717,6 +718,19 @@ test("v2 and v3 rows under one key form two groups, the served version's current
       ["step-features-v2", false],
     ],
   );
+});
+
+test("a model status without a feature version is an older worker's, read as v2", () => {
+  for (const featureVersion of [undefined, null]) {
+    const model = modelStatus();
+    if (featureVersion === undefined) delete model.feature_version;
+    else model.feature_version = featureVersion;
+    const parsed = attributionPageSchema.safeParse(
+      attributionPage(RUN_ID, [], { model }),
+    );
+    assert.ok(parsed.success);
+    assert.equal(parsed.data.model.feature_version, FEATURE_VERSION_V2);
+  }
 });
 
 test("the page's model status names the served feature version", () => {

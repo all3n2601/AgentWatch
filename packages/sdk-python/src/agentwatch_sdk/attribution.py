@@ -42,15 +42,16 @@ class ModelStatusView(ResponseModel):
     """The serving model's status. `identity` is set whenever a pair was loaded, refused ones
     included; `not_promoted` is None when none was. `serving_key` identifies the rules version
     and model configuration that rows written now carry, and `feature_version` the feature
-    definition they are computed with: the served pair's, or the current one when none is
-    served."""
+    definition they are computed with: the served pair's, or step-features-v2 when none is
+    served. A worker from before step-features-v3 omits `feature_version`; absent or None means
+    step-features-v2."""
 
     state: ModelState
     reason: str | None
     identity: ModelIdentityView | None
     not_promoted: bool | None
     serving_key: str
-    feature_version: str
+    feature_version: str | None = None
 
 
 # A terminal step state; only `completed` steps are scored by the model.

@@ -48,8 +48,9 @@ export type TelemetryStatus = (typeof TELEMETRY_STATUSES)[number];
 
 /**
  * The latest feature definition (ADR 0022): the worker writes `step-features-v3` rows when it
- * serves a pair trained on steps-v1.5 or no pair, and `step-features-v2` rows (ADR 0020) for a
- * pair trained on steps-v1.4; the model status names which (`feature_version`). Rows stored
+ * serves a pair trained on steps-v1.5, and `step-features-v2` rows (ADR 0020) for a pair
+ * trained on steps-v1.4 or when no pair is served; the model status names which
+ * (`feature_version`, absent from an older worker's status, which means v2). Rows stored
  * before steps-v1.4 are `step-features-v1`. All three stay readable and are shown in their own
  * feature-version group. Any other version is malformed.
  */
@@ -81,7 +82,12 @@ export const modelStatusSchema = z.looseObject({
   identity: modelIdentitySchema.nullable(),
   not_promoted: z.boolean().nullable(),
   serving_key: z.string().min(1),
-  feature_version: z.string().min(1),
+  // Optional for workers from before step-features-v3, which wrote only v2 rows.
+  feature_version: z
+    .string()
+    .min(1)
+    .nullish()
+    .transform((version) => version ?? FEATURE_VERSION_V2),
 }) satisfies z.ZodType<ModelStatusView>;
 
 const rulesVerdictSchema = z.looseObject({
