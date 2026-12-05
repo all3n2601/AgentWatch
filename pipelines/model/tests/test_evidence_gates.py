@@ -79,25 +79,37 @@ PROTOCOL_V2_MEASUREMENTS = [
 COMMITTED_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-04"
 
 
-def test_the_committed_declaration_accepts_protocol_v2s_three_measurements(contract):
+MEASUREMENT_2 = ("resource-sampling-overhead-v1", LAPTOP)
+
+
+def test_the_committed_declaration_leaves_measurement_2_unaccepted_so_it_never_passes(contract):
+    """overhead-evidence-v6 proposes measurements 1 and 3 only: measurement 2 ran out of the
+    protocol's order and beyond its attempt limit, so the gate stays not_evaluated even with
+    every committed verdict file given."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v5"
+    assert selection.version == "overhead-evidence-v6"
     assert selection.evaluation_contract == contract.version
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v2"
     required = [(need.protocol, need.host_label) for need in selection.required]
     assert required == PROTOCOL_V2_MEASUREMENTS
-    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
+    accepted = [(entry.protocol, entry.host_label) for entry in selection.accepted]
+    assert accepted == [need for need in required if need != MEASUREMENT_2]
+    missing = [f"{MEASUREMENT_2[0]} on {MEASUREMENT_2[1]}"]
     # Declared but not given: nothing is counted.
     gate = overhead_gate(contract, selection, [])
-    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
-    # The committed verdict files are the accepted ones, and together they pass.
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == missing
+    # Every committed verdict file given: the two proposed ones pass, the three GPU Ollama
+    # verdicts are listed as undeclared and never counted, and measurement 2 is still missing.
     files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
-    assert len(files) == 3
-    assert gate_passes(overhead_gate(contract, selection, files))
-
-
-def gate_passes(gate: dict) -> bool:
-    return gate["outcome"] == "pass" and gate["missing"] == [] and gate["undeclared_files"] == []
+    gate = overhead_gate(contract, selection, files)
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == missing
+    assert [verdict["outcome"] for verdict in gate["verdicts"]] == ["pass", "pass"]
+    assert gate["undeclared_files"] == [
+        "ollama-v1-overhead-verdict.json",
+        "ollama-with-dcgm-overhead-verdict.json",
+        "ollama-with-gpm-overhead-verdict.json",
+    ]
+    assert gate["reason"] == f"no accepted verdict for {missing[0]}"
 
 
 def test_a_declaration_that_requires_nothing_never_passes(tmp_path, contract):
