@@ -1,0 +1,10 @@
+{
+  "registry": "registry-v2+63b9fa9b",
+  "model_name": "agentwatch-attribution",
+  "version": 1,
+  "run_id": "a0c8000726774ebb88976f9873984781",
+  "source": "<path>",
+  "champion": 1,
+  "eligible": true,
+  "reason": "eligible and at least as good as the champion"
+}
