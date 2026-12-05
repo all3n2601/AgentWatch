@@ -50,10 +50,11 @@ make calibrate SPLIT=data/datasets/splits/<release>/<split>.json
 - a split row fails the rule-baseline row checks (missing field, unknown label, mixed release);
 - the overhead evidence declaration (`pipelines/model/overhead-evidence.toml`, or
   `--overhead-evidence`) is malformed, or `--attribution-latency-report` is given without
-  `--attribution-latency-sha256` (or the reverse).
+  `--attribution-latency-sha256` (or the reverse; `LATENCY_REPORT` and `LATENCY_SHA256` the
+  same).
 
 The instrumentation-overhead and attribution-latency gates are judged from evidence given on the
-command line (from 2026-12-04, local and unmerged):
+command line (from 2026-12-04, PR #127):
 
 ```sh
 make calibrate SPLIT=<split.json> \
@@ -64,8 +65,9 @@ make calibrate SPLIT=<split.json> \
 `OVERHEAD_VERDICTS` is split on spaces, so give relative paths without spaces; for a path with
 spaces, run `python -m agentwatch_model.calibrate` with `--overhead-verdict`, repeated. Only
 verdicts the declaration accepts count, the overhead gate needs one for every measurement the
-declaration requires, and a latency report counts only when it measured this calibrated pair
-with at least 30 steps; the rules are in
+declaration requires, and a latency report counts only when it is a completed report of real
+agent runs (`synthetic_workload: false`) that measured this calibrated pair with at least 30
+steps; the rules are in
 [the evaluation contract](evaluation-contract.md#generalization-and-evidence-gates). Without
 them both gates are `not_evaluated` and the calibration blocks promotion.
 

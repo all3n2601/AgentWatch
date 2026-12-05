@@ -10,11 +10,12 @@ absent evidence into a pass.
   the acceptance protocol verdicts must have been judged under, the measurements the gate
   requires (each a measurement protocol and host label), and the A07 overhead verdicts
   (`overhead-verdict-v1`) accepted for them, each named by file SHA-256, host label,
-  measurement protocol and the optimization contract it was judged under. Which verdicts count
-  is the repository owner's decision. The gate passes only when every required measurement has
-  an accepted verdict, given, that is `within_budget` against a budget equal to the contract's
-  `max_median_wall_time_increase` and includes no deviated attempt. Any accepted verdict that is
-  `over_budget` fails it; a required measurement with no usable verdict keeps it
+  measurement protocol and the optimization contract it was judged under. The declaration
+  records which verdicts count and why; it is accepted through review of the pull request that
+  changes it (docs/evaluation-contract.md). The gate passes only when every required
+  measurement has an accepted verdict, given, that is `within_budget` against a budget equal to
+  the contract's `max_median_wall_time_increase` and includes no deviated attempt. Any accepted
+  verdict that is `over_budget` fails it; a required measurement with no usable verdict keeps it
   `not_evaluated`, and a declaration that requires nothing never passes.
 - `attribution_latency` reads one `attribution-latency-v1` report, given with its SHA-256. The
   report must name this contract version and limit, must have measured the model pair being
