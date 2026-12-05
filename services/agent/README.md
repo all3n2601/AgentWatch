@@ -110,11 +110,48 @@ the documented behaviour (found through retrieval) makes the tests pass.
 | `fix-config-precedence` | 3 | 1 | 3 |
 | `fix-fahrenheit-offset` | 2 | 1 | 2 |
 | `fix-slug-case` | 2 | 2 | 3 |
+| `fix-page-offset` | 2 | 2 | 2 |
+| `fix-price-rounding` | 2 | 1 | 3 |
+| `fix-duration-hours` | 3 | 2 | 2 |
+| `fix-limit-default` | 3 | 1 | 2 |
+| `fix-password-minimum` | 2 | 1 | 3 |
+| `fix-export-separator` | 3 | 2 | 3 |
+| `fix-rank-ties` | 2 | 2 | 3 |
+| `fix-tag-spaces` | 2 | 1 | 3 |
+
+The last eight (added 2026-12-04) widen the task variety for the next replay collection: an
+off-by-one page start, cent rounding, a missing duration unit, a bad option default, an
+exclusive length bound where the documented minimum is inclusive, a wrong default separator,
+tied scores listed in the wrong name order, and inner spaces left uncollapsed. In
+`fix-duration-hours`, `fix-limit-default` and `fix-export-separator` the patch changes a file
+other than the one that holds the function under test. `replay-batch-20261205` recorded them
+(384 experiments on GPU Ollama `qwen3:1.7b`, every task passing its declared solvability
+preflight 5 of 5); that recording and its result are described in PR #138. Their train, test or
+validation assignment is not declared on this branch; split-v6 (`feature/split-v6-new-test-tasks`)
+declares it, and any later batch on them needs that declaration first.
+
+A task-development pilot on Ollama `qwen3:1.7b` (GPU, 2026-12-05, 5 runs per task, into a
+dedicated database, not evidence) used the same rule as the 2026-11-15 check: a task is usable
+when at least 4 of 5 pass. Four tasks passed 5 of 5 as written: `fix-page-offset`,
+`fix-price-rounding`, `fix-limit-default` and `fix-password-minimum`. The other four failed
+because the model chose a wrong patch, so their wording was revised before any recording:
+- `fix-export-separator` (0 of 5) and `fix-rank-ties` (1 of 5): the correct description now
+  repeats the document's rule, and `leaderboard.md` adds "never in their given order". Both
+  then passed 5 of 5.
+- `fix-duration-hours` and `fix-tag-spaces` (0 of 5 three times): the model kept choosing a
+  wrong patch that looked like a fuller version of the right one ("hours and days", "replace
+  each double space"). Their wrong patches now contradict the document plainly. Every patch id
+  names its rule (`hour-is-3600-seconds`, `lowercase-trim-and-single-inner-spaces`), and each
+  description gives the document's example. Both then passed 5 of 5.
+
+A recording batch still measures solvability again under its own declaration.
+`fix-password-minimum` and `fix-tag-spaces` have only one document. For them, the title-search
+test shows only that the contract can be found, not that it outranks other documents.
 
 The prompt and tools are the same for every task, so a task can vary the agent's plan only
 through its own files, and the agent still chooses its own calls. On Ollama `qwen3:1.7b` (GPU,
 2026-11-15, 5 runs per task, declared before running: usable when at least 4 of 5 pass) the
-three newest tasks each passed 5 of 5, with one plan per task in every run:
+three tasks then newest each passed 5 of 5, with one plan per task in every run:
 
 | Task | Steps | Tool calls the model made |
 |---|---|---|

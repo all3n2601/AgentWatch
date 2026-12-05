@@ -30,3 +30,43 @@ content_sha256 = "c87d02b6ee36256ee2a6c96ddf2fbe78326499d074629021b5b71ccea12fe8
 name = "fix-fahrenheit-offset"
 revision = 1
 content_sha256 = "63acaa1fa6d9acc65cc27aa938b166976e72aa3c5f859d30ee787f624bde53dd"
+
+[[task]]
+name = "fix-page-offset"
+revision = 1
+content_sha256 = "1081224e981b113d36a8d93e8d307077d85eac8278ea4c80d8b8301f3a707c5c"
+
+[[task]]
+name = "fix-price-rounding"
+revision = 1
+content_sha256 = "a73ff8c41c392721b34c99ac80998d1f6d46dca480c2d619827f22db9ba1dae7"
+
+[[task]]
+name = "fix-duration-hours"
+revision = 1
+content_sha256 = "04a135b93ef0f365e1b11c261c5adb5254ef2e1a79f420c515d5ffaf36843fe9"
+
+[[task]]
+name = "fix-limit-default"
+revision = 1
+content_sha256 = "40ebc7f883e6bb63ee50719213c5b3a15b07df10eefe3ea300debcf54b955cc1"
+
+[[task]]
+name = "fix-password-minimum"
+revision = 1
+content_sha256 = "58c91c08f57bd7a179cd827cb514c50a926e9a5e6e11f50fb08a63234efa954e"
+
+[[task]]
+name = "fix-export-separator"
+revision = 1
+content_sha256 = "e4e9e86495188d9fbb28dcbd46f56c253aa20cee506c0e98bfe1c0e32a4626f1"
+
+[[task]]
+name = "fix-rank-ties"
+revision = 1
+content_sha256 = "3298181021f6f59d15d981b0431a47029ac1c63e4297137bd94b6019a5d6560b"
+
+[[task]]
+name = "fix-tag-spaces"
+revision = 1
+content_sha256 = "0a1b12b3af1ff3fe2725f150cdb1f9da743a7a595a97a23ba4bf9dc16ea402bd"

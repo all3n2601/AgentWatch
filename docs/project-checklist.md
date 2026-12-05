@@ -1065,6 +1065,23 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
   for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
   is v4 ([model training](model-training.md#running-it)).
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`; for the two one-document tasks this shows only that the
+  contract is found). 2026-12-05: a task-development pilot on Ollama `qwen3:1.7b` (5 runs per
+  task, not evidence) passed all eight 5 of 5. Four of them first needed revised wording, since
+  the model chose a wrong patch; `services/agent/README.md` lists each revision. 2026-12-05
+  (recording): `replay-batch-20261205` recorded all eight, 4 rounds and 384 experiments on GPU
+  Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
+  recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
+  vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
