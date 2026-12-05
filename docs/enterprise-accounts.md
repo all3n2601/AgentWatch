@@ -311,9 +311,19 @@ count is claimed.
   the worker does not reveal why. Reactivate with one click; members sign in again.
   Suspending also expires every unused invite and password-reset link of that enterprise, so
   reactivating does not bring old links back; issue new ones.
-- **Deactivate a user** (Users table): revokes that user's sessions and expires their unused
-  password-reset link (reactivating does not bring it back; issue a new one). It does not revoke
-  the SDK keys they created (ADR 0016, gap 14); revoke those yourself.
+- **Deactivate a user** (Users table > Actions): revokes that user's sessions and expires their
+  unused password-reset link (reactivating does not bring it back; issue a new one). It does not
+  touch SDK keys unless you tick the dialog's key option, which is unticked every time the dialog
+  opens and names how many keys it would revoke ("Also revoke the 3 SDK keys they created",
+  counted from the enterprise's key list when the page loaded). Ticked, it revokes, in the same
+  transaction, every active SDK key whose creator is that user, with one `key.revoked` audit
+  event per key (detail `reason: creator_deactivated`). SDK keys belong to the enterprise and may
+  feed production pipelines, and the key's creator is its only link to a user, so keys other
+  members created keep working, and a revoked key stays revoked if you reactivate the user. A
+  deactivated user cannot create a key; a key creation already under way when you deactivate
+  finishes first and is revoked with the others when the option is ticked. When
+  the user has created no active key the dialog says so and offers nothing to revoke; when the
+  key list could not be read it offers the option without a number.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
   it on its next use. Revocation is permanent; the key stays listed as revoked.
 - Every one of these is a confirm step in the UI, and each writes an audit event.
@@ -321,10 +331,39 @@ count is claimed.
 ## Password reset
 
 There is no self-service recovery and no email. A platform admin opens the enterprise page,
-chooses Reset password on the user, confirms, and copies the link shown once (same handling as
-an invite; valid 7 days, single use, a newer reset supersedes an unused older one). The user
-opens `/reset-password?token=...`, chooses a new password, and is signed in. Resetting revokes
-all of that user's other sessions. A reset does not clear a sign-in lockout (10 failures per
+chooses Reset password on the user (Users table > Actions), then **Issue reset link**, and copies
+the link shown once (same handling as an invite; valid 7 days, single use, a newer reset
+supersedes an unused older one). The user opens `/reset-password?token=...`, chooses a new
+password, and is signed in. Resetting revokes all of that user's other sessions.
+
+Issuing a link does not sign the user out: until the link is used, their sessions and current
+password keep working. The same dialog's **Sign out everywhere now** ends every session of the
+user immediately (`user.sessions_revoked`, with the number ended). It does not change the
+password or the pending link, so the user, or whoever holds their password, can sign in again
+with the current password until a reset link is used; to stop sign-in as well, deactivate the
+user.
+
+### Changing your own password
+
+A signed-in member changes their password under Settings > Account > Change password: current
+password, new password (12 to 256 characters, the same rule as an invite or reset) and
+confirmation. The new password must differ from the current one (the form and the worker both
+refuse it otherwise). The worker verifies the current password, replaces the hash, keeps the
+session that made the change, ends every other session of that user, expires a pending
+admin-issued reset link, and records `password.changed` (with the number of other sessions
+ended), all in one transaction. Expiring the link means a link issued before the change cannot
+replace the password the user just chose; if someone else changed it, the admin issues a new
+link. SDK keys are not affected. A
+wrong current password is recorded as a `login.failed` row (detail `via: change_password`) and
+counts toward the same lockout as failed sign-ins (10 per 15 minutes per email); past the limit
+both the form and sign-in answer "Too many attempts" until the window passes. So someone holding
+a stolen session can lock the real user out of sign-in for that window by typing wrong current
+passwords. This is a known limit, kept so that the form cannot be used to guess the password
+faster than sign-in allows; it does not end the stolen session (an admin's Sign out everywhere
+or Deactivate does). The form is a
+self-contained component (`components/pages/settings/change-password-form.tsx`); platform
+admins have no Account tab yet, so they cannot use it from the web, although the worker route
+accepts an admin session. A reset does not clear a sign-in lockout (10 failures per
 15 minutes per email, ADR 0016, gaps 8 and 11), but the reset's own session does not consult it.
 An admin can reset another admin. Because the admin who issues a reset link also sees the link,
 an admin can reset **any** user, including another admin, open the link, and sign in as them.
@@ -337,7 +376,8 @@ credentials (ADR 0016, gap 10).
 
 `/admin/audit` lists events newest first (`login.succeeded`, `login.failed`, `enterprise.created`,
 `enterprise.status_changed`, `invite.created`, `invite.accepted`, `user.status_changed`,
-`password.reset_requested`, `password.reset`, `key.created`, `key.revoked`) with the actor's
+`user.sessions_revoked`, `password.reset_requested`, `password.reset`, `password.changed`,
+`key.created`, `key.revoked`) with the actor's
 email, target and detail. Tokens and passwords are never recorded, and the page hides
 secret-looking detail values as a second line of defence. Failed sign-ins also land here and are
 unbounded (ADR 0016, gap 12).
@@ -376,7 +416,7 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 | Home | Their enterprise's recorded runs by model (see [Enterprise Home](#enterprise-home)) | The project overview; one enterprise's (or the unassigned) live Home with the selector or `?enterprise=` |
 | Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
 | Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
-| Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
+| Settings | Account (with Change password), SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
 | Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403 | Available |
 | `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
 
@@ -418,7 +458,8 @@ Read these before exposing the app to an enterprise.
 12. Every failed sign-in appends a `login.failed` audit row without a credential, so anyone who
     can reach the worker can grow `audit_events` and push admin events off the first audit pages.
 13. Invites cannot be listed or revoked and last 7 days, including a platform admin invite.
-14. SDK keys outlive their creator: deactivating a user does not revoke the keys they made.
+14. SDK keys outlive their creator unless the admin ticks the Deactivate dialog's key option
+    (unticked by default); a key with no recorded creator is never revoked that way.
 15. `AGENTWATCH_SERVICE_TOKEN` needs only 16 characters and its guesses are not throttled; use
     32 random bytes and keep the worker off untrusted networks.
 16. The per-request cost of resolving a credential (an extra connection and a `last_seen_at`

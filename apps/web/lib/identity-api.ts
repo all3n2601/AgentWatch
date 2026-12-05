@@ -70,6 +70,15 @@ const adminUserSchema = userSchema.extend({
   enterprise_id: z.uuid().nullable(),
   created_at: timestamp,
 });
+const userStatusSchema = adminUserSchema.extend({
+  keys_revoked: z.number().int().nonnegative(),
+});
+const userSessionsRevokedSchema = adminUserSchema.extend({
+  sessions_revoked: z.number().int().nonnegative(),
+});
+const passwordChangedSchema = z.object({
+  other_sessions_revoked: z.number().int().nonnegative(),
+});
 const inviteSchema = z.object({
   token: z.string().min(1),
   email: z.string(),
@@ -110,6 +119,9 @@ export type SessionOut = z.infer<typeof sessionSchema>;
 export type EnterpriseOut = z.infer<typeof enterpriseSchema>;
 export type EnterpriseSummary = z.infer<typeof enterpriseSummarySchema>;
 export type AdminUser = z.infer<typeof adminUserSchema>;
+export type UserStatusOut = z.infer<typeof userStatusSchema>;
+export type UserSessionsRevokedOut = z.infer<typeof userSessionsRevokedSchema>;
+export type PasswordChangedOut = z.infer<typeof passwordChangedSchema>;
 export type InviteOut = z.infer<typeof inviteSchema>;
 export type KeyOut = z.infer<typeof keySchema>;
 export type KeyCreated = z.infer<typeof keyCreatedSchema>;
@@ -267,6 +279,11 @@ export function createIdentityApi(
       }),
     logout: (token: string) => call("POST", "/v1/auth/logout", null, { token }),
     me: (token: string) => call("GET", "/v1/auth/me", meSchema, { token }),
+    /** The caller's session stays signed in; the worker ends the user's other sessions. */
+    changePassword: (currentPassword: string, newPassword: string) =>
+      call("POST", "/v1/auth/change-password", passwordChangedSchema, {
+        body: { current_password: currentPassword, new_password: newPassword },
+      }),
 
     listEnterprises: () =>
       call(
@@ -302,10 +319,21 @@ export function createIdentityApi(
           : "/v1/admin/users",
         z.object({ users: z.array(adminUserSchema) }),
       ),
-    setUserStatus: (userId: string, status: z.infer<typeof userStatus>) =>
-      call("PATCH", `/v1/admin/users/${id(userId)}`, adminUserSchema, {
-        body: { status },
+    /** `revokeKeys` (deactivating only) also revokes the SDK keys this user created. */
+    setUserStatus: (
+      userId: string,
+      status: z.infer<typeof userStatus>,
+      { revokeKeys = false }: { revokeKeys?: boolean } = {},
+    ) =>
+      call("PATCH", `/v1/admin/users/${id(userId)}`, userStatusSchema, {
+        body: revokeKeys ? { status, revoke_keys: true } : { status },
       }),
+    revokeUserSessions: (userId: string) =>
+      call(
+        "POST",
+        `/v1/admin/users/${id(userId)}/sessions/revoke`,
+        userSessionsRevokedSchema,
+      ),
     createPasswordReset: (userId: string) =>
       call(
         "POST",

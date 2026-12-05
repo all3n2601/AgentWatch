@@ -5,6 +5,7 @@ import type { IdentityApi, KeyOut } from "../lib/identity-api";
 import {
   createKeyActions,
   KEY_NAME_MAX_LENGTH,
+  KEY_REFUSAL_DETAILS,
   type CreateKeyState,
 } from "../lib/key-actions-core";
 import { WorkerUnavailableError, type Session } from "../lib/session-core";
@@ -152,16 +153,28 @@ test("an unreachable sign-in service is reported, not thrown", async () => {
   assert.deepEqual(h.calls, []);
 });
 
-test("a duplicate key name (409) is a field error that keeps the typed name", async () => {
-  const h = harness({ identity: { createOwnKey: failure("conflict") } });
-  const state = await create(h, "ci");
-  assert.deepEqual(state, {
-    status: "error",
-    field: "name",
-    name: "ci",
-    message: "A key named “ci” already exists. Choose a different name.",
-  });
-  assert.deepEqual(h.refreshes, []);
+test("a 409 is the account's state, not the name: a general error that keeps the typed name", async () => {
+  // The worker has no unique-name rule; its 409s are a deactivated creator or a suspended
+  // enterprise, so no conflict marks the name field or talks about the name.
+  const cases: [string, RegExp][] = [
+    [KEY_REFUSAL_DETAILS.userDeactivated, /account has been deactivated/],
+    [KEY_REFUSAL_DETAILS.enterpriseSuspended, /enterprise is suspended/],
+    ["Some other conflict", /cannot create SDK keys right now/],
+  ];
+  for (const [detail, pattern] of cases) {
+    const h = harness({
+      identity: { createOwnKey: failure("conflict", detail) },
+    });
+    const state = await create(h, "ci");
+    assert.equal(state.status, "error", detail);
+    if (state.status !== "error") continue;
+    assert.equal(state.field, undefined, detail);
+    assert.equal(state.name, "ci");
+    assert.match(state.message, pattern);
+    assert.match(state.message, /Contact your administrator/);
+    assert.doesNotMatch(state.message, /already exists/);
+    assert.deepEqual(h.refreshes, []);
+  }
 });
 
 test("a blank or over-long name is rejected before the worker is called", async () => {
@@ -180,6 +193,17 @@ test("a blank or over-long name is rejected before the worker is called", async 
   );
   assert.equal(h.calls.length, 1);
   assert.equal((await h.actions.create(IDLE, new FormData())).status, "error");
+});
+
+test("the key name limit counts code points, as the worker does", async () => {
+  const h = harness();
+  // 80 emoji are 160 UTF-16 code units but 80 characters to the worker.
+  const emoji = (count: number) => "\u{1F511}".repeat(count);
+  assert.equal((await create(h, emoji(KEY_NAME_MAX_LENGTH))).status, "created");
+  const long = await create(h, emoji(KEY_NAME_MAX_LENGTH + 1));
+  assert.equal(long.status, "error");
+  assert.equal((long as { field?: string }).field, "name");
+  assert.equal(h.calls.length, 1);
 });
 
 test("create failures read as text and never contain a token", async () => {
