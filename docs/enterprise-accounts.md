@@ -379,7 +379,7 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 | Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
 | Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
 | Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
-| Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403 | Available |
+| Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403, except that an SDK key can read the active concurrency policy (`GET /v1/policies/concurrency/{target}`, operator detail hidden) because an agent runner reads it before it starts | Available |
 | `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
 
 ## Known limits

@@ -112,7 +112,8 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 | `/v1/admin/*` (enterprises, enterprise key list, users, password reset, invites, key revoke, audit) | no | no | yes | no |
 | `/v1/enterprise/keys*` (list, create, revoke own keys) | yes | no | no | no |
 | `/v1/live/runs*` create, list, read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
-| `/v1/policies/concurrency/*`, `GET /v1/live/attribution/model` | no | no | yes | yes |
+| `GET /v1/policies/concurrency/{target}` (the active version) | no | yes, with `operator`, `reason` and `request_id` null | yes | yes |
+| `/v1/policies/concurrency/{target}/versions` (history and changes), `GET /v1/live/attribution/model` | no | no | yes | yes |
 | `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
 
 `?enterprise=` accepts an enterprise UUID or `unassigned` and is honoured only for platform

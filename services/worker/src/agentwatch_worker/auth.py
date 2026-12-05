@@ -253,6 +253,17 @@ def require_platform(p: Annotated[Principal, Depends(principal)]) -> Principal:
     return p
 
 
+def require_policy_reader(p: Annotated[Principal, Depends(principal)]) -> Principal:
+    """The active concurrency policy's readers: platform principals and SDK keys.
+
+    An agent runner reads the policy before it starts a run, and it may hold an enterprise SDK
+    key. Members have no use for it, and the policy's history and changes stay platform-only.
+    """
+    if p.kind not in (*PLATFORM_KINDS, "sdk_key"):
+        raise forbidden()
+    return p
+
+
 def require_admin(p: Annotated[Principal, Depends(principal)]) -> Principal:
     if p.kind != "platform_admin":
         raise forbidden()
