@@ -128,9 +128,11 @@ section 10. See [model pipeline](model-pipeline.md).
   MLflow's database does not outlive a job (see section 10).
 - **Later local registry entry (2026-12-04).** A `register-model` run on the operator's machine set `champion` to
   version 1 of `agentwatch-attribution`, the first `step-features-v2` pair, in its local MLflow store. That run
-  counted an overhead measurement that is no longer accepted, so the pair now blocks promotion. The entry is local
-  only, not a deployed promotion: there was no earlier champion, so it has no rollback target, and it is not
-  promotion evidence ([record](model-evaluation/2026-12-04/README.md)).
+  counted two overhead measurements that are no longer accepted, so the pair now blocks promotion; its latency
+  session is deviated; and its `split-v5` test results are development evidence, not independent held-out evidence,
+  so a promotion claim needs a test split frozen from newly measured runs. The entry is local only, not a deployed
+  promotion: there was no earlier champion, so it has no rollback target, and it is not promotion evidence
+  ([record](model-evaluation/2026-12-04/README.md)).
 - **Deployment is out of scope.** The guidelines ask the pipeline to deploy only "if your project includes a
   deployment". This project has no serving code: Milestone 7 (deployment) is open in `docs/project-checklist.md`.
   The [serving contract](model-serving-contract.md) says what a server must reproduce and that a model with

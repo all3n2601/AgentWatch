@@ -6,6 +6,11 @@ first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`
 here are redacted copies of the operator's session folders; the originals stay with the
 operator because they hold host paths.
 
+**Status: deviated, not promotion evidence.** The Windows Settings app was opened during the
+session (below). Under the strict rule only evidence measured within its declared protocol with
+no deviation counts, so this session does not stand as promotion evidence, even though the
+`attribution_latency` gate computes `pass` from the report.
+
 ## Timeline (UTC, 2026-12-04)
 
 Each time comes from the files themselves, or from git for commits.
@@ -44,7 +49,8 @@ From `measure/report.json`:
 - One model state seen (`ready_not_promoted`), serving key unchanged, feature version
   `step-features-v2`; model outcomes: 193 predicted, 1 abstained, 9 not scored (failed steps).
 
-The `attribution_latency` gate passes on the original report for this pair.
+The `attribution_latency` gate computes `pass` on the original report for this pair. The report
+has no deviation field, so that `pass` does not reflect the deviation below.
 
 ## Host conditions
 
@@ -54,9 +60,8 @@ The `attribution_latency` gate passes on the original report for this pair.
   `ApplicationFrameHost` windows), which neither before check shows. The declaration allows
   only `dwm`, one idle editor and one idle terminal besides the measurement, and says "a
   session whose recorded checks show other activity is kept and reported as a protocol
-  deviation, not rerun". This is reported here as that deviation. The report itself has no
-  deviation field, so the gate's `pass` does not reflect it; whether the latency result is
-  accepted is for the reviewers.
+  deviation, not rerun". The session is recorded as deviated, kept and not rerun, and it does
+  not stand as promotion evidence.
 
 ## Files
 

@@ -1442,38 +1442,46 @@ frozen evaluation sets without tuning against them.
   - **Session** (2026-12-04 23:28:04 to 23:29:35 UTC, code `2b7879d`, after the pair identity
     was committed at 23:27:35 UTC): `completed`, 18 agent runs, 203 steps, nearest-rank p95 of
     client latency 1.768 s against 15.0 s, none never visible, no unmatched row or unparsed
-    body. Both after checks list the Windows Settings app open, reported as a deviation under
-    the declaration. Redacted evidence with SHA-256 values:
+    body. Both after checks list the Windows Settings app open, so the session is **deviated**
+    and does not stand as promotion evidence under the strict rule, although the gate computes
+    `pass` from the report (it has no deviation field). Redacted evidence with SHA-256 values:
     [`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md)
     (original report `43b32e1a4b63…`).
-  - **Overhead.** Protocol v2's measurements 1 and 3 are proposed in `overhead-evidence-v6`;
-    measurement 2 (GPU Ollama) is not accepted because it ran last and, by the protocol's
-    wording, had six attempts, four set aside after the fact. So the overhead gate is
-    `not_evaluated` ([evidence](instrumentation-overhead/2026-12-04/README.md)). Accepted only
-    through approval of PR #132 by Allen (all3n2601) and Rohit (r7bb).
+  - **Overhead.** Only protocol v2's measurement 1 is proposed, in `overhead-evidence-v7`; its
+    host checks and notes show no deviation. Measurement 2 (GPU Ollama) is not accepted because
+    it ran last and, by the protocol's wording, had six attempts, four set aside after the fact.
+    Measurement 3 (GPU vLLM) is not accepted because `OneDrive.Sync.Service`, a file-sync
+    client, was running before its attempt 2. So the overhead gate is `not_evaluated`
+    ([evidence](instrumentation-overhead/2026-12-04/README.md)). Accepted only through approval
+    of PR #132 by Allen (all3n2601) and Rohit (r7bb).
   - **Calibration and registry** ([record](model-evaluation/2026-12-04/README.md)). The
     2026-12-04 `make calibrate` run read `overhead-evidence-v5`, which then proposed all three
-    overhead verdicts, and recorded 11 of 11 gates passing; with `overhead-evidence-v6` the
-    overhead gate is `not_evaluated`, so 10 pass and the pair blocks promotion. The bias check
-    passed on test for `training-v3` (worst disparity 0.074 against 0.10). The rule baseline's
-    macro F1 comparison is in the calibration report (0.894 against 0.202); its clean-step
-    `none` rate on `split-v5` is in no output. `register-model` made version 1 of
+    overhead verdicts, and recorded 11 of 11 gates passing; with `overhead-evidence-v7` the
+    overhead gate is `not_evaluated`, so 10 pass and the pair blocks promotion. All of its
+    `split-v5` test results are **development evidence**, not independent held-out evidence:
+    those test tasks were seen before the `step-features-v2` design, and recorded evaluations
+    have scored them before (ledger on PR #133). A promotion claim needs a test split frozen
+    from newly measured runs. The bias check passed on test for the evaluated `training-v3`
+    (worst disparity 0.074 against 0.10; the unweighted `training-v2`'s is 0.081). The rule
+    baseline's macro F1 comparison is in the calibration report (0.894 against 0.202); its
+    clean-step `none` rate on `split-v5` is in no output. `register-model` made version 1 of
     `agentwatch-attribution` the MLflow `champion`: a local registry entry only, not a deployed
     promotion, with no rollback target, and not promotion evidence.
   - **Review fixes (2026-12-05).** An unmatched attribution row or an unparsed proxy body makes
     the result inconclusive in the tool and the gate; the script passes SIGTERM, SIGHUP and
-    SIGINT on to the tool and waits for its report; the database check refuses a non-loopback
-    host and a database whose `runs` or `live_runs` table holds a row.
+    SIGINT on to the tool and waits for its report, and the tool acts on the first stop signal
+    only; the database check refuses a non-loopback host (as libpq reads the URL, and as the
+    connection is actually made) and a database whose `runs` or `live_runs` table holds a row,
+    and the script unsets libpq's connection variables.
   - **Verified** in WSL Ubuntu with synthetic fixtures and the PostgreSQL test database:
     `services/worker/tests/test_{agent_run,attribution}_latency.py`,
     `deploy/diagnostics/tests`, `pipelines/model/tests/test_{evidence_gates,calibrate}.py` and
-    `pipelines/data/tests/test_split_v5.py` (249 passed, none skipped, with
-    `AGENTWATCH_TEST_DATABASE_URL` set); Ruff passed; the three evidence folders pass
-    `check-redaction`.
-  - **Open:** a new measurement 2 under a newly declared protocol version; the reviewers'
-    judgement of the session's Settings-app deviation and of the host observations before vLLM
-    attempt 2; the rule baseline's clean-step `none` rate on `split-v5`; acceptance by Allen and
-    Rohit.
+    `pipelines/data/tests/test_split_v5.py` (262 passed, none skipped, with
+    `AGENTWATCH_TEST_DATABASE_URL` set and LightGBM's `libgomp` on `LD_LIBRARY_PATH`); Ruff
+    passed; the three evidence folders pass `check-redaction`.
+  - **Open:** new measurements 2 and 3 under a newly declared protocol version; a new latency
+    session under a new declaration; a test split frozen from newly measured runs; the rule
+    baseline's clean-step `none` rate on that split; acceptance by Allen and Rohit.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)

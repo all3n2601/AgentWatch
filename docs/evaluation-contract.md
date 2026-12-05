@@ -184,6 +184,9 @@ calibrate` run again with it. The committed reports in `docs/attribution-latency
 synthetic test pair on a synthetic workload, so they never count. The committed real-pair
 report and its evidence are in
 [`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md).
+That session is deviated (the Windows Settings app was opened during it), so under the strict
+rule it does not stand as promotion evidence, although the gate computes `pass` from the
+report: the report has no deviation field, and the gate judges only what the report records.
 
 **What the latency measures.** The contract's statistic is the time "from step completion to
 a visible attribution". The gate measures it from just before the tool's recording proxy first
@@ -197,15 +200,17 @@ included, and a delivery retry counts against the latency.
 Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule,
 proposed by Benoy Joseph (benoyj20) on 2026-12-04, is strict: only a verdict measured within
 its protocol, with no deviation, counts. No protocol v1 verdict qualifies. Of protocol v2's
-three required measurements, taken on 2026-12-04, the declaration (`overhead-evidence-v6`, for
-`eval-contract-v5`) proposes measurements 1 and 3 and leaves measurement 2 (GPU Ollama)
-unaccepted, because it ran out of the protocol's order and, by the protocol's wording, beyond
-its attempt limit ([evidence](instrumentation-overhead/2026-12-04/README.md)). So the gate is
+three required measurements, taken on 2026-12-04, the declaration (`overhead-evidence-v7`, for
+`eval-contract-v5`) proposes measurement 1 only. Measurement 2 (GPU Ollama) is unaccepted
+because it ran out of the protocol's order and, by the protocol's wording, beyond its attempt
+limit; measurement 3 (GPU vLLM) because a file-sync client was running before its attempt 2
+([evidence](instrumentation-overhead/2026-12-04/README.md)). So the gate is
 `not_evaluated` and no model can be promoted on it. Accepted only through approval of PR #132
 by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check
 owner, Rohit (r7bb). Until both approve, this is a proposal. Earlier versions: v1 was for
 `eval-contract-v3`, v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any
-verdict was proposed, and v5 proposed all three 2026-12-04 verdicts. The declaration names:
+verdict was proposed, v5 proposed all three 2026-12-04 verdicts, and v6 withdrew measurement 2.
+The declaration names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record

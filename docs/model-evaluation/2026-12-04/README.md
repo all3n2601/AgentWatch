@@ -2,25 +2,35 @@
 
 The pair `training-v3+71c4dd58` (classifier `5f5124fc…`, regressor `bc9fd092…`) with
 `calibration-v1+08119e78`, trained on `split-v5+c98bdd1fd1b1` of `steps-v1.4+0281b301593d`
-and evaluated under `eval-contract-v5`. The files here
-are redacted copies of the operator's outputs; their originals stay with the operator.
+and evaluated under `eval-contract-v5`. The files here are redacted copies of the operator's
+outputs; their originals stay with the operator.
+
+**Every test-split number here is development evidence, not independent held-out evidence.**
+`split-v5`'s test tasks were seen before the `step-features-v2` design was fixed, and eight
+recorded evaluations have scored them (the ledger is `pipelines/model/test-split-uses.toml`, on
+PR #133). A promotion claim needs a test split frozen from newly measured runs.
 
 ## Status: not promoted
 
 - The `make calibrate` run below read `overhead-evidence-v5` (declaration hash `8abcd9b6`),
   which proposed all three protocol v2 overhead verdicts. It recorded 11 of 11 gates `pass` and
   `blocks_promotion: false`. Those committed outputs are unchanged and are now superseded.
-- `overhead-evidence-v6` leaves the GPU Ollama measurement unaccepted
+- `overhead-evidence-v7` leaves the GPU Ollama and GPU vLLM measurements unaccepted
   ([why](../../instrumentation-overhead/2026-12-04/README.md)). With it, the
   `instrumentation_overhead` gate is `not_evaluated` ("no accepted verdict for
-  resource-sampling-overhead-v1 on rtx5070-laptop-wsl2"), so 10 gates pass, one is
-  `not_evaluated`, and the pair blocks promotion. Nothing was recalibrated or measured again.
+  resource-sampling-overhead-v1 on rtx5070-laptop-wsl2, resource-sampling-overhead-v2 on
+  rtx5070-laptop-wsl2"), so 10 gates pass, one is `not_evaluated`, and the pair blocks
+  promotion. Nothing was recalibrated or measured again.
+- The `attribution_latency` gate's `pass` rests on a session that is deviated, so it does not
+  stand as promotion evidence either
+  ([session](../../attribution-latency/2026-12-04-real-pair/README.md)).
 - **The MLflow "champion" is a local registry entry only, not a deployed promotion.**
   `register-model` wrote version 1 of `agentwatch-attribution` to the operator's local MLflow
   SQLite store in WSL and pointed `candidate` and `champion` at it. There was no earlier
   champion, so there is no rollback target (`make rollback-model` refuses with "There is no
   previous champion to roll back to"). It was registered while the overhead gate counted
-  measurement 2, so it does not stand as promotion evidence. Nothing in these outputs shows a
+  measurements 2 and 3, on a deviated latency session and on development-evidence test
+  results, so it does not stand as promotion evidence. Nothing in these outputs shows a
   push to the GCP registry. The registry entry and files are kept, not deleted.
 - The proposed verdicts are accepted only through approval of PR #132 by the repository owner
   and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until
@@ -45,7 +55,7 @@ are redacted copies of the operator's outputs; their originals stay with the ope
 File modification times are the operator's file system's, read as UTC; the MLflow times are
 the store's own start and end times.
 
-## Gates and the rule baseline
+## Gates and the rule baseline (development evidence)
 
 `calibration-report.json` holds every gate. The comparison with the rule baseline
 (`rules-v1+1bf54c19`, the first incumbent under `[promotion] first_incumbent = "rule_baseline"`)
@@ -65,18 +75,25 @@ is in its gates, on the same test split:
   `none` rate is 0.998 (3,787 steps).
 - `register-model` compared only against an MLflow champion, and there was none.
 
-## Bias check
+## Bias check (development evidence)
 
 `bias-report.json` (`bias-v1+e34e795d`) compares unweighted `training-v2+fd027e8a` with
-condition-weighted `training-v3+71c4dd58` on this split.
+condition-weighted `training-v3+71c4dd58` on this split. Worst slice disparity, against the
+0.10 limit:
+
+| Model | Validation | Test |
+| --- | --- | --- |
+| `training-v2+fd027e8a` (unweighted) | 0.075 | 0.081 |
+| `training-v3+71c4dd58` (condition-weighted, the evaluated pair) | 0.071 | 0.074 |
+
 
 - Its decision, made on validation, is "no slice is flagged on validation; no mitigation
   needed", selecting the unweighted model. The pair evaluated here is `training-v3`, the
   packaged `training.toml` adopted earlier (see [model bias](../../model-bias.md)); the
   re-run decision did not change it.
-- On test, `training-v3`'s worst disparity is 0.074 against the 0.10 limit, and its outcome is
-  `pass`; `register-model` read that outcome. The 0.081 reported earlier is the unweighted
-  `training-v2`'s worst test disparity.
+- On test, `training-v3`'s outcome is `pass`, which `register-model` read. The 0.081 reported
+  earlier in the checklist is the unweighted `training-v2`'s worst test disparity, not the
+  evaluated pair's.
 
 ## Files
 

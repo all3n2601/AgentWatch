@@ -155,8 +155,12 @@ Added after the session; nothing above this section changed.
   visible, `model_states_seen` only `ready_not_promoted`, serving key unchanged. Server-side
   p95 0.720 s. Report SHA-256 `43b32e1a4b63ae7cbfdd3f02a7964eda652568b9ba2d04eac78bfc3de15b8e8d`.
 - **Host conditions.** Both checks after the last run list the Windows Settings app open,
-  which the checks before the first run do not. Under "Host conditions" above, that is reported
-  as a protocol deviation; the session is kept and not rerun.
+  which the checks before the first run do not. Under "Host conditions" above, that is a
+  protocol deviation; the session is kept and not rerun. Under the strict rule (only evidence
+  measured within its protocol with no deviation counts) it does not stand as promotion
+  evidence, although the gate computes `pass` from the report, which has no deviation field.
+  This declaration never repeats a completed session, so new latency evidence needs a new
+  declaration.
 - **Conditions added at review (2026-12-05).** The gate now also requires an empty
   `rows_without_terminal_sent` and `proxy.unparsed_bodies` of 0; this report has both.
 - Redacted evidence, the timeline and every file's SHA-256:
