@@ -30,6 +30,13 @@ class Inspected:
     failures: tuple[str, ...]
 
 
+def container_name(name: str) -> str:
+    """A container name or ID to pass to docker, or ValueError: nonblank, never an option."""
+    if not name.strip() or name != name.strip() or name.startswith("-"):
+        raise ValueError(f"not a container name: {name!r}")
+    return name
+
+
 def _failure_text(executable: str, error: BaseException) -> str:
     detail = f"{type(error).__name__}: {error}"
     if isinstance(error, subprocess.CalledProcessError) and error.stderr:
@@ -39,9 +46,14 @@ def _failure_text(executable: str, error: BaseException) -> str:
 
 def inspect_container(container: str, run: Runner = subprocess.run) -> Inspected:
     """`docker inspect` the container with each executable in turn; the first reply is used."""
+    try:
+        container_name(container)
+    except ValueError as error:
+        return Inspected(None, None, (str(error),))
     failures = []
     for executable in DOCKER_EXECUTABLES:
-        command = [executable, "inspect", "--type", "container", container]
+        # `--` ends docker's options, so the name is never read as one.
+        command = [executable, "inspect", "--type", "container", "--", container]
         try:
             completed = run(
                 command,
@@ -70,7 +82,8 @@ def container_document(stdout: str) -> dict | None:
     return document[0]
 
 
-def _int(text: str | None) -> int | None:
+def int_or_none(text: str | None) -> int | None:
+    """The integer a text spells, or None when it is absent or not one."""
     try:
         return int(text) if text is not None else None
     except ValueError:
@@ -88,7 +101,7 @@ def published_ports(document: dict) -> list[dict]:
         for binding in bindings if isinstance(bindings, list) else []:
             if not isinstance(binding, dict) or not isinstance(binding.get("HostIp"), str):
                 continue
-            host_port = _int(binding.get("HostPort"))
+            host_port = int_or_none(binding.get("HostPort"))
             if host_port is not None:
                 published.append(
                     {

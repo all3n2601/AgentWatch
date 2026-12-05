@@ -21,6 +21,7 @@ from agentwatch_agent.docker_inspect import (
     Runner,
     container_document,
     inspect_container,
+    int_or_none,
     published_ports,
     serves_port,
 )
@@ -53,13 +54,6 @@ def _flag_value(arguments: list[str], flag: str) -> str | None:
         elif argument.startswith(flag + "="):
             value = argument.split("=", 1)[1]
     return value
-
-
-def _int(text: str | None) -> int | None:
-    try:
-        return int(text) if text is not None else None
-    except ValueError:
-        return None
 
 
 def _float(text: str | None) -> float | None:
@@ -99,7 +93,7 @@ def parse_inspect(
         "image": config.get("Image") if isinstance(config.get("Image"), str) else None,
         "running": running if isinstance(running, bool) else None,
         "arguments": arguments,
-        "max_num_seqs": _int(_flag_value(arguments, MAX_NUM_SEQS_FLAG)),
+        "max_num_seqs": int_or_none(_flag_value(arguments, MAX_NUM_SEQS_FLAG)),
         "gpu_memory_utilization": _float(_flag_value(arguments, GPU_MEMORY_UTILIZATION_FLAG)),
         "published_ports": published,
         "endpoint_port": endpoint_port,
