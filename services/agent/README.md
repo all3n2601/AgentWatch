@@ -124,9 +124,11 @@ off-by-one page start, cent rounding, a missing duration unit, a bad option defa
 exclusive length bound where the documented minimum is inclusive, a wrong default separator,
 tied scores listed in the wrong name order, and inner spaces left uncollapsed. In
 `fix-duration-hours`, `fix-limit-default` and `fix-export-separator` the patch changes a file
-other than the one that holds the function under test. They have no recorded runs. Their
-train or test assignment is not declared on this branch; split-v6 declares it, and no batch may
-be recorded on them before that declaration.
+other than the one that holds the function under test. `replay-batch-20261205` recorded them
+(384 experiments on GPU Ollama `qwen3:1.7b`, every task passing its declared solvability
+preflight 5 of 5); that recording and its result are described in PR #138. Their train, test or
+validation assignment is not declared on this branch; split-v6 (`feature/split-v6-new-test-tasks`)
+declares it, and any later batch on them needs that declaration first.
 
 A task-development pilot on Ollama `qwen3:1.7b` (GPU, 2026-12-05, 5 runs per task, into a
 dedicated database, not evidence) used the same rule as the 2026-11-15 check: a task is usable
@@ -482,7 +484,7 @@ evidence, not the service's window join (B02).
 
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
-median gaps within Ã‚Â±10% of the declared interval, no gap above twice the interval, and missed
+median gaps within ±10% of the declared interval, no gap above twice the interval, and missed
 rounds at most 1% of expected rounds. It reports each check's value and limit, the late rounds
 (no limit), and a `met` or `not_met` verdict. It is `not_evaluated` when fewer than 10 gaps were
 measured in total, and `not_met` when a resource the run configured for sampling recorded no
@@ -813,7 +815,7 @@ injected condition. It reads `sweep.json` and the injection logs only and writes
 the first ramp batch at each level, read under the sweep folder) and writes those raw reports to
 FILE. A value that was not recorded prints as `n/a`, never 0. It exits 0 when the tables are
 printed, and 2, with the reason, when a folder's record, injection log or runs cannot support
-them. The tables use `Ã‚Â±`, `Ã¢â€°Â¥` and `Ã¢Å“â€”`, so redirect its output to a UTF-8 file.
+them. The tables use `±`, `≥` and `✗`, so redirect its output to a UTF-8 file.
 
 ```sh
 uv run --package agentwatch-agent python -m agentwatch_agent sweep-record \
