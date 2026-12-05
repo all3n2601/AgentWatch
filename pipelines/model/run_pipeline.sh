@@ -10,6 +10,8 @@ EXPECTED_SPLIT_SHA256=32488a942ad66f567be84e5992c2fe0bb14c92b6f67a4238000b85644f
 # split-v3 and its M03/M04 results were made under eval-contract-v3, kept beside the live
 # contract; every step passes it so a newer live contract does not refuse the split.
 CONTRACT=pipelines/model/evaluation-contract-v3.toml
+# Dataset v1 is a steps-v1.3 release; the default frozen schema is a later one's.
+SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt
 
 step() { printf '\n== %s\n' "$1"; }
 
@@ -17,20 +19,20 @@ step "Pull dataset v1 from the public DVC remote (no login)"
 make pull-dataset TARGET=data/datasets
 
 step "Rebuild split-v3 and check it is the evaluated split"
-uv run --frozen --package agentwatch-data python -m agentwatch_data.splits --release "$RELEASE" --contract "$CONTRACT"
+uv run --frozen --package agentwatch-data python -m agentwatch_data.splits --release "$RELEASE" --contract "$CONTRACT" --frozen-schema "$SCHEMA"
 echo "$EXPECTED_SPLIT_SHA256  $SPLIT" | sha256sum --check --strict
 
 step "Train and evaluate on test"
-make train-candidates SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT"
+make train-candidates SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
 step "Calibrate on validation, score on test"
-make calibrate SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT"
+make calibrate SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
 step "Bias check"
-make bias-check SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT"
+make bias-check SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
 step "Figures"
-make model-analysis SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT"
+make model-analysis SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
 step "Push to the model registry"
 make register-model
