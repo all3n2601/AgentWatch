@@ -20,5 +20,6 @@ class ReportOptionTests(unittest.TestCase):
             parse_options(["--color=red"])
 
     def test_defaults_are_not_modified(self):
-        parse_options(["--limit=5"])
-        self.assertEqual(DEFAULTS["sort"], "name")
+        before = dict(DEFAULTS)
+        parse_options(["--limit=5", "--sort=count"])
+        self.assertEqual(DEFAULTS, before)

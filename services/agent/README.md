@@ -119,7 +119,8 @@ The last four (added 2026-12-04) widen the task variety for the next replay coll
 off-by-one page start, cent rounding, a missing duration unit, and a bad option default. In
 `fix-duration-hours` and `fix-limit-default` the patch changes a file other than the one that
 holds the function under test. They have no recorded runs, and their solvability on vLLM has not
-been measured. Their train or test assignment is declared separately from the tasks.
+been measured. Their train or test assignment is not declared on this branch; split-v6
+declares it, and no batch may be recorded on them before that declaration.
 
 The prompt and tools are the same for every task, so a task can vary the agent's plan only
 through its own files, and the agent still chooses its own calls. On Ollama `qwen3:1.7b` (GPU,
@@ -457,7 +458,7 @@ evidence, not the service's window join (B02).
 
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
-median gaps within ±10% of the declared interval, no gap above twice the interval, and missed
+median gaps within Â±10% of the declared interval, no gap above twice the interval, and missed
 rounds at most 1% of expected rounds. It reports each check's value and limit, the late rounds
 (no limit), and a `met` or `not_met` verdict. It is `not_evaluated` when fewer than 10 gaps were
 measured in total, and `not_met` when a resource the run configured for sampling recorded no
@@ -788,7 +789,7 @@ injected condition. It reads `sweep.json` and the injection logs only and writes
 the first ramp batch at each level, read under the sweep folder) and writes those raw reports to
 FILE. A value that was not recorded prints as `n/a`, never 0. It exits 0 when the tables are
 printed, and 2, with the reason, when a folder's record, injection log or runs cannot support
-them. The tables use `±`, `≥` and `✗`, so redirect its output to a UTF-8 file.
+them. The tables use `Â±`, `â‰¥` and `âœ—`, so redirect its output to a UTF-8 file.
 
 ```sh
 uv run --package agentwatch-agent python -m agentwatch_agent sweep-record \

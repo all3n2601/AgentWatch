@@ -39,7 +39,7 @@ content_sha256 = "1081224e981b113d36a8d93e8d307077d85eac8278ea4c80d8b8301f3a707c
 [[task]]
 name = "fix-price-rounding"
 revision = 1
-content_sha256 = "9d1fb56632ec501fd0274def4e68ab725530647a9bb2c8ed9d20a52381c0eecd"
+content_sha256 = "a73ff8c41c392721b34c99ac80998d1f6d46dca480c2d619827f22db9ba1dae7"
 
 [[task]]
 name = "fix-duration-hours"
@@ -49,4 +49,4 @@ content_sha256 = "ab71cfa8087446173a9732fe390a7dcc1a808826cf77a5180fa51e91038dc4
 [[task]]
 name = "fix-limit-default"
 revision = 1
-content_sha256 = "7131375229094112fabd8f0bc69fae032492de89dadd67589060ef879a21ccee"
+content_sha256 = "40ebc7f883e6bb63ee50719213c5b3a15b07df10eefe3ea300debcf54b955cc1"
