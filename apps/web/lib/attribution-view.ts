@@ -651,8 +651,9 @@ export const formatProbability = (value: number) => value.toFixed(3);
 export function modelServerStall(
   feature: FeatureRow,
 ): { some: number | null; full: number | null } | null {
+  // `feature_version` discriminates the FeatureRow union, so this narrows to FeatureRowV3.
   if (feature.feature_version !== FEATURE_VERSION) return null;
-  const { features } = feature as FeatureRowV3;
+  const { features } = feature;
   return {
     some: features.model_server_psi_stall_fraction,
     full: features.model_server_psi_full_stall_fraction,
