@@ -2519,23 +2519,45 @@ and 14. No migration: keys already record `created_by`.
 - [x] Review of #122 (r7bb), 2026-12-05. Change password now expires the user's unused reset
   link in the same transaction: a user who changes a password they think is compromised no
   longer leaves an older link that could replace it (someone who changed the password without
-  the user's knowledge is answered by the admin issuing a new link). The worker refuses a new
-  password equal to the current one with `422` before anything is counted, and the web form
-  shows its own wording for that refusal. `create_key` takes `FOR SHARE` on the creator's row
-  and refuses a deactivated creator (`409`), so a key created during a deactivation with
-  `revoke_keys` is either refused or revoked with the others. The runbook notes that wrong
-  current passwords from a stolen session can lock the real user out of sign-in for the
-  failure window. Tests in `services/worker/tests/test_identity_account_security.py`: an old
-  reset link is refused (`400`) after a change and a later one works; a refused change keeps
-  the link; an unchanged password is `422` with no `login.failed` row; a deactivated user cannot
-  create a key; a key creation paused after its user check while a deactivation runs ends with
-  all three keys revoked. Each of these four new tests failed with its fix removed. Web:
-  `tests/account-actions.test.ts`. Checks: `uv run ruff check .` clean; the identity test files
-  (`test_identity_account_security`, `_reset`, `_sessions`, `_store`, `_api`, `_admin_keys`,
-  `test_auth`) 264 passed against PostgreSQL in WSL, none skipped; on Windows `pnpm lint` and
-  `pnpm typecheck` clean, `pnpm test` 652 of 655 (the 3 Windows-only `sdk-snippets` and
-  `sdk-wheel` failures). Not changed: the Deactivate dialog's key count is still read when the
-  page loads (the result message reports the number actually revoked).
+  the user's knowledge is answered by the admin issuing a new link). `reset_password`'s locked
+  re-check compares `expires_at` with `clock_timestamp()`, not `now()` (the transaction start),
+  so a reset that began before a password change or a newer link, and waited for the locks,
+  is refused once that change commits. The worker refuses a new password equal to the current
+  one with `422`, after the session and lockout checks (`401` and `429` still come first) and
+  before the current password is verified or a failure counted; the web form shows its own
+  wording for that refusal. `create_key` takes `FOR SHARE` on the creator's row and refuses a
+  deactivated creator (`409`), so a key created during a deactivation with `revoke_keys` is
+  either refused or revoked with the others. The web now shows a `409` from key creation as
+  the account's state (deactivated user or suspended enterprise, "Contact your
+  administrator"), not as a duplicate name: the worker has no unique-name rule, and the e2e
+  fixture no longer invents one (it can script the worker's `409` instead). The runbook notes
+  that wrong current passwords from a stolen session can lock the real user out of sign-in
+  for the failure window.
+  Tests in `services/worker/tests/test_identity_account_security.py`; each of these failed with
+  its fix removed:
+  `test_change_password_expires_a_pending_reset_link` (without the expiry),
+  `test_a_reset_begun_before_its_link_expired_is_refused` for a password change and for a
+  newer link (with the re-check back on `now()`),
+  `test_a_new_password_equal_to_the_current_one_is_refused` (without the equality check) and
+  `test_a_key_created_during_a_deactivation_is_revoked_with_the_others` (without `FOR SHARE`).
+  `test_a_refused_password_change_keeps_the_reset_link` and
+  `test_a_deactivated_user_cannot_create_a_key` cover the refusals; the first passes without
+  the expiry. Web: `tests/account-actions.test.ts`, `tests/key-actions.test.ts` and
+  `e2e/auth.spec.ts` "a new key's token is shown once" (a scripted `409` shows the account
+  message and leaves the name field valid).
+  Checks, 2026-12-05, on the final code (no new commits on the base or `main`): in WSL, on a
+  copy without `.git`, `uv run ruff check .` clean and `uv run pytest` against PostgreSQL 4557
+  passed, 32 skipped (28 Docker container tests without `AGENTWATCH_TEST_DOCKER`, 4 needing
+  DVC data), 2 failed only because the copy has no git metadata
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`);
+  both passed in a git clone of the same commit. On Windows `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 652 of 655 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, left to PR CI on Linux); Playwright 225 of 227: `sdk.spec.ts:70` is the
+  Windows-only clipboard line ending, and `home-live.spec.ts:293` (the 3D campus) failed once
+  while the Python suite loaded the machine; a rerun of it and `auth.spec.ts`, each twice,
+  passed 42 of 42.
+  Not changed: the Deactivate dialog's key count is still read when the page loads (the result
+  message reports the number actually revoked).
 - [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
   in the same way; whether the product should draw it only on demand there is not decided.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
