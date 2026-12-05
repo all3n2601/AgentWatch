@@ -34,7 +34,7 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v5` (eval-contract-v5): `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Split | `split-v6` (eval-contract-v6): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
 | Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)
@@ -1058,6 +1058,23 @@ experiments, methods and sweeps are placed as under `split-v4`, now for `step-fe
 A `steps-v1.3` release has no `step-features-v2` row, so `split-v5` splits none of its rows;
 split it with `evaluation-contract-v4.toml`. The split file records its checks under
 `split_v5_checks`. Changing the file requires `split-v6` and a new test split.
+
+## Frozen split assignment (`split-v6`)
+
+`split-v6` is used when the evaluation contract selects it: `eval-contract-v6` does
+(2026-12-05). It keeps every `split-v3` rule (`split_assignment.partition_v3`). The assignment
+file `split-assignment-v6.toml` differs from `split-v5`'s only in `version` and in
+`test_task_groups`, which adds `fix-duration-hours` and `fix-page-offset`
+([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)). Those two are the first two of the four
+second-set tasks when sorted by `sha256("split-v6:" + name)`, a rule fixed before any of their
+runs was recorded; `fix-price-rounding` and `fix-limit-default` train (`split-v1` hash positions
+0.604 and 0.524), with whole experiments in validation by their `split-v3` hash position.
+
+Dataset v4 has no rows of the four new tasks. A declared test group with no rows places nothing
+and the split is not refused, so `split-v6` places a release without them exactly as `split-v5`
+does, under its own split identity. The split file records its checks under `split_v6_checks`.
+The evaluated `split-v5+c98bdd1fd1b1` is rebuilt with `evaluation-contract-v5.toml`. Changing the
+file requires `split-v7` and a new test split.
 
 ## Versioning
 

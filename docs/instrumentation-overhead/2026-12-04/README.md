@@ -3,7 +3,9 @@
 Measured under [`instrumentation-overhead-acceptance-v2`](../../instrumentation-overhead-protocol-v2.md)
 on the RTX 5070 Laptop (WSL2), host label `rtx5070-laptop-wsl2`. The three verdict files in
 this folder are the evidence that `pipelines/model/overhead-evidence.toml`
-(`overhead-evidence-v5`) accepts for `eval-contract-v5`. Benoy accepted them on 2026-12-04.
+(`overhead-evidence-v5`) accepted for `eval-contract-v5`. Benoy accepted them on 2026-12-04.
+`overhead-evidence-v6` (2026-12-05), for `eval-contract-v6`, accepts none of them yet; the v5
+acceptances are kept in its comments.
 
 ## Settings
 

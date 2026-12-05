@@ -1,16 +1,28 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v5`, accepted. Benoy decided it on 2026-12-04, with the
-`step-features-v2` design fixed before evaluation 2 and before any model was trained or scored
-on `step-features-v2` rows; `status = "accepted"` is set in the pull request that adds it, so the
-identifier that results record does not move at merge. That pull request's approvals, on this
-version, are the acceptance record. It changes the split and pins the schema it reads:
-`[dataset]` `schema_version` is `steps-v1.4`, and `[splits]` selects `split-v5` and
-its assignment file `split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting
-`step-features-v2` rows (`steps-v1.4`) instead of `step-features-v1` rows
-([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). Every threshold and every
-other value is `eval-contract-v4`'s, and so `eval-contract-v2`'s. Thresholds live in
+Status: `eval-contract-v6`, accepted. It was decided on 2026-12-05 by the operator's session, on
+Benoy's standing instruction to take the recommended option, before any run of the new tasks was
+recorded; `status = "accepted"` is set in the pull request that adds it, so the identifier that
+results record does not move at merge. That pull request's approvals, on this version, are the
+acceptance record. It changes only the split: `[splits]` selects `split-v6` and its assignment
+file `split-assignment-v6.toml`, which is `split-assignment-v5.toml` with two more test task
+groups, `fix-duration-hours` and `fix-page-offset`, chosen by a fixed hash rule
+([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)). Every threshold and every other value is
+`eval-contract-v5`'s, and so `eval-contract-v2`'s. Thresholds live in
 `pipelines/model/evaluation-contract.toml`.
+
+`eval-contract-v5` (identifier `53d7fd29`) is kept unchanged as
+`pipelines/model/evaluation-contract-v5.toml`. Benoy decided it on 2026-12-04, with the
+`step-features-v2` design fixed before evaluation 2 and before any model was trained or scored on
+`step-features-v2` rows. It pins `steps-v1.4` and selects `split-v5` and
+`split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting `step-features-v2`
+rows instead of `step-features-v1` rows
+([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). The first
+`step-features-v2` model was trained, calibrated and evaluated under it on
+`split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on that test split); `run_pipeline.sh` passes this file
+to reproduce it. Dataset v4 has no rows of the new tasks, so `split-v6` places its rows as
+`split-v5` does; results under `eval-contract-v5` and `eval-contract-v6` are still not comparable,
+and the promotion budget restarts at 5 on the `split-v6` test split.
 
 `eval-contract-v4` (identifier `cea1ed2a`) is kept unchanged as
 `pipelines/model/evaluation-contract-v4.toml`. Benoy decided it on 2026-12-04. It selects
@@ -48,16 +60,18 @@ Uses `steps-v1.4` or a later compatible minor version (`steps-v1.x`, which only 
 `eval-contract-v4` and earlier name `steps-v1.3`),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
-`split-v5` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
-assignment file `split-assignment-v5.toml` declaring the test task groups (`fix-window-count`,
-`fix-median-even` and `fix-config-precedence`), the held-out injection
+`split-v6` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
+assignment file `split-assignment-v6.toml` declaring the test task groups (`fix-window-count`,
+`fix-median-even`, `fix-config-precedence`, `fix-duration-hours` and `fix-page-offset`; a declared
+group with no rows places nothing), the held-out injection
 methods, the feature definition split (`step-features-v2`, so `steps-v1.4` or later in
 practice) and the natural-overload sweeps held out of every split; other groups keep their
 `split-v1` hash position under the 70/15/15 fractions, and whole experiments of a training task
-go to validation by their `split-v3` hash position, kept under `split-v4` and `split-v5`
+go to validation by their `split-v3` hash position, kept under `split-v4` to `split-v6`
 ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
 [ADR 0019](adr/0019-split-v4-second-test-task.md),
-[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). `mixed`
+[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md),
+[ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)). `mixed`
 is a `labels-v2` label value outside the four prediction classes. The test split contains
 `measured` runs only and is frozen, with its hash recorded, before any tuning. Label versions do
 not follow the schema's compatible-minor rule: any other label version needs a contract change.
@@ -181,11 +195,17 @@ synthetic test pair on a synthetic workload, so they never count.
 
 Which A07 verdicts count is the repository owner's decision, declared in
 `pipelines/model/overhead-evidence.toml`. Benoy decided on 2026-12-04 to be strict: only a
-verdict measured within its protocol, with no deviation, counts. No A07 verdict recorded so far
-qualifies, so the file accepts none and the gate is `not_evaluated`. The declaration
-(`overhead-evidence-v4`, for `eval-contract-v5`; v1 was for `eval-contract-v3`, v2 for
-`eval-contract-v4` and v3 for `eval-contract-v5` before it named the required measurements)
-names:
+verdict measured within its protocol, with no deviation, counts. The A07 verdicts recorded before
+protocol v2 do not qualify. The three protocol v2 verdicts measured on 2026-12-04 were accepted by
+Benoy that day for `eval-contract-v5` (`overhead-evidence-v5`;
+[evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
+`overhead-evidence-v6`, for `eval-contract-v6`: those acceptances were for another contract, so it
+accepts none yet and the gate is `not_evaluated` until verdicts are accepted for v6. The v5
+acceptances are kept in the file's comments. Its acceptance protocol stays
+`instrumentation-overhead-acceptance-v2` until verdicts measured under protocol v3 (final sample at
+run close, `feature/overhead-protocol-v3`, unmerged) are accepted. (v1 was for `eval-contract-v3`,
+v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any verdict was accepted, and
+v5 for `eval-contract-v5` with the three verdicts.) The declaration names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record

@@ -1242,6 +1242,24 @@ frozen evaluation sets without tuning against them.
   `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
   for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
+  2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
+  `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), decided by the
+  operator's session on Benoy's standing instruction before any run of the four second-set tasks
+  was recorded. The four were sorted by `sha256("split-v6:" + name)`; the first two,
+  `fix-duration-hours` and `fix-page-offset`, join `split-v5`'s three test task groups, and
+  `fix-price-rounding` and `fix-limit-default` train. Every other rule and threshold is unchanged;
+  `eval-contract-v5` is kept as `evaluation-contract-v5.toml` (`53d7fd29`), and
+  `run_pipeline.sh` passes it to keep reproducing the evaluated model. The overhead declaration is
+  `overhead-evidence-v6`, for `eval-contract-v6`, with no accepted verdict (the three v5
+  acceptances are kept in its comments); the worker's latency reports name `eval-contract-v6`;
+  `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v6.toml`. A release without the new tasks
+  is placed exactly as `split-v5` places it (`test_split_v6.py`; `test_dataset_splits.py` makes
+  and reads splits end to end under both contracts). Verified in WSL Ubuntu with synthetic
+  fixtures: `pipelines/data/tests`, `pipelines/model/tests`, the worker latency tests and
+  `services/agent/tests/test_experiment.py` 2,218 passed, none skipped; Ruff check and format
+  clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists; the
+  promotion budget restarts at 5 on its test split; overhead verdicts must be accepted for
+  `eval-contract-v6` (protocol v3 when measured).
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

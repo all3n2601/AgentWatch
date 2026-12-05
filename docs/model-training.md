@@ -48,9 +48,13 @@ reproducible on the same LightGBM version and platform; both versions are record
 make train-candidates SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
-The defaults are the current contract (`eval-contract-v4`, which makes `split-v4` splits) and
-frozen schema (`steps-v1.3.pbtxt`). A split made under another contract is refused with the
-contract to pass. The frozen M03/M04 pair and the dataset v1 results below are on
+The defaults are the current contract (`eval-contract-v6`, which makes `split-v6` splits) and
+frozen schema (`steps-v1.4.pbtxt`). A split made under another contract is refused with the
+contract to pass. The evaluated `step-features-v2` model is on `split-v5+c98bdd1fd1b1`, made
+under `eval-contract-v5`, so its commands pass
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v5.toml`; `split-v4` splits of dataset
+v2 and v3 pass `evaluation-contract-v4.toml` and `steps-v1.3.pbtxt`. The frozen M03/M04
+pair and the dataset v1 results below are on
 `split-v3+932b2df410a7`, made under `eval-contract-v3`, so their commands pass
 `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml`. To rerun on a `split-v2`
 split, pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2`

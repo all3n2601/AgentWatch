@@ -23,7 +23,8 @@ calibration folder (defaults `.data/candidates/` and `.data/calibration/`; see
 
 The M03/M04 pair is **not promoted**: its `calibration.json` records `blocks_promotion: true`
 because four gates of `eval-contract-v3`, under which it was calibrated, are `not_evaluated`. A
-pair calibrated under the current `eval-contract-v5` is judged on the same gates. The worker
+pair calibrated under `eval-contract-v5` or the current `eval-contract-v6` is judged on the same
+gates. The worker
 refuses it (`not_promoted_refused`) unless `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1`, and then labels
 every prediction not promoted. Promotion, rollback and registry loading are M05; the worker reads
 local folders only and never changes a pair's promotion state.
@@ -117,7 +118,7 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
   interval included), against `max_attribution_latency_p95_seconds = 15.0` from
   `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the contract in force on
   2026-11-18, the "95th percentile time from step completion to a visible attribution"; the
-  current `eval-contract-v5` keeps the same limit, and new reports name it). A run is within
+  current `eval-contract-v6` keeps the same limit, and new reports name it). A run is within
   the limit only if p95 is at most 15.0 s and every step became visible within the timeout; a
   step never visible makes the run inconclusive.
 - **Model pair.** The synthetic test pair (`write_synthetic_pair` from

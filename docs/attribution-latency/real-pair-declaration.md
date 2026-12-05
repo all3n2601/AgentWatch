@@ -7,6 +7,9 @@ the first real model pair: real agent runs on the GPU laptop, the live worker se
 and the dashboard's poll interval. The 2026-11-18 reports in this folder measured the synthetic
 test pair and can never count for a real pair. The run procedure is in
 [attribution serving](../attribution-serving.md#measuring-a-real-pair-on-real-agent-runs).
+The current contract is `eval-contract-v6` (2026-12-05,
+[ADR 0021](../adr/0021-split-v6-two-new-test-tasks.md)), with the same limit; this declaration,
+its pair and its 2026-12-04 session are under `eval-contract-v5`.
 
 ## Model pair
 
