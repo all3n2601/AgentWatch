@@ -19,7 +19,7 @@ export function UnassignedNote() {
         />
         <p className="min-w-0 text-sm text-ink-muted">
           <strong className="text-ink">
-            Unassigned (recorded before accounts)
+            Unassigned (recorded by platform principals or before accounts)
           </strong>
           . Runs recorded before enterprise accounts existed, or by a platform
           principal, belong to no enterprise. Only platform admins can see this
