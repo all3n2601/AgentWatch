@@ -342,10 +342,10 @@ its permit until the request really ends.
   refused (`policy_unavailable`), work already admitted finishes, and each run fails with the
   reason `Concurrency policy became unusable during the run; admission stopped` (exit 1, the
   error in `failure_detail`). If the policy cannot be read at the start, nothing runs (exit 4);
-  `--no-policy` runs without limits and records `admission.status: not_configured`. The
-  concurrency policy is platform-level and its routes answer 403 to an enterprise SDK key
-  (`aw_live_...`), so `run` and `batch` with an enterprise key exit 4 unless given
-  `--no-policy`; a platform service token reads the policy.
+  `--no-policy` runs without limits and records `admission.status: not_configured`. An
+  enterprise SDK key (`aw_live_...`) can read the active policy, as the runner does; the
+  operator, reason and request id of the change are null for it, and the policy history and
+  changes stay platform-only.
 - **Batches:** `batch --task NAME [--task NAME ...] --repeat N` runs up to 32 tasks at once in
   this process, sharing one clock domain and one controller. It writes
   `.data/agent-batches/batch-<UTC time>-<id>/batch.json` (each run's outcome, the controller's

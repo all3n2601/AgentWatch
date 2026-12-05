@@ -4,7 +4,8 @@
 # AgentWatch GPU sampler (planned under A04); its GPU samples are not ingested or
 # step-correlated. The runner reports its own steps to the live API, which must be running in
 # AGENTWATCH_AUTH_MODE=open, or the runner must have AGENTWATCH_API_KEY set (the worker's
-# AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key); the probe checks this before sampling
+# AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key); the probe checks the live and
+# concurrency-policy routes (the runner reads the policy before it starts) before sampling
 # starts.
 #
 # Usage: OLLAMA_URL=http://127.0.0.1:11435 deploy/diagnostics/gpu-sampled-llm-run.sh [NAME]
@@ -43,16 +44,33 @@ if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
     echo "AGENTWATCH_API_KEY must be visible ASCII without spaces, quotes or backslashes; check it for a trailing newline." >&2
     exit 2
   fi
-  live_status=$(printf 'header = "Authorization: Bearer %s"\n' "$AGENTWATCH_API_KEY" |
-    curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
-else
-  live_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url/v1/live/runs?limit=1")
 fi
+# The HTTP status of GET <path> with the same credential the agent runner will present.
+probe_status() {
+  if [ -n "${AGENTWATCH_API_KEY:-}" ]; then
+    printf 'header = "Authorization: Bearer %s"\n' "$AGENTWATCH_API_KEY" |
+      curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 5 "$api_url$1"
+  else
+    curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$api_url$1"
+  fi
+}
+live_status=$(probe_status "/v1/live/runs?limit=1")
 if [ "$live_status" = 401 ] || [ "$live_status" = 403 ]; then
   echo "The live API at $api_url refused the probe (status $live_status on GET /v1/live/runs). Export AGENTWATCH_API_KEY (the worker's AGENTWATCH_SERVICE_TOKEN value) so the agent runner can send it, or start the worker with AGENTWATCH_AUTH_MODE=open, only on a single-operator private network with no enterprise data (see docs/gpu-measurement-access.md)." >&2
   exit 2
 elif [ "$live_status" != 200 ]; then
   echo "The live API at $api_url answered GET /v1/live/runs with status $live_status; expected 200." >&2
+  exit 2
+fi
+# The agent runner reads the active concurrency policy before it starts and exits 4 when it
+# cannot, so check that route with the same credential before any sampling begins.
+policy_path=/v1/policies/concurrency/coding-agent
+policy_status=$(probe_status "$policy_path")
+if [ "$policy_status" = 401 ] || [ "$policy_status" = 403 ]; then
+  echo "The live API at $api_url refused GET $policy_path (status $policy_status). The agent runner reads the concurrency policy before it starts, so export the worker's AGENTWATCH_SERVICE_TOKEN value or an enterprise SDK key as AGENTWATCH_API_KEY, or run the agent with --no-policy." >&2
+  exit 2
+elif [ "$policy_status" != 200 ]; then
+  echo "The live API at $api_url answered GET $policy_path with status $policy_status; expected 200." >&2
   exit 2
 fi
 if [ -e "$out" ]; then
