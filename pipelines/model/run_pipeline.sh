@@ -3,22 +3,21 @@
 # Every step is a repository make target; the first failure stops the run.
 set -euo pipefail
 
-RELEASE=data/datasets/steps-v1.3+aafae73eb211
-SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
-# The evaluated split-v3 (docs/data-card.md); the rebuilt file must be byte-identical.
-EXPECTED_SPLIT_SHA256=32488a942ad66f567be84e5992c2fe0bb14c92b6f67a4238000b85644f06d7c3
-# split-v3 and its M03/M04 results were made under eval-contract-v3, kept beside the live
-# contract; every step passes it so a newer live contract does not refuse the split.
-CONTRACT=pipelines/model/evaluation-contract-v3.toml
-# Dataset v1 is a steps-v1.3 release; the default frozen schema is a later one's.
-SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt
+RELEASE=data/datasets/steps-v1.4+0281b301593d
+SPLIT=data/datasets/splits/steps-v1.4+0281b301593d/split-v5+c98bdd1fd1b1.json
+# The evaluated split-v5 of dataset v4 (docs/data-card.md); the rebuilt file must be
+# byte-identical. The model's 18 inputs include step-features-v2's counter features, which only
+# steps-v1.4 releases hold, so the pipeline trains on dataset v4 under eval-contract-v5.
+EXPECTED_SPLIT_SHA256=5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2
+CONTRACT=pipelines/model/evaluation-contract.toml
+SCHEMA=pipelines/validation/schema/steps-v1.4.pbtxt
 
 step() { printf '\n== %s\n' "$1"; }
 
-step "Pull dataset v1 from the public DVC remote (no login)"
+step "Pull dataset v4 from the public DVC remote (no login)"
 make pull-dataset TARGET=data/datasets
 
-step "Rebuild split-v3 and check it is the evaluated split"
+step "Rebuild split-v5 and check it is the evaluated split"
 uv run --frozen --package agentwatch-data python -m agentwatch_data.splits --release "$RELEASE" --contract "$CONTRACT" --frozen-schema "$SCHEMA"
 echo "$EXPECTED_SPLIT_SHA256  $SPLIT" | sha256sum --check --strict
 

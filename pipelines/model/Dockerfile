@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# The AgentWatch model pipeline in one image: pull dataset v1, rebuild split-v3, train, calibrate,
+# The AgentWatch model pipeline in one image: pull dataset v4, rebuild split-v5, train, calibrate,
 # check bias, draw the figures and push to the model registry (MLflow's local registry until the
 # team's GCP registry exists). Build from the repository root:
 #   make model-pipeline-image    # docker build -f pipelines/model/Dockerfile -t agentwatch-model-pipeline .
