@@ -630,6 +630,10 @@ def test_main_accepts_evidence_arguments_and_refuses_a_latency_report_without_it
     with pytest.raises(SystemExit) as stopped:
         main([*common, "--attribution-latency-report", str(report)])
     assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
+    # A hash without its report (make calibrate LATENCY_SHA256=... alone) is refused too.
+    with pytest.raises(SystemExit) as stopped:
+        main([*common, "--attribution-latency-sha256", sha256_of(report)])
+    assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
     latency = ["--attribution-latency-report", str(report)]
     assert main([*common, *latency, "--attribution-latency-sha256", sha256_of(report)]) == 0
     gate = read(tmp_path / "out" / "report.json")["gates"]["attribution_latency"]
