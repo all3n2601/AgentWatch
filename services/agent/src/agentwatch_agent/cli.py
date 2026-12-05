@@ -107,6 +107,7 @@ from agentwatch_agent.model_server_cgroup import (
     DEFAULT_CONTAINERS,
     MODEL_CALL_METRIC_NAMES,
     ModelServerCgroupSettings,
+    resolve_container,
 )
 from agentwatch_agent.optimization_experiment import ExperimentError, read_experiment
 from agentwatch_agent.optimization_host import (
@@ -646,6 +647,7 @@ def parser() -> argparse.ArgumentParser:
     sampling.add_argument("--task", default="fix-mean-empty")
     add_model_arguments(sampling)
     add_gpu_device_arguments(sampling)
+    add_model_server_cgroup_arguments(sampling)
     sampling.add_argument("--output-dir", type=Path, default=Path(".data/sampling-overhead"))
 
     admission = commands.add_parser(
@@ -1735,12 +1737,21 @@ def sampling_overhead_command(args: argparse.Namespace) -> int:
     with_services = (
         model.backend == "vllm" or args.dcgm_url is not None or args.gpm_file is not None
     )
+    # Resolved once, before any request, as a run resolves it during setup.
+    cgroup = model_server_cgroup_settings(args)
+    identity = resolve_container(cgroup, model.endpoint) if cgroup is not None else None
+    if identity is not None and identity["status"] != "resolved":
+        # The v3/v4 protocols measure the reads; with no container to read, none would happen.
+        print(f"error: model server container not resolved: {identity['reason']}", file=sys.stderr)
+        return EXIT_USAGE
     report = measure_sampling_overhead(
         task,
         model.name,
         model.chat,
         output_dir,
         service_probes=service_probes if with_services else None,
+        model_server_cgroup=cgroup,
+        model_server_identity=identity,
     )
     path = output_dir / "sampling-overhead.json"
     write_json_atomic(path, report)

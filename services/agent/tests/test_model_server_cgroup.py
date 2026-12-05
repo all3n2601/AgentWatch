@@ -756,3 +756,19 @@ def test_a_reader_url_with_a_path_or_another_scheme_is_refused(url):
 def test_a_container_name_read_as_an_option_is_refused(name):
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["run", "--task", "x", f"--model-server-container={name}"])
+
+
+def test_sampling_overhead_refuses_an_unresolved_container(monkeypatch, capsys, tmp_path):
+    # Protocols v3 and v4 measure the reads; without a container there would be none.
+    def unresolved(settings, endpoint):
+        return {"status": "unavailable", "reason": "the container is not running"}
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("no request may be measured")
+
+    monkeypatch.setattr(cli, "resolve_container", unresolved)
+    monkeypatch.setattr(cli, "measure_sampling_overhead", never)
+    arguments = ["sampling-overhead", "--output-dir", str(tmp_path)]
+    arguments += ["--model-server-cgroup-reader", "http://127.0.0.1:18090"]
+    assert cli.main(arguments) == cli.EXIT_USAGE
+    assert "not resolved" in capsys.readouterr().err
