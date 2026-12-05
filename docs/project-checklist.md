@@ -394,6 +394,36 @@ These can be completed before adding an agent.
   must be re-measured (under protocol v3, declared separately) before any model trained on data
   recorded with `agent-runner-v5` can be promoted; earlier overhead results do not cover the
   final round.
+- [ ] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
+  `feature/model-server-cpu-stall`, local, not pushed or reviewed;
+  [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)): on split-v6 validation
+  (`steps-v1.4+5b53b93abed8`), CPU-slowed model calls whose sandbox cgroup stall reads below
+  0.01 are 44 steps at recall 0.27, 32 of 77 `cpu_sandbox` misses; no v2 input sees the model
+  server's container. Feasibility, measured on the laptop without model requests or load: WSL
+  Ubuntu cannot read Docker Desktop containers' cgroups (separate cgroup and PID namespaces), but a
+  reader in the host cgroup namespace answers from Ubuntu over loopback in 0.75 ms median (p95
+  1.16 ms, 200 reads of the Postgres container's cgroup through the runner's client); `docker
+  inspect` through `docker.exe` resolves a container in 0.22 s. Added: the Compose service
+  `model-server-cgroup-reader` (`make cgroup-reader-up`, read-only, no capabilities, loopback);
+  `agent-runner-v6` reads the model server container's cgroup PSI `some` and `full` totals just
+  before each model call starts and just after it ends (`--model-server-cgroup-reader`), as two
+  new registered metrics on the call's inference resource, recording unmeasured readings with
+  their reasons; `coverage-v7` keeps them out of the cadence and reports them per call;
+  `step-features-v3` (`agentwatch_features.live_v3`) adds `model_server_psi_stall_fraction` and
+  `model_server_psi_full_stall_fraction` for model calls, null for every other step and for
+  journals without the readings, with `step-features-v2` unchanged. Tests (synthetic fixtures
+  only): `services/agent/tests/test_model_server_cgroup.py` (reader, client, resolution, probe,
+  runner and coverage), `packages/features/tests/test_live_features_v3.py`,
+  `tests/contract/test_model_server_cpu_features.py`; the full suite in WSL Ubuntu with the
+  PostgreSQL test database: 4,533 passed, 32 skipped (28 Docker sandbox isolation tests without
+  `AGENTWATCH_TEST_DOCKER`, 4 frozen held-out checks whose DVC data was not in the copy); Ruff
+  check clean and the touched files formatted. Open: no model call has been
+  recorded with the reader, so it is not yet shown that the readings rise under CPU contention
+  during model calls (a short GPU check); the instrumentation overhead must be re-measured with
+  the edge readings in a model request's sampled condition (a new protocol version) before a
+  model trained on `agent-runner-v6` data can be promoted; and nothing uses `step-features-v3`
+  yet: it needs `steps-v1.5`, a `split-v7`, `eval-contract-v7`, 20 `MODEL_INPUTS` and v3
+  serving (ADR 0022).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

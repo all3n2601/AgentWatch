@@ -77,6 +77,35 @@ and DRAM activity, FP32/FP16 pipes, PCIe) are sampled on a `gpu-gpm-*` resource.
 new exporter window records them `unavailable`, never the previous window again, and so does a
 run's first round, whose window is only a baseline (the file may be left by a stopped exporter).
 
+### Model server CPU stall at each model call
+
+During a model call the runner's cgroup is idle; a CPU-starved model server shows only in its
+own container's cgroup, which another WSL2 distribution's cgroup namespace hides from the
+runner. A loopback reader in the host cgroup namespace returns it
+([ADR 0022](../../docs/adr/0022-step-features-v3-model-server-cpu-stall.md)):
+
+```bash
+make cgroup-reader-up   # on Windows: the Compose service, 127.0.0.1:18090, read-only, no capabilities
+```
+
+Then pass `--model-server-cgroup-reader http://127.0.0.1:18090` (or
+`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL`) to `run`, `batch`, `experiment`, `capacity-sweep`
+or the optimization commands. `--model-server-container` (or
+`AGENTWATCH_MODEL_SERVER_CONTAINER`) names the container, by default `agentwatch-ollama-1` or
+`agentwatch-vllm-1` for the backend. During setup the runner resolves it once with `docker
+inspect` (`docker`, then `docker.exe`): its full ID, that it is running, and that it publishes
+the model endpoint's port on loopback. Just before each model call starts and just after it
+ends, the runner reads the container's `cpu.pressure` (0.2 s timeout) and records the PSI
+`some` and `full` totals as `inference.server_cgroup.cpu.psi.{some,full}.total_usec.v1` on the
+call's own `model-server-*` resource (agent-runner-v6). These readings are off the sampling
+cadence and cover a call of any length. A reading that cannot be measured is still recorded,
+with its reason: `unavailable` (container unresolved, reader not answering, cgroup gone, or a
+cgroup that changed during the call), `unsupported` (no `cpu.pressure` or no `full` line), or
+`malformed`. `model_calls[].model_server_cpu` keeps each call's start and end reading;
+`model_server_cpu` keeps the container's identity, availability counts and the reads' cost, or
+`not_configured`. The configuration's `model_call_counters` names the two metrics when a reader
+is configured, so such runs have their own digest. Without the reader nothing is read.
+
 The same exit codes apply to `run`, `batch`, `overhead` and `resend`; `batch` exits with the most
 severe of its runs' codes, in the order 3, 5, 4, 1, 0:
 
@@ -438,7 +467,7 @@ as a tokenizer's `pad_token`, is a finding.
 ## Sampling evidence
 
 `uv run --package agentwatch-agent python -m agentwatch_agent coverage <run dir>` prints a
-`coverage-v6` report from the run's journal and evidence. It refuses records of another run
+`coverage-v7` report from the run's journal and evidence. It refuses records of another run
 and conflicting records under one identity, and excludes (and counts) records in a clock
 domain the run never registered. Each step joins only its own registered resource and
 service (`own`); other sampled resources are labeled `context`. Statuses follow the
@@ -469,6 +498,14 @@ step windows like any other. `final_round_evidence` follows the configuration's 
 version, not which keys the evidence holds: `expected` from agent-runner-v5 (a run that failed
 before its sampler was built has no final round even so), `not_expected` for earlier runners,
 which took none, and `unknown` without a recorded runner version.
+
+Model server cgroup readings (agent-runner-v6, above) are not sampling rounds: they are left out
+of `sampling`, `sampling_limits` and every step window. `model_call_readings` says whether the
+run configured them (`configured`, `not_configured`, or `not_recorded` for earlier runners), and
+each model call reports `model_server_cpu`: its readings, matched by the ticks its evidence
+records, each metric's availability at both edges, and the increase and stall fraction
+(increase over the readings' span in microseconds) when both were measured and the counter did
+not decrease. A call ended by cancellation has no end reading (`incomplete`).
 
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'

@@ -21,6 +21,9 @@ and their columns; see [Column roles](#column-roles). `steps-v1.4` (2026-12-04, 
 unreleased) keeps every `steps-v1.3` column and appends four `step-features-v2` counter features
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)); its replay rows follow
 `step-features-v2` instead of `step-features-v1`. No `steps-v1.4` release has been built yet.
+`step-features-v3` (2026-12-05, [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md))
+adds two model server stall features for model calls; no dataset schema carries it yet, and
+every row recorded before `agent-runner-v6` (or without the cgroup reader) would have them null.
 
 ## Summary
 
