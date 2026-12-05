@@ -1,0 +1,29 @@
+name = "fix-page-offset"
+revision = 1
+title = "Make page() start each page at the documented item"
+instructions = """
+The test suite of this small catalog project fails. Find out where each numbered page must
+start, fix it by applying exactly one of the listed patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "count-pages-from-one"
+description = "Start page number at item (number - 1) * size"
+file = "pages.py"
+find = """
+    start = number * size
+"""
+replace = """
+    start = (number - 1) * size
+"""
+
+[[patches]]
+id = "step-back-one-item"
+description = "Start page number at item number * size - 1"
+file = "pages.py"
+find = """
+    start = number * size
+"""
+replace = """
+    start = number * size - 1
+"""

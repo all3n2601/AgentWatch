@@ -1,0 +1,41 @@
+name = "fix-export-separator"
+revision = 1
+title = "Make export_line() use the documented separator"
+instructions = """
+The test suite of this small contact-export project fails. Find out which separator joins the
+fields of an exported line, fix it by applying exactly one of the listed patches, and confirm
+that the tests pass.
+"""
+
+[[patches]]
+id = "join-with-comma"
+description = "Join fields with a comma and no spaces"
+file = "export_settings.py"
+find = """
+SEPARATOR = ";"
+"""
+replace = """
+SEPARATOR = ","
+"""
+
+[[patches]]
+id = "join-with-comma-and-space"
+description = "Join fields with a comma followed by a space"
+file = "export_settings.py"
+find = """
+SEPARATOR = ";"
+"""
+replace = """
+SEPARATOR = ", "
+"""
+
+[[patches]]
+id = "join-with-vertical-bar"
+description = "Join fields with a vertical bar"
+file = "export_settings.py"
+find = """
+SEPARATOR = ";"
+"""
+replace = """
+SEPARATOR = "|"
+"""

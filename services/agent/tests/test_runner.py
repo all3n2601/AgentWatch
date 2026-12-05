@@ -84,7 +84,7 @@ def test_successful_task_produces_one_correlated_run(mean_task, server, tmp_path
         assert call["metrics"]["eval_count"] == 7
     samples = [r for r in run.records.values() if r["record_type"] == "resource_sample"]
     assert samples and all(s["availability"] == "unsupported" for s in samples)
-    assert saved["resource_sampling"]["sample_rounds"] * 5 == len(samples)
+    assert saved["resource_sampling"]["rounds_read"] * 5 == len(samples)
 
 
 def test_runner_registers_its_sampling_interval(mean_task, server, tmp_path):
@@ -753,7 +753,7 @@ def test_gpu_is_registered_and_sampled_with_the_run(mean_task, server, tmp_path)
     assert {(s["availability"], s["value"]) for s in utilization} == {("measured", 64.0)}
     saved = evidence(outcome)
     sampling = saved["resource_sampling"]
-    assert sampling["sample_rounds"] * 10 == len(samples)
+    assert sampling["rounds_read"] * 10 == len(samples)
     assert sampling["resources"][1]["device"]["name"] == "Test GPU"
     assert saved["configuration"]["sampled_metrics"][5:] == [
         "gpu.nvml.utilization.gpu.v1",
@@ -768,6 +768,60 @@ def test_gpu_is_registered_and_sampled_with_the_run(mean_task, server, tmp_path)
 
 def outcome_clock(outcome):
     return evidence(outcome)["clock_id"]
+
+
+def completed_run(mean_task, server, tmp_path):
+    return make_runner(mean_task, server, ScriptedModel(SOLVE_MEAN), tmp_path).run()
+
+
+def failed_run(mean_task, server, tmp_path):
+    model = ScriptedModel([URLError("connection refused")])
+    return make_runner(mean_task, server, model, tmp_path).run()
+
+
+def cancelled_run(mean_task, server, tmp_path):
+    model = ScriptedModel(SOLVE_MEAN, block=threading.Event(), block_on=2)
+    runner = make_runner(mean_task, server, model, tmp_path)
+    return run_until_blocked(
+        runner, model, lambda: runner.request_cancel("signal", "Cancelled by operator signal")
+    )
+
+
+@pytest.mark.parametrize(
+    ("run", "state"),
+    [(completed_run, "completed"), (failed_run, "failed"), (cancelled_run, "cancelled")],
+)
+def test_every_step_has_a_sample_at_or_after_its_finish(mean_task, server, tmp_path, run, state):
+    outcome = run(mean_task, server, tmp_path)
+    assert outcome.state == state
+    finished = max(
+        event.finished_tick_ns
+        for event in server.only_run().steps.values()
+        if event.finished_tick_ns is not None
+    )
+    entries = journal_entries(outcome)
+    sample_lines = [
+        index
+        for index, entry in enumerate(entries)
+        if entry["kind"] == "record" and entry["payload"]["record_type"] == "resource_sample"
+    ]
+    samples = [entries[index]["payload"] for index in sample_lines]
+    assert max(sample["tick_ns"] for sample in samples) >= finished
+    sampling = evidence(outcome)["resource_sampling"]
+    final = sampling["final_round"]
+    assert final["status"] == "taken"
+    # The final round is read after every step's terminal event, on the run's own clock.
+    assert min(tick["tick_ns"] for tick in final["ticks"]) >= finished
+    assert {tick["clock_id"] for tick in final["ticks"]} == {outcome_clock(outcome)}
+    assert {sample["availability"] for sample in samples} == {"unsupported"}
+    assert len(samples) == 5 * sampling["rounds_read"]
+    # ...and journaled before the run's close is recorded.
+    (closure,) = [
+        index
+        for index, entry in enumerate(entries)
+        if entry["kind"] == "run_change" and entry["payload"]["state"] == state
+    ]
+    assert max(sample_lines) < closure
 
 
 def test_runs_without_a_gpu_opener_register_no_gpu(mean_task, server, tmp_path):

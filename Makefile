@@ -98,10 +98,11 @@ optimization-gates: ## Judge an optimization experiment against the contract's g
 	$(if $(EXPERIMENT),,$(error Set EXPERIMENT to an optimization experiment directory))
 	$(DATA).optimization_gates "$(EXPERIMENT)" --contract $(OPTIMIZATION_CONTRACT) $(if $(OVERHEAD_VERDICT),--overhead-verdict "$(OVERHEAD_VERDICT)") $(if $(ADMISSION_VERDICT),--admission-verdict "$(ADMISSION_VERDICT)")
 
-overhead-verdict: ## Judge one host's saved overhead, sampling-overhead or admission-overhead attempts against the contract's instrumentation or admission overhead budget (ATTEMPTS="a.json b.json" HOST_LABEL=name; paths with spaces: run the module directly)
+overhead-verdict: ## Judge one host's saved overhead, sampling-overhead or admission-overhead attempts against the contract's instrumentation or admission overhead budget (ATTEMPTS="a.json b.json" HOST_LABEL=name ACCEPTANCE_PROTOCOL=the protocol they were measured under; deviated attempts or paths with spaces: run the module directly)
 	$(if $(ATTEMPTS),,$(error Set ATTEMPTS to overhead.json or sampling-overhead.json files))
 	$(if $(HOST_LABEL),,$(error Set HOST_LABEL to a short name for the host the attempts were measured on))
-	$(DATA).overhead_verdict $(ATTEMPTS) --contract $(OPTIMIZATION_CONTRACT) --host-label "$(HOST_LABEL)"
+	$(if $(ACCEPTANCE_PROTOCOL),,$(error Set ACCEPTANCE_PROTOCOL to the acceptance protocol the attempts were measured under: instrumentation-overhead-acceptance-v1 or -v2))
+	$(DATA).overhead_verdict $(ATTEMPTS) --contract $(OPTIMIZATION_CONTRACT) --host-label "$(HOST_LABEL)" --acceptance-protocol "$(ACCEPTANCE_PROTOCOL)"
 
 RULE_BASELINE_OUTPUT ?= .data/rule-baseline
 

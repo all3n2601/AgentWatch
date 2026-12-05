@@ -374,6 +374,31 @@ These can be completed before adding an agent.
   1.05 to 9.79 s), which only the `interval_max` check flags. The series differ in several host
   conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
   as the protocol expects. Open: full-run coverage on other hosts.
+- [ ] Give every step a resource sample at or after its finish. 2026-12-04 (branch
+  `feature/final-sample-at-run-close`, PR #135): the sampler thread
+  stopped at run close without another round, so a step finishing in the run's last interval
+  had no later reading. A read-only check of the recorded journals in the split-v4 evidence
+  store found 4,930 of 18,920 executed tool steps finishing after their run's last sample, by
+  up to 0.42 s (in one replay, `verify-tests` finished at tick 1.726 s and the last of 7 rounds
+  was at 1.654 s, with a 0.25 s interval). `agent-runner-v5`: stopping a sampler now takes one
+  final round of every probe after every step has ended and before the run's close is
+  recorded, in `run`, `experiment` replays, sweeps (through the runner), `overhead` (a failed
+  or cancelled repetition now ends its step before the sampler stops) and `sampling-overhead`.
+  The final round emits ordinary measured or unavailable records; evidence reports it under
+  `resource_sampling.final_round`, and `coverage-v6` and the interval summaries keep it out of
+  the cadence statistics. Regression tests: `services/agent/tests/test_resources.py` (final
+  round after the last finish, cadence exclusion, unavailable probe, idempotent stop, failed
+  thread or final round), `test_runner.py` (completed, failed and cancelled runs),
+  `test_overhead.py` and `test_coverage.py`; 1,371 agent tests passed in WSL. 2026-12-05
+  (recording): `replay-batch-20261205` recorded 384 experiments with this runner, and every
+  source run recorded a final sampling round (the recording is described in PR #138). This
+  changes instrumentation, so the instrumentation overhead had to be re-measured before any
+  model trained on data recorded with `agent-runner-v5` can be promoted; earlier overhead
+  results do not cover the final round. Protocol v3 was declared for that and ended
+  inconclusive for GPU Ollama; the re-measurement is judged under
+  `instrumentation-overhead-acceptance-v4` (declared in PR #137, accepted in PR #138), which
+  that PR reports as within budget. Open: those protocol PRs are not merged, so this is not yet
+  promotion evidence.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -448,6 +473,31 @@ These can be completed before adding an agent.
   the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
   sustained sampling, and a protocol rule for when a change in host conditions allows a new
   series.
+  2026-12-04 (branch `feature/overhead-protocol-v2`, PR #128, open):
+  [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
+  declared before any measurement under it, proposed by Benoy and accepted only through
+  approval of PR #128 by all3n2601 and r7bb (not yet given). It keeps v1's budget, decision
+  rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
+  sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
+  the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
+  acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
+  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
+  2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
+  ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
+  them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
+  group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
+  passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
+  `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (same branch, PR #128 review fixes): the v2 doc names who proposed it and who
+  accepts it and its verdicts, lists every change since the declaration commit, and adds dated
+  clarifications that loosen nothing: measurement 2's ten-metric probe set with NVML opened,
+  every launched attempt counting whatever its probe set, infrastructure failure versus crash,
+  failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
+  same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
+  sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
+  the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
+  that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
@@ -1015,6 +1065,23 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
   for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
   is v4 ([model training](model-training.md#running-it)).
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`; for the two one-document tasks this shows only that the
+  contract is found). 2026-12-05: a task-development pilot on Ollama `qwen3:1.7b` (5 runs per
+  task, not evidence) passed all eight 5 of 5. Four of them first needed revised wording, since
+  the model chose a wrong patch; `services/agent/README.md` lists each revision. 2026-12-05
+  (recording): `replay-batch-20261205` recorded all eight, 4 rounds and 384 experiments on GPU
+  Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
+  recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
+  vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
