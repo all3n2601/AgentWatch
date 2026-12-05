@@ -12,6 +12,9 @@ import json
 import os
 import re
 import signal
+import subprocess
+import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -869,6 +872,65 @@ def test_sigterm_stops_the_current_agent_and_writes_a_failed_report() -> None:
     assert report["agent_runs"][0]["exit_code"] == -15
     assert [index for index, _, _ in launcher.started] == [0]
     assert signal.getsignal(signal.SIGTERM) == before
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_only_the_first_stop_signal_interrupts_and_later_ones_are_ignored() -> None:
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+
+    with stop_signals_raise() as stop_signals:
+        with pytest.raises(agent_run_latency.SessionInterrupted):
+            os.kill(os.getpid(), signal.SIGHUP)
+            time.sleep(5)  # the handler interrupts this at once
+        # While the agent is being stopped and the report written, more stop signals arrive.
+        os.kill(os.getpid(), signal.SIGTERM)
+        os.kill(os.getpid(), signal.SIGHUP)
+        assert stop_signals.held
+
+    assert {number: signal.getsignal(number) for number in before} == before
+
+
+# A process that interrupts on the first stop signal, then takes a while to "write its report"
+# while the rest of its process group's signals arrive, as when a terminal closes (SIGHUP to the
+# group) and the wrapper also passes a signal on.
+GROUP_CHILD = """
+import sys, time
+from agentwatch_worker.agent_run_latency import SessionInterrupted, stop_signals_raise
+
+with stop_signals_raise():
+    try:
+        print("ready", flush=True)
+        while True:
+            time.sleep(0.01)
+    except SessionInterrupted as stopped:
+        time.sleep(0.5)
+        print(f"report written after {stopped}", flush=True)
+        sys.exit(1)
+"""
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_process_group_signalled_twice_still_writes_its_report() -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", GROUP_CHILD],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        os.killpg(child.pid, signal.SIGHUP)
+        os.killpg(child.pid, signal.SIGTERM)
+        os.killpg(child.pid, signal.SIGTERM)
+        out, err = child.communicate(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate()
+
+    assert child.returncode == 1, err
+    assert "report written after Stopped by SIG" in out
 
 
 def test_pages_read_before_a_failed_page_are_kept() -> None:
