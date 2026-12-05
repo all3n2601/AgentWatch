@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 from agentwatch_attribution.rules import Rules, load_rules
-from agentwatch_features import FEATURE_VERSION, FeatureRow
+from agentwatch_features import FEATURE_VERSION_V2, FeatureRow
 from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
@@ -174,7 +174,7 @@ def test_terminal_step_gets_one_row_with_rules_and_unavailable_model(
 
     [row] = stored(client, live)
     assert row["step_id"] == "tool-1"
-    assert row["feature_version"] == FEATURE_VERSION
+    assert row["feature_version"] == FEATURE_VERSION_V2
     assert row["serving_key"] == attribution.serving_key
     assert row["evidence_changed"] is False
     assert row["step_terminal_received_at"] == received_at(client, steps[-1]["event_id"])
@@ -285,6 +285,64 @@ def test_late_sample_sets_evidence_changed_and_keeps_the_stored_row(
     assert feature_row["features"]["cpu_pressure_max_avg10"] == 7.0
     [served] = attribution.page(UUID(live), 0, 10)["attributions"]
     assert served["evidence_changed"] is True
+
+
+PSI_TOTAL = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
+
+
+def test_a_step_waits_for_its_closing_counter_reading(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    """Scored before the reading after its finish arrives, the step would have null counter
+    inputs that its training rows had; it stays pending until that reading arrives."""
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0
+    assert stored(client, live) == []
+    assert attribution.has_attribution_work(UUID(live))
+
+    closing = sample(live, tick_ns=25, value=100.004, **PSI_TOTAL)
+    assert post(client, live, closing).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    record = row["record"]
+    assert record["feature_row"]["features"]["cpu_psi_stall_fraction"] == pytest.approx(0.2)
+    assert closing["sample_id"] in record["feature_row"]["counter_sample_ids"]
+    assert "cpu_psi_stall_fraction" not in record["missing_inputs"]
+    assert row["evidence_changed"] is False
+
+
+def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0  # open run: still waiting
+
+    assert change(client, live, "completed", 1).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    feature_row = row["record"]["feature_row"]
+    assert feature_row["features"]["cpu_psi_stall_fraction"] is None
+    assert feature_row["counter_sample_ids"] == []
+    assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is True
+
+
+def test_a_clock_without_counter_readings_is_scored_at_once(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=12, value=7)).status_code == 200  # PSI avg10
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 1
+    [row] = stored(client, live)
+    assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
 
 
 def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
