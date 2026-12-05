@@ -147,6 +147,24 @@ def test_overconfident_scores_are_softened_and_calibrated_on_validation(tmp_path
         assert (line["attribution"] is None) == line["abstained"]
 
 
+def test_cpu_sandbox_recall_by_model_server_reading_is_reported_and_never_a_gate(tmp_path):
+    """eval-contract-v7 [reported]: half the cpu_sandbox test steps carry a server reading."""
+    cpu = [index for index, row in enumerate(TEST) if row["label_resource"] == "cpu_sandbox"]
+    read_steps = set(cpu[::2])
+    test = [
+        row | {"model_server_psi_stall_fraction": 0.3} if index in read_steps else row
+        for index, row in enumerate(TEST)
+    ]
+    split, candidates = prepare(tmp_path, test=test)
+    calibrate(tmp_path, split, candidates, splits={"validation": VALIDATION, "test": test})
+    report = read(tmp_path / "out" / "report.json")
+    reported = report["metrics"]["reported"]["cpu_sandbox_recall_by_model_server_reading"]
+    assert reported["status"] == "report_only"
+    assert reported["with_reading"]["steps"] == len(read_steps)
+    assert reported["without_reading"]["steps"] == len(cpu) - len(read_steps)
+    assert not any("reading" in name for name in report["gates"])
+
+
 def test_the_calibration_depends_on_validation_scores_only(tmp_path):
     split, candidates = prepare(tmp_path, test_scorer=overconfident)
     first = calibrate(tmp_path, split, candidates)
@@ -527,8 +545,13 @@ def test_without_evidence_both_evidence_gates_block_promotion(tmp_path):
     gates = read(tmp_path / "out" / "report.json")["gates"]
     overhead, latency = gates["instrumentation_overhead"], gates["attribution_latency"]
     assert overhead["outcome"] == "not_evaluated"
-    # The committed declaration (overhead-evidence-v7) accepts three verdicts; none was given.
-    assert overhead["missing"] == [] and "was not given" in overhead["reason"]
+    # The committed declaration (overhead-evidence-v8) accepts no verdict yet, so all three
+    # required measurements are missing.
+    assert overhead["missing"] == [
+        "agent-overhead-v1 on rtx5070-laptop-wsl2",
+        "resource-sampling-overhead-v3 on rtx5070-laptop-wsl2",
+        "resource-sampling-overhead-v4 on rtx5070-laptop-wsl2",
+    ]
     assert latency["outcome"] == "not_evaluated"
     assert latency["expected_model"] == served_pair()
     assert read(tmp_path / "out" / "calibration.json")["blocks_promotion"] is True

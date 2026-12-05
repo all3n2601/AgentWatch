@@ -99,6 +99,9 @@ V5_ACCEPTED = {
 
 
 V7_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-05"
+# overhead-evidence-v7, kept beside the live overhead-evidence-v8 for eval-contract-v6 (ADR 0022).
+V7_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v7.toml"
+V6_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v6.toml"
 # The SHA-256 of each protocol v4 verdict file overhead-evidence-v7 accepts.
 V7_ACCEPTED = {
     "per-step-overhead-verdict.json": (
@@ -116,9 +119,32 @@ V7_ACCEPTED = {
 }
 
 
-def test_the_committed_declaration_accepts_protocol_v4s_three_measurements(contract):
-    """overhead-evidence-v7 accepts the protocol v4 verdicts for eval-contract-v6, not v5's."""
+def test_the_committed_declaration_requires_the_edge_reading_protocols_and_accepts_none(contract):
+    """overhead-evidence-v8, for eval-contract-v7, requires sampling measured with the model
+    server edge readings (protocols v3 and v4 of sampling, acceptance v5); nothing is measured
+    yet, so the gate cannot pass, and the protocol v4 verdicts accepted for v6 do not count."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
+    assert selection.version == "overhead-evidence-v8"
+    assert selection.evaluation_contract == contract.version == "eval-contract-v7"
+    assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v5"
+    assert [(need.protocol, need.host_label) for need in selection.required] == [
+        ("agent-overhead-v1", LAPTOP),
+        ("resource-sampling-overhead-v3", LAPTOP),
+        ("resource-sampling-overhead-v4", LAPTOP),
+    ]
+    assert selection.accepted == ()
+    gate = overhead_gate(contract, selection, [])
+    assert gate["outcome"] == "not_evaluated"
+    v7_files = [V7_VERDICTS / name for name in V7_ACCEPTED]
+    given = overhead_gate(contract, selection, v7_files)
+    assert given["outcome"] == "not_evaluated"
+    assert given["undeclared_files"] == sorted(path.name for path in v7_files)
+
+
+def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
+    """overhead-evidence-v7 accepts the protocol v4 verdicts for eval-contract-v6, not v5's."""
+    contract = load_contract(V6_CONTRACT)
+    selection = load_overhead_selection(V7_DECLARATION)
     assert selection.version == "overhead-evidence-v7"
     assert selection.evaluation_contract == contract.version == "eval-contract-v6"
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v4"
