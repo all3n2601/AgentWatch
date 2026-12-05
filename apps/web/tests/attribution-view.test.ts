@@ -4,6 +4,7 @@ import {
   attributionPageSchema,
   FEATURE_VERSION,
   FEATURE_VERSION_V1,
+  FEATURE_VERSION_V2,
 } from "../lib/attribution-schema";
 import {
   attributionRow,
@@ -28,6 +29,7 @@ import {
   EARLIER_KEY,
   featureRow,
   scored,
+  SERVED_FEATURE_VERSION,
   UNCERTAIN,
   unscored,
 } from "./attribution-fixtures";
@@ -35,8 +37,11 @@ import { OTHER_RUN_ID, RUN_ID } from "./live-fixtures";
 
 type Item = Parameters<typeof attributionRow>[0];
 
-const row = (item: Item, runId = RUN_ID): AttributionRow =>
-  attributionRow(item, runId, CURRENT_KEY);
+const row = (
+  item: Item,
+  runId = RUN_ID,
+  served = SERVED_FEATURE_VERSION,
+): AttributionRow => attributionRow(item, runId, CURRENT_KEY, served);
 
 function valid(item: Item): ValidRow {
   const result = row(item);
@@ -286,7 +291,8 @@ function v1Record(
 }
 
 test("a stored step-features-v1 row is read with the v1 definition, not as malformed", () => {
-  assert.equal(FEATURE_VERSION, "step-features-v2");
+  assert.equal(FEATURE_VERSION, "step-features-v3");
+  assert.equal(FEATURE_VERSION_V2, "step-features-v2");
   const result = valid(attributionItem(1, v1Record("step-1")));
   assert.equal(result.featureVersion, "step-features-v1");
   assert.equal(result.currentFeatures, false);
@@ -633,4 +639,89 @@ test("rules and model both saying none is agreement, labelled Agree", () => {
   assert.equal(result.rules.verdict, "none");
   assert.equal(result.comparison, "agree");
   assert.equal(comparisonDisplay("agree").label, "Agree");
+});
+
+// step-features-v3 rows (ADR 0022) -------------------------------------------------------------
+
+const SERVER_IDS = [
+  "00000000-0000-4000-8000-000000000011",
+  "00000000-0000-4000-8000-000000000012",
+  "00000000-0000-4000-8000-000000000013",
+  "00000000-0000-4000-8000-000000000014",
+  "00000000-0000-4000-8000-000000000015",
+  "00000000-0000-4000-8000-000000000016",
+];
+
+/** A step-features-v3 record: the v2 fixture row plus the model server features. */
+function v3Record(
+  stepId: string,
+  {
+    stepType = "model_call",
+    some = 0.31 as number | null,
+    full = 0.12 as number | null,
+    ids = SERVER_IDS as string[],
+  } = {},
+) {
+  const feature = featureRow(RUN_ID, stepId);
+  feature.feature_version = FEATURE_VERSION;
+  feature.step_type = stepType;
+  const features = feature.features as Record<string, unknown>;
+  features.model_server_psi_stall_fraction = some;
+  features.model_server_psi_full_stall_fraction = full;
+  feature.model_server_sample_ids = ids;
+  const record = attributionRecord(RUN_ID, stepId, { feature });
+  record.feature_version = FEATURE_VERSION;
+  return record;
+}
+
+test("a step-features-v3 row is read and is current when the served pair uses v3", () => {
+  const item = attributionItem(1, v3Record("model-call-1"));
+  const current = row(item, RUN_ID, FEATURE_VERSION);
+  assert.equal(current.kind, "valid", JSON.stringify(current));
+  assert.equal((current as ValidRow).currentFeatures, true);
+  // Under an 18-input pair the worker writes v2 rows, so a v3 row is another definition.
+  assert.equal((valid(item) as ValidRow).currentFeatures, false);
+});
+
+test("a v3 row without model server readings is valid with null values", () => {
+  valid(attributionItem(1, v3Record("tool-1", { stepType: "tool", some: null, full: null, ids: [] })));
+});
+
+test("model server values out of range or without their lineage are malformed", () => {
+  const above = v3Record("model-call-1", { some: 1.2 });
+  malformed(attributionItem(1, above));
+  assert.match(
+    malformed(attributionItem(1, v3Record("model-call-1", { ids: SERVER_IDS.slice(0, 4) }))).reasons.join(" "),
+    /two readings and their reads/,
+  );
+  assert.match(
+    malformed(attributionItem(1, v3Record("tool-1", { stepType: "tool" }))).reasons.join(" "),
+    /Only an executed model call/,
+  );
+  assert.match(
+    malformed(attributionItem(1, v3Record("model-call-1", { ids: [...SERVER_IDS.slice(0, 5), SERVER_IDS[0]] }))).reasons.join(" "),
+    /lineage IDs repeat/,
+  );
+});
+
+test("v2 and v3 rows under one key form two groups, the served version's current", () => {
+  const rows = [
+    row(attributionItem(1, attributionRecord(RUN_ID, "step-1")), RUN_ID, FEATURE_VERSION),
+    row(attributionItem(2, v3Record("step-1")), RUN_ID, FEATURE_VERSION),
+  ];
+  assert.ok(rows.every((r) => r.kind === "valid"));
+  assert.deepEqual(
+    comparisonGroups(rows).map((g) => [g.featureVersion, g.currentFeatures]),
+    [
+      ["step-features-v3", true],
+      ["step-features-v2", false],
+    ],
+  );
+});
+
+test("the page's model status names the served feature version", () => {
+  const page = attributionPage(RUN_ID, []);
+  const parsed = attributionPageSchema.safeParse(page);
+  assert.ok(parsed.success);
+  assert.equal(parsed.data.model.feature_version, SERVED_FEATURE_VERSION);
 });

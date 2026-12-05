@@ -63,6 +63,7 @@ export interface ModelStatusView {
   identity: ModelIdentityView | null;
   not_promoted: boolean | null;
   serving_key: string;
+  feature_version: string;
 }
 
 export interface RulesVerdictView {

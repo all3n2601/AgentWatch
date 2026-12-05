@@ -31,6 +31,7 @@ import {
   comparisonGroups,
   formatProbability,
   hasMixedEvidence,
+  modelServerStall,
   modelStateDisplay,
   outcomeLabel,
   percentReading,
@@ -534,6 +535,34 @@ function TimingsSection({ timings }: { timings: FeatureRow["timings"] }) {
 
 function TelemetrySection({ feature }: { feature: FeatureRow }) {
   const { features, telemetry } = feature;
+  const server = modelServerStall(feature);
+  const serverItems =
+    server === null
+      ? []
+      : [
+          {
+            id: "server-some",
+            label: "Model server CPU stall (PSI some)",
+            value: (
+              <Measurement
+                value={percentReading(server.some)}
+                unit="percent"
+                showState
+              />
+            ),
+          },
+          {
+            id: "server-full",
+            label: "Model server CPU stall (PSI full)",
+            value: (
+              <Measurement
+                value={percentReading(server.full)}
+                unit="percent"
+                showState
+              />
+            ),
+          },
+        ];
   return (
     <Section title="Telemetry coverage">
       <KeyValueList
@@ -586,6 +615,7 @@ function TelemetrySection({ feature }: { feature: FeatureRow }) {
               />
             ),
           },
+          ...serverItems,
         ]}
       />
     </Section>

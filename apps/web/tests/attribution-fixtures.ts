@@ -6,6 +6,8 @@ export const CURRENT_KEY = "c".repeat(64);
 export const EARLIER_KEY = "e".repeat(64);
 export const RULES_VERSION = "rules-v1+1bf54c19";
 export const THRESHOLD = 0.647;
+/** The synthetic pair serves step-features-v2 rows (18 inputs) unless a test says otherwise. */
+export const SERVED_FEATURE_VERSION = "step-features-v2";
 
 const IDENTITY = {
   training_version: "training-v2+synthetic",
@@ -42,6 +44,7 @@ export function modelStatus(
       : null,
     not_promoted: loaded ? state !== "ready_promoted" : null,
     serving_key: servingKey,
+    feature_version: SERVED_FEATURE_VERSION,
   };
 }
 

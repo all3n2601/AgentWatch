@@ -50,12 +50,15 @@ export function useAttributionFeed(runId: string, runOpen: boolean) {
 
   const visible = feed.runId === runId ? feed : initialAttributionFeed(runId);
   const servingKey = visible.model?.serving_key ?? null;
+  const featureVersion = visible.model?.feature_version ?? null;
   const rows: AttributionRow[] = useMemo(
     () =>
-      servingKey === null
+      servingKey === null || featureVersion === null
         ? []
-        : visible.items.map((item) => attributionRow(item, runId, servingKey)),
-    [visible.items, runId, servingKey],
+        : visible.items.map((item) =>
+            attributionRow(item, runId, servingKey, featureVersion),
+          ),
+    [visible.items, runId, servingKey, featureVersion],
   );
   return { feed: visible, rows };
 }

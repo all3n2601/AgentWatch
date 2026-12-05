@@ -115,7 +115,8 @@ class AttributionStore:
         """The serving model's status, as every attribution response reports it.
 
         `serving_key` is the key this store writes: rows carrying another key were served by a
-        superseded rules version or model pair.
+        superseded rules version or model pair. `feature_version` is the definition rows written
+        now are computed with.
         """
         identity = self.model.status.identity
         return {
@@ -124,6 +125,7 @@ class AttributionStore:
             "identity": None if self.identity is None else dict(self.identity),
             "not_promoted": None if identity is None else identity.blocks_promotion,
             "serving_key": self.serving_key,
+            "feature_version": self.feature_version,
         }
 
     def attribute_run(self, run_id: UUID) -> int:
