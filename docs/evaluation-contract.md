@@ -195,7 +195,7 @@ within its protocol, with no deviation, counts. Proposed by Benoy Joseph (benoyj
 only through approval of PR #127 by the repository owner and sole CODEOWNER, Allen
 (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, this is a
 proposal. No A07 verdict recorded so far qualifies, so the file accepts none and the gate is
-`not_evaluated`. The declaration (`overhead-evidence-v2`) names:
+`not_evaluated`. The declaration (`overhead-evidence-v3`) names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record

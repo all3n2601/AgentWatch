@@ -651,8 +651,8 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   source of held-out-method rows. `agentwatch_agent experiment --inference-method prefill-flood`
   runs the flood as a replay experiment's inference injector, so its rows carry
   `prefill-flood-openai-chat-v1` with `step-features-v1` features. It needs the vLLM backend, a
-  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even`;
-  `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
+  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even` and,
+  from split-v4, `fix-config-precedence`; `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
   512 prompt tokens, and refuses the other method's injector settings; `experiment.json` records
   the versioned method ID (`services/agent/tests/test_experiment.py`; `services/agent/tests`
   1,375 passed, 5 skipped in WSL Ubuntu; Ruff clean). `prefill-batch-20261204` was recorded with this branch
@@ -1130,7 +1130,7 @@ frozen evaluation sets without tuning against them.
   `check` field states) and the contract's held-out-injection-method count on the split's rows,
   read generically from `task_group`/`task_id` and `injection_method`, with per-test-group and
   per-method metrics reported, not gated. `make calibrate` judges instrumentation overhead from
-  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v2`) accepts,
+  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`) accepts,
   and attribution latency from one `attribution-latency-v1` report given with its SHA-256. The
   declaration names the acceptance protocol verdicts must record
   (`instrumentation-overhead-acceptance-v2`) and `required`, protocol v2's three measurements on

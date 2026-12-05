@@ -527,7 +527,7 @@ verification passed.
   15% the activity check allows) tokens, the A06 sweeps' settings. Each method's settings are
   refused with the other method. It needs `--model-backend vllm`, and it is refused before
   anything runs on any other backend and on any task outside the live split assignment's test
-  task groups (`fix-window-count` and `fix-median-even` under `split-v3`): `split-v3` and later
+  task groups (`fix-window-count`, `fix-median-even` and `fix-config-precedence` under `split-v4`): `split-v3` and later
   refuse to split a release with a held-out-method row on any other task, and the evidence store
   cannot drop an experiment once added. The label class stays `inference`; the rows'
   `injection_method` names the flood. `experiment.json` records the method,
