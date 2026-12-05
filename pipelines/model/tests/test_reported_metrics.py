@@ -65,6 +65,17 @@ def test_a_reported_flag_that_is_not_a_boolean_is_rejected(tmp_path):
         load_contract(broken)
 
 
+def test_an_unknown_reported_key_is_rejected(tmp_path):
+    text = DEFAULT_CONTRACT.read_text()
+    flag = "cpu_sandbox_recall_by_model_server_reading = true\n"
+    assert text.count(flag) == 1
+    broken = tmp_path / "contract.toml"
+    # A misspelled flag would otherwise read as false and silently drop the reported metric.
+    broken.write_text(text.replace(flag, flag + "cpu_sandbox_recal_by_reading = true\n"))
+    with pytest.raises(ContractError, match=r"unknown keys \['cpu_sandbox_recal_by_reading'\]"):
+        load_contract(broken)
+
+
 def test_recall_is_split_by_whether_the_reading_was_measured():
     report = cpu_sandbox_recall_by_reading(
         scored(

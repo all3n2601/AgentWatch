@@ -129,11 +129,24 @@ def classes(parsed: dict) -> tuple[str, ...]:
     return tuple(value)
 
 
+# Every [reported] flag a contract may declare; a misspelled flag must fail, not read as false.
+REPORTED_FLAGS = frozenset({"cpu_sandbox_recall_by_model_server_reading"})
+
+
 def reported_flag(parsed: dict, key: str) -> bool:
-    """A [reported] flag; False when the contract has no [reported] table or no such key."""
+    """A [reported] flag; False when the contract has no [reported] table or no such key.
+
+    Any key in [reported] other than `REPORTED_FLAGS` is rejected.
+    """
     table = parsed.get("reported", {})
     if not isinstance(table, dict):
         raise ContractError("Evaluation contract [reported] must be a table")
+    unknown = sorted(set(table) - REPORTED_FLAGS)
+    if unknown:
+        raise ContractError(
+            f"Evaluation contract [reported] has unknown keys {unknown}; "
+            f"use only {sorted(REPORTED_FLAGS)}"
+        )
     value = table.get(key, False)
     if not isinstance(value, bool):
         raise ContractError(f"Evaluation contract [reported] {key} must be true or false")

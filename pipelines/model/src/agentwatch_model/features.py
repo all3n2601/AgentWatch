@@ -38,14 +38,12 @@ def selected_inputs(environ: Mapping[str, str] = os.environ) -> tuple[str, ...]:
 
 
 FEATURES = selected_inputs()
-FEATURE_VERSION = feature_version_of(FEATURES)
 MISSING_VALUES = "NaN passed to LightGBM, which routes it natively; never imputed"
 BOOLEANS = "true is 1.0, false is 0.0"
 
 __all__ = [
     "BOOLEANS",
     "FEATURES",
-    "FEATURE_VERSION",
     "MISSING_VALUES",
     "FeatureError",
     "encode",
