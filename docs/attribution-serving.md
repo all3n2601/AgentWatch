@@ -106,7 +106,8 @@ passes. The run is closed as completed afterwards (cancelled if a request fails)
   `p95_within_limit: null`. A report it cannot write is reported on stderr with exit `1`.
   Settings rejected before any request exit `2` and write no report. `status` is an additive
   field of `attribution-latency-v1`: the three 2026-11-18 reports below predate it, have no
-  `status` and are completed runs, so a reader treats a missing `status` as completed.
+  `status` and are completed runs. The attribution-latency promotion gate (PR #127) refuses a
+  report without a nonblank `status` as `not_evaluated`, and never counts a synthetic report.
 
 ### Declared workload and acceptance
 
@@ -143,8 +144,9 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
   and B are both within it; a `false` or `null` in either is the result. Run C is reported but
   decides nothing. Every run is reported whatever it shows. A run that aborts with an error is
   recorded as failed with its error, not replaced. No run is repeated to improve a number.
-- **Scope.** This is one input to the attribution-latency gate on a synthetic workload; it is
-  not promotion evidence and changes no gate or promotion state.
+- **Scope.** This measures latency on a synthetic workload; it is not promotion evidence and
+  changes no gate or promotion state. The attribution-latency gate counts only reports of real
+  agent runs (`synthetic_workload: false`), so these reports never count toward it.
 
 ### Results
 
@@ -192,8 +194,9 @@ prediction quality.
   `worker_capacity`) and are passed to the model as missing.
 - The current M03/M04 pair is not promoted, and four contract gates remain `not_evaluated`
   (held-out injection method, unseen tasks, instrumentation overhead and attribution latency).
-  This synthetic result is one input to the attribution-latency gate, not promotion evidence;
-  no gate or promotion state changes. A latency measurement with the real pair is still open.
+  This synthetic result is not promotion evidence, and the attribution-latency gate never
+  counts it (`synthetic_workload: true`); no gate or promotion state changes. A latency
+  measurement of real agent runs with the real pair is still open.
   Promotion is M05.
 - No deployment passes the `AGENTWATCH_MODEL_*` variables yet: Compose has no worker service
   (the worker runs on the host with `make dev-worker`), so containerized serving with a model is
