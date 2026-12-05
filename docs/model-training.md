@@ -62,15 +62,24 @@ contract to pass, and a release checked against another frozen schema is refused
 
 **Archival commands.** The models train on the 18 `step-features-v2` inputs. A `steps-v1.3`
 release (datasets v1 to v3) has no counter feature, so training, tuning, the bias check and the
-figures on its splits fail here (`FeatureError`), and so does M04 on such an attempt. The dataset
-v1 commands below (`split-v3+932b2df410a7`, `eval-contract-v3`) and evaluation 1 on dataset v3
-(`split-v4+4191d0481638`, `eval-contract-v4`) rebuild at `8267eb8`, `main` before
-`step-features-v2`, which trains on the 14 `step-features-v1` inputs. There, pass the contract the
-split was made under (`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml` for
-`split-v3`); a `split-v2` split takes `evaluation-contract-v2.toml`, and a `steps-v1.2` split
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
-VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`. The pair those commands wrote is
-still scored by this code ([Held-out A06 scoring](#held-out-a06-scoring)).
+figures on its splits fail here (`FeatureError`), and `make calibrate` refuses an M03 attempt
+trained on other inputs, naming them. Where each older result rebuilds:
+
+- **Dataset v1 (`split-v3+932b2df410a7`, `eval-contract-v3`):** at `8267eb8` (`main` before
+  `step-features-v2`), whose default contract is `eval-contract-v3` and default frozen schema
+  `steps-v1.3.pbtxt`, so its commands need no `EVALUATION_CONTRACT` or `VALIDATION_SCHEMA`
+  (`evaluation-contract-v3.toml` does not exist there). For a `split-v2` split pass
+  `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`, and for a `steps-v1.2`
+  split `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
+  VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
+- **Evaluation 1 on dataset v3 (`split-v4+4191d0481638`, `eval-contract-v4`):** no `main`
+  commit rebuilds it yet. `split-v4` and `eval-contract-v4` arrive with #130 (and the gates it
+  reports with #127). It becomes rebuildable at the `main` commit that squash-merges #127 and
+  #130, before this pull request; that commit is to be named here at merge
+  (`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v4.toml` there).
+
+The pair the dataset v1 commands wrote is still scored by this code
+([Held-out A06 scoring](#held-out-a06-scoring)).
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
 [the rule baseline](rule-baseline.md) (`mixed-scoring-v1`). A mixed step has no single class to
@@ -113,12 +122,12 @@ set to `accepted`), in a Linux container (`ghcr.io/astral-sh/uv:python3.13-bookw
 OpenMP; LightGBM 4.7.0, NumPy 2.5.4). To reproduce, after rebuilding the split as in
 [the rule baseline](rule-baseline.md#results-on-dataset-v1). PR #70 was squash-merged as
 `386d494` on `main`; its data and model implementation is identical to `f229a4c`, so that
-main commit provides the merged source for reproduction (any commit up to `8267eb8` also
-trains on these 14 inputs; this branch's code does not, see Running it):
+main commit provides the merged source for reproduction (so does `8267eb8`, the last `main`
+before `step-features-v2`; this branch's code does not train on these 14 inputs, see Running
+it). On those commits `eval-contract-v3` and `steps-v1.3.pbtxt` are the defaults:
 
 ```sh
-make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
-  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
+make train-candidates SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 ```
 
 A second run reproduced every file byte for byte:
@@ -380,8 +389,9 @@ SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 export EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml  # split-v3's contract
 export VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.3.pbtxt   # dataset v1's schema
 # The frozen M03/M04 folders, .data/candidates and .data/calibration. Rebuilding them needs
-# `make train-candidates SPLIT=$SPLIT` and `make calibrate SPLIT=$SPLIT` at 8267eb8 (archival,
-# see Running it); this code only scores them.
+# `make train-candidates SPLIT=$SPLIT` and `make calibrate SPLIT=$SPLIT` at 8267eb8, run there
+# without the two exports above (v3 and steps-v1.3 are its defaults, and
+# evaluation-contract-v3.toml does not exist there); see Running it. This code only scores them.
 make score-held-out TRUTH=".data/a06-scoring/truth/<sweep folder> ..." SPLIT=$SPLIT
 ```
 

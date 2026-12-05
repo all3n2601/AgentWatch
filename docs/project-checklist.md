@@ -1220,9 +1220,12 @@ frozen evaluation sets without tuning against them.
   claim needs a test split frozen from newly measured runs. Also: `score-held-out` and
   `held-out-feature-availability` score the frozen 14-input M03/M04 pair with the
   `step-features-v1` inputs its preprocessing records, and refuse an unknown feature
-  definition; the dataset v1 training commands are archival at `8267eb8`. The worker waits at
-  most three declared sampling intervals for a closing counter reading, on single-source
-  streams only. The calibration report counts missing features per class. A run holding only
+  definition; the dataset v1 training commands are archival and rebuild at `8267eb8` with its
+  default contract (`eval-contract-v3`); no `main` commit rebuilds evaluation 1 on dataset v3
+  until #127 and #130 merge. The worker waits at
+  most three declared sampling intervals of the counter's own source for a closing counter
+  reading, on single-source streams only (a run without a declared interval, or a source that
+  stops entirely, waits until the run closes). The calibration report counts missing features per class. A run holding only
   `step-features-v1` rows gains one v2 row per step and keeps its v1 rows (PostgreSQL test).
   Verified in WSL Ubuntu with synthetic fixtures: Ruff check clean; `packages/features`,
   `packages/attribution` and `services/worker` 695 passed, none skipped (PostgreSQL tests

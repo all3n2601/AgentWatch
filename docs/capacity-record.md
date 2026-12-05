@@ -1037,7 +1037,9 @@ uv run --package agentwatch-data python -m agentwatch_data.splits \
 SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 # 4. M03 and 5. M04: the frozen classifier and its calibration, into .data/candidates and
 # .data/calibration. Archival: they train on the 14 step-features-v1 inputs, so run them at
-# 8267eb8 (main before step-features-v2); later code trains on 18 inputs and cannot.
+# 8267eb8 (main before step-features-v2; later code trains on 18 inputs and cannot), in a
+# shell without the two exports above: eval-contract-v3 and steps-v1.3.pbtxt are the defaults
+# there, and evaluation-contract-v3.toml does not exist there.
 #   make train-candidates SPLIT=$SPLIT
 #   make calibrate SPLIT=$SPLIT
 # 6. Score rules-v1 and the M03/M04 classifier on both truth folders. This code scores the

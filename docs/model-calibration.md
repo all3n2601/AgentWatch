@@ -94,11 +94,12 @@ the model's best guess for inspection only.
 Run on 2026-11-12 at commit `f229a4c`, right after the
 [M03 run](model-training.md#results-on-dataset-v1) and in the same Linux container. Archival:
 the M03 attempt it reads has the 14 `step-features-v1` inputs, so rebuild both at a commit up
-to `8267eb8` ([model training](model-training.md#running-it)):
+to `8267eb8` ([model training](model-training.md#running-it)), and there without
+`EVALUATION_CONTRACT`, which defaults to `eval-contract-v3` (`evaluation-contract-v3.toml` does
+not exist there):
 
 ```sh
-make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json \
-  EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml
+make calibrate SPLIT=data/datasets/splits/steps-v1.3+aafae73eb211/split-v3+932b2df410a7.json
 ```
 
 It reads M03's `.data/candidates` (including `validation_predictions.jsonl`, SHA-256
@@ -188,9 +189,12 @@ What this shows, without claiming more:
   latency, the expected model pair.
 - Slices: by experiment condition, and steps with any missing feature against complete steps,
   with a per-feature count of missing readings (accuracy, abstention rate and calibrated ECE).
-  `missing_features.by_class` counts, per labelled class, the scored steps, those missing any
-  feature and those missing each feature, so a class whose evidence is missing more often than
-  the overall rate (such as `cpu_sandbox`'s counter features) is visible.
+  `missing_features.by_class` counts, per labelled class, the scored test steps, those missing
+  any feature and those missing each feature, so a class whose evidence is missing more often
+  than the overall rate (such as `cpu_sandbox`'s counter features) is visible. The M03 report has
+  the same block under `metrics.missing_features`. `missing_any` is close to every step, since
+  replay rows never record the three workload inputs; the per-feature counts are the useful
+  part.
 - While the calibration is unfitted, every calibrated metric (ECE, mean confidence, slice ECE)
   is null and the raw-score values are reported under `_uncalibrated` names; calibration and
   abstention are inconclusive. A measured

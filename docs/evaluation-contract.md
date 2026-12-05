@@ -255,6 +255,12 @@ when another split's evaluation already scored one of its test task groups, or w
 recorded evaluations reach the cap; otherwise `held_out`. It changes no gate. A new evaluation
 adds an entry (and a new ledger `version`) when it is recorded.
 
+Its limits: entries are added by hand, so an evaluation nobody records is not counted, and the
+report can only be as complete as the ledger. Splits are matched by test task group name
+(`task_group`, or `task_id` for a row without one), not by the runs or evidence behind the rows:
+a task renamed between splits would not match, and new runs of an old task do match. A rerun of
+a recorded evaluation is already in the count.
+
 Counted on 2026-12-05 from `docs/`, `docs/adr/`, `pipelines/model` and the git history of #133
 and #132, the test tasks of `split-v5` (`fix-window-count`, `fix-config-precedence`,
 `fix-median-even`) have been scored by eight recorded evaluations:
