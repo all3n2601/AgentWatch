@@ -394,7 +394,7 @@ These can be completed before adding an agent.
   must be re-measured (under protocol v3, declared separately) before any model trained on data
   recorded with `agent-runner-v5` can be promoted; earlier overhead results do not cover the
   final round.
-- [ ] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
+- [x] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
   `feature/model-server-cpu-stall`, local, not pushed; reviewed by an agent;
   [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)): on split-v6 validation
   (`steps-v1.4+5b53b93abed8`), CPU-slowed model calls whose sandbox cgroup stall reads below
@@ -467,7 +467,18 @@ These can be completed before adding an agent.
   accepts them by SHA-256 (`4e45dae2e744…`, `e9e383952154…`, `5cb294f24399…`;
   `docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md`,
   `pipelines/model/tests/test_evidence_gates.py`).
-  Open: versioning dataset v6 and `split-v7`; and model training and evaluation 3.
+  2026-12-05: evaluation 3 of the shared budget (now 3 used, 2 left) trained once on
+  `split-v7+8f30a508bba3` at `a734b39` and calibrated at `9b3a1d0` with the accepted protocol v6
+  verdicts and a real-pair latency report (vLLM, the cgroup reader on, 203 `step-features-v3`
+  steps, client p95 2.51 s against the 15 s limit, SHA-256 `c1f23133e2d1…`): all 11 gates pass,
+  macro F1 0.913 against the rules' 0.210, bias check passes. The reported, non-gating
+  `cpu_sandbox_recall_by_model_server_reading` is 0.68 on 133 test steps with a reading and
+  0.80 on 683 without; the test split differs from `split-v6`'s, so no improvement over the
+  `split-v6` model is claimed. Registered as champion v1 in its own local registry (it is not
+  compared with the `split-v6` model, which was scored on another split). Dataset v6 (the v5 store
+  plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
+  versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
+  check passed (884 experiments, 8 releases, 9 splits).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
