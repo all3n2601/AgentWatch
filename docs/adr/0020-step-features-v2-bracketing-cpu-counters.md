@@ -80,7 +80,11 @@ was trained or scored on `step-features-v2` rows.
 - The model takes 18 inputs (`MODEL_INPUTS`), the last four the counter features. A served pair
   trained on the earlier 14 is refused at load (`features_mismatch`), and the worker computes
   and stores `step-features-v2` rows only. Rows stored as `step-features-v1` stay in the
-  database; the API returns them, and the web view shows them as another feature version.
+  database; the API returns them, and the web view shows them as another feature version. A run
+  that holds only `step-features-v1` rows gains one `step-features-v2` row per terminal step at
+  its next attribution read, as after any change of serving key; its v1 rows are never
+  rewritten, re-audited or removed and keep their `sequence`, and later reads add nothing
+  (checked with PostgreSQL in review of #133, 2026-12-05, `test_attribution_store.py`).
 - Live serving sees the closing reading only after it arrives, up to one sampling interval after
   the step finishes; scored before then, a step would have null counter features where its
   training rows, read from whole journals, had values. **Decision (review, 2026-12-04):** while
