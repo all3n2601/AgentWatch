@@ -398,6 +398,8 @@ def test_wrong_current_passwords_share_the_sign_in_lockout(auth_client, tenants,
     locked = change(auth_client, pat["session"], pat["password"], fresh_password())
     assert locked.status_code == 429
     assert "retry-after" in locked.headers
+    # The lockout is checked before the unchanged-password rule.
+    assert change(auth_client, pat["session"], pat["password"], pat["password"]).status_code == 429
     refused = auth_client.post(
         LOGIN, json={"email": "pat@acme.example.com", "password": pat["password"]}
     )
@@ -483,6 +485,59 @@ def test_a_refused_password_change_keeps_the_reset_link(auth_client, tenants, pa
     tenants.identity.reset_password(reset["token"], fresh_password())
 
 
+@pytest.mark.parametrize("expired_by", ["password change", "newer reset link"])
+def test_a_reset_begun_before_its_link_expired_is_refused(
+    auth_client, tenants, pat, monkeypatch, expired_by
+):
+    """A reset whose transaction began before the link was expired must not win afterwards.
+
+    The reset pauses after its first, unlocked read of the link and before it takes the
+    per-email lock, so its transaction (and its now()) starts before the expiring one.
+    """
+    user_id = pat["user"]["user_id"]
+    old = tenants.identity.create_password_reset(tenants.admin_id, user_id)
+    read = threading.Event()
+    proceed = threading.Event()
+    real_login_key = identity_store.login_key
+    main = threading.current_thread()
+
+    def key_then_wait(email):
+        if threading.current_thread() is not main and not read.is_set():
+            read.set()
+            assert proceed.wait(timeout=30)
+        return real_login_key(email)
+
+    monkeypatch.setattr(identity_store, "login_key", key_then_wait)
+    outcome: dict[str, object] = {}
+
+    def reset_with_old_link():
+        try:
+            outcome["session"] = tenants.identity.reset_password(old["token"], fresh_password())
+        except ResetInvalidError as error:  # the expected refusal, asserted below
+            outcome["error"] = error
+
+    reset_thread = threading.Thread(target=reset_with_old_link)
+    reset_thread.start()
+    assert read.wait(timeout=30)
+    new_password = fresh_password()
+    newer = None
+    if expired_by == "password change":
+        tenants.identity.change_password(pat["session"], pat["password"], new_password)
+    else:
+        newer = tenants.identity.create_password_reset(tenants.admin_id, user_id)
+    proceed.set()
+    reset_thread.join(timeout=30)
+
+    assert not reset_thread.is_alive()
+    assert "session" not in outcome
+    assert isinstance(outcome["error"], ResetInvalidError)
+    assert audit_rows(auth_client, "password.reset") == []
+    if newer is None:
+        sign_in(auth_client, "pat@acme.example.com", new_password)
+    else:
+        tenants.identity.reset_password(newer["token"], fresh_password())
+
+
 def test_a_new_password_equal_to_the_current_one_is_refused(auth_client, tenants, pat):
     other = sign_in(auth_client, "pat@acme.example.com", pat["password"])
 
@@ -497,6 +552,9 @@ def test_a_new_password_equal_to_the_current_one_is_refused(auth_client, tenants
     assert audit_rows(auth_client, "login.failed") == []
     with pytest.raises(ValueError, match="must differ"):
         tenants.identity.change_password(pat["session"], pat["password"], pat["password"])
+    # The session is checked first: an unknown token is still refused as not signed in.
+    with pytest.raises(SessionInvalidError):
+        tenants.identity.change_password("aw_sess_" + "x" * 43, pat["password"], pat["password"])
 
 
 def test_change_password_with_a_session_revoked_meanwhile_is_refused(auth_client, tenants, pat):

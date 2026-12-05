@@ -456,11 +456,14 @@ class IdentityStore:
                 "SELECT enterprise_id, status FROM users WHERE user_id=%s FOR UPDATE",
                 (target["user_id"],),
             ).fetchone()
-            # Re-check under the row lock: another reset or a newer token may have used it.
+            # Re-check under the row lock: another reset, a newer token or a password change may
+            # have used or expired it. clock_timestamp(), not now(): now() is this transaction's
+            # start, so a token expired (expires_at=now()) by a transaction that began later but
+            # committed while this one waited for the locks would still look valid.
             reset = conn.execute(
                 "SELECT user_id, email FROM invites WHERE token_hash=%s "
-                "AND purpose='password_reset' AND accepted_at IS NULL AND expires_at > now() "
-                "FOR UPDATE",
+                "AND purpose='password_reset' AND accepted_at IS NULL "
+                "AND expires_at > clock_timestamp() FOR UPDATE",
                 (token_hash,),
             ).fetchone()
             if reset is None or user is None or user["status"] != "active":
@@ -646,12 +649,12 @@ class IdentityStore:
         the order advisory lock, user row, then session and invite rows, as `reset_password`
         takes them. The result carries `other_sessions_revoked`.
 
-        A new password equal to the current one is a ValueError before anything is read or
-        counted. Comparing the two presented strings suffices: the change only goes ahead when
+        A new password equal to the current one is a ValueError, raised after the session and
+        lockout checks (so a dead session is still SessionInvalidError and a locked-out email
+        RateLimitedError) but before the current password is verified or a failure counted.
+        Comparing the two presented strings suffices: the change only goes ahead when
         `current_password` verifies against the stored hash, and argon2 hashes the exact text.
         """
-        if new_password == current_password:
-            raise ValueError("new password must differ from the current password")
         validate_password(new_password)
         try:
             token_hash = hash_token(session_token)
@@ -705,6 +708,8 @@ class IdentityStore:
             ).fetchone()
             if user is None or user["status"] != "active" or live is None:
                 raise SessionInvalidError("Session is not live")
+            if new_password == current_password:
+                raise ValueError("new password must differ from the current password")
             verified = verify_password(current_password, user["password_hash"])
             if not verified:
                 self.record(
@@ -937,7 +942,9 @@ class IdentityStore:
         A deactivated creator is a conflict. FOR SHARE on the creator's row orders this with
         `set_user_status`: a deactivation that commits first is seen here, and one that comes
         later waits for this key to commit, so `revoke_keys` then covers it. Locks are taken in
-        the order user row, enterprise row; nothing locks them in the other order.
+        the order user row, enterprise row; `create_invite` and `accept_invite` take the
+        enterprise row first, but only in share mode, and nothing takes an exclusive lock in the
+        other order.
         """
         if not name.strip() or len(name) > MAX_NAME_LENGTH:
             raise ValueError("key name must be 1 to 200 characters")
