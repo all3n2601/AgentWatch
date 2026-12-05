@@ -28,6 +28,7 @@ LOGIN = "/v1/auth/login"
 LOGOUT = "/v1/auth/logout"
 ACCEPT = "/v1/auth/accept-invite"
 RESET = "/v1/auth/reset-password"
+CHANGE_PASSWORD = "/v1/auth/change-password"
 ME = "/v1/auth/me"
 ENTERPRISES = "/v1/admin/enterprises"
 USERS = "/v1/admin/users"
@@ -47,6 +48,7 @@ EXPECTED_ROUTES = {
     ("POST", LOGOUT),
     ("POST", ACCEPT),
     ("POST", RESET),
+    ("POST", CHANGE_PASSWORD),
     ("GET", ME),
     ("GET", ENTERPRISES),
     ("POST", ENTERPRISES),
@@ -55,6 +57,7 @@ EXPECTED_ROUTES = {
     ("GET", USERS),
     ("PATCH", USERS + "/{user_id}"),
     ("POST", USERS + "/{user_id}/password-reset"),
+    ("POST", USERS + "/{user_id}/sessions/revoke"),
     ("POST", INVITES),
     ("POST", "/v1/admin/keys/{key_id}/revoke"),
     ("GET", AUDIT),
@@ -690,6 +693,7 @@ ADMIN_ROUTES = [
     ("GET", USERS, None),
     ("PATCH", USERS + "/{user}", {"status": "deactivated"}),
     ("POST", USERS + "/{user}/password-reset", None),
+    ("POST", USERS + "/{user}/sessions/revoke", None),
     ("POST", INVITES, {"email": "z@x.example.com", "role": "platform_admin"}),
     ("POST", "/v1/admin/keys/{key}/revoke", None),
     ("GET", AUDIT, None),

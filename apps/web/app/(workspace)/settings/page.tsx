@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AccountPanel } from "@/components/pages/settings/account-panel";
+import { ChangePasswordForm } from "@/components/pages/settings/change-password-form";
 import {
   KeyManager,
   KeyManagerSkeleton,
@@ -72,7 +73,15 @@ async function SdkDownload() {
 function memberTabs(session: Session): AccountTab[] {
   const [account, keys, sdk] = ACCOUNT_TABS;
   return [
-    { ...account, content: <AccountPanel account={accountDetails(session)} /> },
+    {
+      ...account,
+      content: (
+        <>
+          <AccountPanel account={accountDetails(session)} />
+          <ChangePasswordForm />
+        </>
+      ),
+    },
     {
       ...keys,
       content: (
