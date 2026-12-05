@@ -13,6 +13,7 @@ import {
 } from "./auth-helpers";
 import {
   expireAllSessions,
+  refuseNextKeyCreation,
   registerEnterpriseRun,
   resetAuthFixture,
   SEEDED_ADMIN,
@@ -397,10 +398,20 @@ test.describe("member SDK keys", () => {
     await expect(row).toContainText(secret.slice(0, 16));
     await expect(row).toContainText("never");
 
-    // A second key with the same name is a field error, not a second token.
-    await page.getByLabel("Key name").fill("ci-pipeline");
+    // A refusal because the account was deactivated meanwhile is a general error, not a token
+    // and not a complaint about the name.
+    await refuseNextKeyCreation(request, "User is deactivated");
+    await page.getByLabel("Key name").fill("batch-job");
     await page.getByRole("button", { name: "Create key" }).click();
-    await expect(page.getByText(/already exists/i)).toBeVisible();
+    await expect(
+      page.getByText(
+        /account has been deactivated.*Contact your administrator/,
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Key name")).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
     await expect(page.getByTestId("new-key-token")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Revoke key ci-pipeline" }).click();

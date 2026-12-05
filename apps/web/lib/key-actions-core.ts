@@ -70,6 +70,26 @@ function commonFailureText(failure: IdentityFailure): string {
   }
 }
 
+/**
+ * The worker's `409` details for key creation (identity_store.create_key). Key names need not be
+ * unique, so a conflict is always the account's state, never the name.
+ */
+export const KEY_REFUSAL_DETAILS = {
+  userDeactivated: "User is deactivated",
+  enterpriseSuspended: "Enterprise is suspended",
+} as const;
+
+function keyRefusalText(detail: string): string {
+  switch (detail) {
+    case KEY_REFUSAL_DETAILS.userDeactivated:
+      return "Your account has been deactivated, so it cannot create SDK keys. Contact your administrator.";
+    case KEY_REFUSAL_DETAILS.enterpriseSuspended:
+      return "Your enterprise is suspended, so no SDK keys can be created. Contact your administrator.";
+    default:
+      return "Your account cannot create SDK keys right now. Contact your administrator.";
+  }
+}
+
 export function createKeyActions({ identity, requireSession, refresh }: Deps) {
   /** The member session, or the error text for why this call cannot go ahead. */
   async function memberOrRefusal(): Promise<{ refusal: string | null }> {
@@ -121,12 +141,7 @@ export function createKeyActions({ identity, requireSession, refresh }: Deps) {
       };
     }
     if (result.kind === "conflict")
-      return {
-        status: "error",
-        field: "name",
-        name,
-        message: `A key named “${name}” already exists. Choose a different name.`,
-      };
+      return { status: "error", name, message: keyRefusalText(result.message) };
     if (result.kind === "invalid_request")
       return {
         status: "error",

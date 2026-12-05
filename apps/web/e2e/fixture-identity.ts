@@ -93,6 +93,11 @@ export function createIdentityFixture() {
   let keys = new Map<string, Key>();
   let audit: AuditEvent[] = [];
   let runEnterprise = new Map<string, string>();
+  /**
+   * A `409` detail the next member key creation answers with, as the worker does when the
+   * creator is deactivated or the enterprise suspended while the request is in flight.
+   */
+  let nextKeyRefusal: string | null = null;
   let counters = {
     user: 0,
     enterprise: 0,
@@ -172,6 +177,7 @@ export function createIdentityFixture() {
     keys = new Map();
     audit = [];
     runEnterprise = new Map();
+    nextKeyRefusal = null;
     counters = {
       user: 0,
       enterprise: 0,
@@ -644,15 +650,12 @@ export function createIdentityFixture() {
       const name = text(body, "name")?.trim() ?? "";
       if (!name || name.length > 80)
         return respond(422, { detail: "name must be 1 to 80 characters" });
-      if (
-        [...keys.values()].some(
-          (key) =>
-            key.enterprise_id === enterpriseId &&
-            key.name === name &&
-            key.revoked_at === null,
-        )
-      )
-        return respond(409, { detail: "A key with that name already exists" });
+      // Like the worker, key names need not be unique; its only 409s are account states.
+      if (nextKeyRefusal !== null) {
+        const detail = nextKeyRefusal;
+        nextKeyRefusal = null;
+        return respond(409, { detail });
+      }
       counters.key += 1;
       const token = `aw_live_TEST_${String(counters.key).padStart(4, "0")}_${"x".repeat(24)}`;
       const key: Key = {
@@ -789,6 +792,11 @@ export function createIdentityFixture() {
         return true;
       }
       respond(200, { enterprise_id: addEnterprise(name, slug).enterprise_id });
+      return true;
+    }
+    if (method === "POST" && parts[0] === "refuse-next-key") {
+      nextKeyRefusal = text(body, "detail") ?? "User is deactivated";
+      respond(204);
       return true;
     }
     if (method === "POST" && parts[0] === "expire-sessions") {
