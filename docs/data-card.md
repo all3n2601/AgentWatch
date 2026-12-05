@@ -22,8 +22,10 @@ unreleased) keeps every `steps-v1.3` column and appends four `step-features-v2` 
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)); its replay rows follow
 `step-features-v2` instead of `step-features-v1`. No `steps-v1.4` release has been built yet.
 `step-features-v3` (2026-12-05, [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md))
-adds two model server stall features for model calls; no dataset schema carries it yet, and
-every row recorded before `agent-runner-v6` (or without the cgroup reader) would have them null.
+adds two model server stall features for model calls. `steps-v1.5` (2026-12-05, local and
+unreleased) keeps every `steps-v1.4` column and appends them; its replay rows follow
+`step-features-v3`, and every row recorded before `agent-runner-v6` (or without the cgroup
+reader) has them null. No `steps-v1.5` release has been built yet.
 
 ## Summary
 
@@ -37,7 +39,7 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v6` (eval-contract-v6): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Split | `split-v7` (eval-contract-v7): `split-v6` splitting only `step-features-v3` rows (`steps-v1.5` and later). `split-v6` (eval-contract-v6, kept): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
 | Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)
@@ -1231,6 +1233,14 @@ appends four FEATURE columns (`cpu_psi_stall_fraction` through `cpu_window_secon
 column allows `steps-v1.2` and `step-features-v2`. A replay row's other 14 feature values are
 the `step-features-v1` values, unchanged. Run rows leave the four new columns null.
 
+`steps-v1.5` keeps every `steps-v1.4` column name, type, role, nullability and bound, and
+appends two FEATURE columns (`model_server_psi_stall_fraction`,
+`model_server_psi_full_stall_fraction`). Only `feature_version`'s allowed values change: replay
+rows now follow `step-features-v3`, so the column allows `steps-v1.2` and `step-features-v3`. A
+replay row's other 18 feature values are the `step-features-v2` values, unchanged. Run rows,
+steps that are not model calls, and replays recorded without the model server cgroup reader
+leave the two new columns null.
+
 ### Identity
 
 | Column | Type | Description |
@@ -1269,6 +1279,8 @@ the `step-features-v1` values, unchanged. Run rows leave the four new columns nu
 | `cgroup_psi_stall_fraction` | float, nullable | As `cpu_psi_stall_fraction`, for the runner's cgroup CPU PSI `some` total (`cpu.cgroup.psi.some.total_usec.v1`) |
 | `cgroup_cpu_usage_rate` | float, nullable | As `cpu_psi_stall_fraction`, for the runner's cgroup CPU usage (`cpu.cgroup.usage_usec.v1`): CPU cores used on average across the bracket, so it can exceed 1 |
 | `cpu_window_seconds` | float, nullable | Length of the host PSI bracket in seconds; it covers the whole step and can be longer by up to about one sampling interval at each end. Null exactly when `cpu_psi_stall_fraction` is null |
+| `model_server_psi_stall_fraction` | float, nullable | `steps-v1.5`, `step-features-v3`: gain of the model server container's cgroup CPU PSI `some` total (`inference.server_cgroup.cpu.psi.some.total_usec.v1`, µs) between the readings taken at the model call's edges ÷ the bracket length in µs, between 0 and 1.05 ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)). Null on run rows, on steps that are not model calls, and when a reading is missing, unmeasured, too far from its edge, too slow to read, or inconsistent |
+| `model_server_psi_full_stall_fraction` | float, nullable | As `model_server_psi_stall_fraction`, for the `full` total (`inference.server_cgroup.cpu.psi.full.total_usec.v1`) |
 
 Missing readings stay null and are paired with an availability flag. They are never stored as
 zero, because a measured zero and an unavailable reading mean different things. On macOS, PSI and
