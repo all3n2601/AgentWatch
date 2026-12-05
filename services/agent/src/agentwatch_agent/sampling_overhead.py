@@ -6,8 +6,8 @@ discarded so the model is loaded, then unsampled and sampled requests alternate 
 drift affects both conditions equally. A sampled request runs the run's CPU and GPU probes
 on their own thread at the run's interval, writing every record to a journal exactly as a
 live run does; live delivery is excluded (agent-overhead-v1 measures it). Each sampled
-request starts its own sampler, which reads once immediately, so sampling is front-loaded
-relative to a long run.
+request starts its own sampler, which reads once immediately and once more when it stops
+after the request, so sampling is denser around the request than in a long run.
 
 Reported per condition: median and 90th-percentile runner wall time and Ollama's reported
 total, prompt-evaluation and generation durations, the generated token counts (identical
@@ -245,7 +245,7 @@ def _report(
     }
     difference = None if None in walls.values() else walls["sampled"] - walls["unsampled"]
     costs = [s["round_cost"] for s in sampling]
-    rounds = sum(s["sample_rounds"] for s in sampling)
+    rounds = sum(s["rounds_read"] for s in sampling)
     return {
         "protocol": PROTOCOL,
         "recorded_at": datetime.now(UTC).isoformat(),
@@ -260,7 +260,9 @@ def _report(
             None if difference is None else difference / walls["unsampled"]
         ),
         "sampling": {
+            # Every round read, including each sampler's final round when it stopped.
             "rounds": rounds,
+            "final_rounds": sum(s["final_round"]["status"] == "taken" for s in sampling),
             "availability_counts": merged_availability(sampling),
             # Every distinct sampled resource: host and service samplers both report theirs.
             "resources": list(
@@ -286,8 +288,9 @@ def _report(
             "One host, one model and one request; this is not an overhead budget",
             "Live delivery is excluded; agent-overhead-v1 measures it on the tool workload",
             (
-                "Each sampled request starts its own sampler, which reads immediately, so "
-                "sampling is denser at request start than in a long run"
+                "Each sampled request starts its own sampler, which reads immediately and "
+                "takes a final round when it stops, so sampling is denser around the request "
+                "than in a long run"
             ),
             "Temperature 0 does not guarantee identical replies; compare eval counts",
         ],

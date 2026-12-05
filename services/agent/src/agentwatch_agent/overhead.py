@@ -4,8 +4,8 @@ Protocol (declared before measurement, see `PROTOCOL`): the correctly patched fi
 suite of one task is the workload. Warm-up repetitions are discarded, then uninstrumented and
 instrumented repetitions alternate (ABAB) so drift affects both conditions equally. Each
 instrumented repetition runs exactly what a live run adds around a tool step: a CPU sampler at
-the run's interval, background live delivery at its flush interval, and the step's three
-events. Uninstrumented repetitions run the workload alone.
+the run's interval with its final round after the step ends, background live delivery at its
+flush interval, and the step's three events. Uninstrumented repetitions run the workload alone.
 
 Reported per condition: median and 90th-percentile workload wall time and the runner
 process's own CPU time (the workload runs in a child process, so runner CPU is the
@@ -128,6 +128,22 @@ def _close_completed(delivery: LiveDelivery, session: RunSession) -> str:
     return "completed_locally_undelivered"
 
 
+def _ending(error: BaseException) -> tuple[str, str]:
+    """The state and reason a measurement that raised `error` ends its step and run with."""
+    # KeyboardInterrupt counts as cancellation for callers without signal handlers.
+    if isinstance(error, (OverheadCancelled, KeyboardInterrupt)):
+        return "cancelled", str(error) or "Cancelled by the operator"
+    return "failed", f"Overhead measurement failed ({type(error).__name__})"
+
+
+def _end_step(recorder: StepRecorder, step: Step | None, state: str, reason: str) -> None:
+    if step is not None and not step.terminal:
+        if state == "cancelled":
+            recorder.cancel(step, reason)
+        else:
+            recorder.fail(step, reason)
+
+
 def _close_unfinished(
     recorder: StepRecorder,
     open_step: Step | None,
@@ -138,11 +154,7 @@ def _close_unfinished(
     cause: BaseException,
 ) -> str:
     """End the open step and the run as `state`; return "closed" or "deferred"."""
-    if open_step is not None and not open_step.terminal:
-        if state == "cancelled":
-            recorder.cancel(open_step, reason)
-        else:
-            recorder.fail(open_step, reason)
+    _end_step(recorder, open_step, state, reason)
     try:
         delivered = delivery.flush()
     # Already failing: defer the closure rather than send it early, and keep this error on
@@ -270,7 +282,12 @@ def measure_overhead(
         with flusher, sampler:
             open_step = recorder.submit(f"overhead-{index}", "tool", parent=None, resource=host)
             recorder.start(open_step)
-            wall = workload()
+            try:
+                wall = workload()
+            except BaseException as error:
+                # Ended before the sampler stops, so its final round follows the step's end.
+                _end_step(recorder, open_step, *_ending(error))
+                raise
             recorder.complete(open_step)
             open_step = None
         # A dead flusher or sampler would silently remove instrumentation work and understate
@@ -297,11 +314,7 @@ def measure_overhead(
         final_state = _close_completed(delivery, session)
     except BaseException as error:
         # Close the live run so it is not left running, then report how it was left.
-        # KeyboardInterrupt counts as cancellation for callers without signal handlers.
-        if isinstance(error, (OverheadCancelled, KeyboardInterrupt)):
-            state, reason = "cancelled", str(error) or "Cancelled by the operator"
-        else:
-            state, reason = "failed", f"Overhead measurement failed ({type(error).__name__})"
+        state, reason = _ending(error)
         try:
             closure = _close_unfinished(
                 recorder, open_step, delivery, session, state, reason, error
@@ -341,7 +354,9 @@ def measure_overhead(
         },
         "journal": str(output_dir / "overhead-journal.jsonl"),
         "sampling": {
-            "rounds": sum(s["sample_rounds"] for s in sampling),
+            # Every round read, including each sampler's final round when it stopped.
+            "rounds": sum(s["rounds_read"] for s in sampling),
+            "final_rounds": sum(s["final_round"]["status"] == "taken" for s in sampling),
             "max_observed_interval_seconds": max(gaps) if gaps else None,
             "availability_counts": merged_availability(sampling),
         },
