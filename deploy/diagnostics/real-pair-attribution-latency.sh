@@ -35,28 +35,13 @@ fi
 candidates=$(cd "$1" && pwd)
 calibration=$(cd "$2" && pwd)
 
-# A dedicated database keeps the measurement's runs out of everyone's development history. The
-# URL is parsed as libpq reads it: the name is the decoded path, and a query parameter that could
-# choose another database (dbname, service) is refused rather than interpreted.
+# A dedicated, local database keeps the measurement's runs out of everyone's development
+# history: latency_database.py refuses a shared name, a non-loopback host and any URL parameter
+# that could choose another database or server. After `uv sync` it also refuses a database that
+# already holds runs.
+script_dir=$(cd "$(dirname "$0")" && pwd)
 database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
-check_database_url='
-import sys
-from urllib.parse import parse_qsl, unquote, urlsplit
-
-url = urlsplit(sys.argv[1])
-if url.scheme not in ("postgres", "postgresql"):
-    sys.exit("Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database URL (see the runbook)")
-chosen = sorted({key for key, _ in parse_qsl(url.query, keep_blank_values=True)} & {"dbname", "service"})
-if chosen:
-    sys.exit(f"Name the database in the URL path only, without a {chosen[0]} parameter")
-name = unquote(url.path[1:] if url.path.startswith("/") else url.path)
-if not name or "/" in name:
-    sys.exit("The database URL must name one database in its path")
-if name.lower() in ("agentwatch", "agentwatch_test"):
-    sys.exit(f"Use a dedicated database for the measurement, not {name!r}")
-print(name)
-'
-if ! database_name=$(python3 -c "$check_database_url" "$database_url"); then
+if ! database_name=$(python3 "$script_dir/latency_database.py" url "$database_url"); then
   exit 2
 fi
 
@@ -210,6 +195,11 @@ if ! uv sync --frozen --all-packages >"$out/uv-sync.log" 2>&1; then
   echo "uv sync failed; see $out/uv-sync.log" >&2
   exit 2
 fi
+if ! refusal=$("$python_bin" "$script_dir/latency_database.py" empty "$database_url" 2>&1); then
+  echo "$refusal" >&2
+  echo "refused=$refusal" >>"$out/session.txt"
+  exit 2
+fi
 
 worker_pid=
 stop_worker() {
@@ -254,18 +244,48 @@ tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibrati
   --agent-timeout-seconds "$agent_timeout_seconds" --output "$out/report.json"
   --agent-log-dir "$out/agent-logs" --contract "$contract")
 
+# The tool runs in the background so that a stop signal reaching this script is passed on: the
+# tool then stops the current agent and writes its failed report, and this script waits for it
+# before taking the closing host check and stopping the worker. A background job of a
+# non-interactive shell ignores SIGINT, so INT is passed on as TERM, which the tool handles.
+tool_pid=
+stop_signal=
+forward_signal() {
+  stop_signal=$1
+  if [ -n "$tool_pid" ] && kill -0 "$tool_pid" 2>/dev/null; then
+    kill -s "$2" "$tool_pid" 2>/dev/null
+  fi
+}
+wait_for_tool() {
+  local code
+  while :; do
+    wait "$tool_pid"
+    code=$?
+    # A trapped signal interrupts `wait` (status above 128) while the tool is still finishing.
+    if [ "$code" -gt 128 ] && kill -0 "$tool_pid" 2>/dev/null; then
+      continue
+    fi
+    return "$code"
+  done
+}
+
 # The tool passes its environment to each agent; DCGM and GPM sampling stay off.
 unset AGENTWATCH_DCGM_URL AGENTWATCH_GPM_FILE
 host_check "$out/environment-before.txt"
+trap 'forward_signal TERM TERM' TERM
+trap 'forward_signal HUP HUP' HUP
+trap 'forward_signal INT TERM' INT
 if [ "$mode" = preflight ]; then
   "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" --preflight-only \
-    -- "${agent_command[@]}" >"$out/pair-identity.json"
-  status=$?
-  [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
+    -- "${agent_command[@]}" >"$out/pair-identity.json" &
 else
-  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}"
-  status=$?
+  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}" &
 fi
+tool_pid=$!
+wait_for_tool
+status=$?
+trap - TERM HUP INT
+[ "$mode" = preflight ] && [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
 host_check "$out/environment-after.txt"
 stop_worker
 if [ -f "$out/report.json" ]; then
@@ -274,6 +294,7 @@ fi
 {
   echo "finished_utc=$(date -u +%FT%T.%NZ)"
   echo "tool_exit_status=$status"
+  if [ -n "$stop_signal" ]; then echo "stop_signal=$stop_signal (passed on to the tool)"; fi
 } >>"$out/session.txt"
 echo "Evidence: $out (exit status $status)"
 exit "$status"

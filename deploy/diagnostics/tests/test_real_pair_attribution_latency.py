@@ -1,17 +1,23 @@
-"""Argument checks of real-pair-attribution-latency.sh, which must refuse before doing anything.
+"""Checks of real-pair-attribution-latency.sh: its refusals before doing anything, and how it
+passes a stop signal on to the measurement tool.
 
-The script is copied into a temporary repository layout so it can only write evidence there,
-and `curl`/`uv` are replaced by recorders. No worker, model server or agent is started.
+The script is copied into a temporary repository layout so it can only write evidence there.
+For the refusals, `curl`/`uv` are replaced by recorders. For the stop signal, the worker, the
+tool and every outside command are small shell fakes. No real worker, model server or agent is
+started.
 """
 
 import os
 import shutil
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "real-pair-attribution-latency.sh"
+DATABASE_CHECK = SCRIPT.parent / "latency_database.py"
 BASH = shutil.which("bash")
 TIMEOUT_SECONDS = 30
 DATABASE = "postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency"
@@ -32,6 +38,7 @@ def run_script(
     live_contract = repo / "pipelines" / "model" / "evaluation-contract.toml"
     live_contract.parent.mkdir(parents=True)
     live_contract.write_text('version = "eval-contract-v0"\n')
+    shutil.copy(DATABASE_CHECK, script.parent / DATABASE_CHECK.name)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "calls.log"
@@ -117,6 +124,22 @@ def test_bad_arguments_exit_2_before_any_request(
             "not 'agentwatch_test'",
         ),
         ("postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/AgentWatch", "not 'AgentWatch'"),
+        # Only a server on this machine, named once in the URL.
+        (
+            "postgresql://agentwatch:agentwatch_dev@db.example.com:5432/agentwatch_latency",
+            "not 'db.example.com'",
+        ),
+        ("postgresql://agentwatch:agentwatch_dev@10.0.0.5/agentwatch_latency", "not '10.0.0.5'"),
+        ("postgresql:///agentwatch_latency", "one loopback host"),
+        ("postgresql://u:p@127.0.0.1,db.example.com/agentwatch_latency", "one loopback host"),
+        (
+            "postgresql://u:p@127.0.0.1/agentwatch_latency?host=db.example.com",
+            "without a host parameter",
+        ),
+        (
+            "postgresql://u:p@127.0.0.1/agentwatch_latency?hostaddr=10.0.0.5",
+            "without a hostaddr parameter",
+        ),
     ],
 )
 def test_the_measurement_never_uses_a_shared_database(
@@ -163,3 +186,130 @@ def test_a_missing_evaluation_contract_is_refused_before_any_request(tmp_path: P
     assert "AGENTWATCH_LATENCY_CONTRACT must name an evaluation contract file" in completed.stderr
     assert not calls.exists()
     assert not (repo / ".data").exists()
+
+
+# --- A stop signal during the session ------------------------------------------------------
+
+FAKE_CURL = """#!/bin/sh
+for argument; do url=$argument; done
+case "$url" in
+  */health | */v1/models) echo '{}' ;;
+  */readyz) [ -f "$STATE/worker-up" ] || exit 7 ;;
+  */v1/live/attribution/model) echo '{"state": "ready_not_promoted"}' ;;
+  *) exit 1 ;;
+esac
+"""
+# The worker environment's Python: the database check passes, uvicorn waits until stopped, and
+# the tool waits for a stop signal, then writes a failed report and exits 1 as the real one does.
+FAKE_PYTHON = """#!/bin/sh
+case "$*" in
+  *"latency_database.py empty"*) exit 0 ;;
+  "-m uvicorn"*)
+    trap 'rm -f "$STATE/worker-up"; exit 0' TERM
+    touch "$STATE/worker-up"
+    while :; do sleep 0.05; done ;;
+  "-m agentwatch_worker.agent_run_latency"*)
+    report=
+    previous=
+    for argument; do
+      [ "$previous" = --output ] && report=$argument
+      previous=$argument
+    done
+    trap 'echo TERM >"$STATE/tool-signal"; echo "{\\"status\\": \\"failed\\"}" >"$report"; exit 1' TERM
+    trap 'echo HUP >"$STATE/tool-signal"; echo "{\\"status\\": \\"failed\\"}" >"$report"; exit 1' HUP
+    touch "$STATE/tool-started"
+    while :; do sleep 0.05; done ;;
+esac
+exit 3
+"""
+WAIT_SECONDS = 20.0
+POLL_SECONDS = 0.05
+
+
+def fake_session(tmp_path: Path) -> tuple[list[str], dict[str, str], Path, Path]:
+    """A clean git checkout holding the script, fakes for every outside command, and the
+    command and environment that start a measurement session against them."""
+    repo = tmp_path / "repo"
+    script = repo / "deploy" / "diagnostics" / SCRIPT.name
+    script.parent.mkdir(parents=True)
+    shutil.copy(SCRIPT, script)
+    shutil.copy(DATABASE_CHECK, script.parent / DATABASE_CHECK.name)
+    # The script refuses to start without the evaluation contract its report names.
+    live_contract = repo / "pipelines" / "model" / "evaluation-contract.toml"
+    live_contract.parent.mkdir(parents=True)
+    live_contract.write_text('version = "eval-contract-v0"
+')
+    git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+    subprocess.run([*git, "init", "-q", str(repo)], check=True, timeout=TIMEOUT_SECONDS)
+    subprocess.run([*git, "-C", str(repo), "add", "."], check=True, timeout=TIMEOUT_SECONDS)
+    subprocess.run(
+        [*git, "-C", str(repo), "commit", "-qm", "fixture"], check=True, timeout=TIMEOUT_SECONDS
+    )
+    state, bin_dir, venv_bin = tmp_path / "state", tmp_path / "bin", tmp_path / "venv" / "bin"
+    for folder in (state, bin_dir, venv_bin):
+        folder.mkdir(parents=True)
+    fakes = {
+        bin_dir / "curl": FAKE_CURL,
+        bin_dir / "uv": "#!/bin/sh\nexit 0\n",
+        bin_dir / "nvidia-smi": "#!/bin/sh\necho fake\n",
+        bin_dir / "powershell.exe": "#!/bin/sh\necho windows_conditions=fake\n",
+        venv_bin / "python": FAKE_PYTHON,
+    }
+    for path, text in fakes.items():
+        path.write_text(text)
+        path.chmod(0o755)
+    candidates, calibration = pair(tmp_path)
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"AGENTWATCH_LATENCY_DATABASE_URL", "OLLAMA_URL", "VLLM_URL"}
+    } | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "AGENTWATCH_LATENCY_DATABASE_URL": DATABASE,
+        "UV_PROJECT_ENVIRONMENT": str(tmp_path / "venv"),
+        "STATE": str(state),
+    }
+    return [BASH, str(script), candidates, calibration, "vllm"], environment, repo, state
+
+
+def wait_for(path: Path) -> None:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path.name} never appeared"
+        time.sleep(POLL_SECONDS)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+@pytest.mark.parametrize(
+    ("sent", "received"),
+    [(signal.SIGTERM, "TERM"), (signal.SIGHUP, "HUP"), (signal.SIGINT, "TERM")],
+)
+def test_a_stop_signal_is_passed_on_to_the_tool_and_the_session_is_closed(
+    tmp_path: Path, sent: signal.Signals, received: str
+) -> None:
+    command, environment, repo, state = fake_session(tmp_path)
+    session = subprocess.Popen(
+        command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        wait_for(state / "tool-started")
+        session.send_signal(sent)
+        _, stderr = session.communicate(timeout=WAIT_SECONDS)
+    finally:
+        if session.poll() is None:
+            session.kill()
+            session.communicate()
+
+    # The tool got the signal (INT as TERM), wrote its failed report, and its exit status is the
+    # session's; the script waited for it, took the closing host check and stopped the worker.
+    assert session.returncode == 1, stderr
+    assert (state / "tool-signal").read_text().strip() == received
+    assert not (state / "worker-up").exists()
+    [out] = (repo / ".data" / "attribution-latency").iterdir()
+    assert (out / "report.json").read_text().strip() == '{"status": "failed"}'
+    assert (out / "report.json.sha256").exists()
+    assert (out / "environment-after.txt").exists()
+    session_lines = (out / "session.txt").read_text().splitlines()
+    assert "tool_exit_status=1" in session_lines
+    stopped_by = {signal.SIGTERM: "TERM", signal.SIGHUP: "HUP", signal.SIGINT: "INT"}[sent]
+    assert f"stop_signal={stopped_by} (passed on to the tool)" in session_lines
