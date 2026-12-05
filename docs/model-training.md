@@ -75,8 +75,8 @@ Under `eval-contract-v7`, `make calibrate` also writes one reported metric that 
 single-class test steps labeled `cpu_sandbox` (abstentions are misses), separately for rows with
 and without a measured `model_server_psi_stall_fraction`, with each group's step count
 ([evaluation contract](evaluation-contract.md)). Evaluations on `split-v7` share the promotion
-budget of `split-v5` and `split-v6`: 2 used (2026-12-04 on `split-v5`, 2026-12-05 on
-`split-v6`), 3 left.
+budget of `split-v5` and `split-v6`: 3 used (2026-12-04 on `split-v5`, 2026-12-05 on
+`split-v6` and on `split-v7`), 2 left.
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
 [the rule baseline](rule-baseline.md) (`mixed-scoring-v1`). A mixed step has no single class to

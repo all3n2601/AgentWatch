@@ -14,7 +14,8 @@ on `step-features-v3` rows. It pins `steps-v1.5`, selects `split-v7` and
 `agent-runner-v6` (the rows `split-v5` and `split-v6` tested on, with the new inputs null) and new
 ones. Evaluations on it share the count of `split-v5` and `split-v6`: 2 are used (evaluation 1 on
 `split-v5`, 2026-12-04; evaluation 2 on `split-v6+ae8fa086c3b4`, 2026-12-05) and 3 remain, until
-a test split exists whose rows come only from newly measured runs.
+a test split exists whose rows come only from newly measured runs. Update 2026-12-05: evaluation 3
+ran on `split-v7+8f30a508bba3`, so 3 are used and 2 remain.
 
 **Reported, not gated: `cpu_sandbox` recall by model server reading.** Declared before any
 `step-features-v3` row existed. Every calibration under `eval-contract-v7` reports

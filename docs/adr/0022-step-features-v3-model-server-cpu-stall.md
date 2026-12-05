@@ -133,7 +133,8 @@ the cgroup counters describe the runner.
   - Promotion budget: `split-v7`'s test task groups are `split-v6`'s, and its test rows include
     the rows `split-v5` and `split-v6` tested on, so evaluations on it share their budget: 2 used
     (2026-12-04 on `split-v5`, 2026-12-05 on `split-v6`), 3 left, until a test split holds only
-    newly measured runs.
+    newly measured runs. Evaluation 3 ran on `split-v7+8f30a508bba3` on 2026-12-05: 3 used,
+    2 left.
   - `overhead-evidence-v10` requires the three measurements of protocol v6
     (`agent-overhead-v1`, `resource-sampling-overhead-v3` with the reader, and
     `resource-sampling-overhead-v4` with vLLM, DCGM, GPM and the reader) and accepts the three
