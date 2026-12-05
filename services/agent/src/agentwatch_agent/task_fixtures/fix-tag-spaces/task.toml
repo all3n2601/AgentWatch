@@ -1,0 +1,40 @@
+name = "fix-tag-spaces"
+revision = 1
+title = "Make normalize_tag() store the documented form"
+instructions = """
+The test suite of this small recipe-tagging project fails. Find out how a tag must be stored,
+fix it by applying exactly one of the listed patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "lowercase-trim-and-single-inner-spaces"
+description = "Lowercase, remove spaces at either end and make every run of inner spaces one space, so '  Green   Tea ' becomes 'green tea' as documented"
+file = "tags.py"
+find = """
+    return text.strip().lower()
+"""
+replace = """
+    return " ".join(text.lower().split())
+"""
+
+[[patches]]
+id = "lowercase-remove-all-spaces"
+description = "Lowercase and remove every space, so '  Green   Tea ' becomes 'greentea'"
+file = "tags.py"
+find = """
+    return text.strip().lower()
+"""
+replace = """
+    return "".join(text.lower().split())
+"""
+
+[[patches]]
+id = "lowercase-trim-keep-inner-spaces"
+description = "Lowercase and remove spaces at either end only, so '  Green   Tea ' becomes 'green   tea'"
+file = "tags.py"
+find = """
+    return text.strip().lower()
+"""
+replace = """
+    return text.lower().strip()
+"""

@@ -13,6 +13,7 @@ from agentwatch_attribution.rules import DEFAULT_RULES, load_rules
 from agentwatch_data.files import json_text
 from agentwatch_model.comparison import MODEL_NOT_EVALUATED
 from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
+from agentwatch_model.features import FEATURES
 from agentwatch_model.report import identity
 from training_fixtures import featured_row
 
@@ -79,6 +80,8 @@ def write_candidates(
     test_scorer: Scorer = overconfident,
     status: str = "evaluated",
     early_stopping: str = "validation",
+    features: tuple[str, ...] = FEATURES,
+    training_version: str | None = "training-v1+synthetic",
 ) -> None:
     """The files an M03 attempt leaves in its output directory, as calibration reads them."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -94,16 +97,23 @@ def write_candidates(
             "preprocessing.json",
             json_text(
                 {
+                    "features": list(features),
                     "probability_columns": list(COLUMNS),
-                    "training_version": "training-v1+synthetic",
                     "model_files": model_files,
                 }
+                # None leaves the key out, as a broken candidates folder would.
+                | ({} if training_version is None else {"training_version": training_version})
             ),
         ),
     }
     for name, text in files.values():
         (directory / name).write_text(text)
-    gates = {"regression_error": {"outcome": "pass", "value": 0.05, "threshold": 0.1}} | {
+    gates = {
+        "regression_error": {"outcome": "pass", "value": 0.05, "threshold": 0.1},
+        # Synthetic outcomes as M03 judges them on a split like dataset v1's.
+        "unseen_tasks": {"outcome": "inconclusive", "reason": "synthetic: one test task group"},
+        "held_out_injection_method": {"outcome": "fail", "reason": "synthetic: none in test"},
+    } | {
         name: {"outcome": "not_evaluated", "reason": reason}
         for name, reason in MODEL_NOT_EVALUATED.items()
     }

@@ -25,6 +25,7 @@ tests/verdict_cases.json, so the two readers cannot drift apart.
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -249,6 +250,37 @@ def write_schema(schema: schema_pb2.Schema, path: Path, schema_version: str) -> 
     write_atomic(path, header + text_format.MessageToString(schema))
 
 
+# The header write_schema puts on every frozen schema names the schema version it was frozen for.
+FROZEN_FOR = re.compile(r"# Frozen TFDV schema for (?P<version>[^\s]+?)\. ")
+
+
+def frozen_schema_version(path: Path) -> str | None:
+    """The schema version a frozen schema's header names, or None for a file without one."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            first = handle.readline()
+    except OSError:
+        return None  # load_schema reports the unreadable file
+    found = FROZEN_FOR.match(first)
+    return found["version"] if found else None
+
+
+def require_matching_schema_version(release: Release, schema_path: Path) -> None:
+    """Refuse a release checked against a frozen schema of another schema version.
+
+    Otherwise TFDV would report the columns one version adds as anomalies, which reads as a
+    broken release rather than as the wrong frozen schema.
+    """
+    frozen_for = frozen_schema_version(schema_path)
+    version = release.contract.get("schema_version")
+    if frozen_for is not None and frozen_for != version:
+        raise GateError(
+            f"{release.path.name} is a {version} release, but {schema_path.name} is frozen for "
+            f"{frozen_for}; validate it against pipelines/validation/schema/{version}.pbtxt "
+            "(VALIDATION_SCHEMA=...)"
+        )
+
+
 def load_schema(path: Path) -> schema_pb2.Schema:
     # TFDV reads through TensorFlow's file API, which raises its own NotFoundError rather
     # than FileNotFoundError, so existence is checked first.
@@ -371,6 +403,7 @@ def previous_passing(datasets: Path, current: str, schema_sha256: str, now: date
 def validate(release_path: Path, schema_path: Path, now: datetime | None = None) -> Outcome:
     release = load_release(release_path)
     schema = load_schema(schema_path)
+    require_matching_schema_version(release, schema_path)
     datasets = release_path.parent
     validated_at = now or datetime.now(UTC)
     schema_sha256 = text_sha256(schema_path)

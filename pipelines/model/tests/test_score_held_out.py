@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 import pytest
 from agentwatch_data.splits import SplitError
+from agentwatch_features import FEATURE_VERSION
 from training_fixtures import dataset, featured_row, require_lightgbm
 
 require_lightgbm()
@@ -21,7 +22,7 @@ import mlflow
 from agentwatch_data import evidence
 from agentwatch_model import score_held_out
 from agentwatch_model.candidates import TrainingError
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS
 from agentwatch_model.held_out_model import CLASSIFIER_SCORER, HeldOutModelError
 from agentwatch_model.held_out_rows import ACCEPTED_TRUTH_LABEL_VERSION
 from agentwatch_model.score_held_out import (
@@ -34,7 +35,7 @@ from agentwatch_model.score_held_out import (
     run_attempt,
     scored_overlap,
 )
-from frozen_model_fixtures import SYNTHETIC_VERSIONS, write_frozen_pair
+from frozen_model_fixtures import SYNTHETIC_VERSIONS, without_columns, write_frozen_pair
 from test_held_out_rows import (  # noqa: F401
     STEPS_SHA256,
     STEPS_SUMMARY_SHA256,
@@ -60,6 +61,22 @@ def split_loader(pair, validation=None, planted=None):
         return splits[name]
 
     return loader
+
+
+def v1_prepared(prepared, directory):
+    """`prepared` with a 14-input step-features-v1 pair, shaped like the real frozen one, and a
+    split loader whose rows, like dataset v1's, have no step-features-v2 column."""
+    pair = write_frozen_pair(directory, prepared["split"], feature_version=FEATURE_VERSION)
+    splits = {
+        "train": without_columns(dataset(30, "train"), pair.inputs),
+        "validation": pair.validation_rows,
+        "test": pair.test_rows,
+    }
+
+    def loader(path, name, contract_path, frozen_schema, allow_unchecked_leakage=False):
+        return splits[name]
+
+    return prepared | {"pair": pair, "loader": loader}
 
 
 def refusing(path, name, contract_path, frozen_schema, allow_unchecked_leakage=False):
@@ -225,6 +242,39 @@ def test_run_scores_both_scorers_and_writes_no_models(prepared, tracking):
     assert logged.data.tags["status"] == "completed"
     assert mlflow.get_experiment_by_name("agentwatch-attribution") is None
     assert json.loads((directory / "tracking.json").read_text())["logged"] is True
+
+
+def test_a_14_input_pair_is_scored_with_its_step_features_v1_inputs(prepared, tracking, tmp_path):
+    """The frozen M03/M04 pair has the 14 step-features-v1 inputs: it is still scored, on the
+    step-features-v2 held-out rows, through those inputs, and the report says so."""
+    v1 = v1_prepared(prepared, tmp_path / "v1")
+
+    outcome = run_synthetic(v1, tracking)
+
+    assert outcome.status == "completed"
+    report = json.loads((outcome.directory / "report.json").read_text())
+    assert report["scored_steps"] == 3
+    assert report["model"]["frozen"]["feature_versions"] == [FEATURE_VERSION]
+    assert report["model"]["frozen"]["inputs"] == list(STEP_FEATURES_V1_INPUTS)
+    assert set(report["feature_availability"]["features"]) == set(STEP_FEATURES_V1_INPUTS)
+    lines = [
+        json.loads(x) for x in (outcome.directory / "predictions.jsonl").read_text().splitlines()
+    ]
+    assert sum(line["scorer"] == CLASSIFIER_SCORER for line in lines) == 3
+
+
+def test_a_pair_of_an_unknown_feature_definition_is_refused_before_any_attempt(prepared, tracking):
+    candidates = prepared["pair"].candidates_dir
+    path = candidates / "preprocessing.json"
+    preprocessing = json.loads(path.read_text())
+    path.write_text(json.dumps(preprocessing | {"feature_versions": ["step-features-v9"]}))
+    m03_report = json.loads((candidates / "report.json").read_text())
+    m03_report["preprocessing"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (candidates / "report.json").write_text(json.dumps(m03_report))
+
+    with pytest.raises(HeldOutModelError, match="step-features-v9"):
+        run_synthetic(prepared, tracking)
+    assert not prepared["output"].exists()
 
 
 @pytest.mark.parametrize("option", ["--training", "--calibration"])

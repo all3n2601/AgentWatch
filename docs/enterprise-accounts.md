@@ -468,7 +468,9 @@ count is claimed.
   Suspending also expires every unused invite and password-reset link of that enterprise, so
   reactivating does not bring old links back; issue new ones.
 - **Deactivate a user** (Users table): revokes that user's sessions and expires their unused
-  password-reset link (reactivating does not bring it back; issue a new one). It does not revoke
+  password-reset link and every unused invite or reset link they issued (reactivating does not
+  bring any of them back; issue new ones). An invite whose creator is deactivated is also refused
+  when accepted. It does not revoke
   the SDK keys they created (ADR 0016, gap 14); revoke those yourself.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
   it on its next use. Revocation is permanent; the key stays listed as revoked.
@@ -533,7 +535,7 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 | Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
 | Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
 | Settings | Account, SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
-| Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403 | Available |
+| Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403, except that an SDK key can read the active concurrency policy (`GET /v1/policies/concurrency/{target}`, operator detail hidden) because an agent runner reads it before it starts | Available |
 | `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
 
 ## Known limits
@@ -587,7 +589,11 @@ Read these before exposing the app to an enterprise.
 ### Web limits
 
 - Sessions end after 12 hours idle or 7 days. A page that has been open longer notices on its
-  next navigation or refresh.
+  next navigation or refresh. A request refreshes the idle timer only when the user is active
+  and the enterprise is not suspended, so a token that keeps polling a suspended enterprise does
+  not stay alive to be revived by reactivation.
+- A member's run page shows the route error, not "not found", when the live API fails; only a
+  not-found answer is a 404.
 - Admin pages show the first 10 recent runs of an enterprise and say so; the run page is not
   filtered by `?enterprise=` (a run is read by its id); the enterprise list is read twice per
   admin page load.

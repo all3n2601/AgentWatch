@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from agentwatch_worker.app import app
 from agentwatch_worker.auth import (
+    MAX_PRESENTED_TOKEN_LENGTH,
     AuthConfig,
     Principal,
     Scope,
@@ -365,6 +366,16 @@ def test_auth_config_rejects_short_service_token_without_echoing_it():
         AuthConfig.from_environ({"AGENTWATCH_SERVICE_TOKEN": short})
 
     assert short not in str(error.value)
+
+
+def test_auth_config_rejects_an_over_long_service_token_without_echoing_it():
+    longest = "s" * MAX_PRESENTED_TOKEN_LENGTH
+    assert AuthConfig.from_environ({"AGENTWATCH_SERVICE_TOKEN": longest}).service_token == longest
+    too_long = longest + "s"
+    with pytest.raises(ValueError, match="AGENTWATCH_SERVICE_TOKEN") as error:
+        AuthConfig.from_environ({"AGENTWATCH_SERVICE_TOKEN": too_long})
+
+    assert too_long not in str(error.value)
 
 
 def test_auth_config_rejects_a_service_token_that_is_not_utf8_without_echoing_it():

@@ -302,6 +302,46 @@ def test_session_resolves_and_touches_last_seen(client, identity, member, enterp
     assert seen[0]["fresh"] is True
 
 
+def last_seen(client, token):
+    return run_sql(
+        client, "SELECT last_seen_at FROM sessions WHERE token_hash=%s", (hash_token(token),)
+    )[0]["last_seen_at"]
+
+
+def test_a_deactivated_users_session_still_resolves_but_is_not_kept_alive(
+    client, identity, admin, member
+):
+    token = identity.login("a@x.com", MEMBER_PASSWORD)["session_token"]
+    identity.set_user_status(admin["user_id"], member["user_id"], "deactivated")
+    # Deactivation revokes the session; make it live again to model a token that polls on,
+    # as it could after a revocation gap, so only the refresh rule is under test.
+    run_sql(client, "UPDATE sessions SET revoked_at = NULL")
+    run_sql(client, "UPDATE sessions SET last_seen_at = now() - interval '1 hour'")
+    before = last_seen(client, token)
+    resolved = identity.resolve_session(token)
+    assert resolved["user_status"] == "deactivated"
+    assert last_seen(client, token) == before
+
+
+def test_a_suspended_enterprises_session_resolves_without_a_refresh_and_is_not_revived(
+    client, identity, admin, enterprise, member
+):
+    token = identity.login("a@x.com", MEMBER_PASSWORD)["session_token"]
+    identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "suspended")
+    run_sql(client, "UPDATE sessions SET revoked_at = NULL")
+    run_sql(client, "UPDATE sessions SET last_seen_at = now() - interval '11 hours'")
+    before = last_seen(client, token)
+    for _ in range(3):
+        resolved = identity.resolve_session(token)
+        assert resolved["enterprise_status"] == "suspended"
+    assert last_seen(client, token) == before
+    # The idle timer kept running, so the token is dead once it passes the idle limit.
+    run_sql(client, "UPDATE sessions SET last_seen_at = now() - interval '13 hours'")
+    assert identity.resolve_session(token) is None
+    identity.set_enterprise_status(admin["user_id"], enterprise["enterprise_id"], "active")
+    assert identity.resolve_session(token) is None
+
+
 def test_platform_admin_session_has_no_enterprise_status(identity, admin):
     token = identity.login("root@example.com", ADMIN_PASSWORD)["session_token"]
     resolved = identity.resolve_session(token)

@@ -184,10 +184,10 @@ def test_main_exits_two_on_unusable_rows(tmp_path, monkeypatch, capsys):
     assert "unknown label 'gpu'" in capsys.readouterr().err
 
 
-def test_the_default_frozen_schema_is_the_steps_v1_3_schema():
+def test_the_default_frozen_schema_is_the_steps_v1_4_schema():
     from agentwatch_model.rule_baseline import DEFAULT_SCHEMA
 
-    assert DEFAULT_SCHEMA.name == "steps-v1.3.pbtxt" and DEFAULT_SCHEMA.is_file()
+    assert DEFAULT_SCHEMA.name == "steps-v1.4.pbtxt" and DEFAULT_SCHEMA.is_file()
 
 
 @pytest.mark.parametrize("scored_version", ["steps-v1.2", None])

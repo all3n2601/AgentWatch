@@ -274,7 +274,7 @@ def check_release(path: Path, report: Report) -> Release | None:
         # Read once: the identity and the evidence checks share the rows.
         columns = release_columns(path, manifest, current)
         rows = read_rows(path, columns)
-        problem = identity_problem(path, manifest, current, rows)
+        problem = identity_problem(path, manifest, current, rows, columns)
     except SplitError as error:
         problem = str(error)
     except OSError as error:  # hash-consistent so far, but a file cannot be read
@@ -323,7 +323,9 @@ def read_rows(path: Path, columns: tuple[Column, ...]) -> list[dict]:
     return rows
 
 
-def identity_problem(path: Path, manifest: dict, current: bool, rows: list[dict]) -> str | None:
+def identity_problem(
+    path: Path, manifest: dict, current: bool, rows: list[dict], columns: tuple[Column, ...]
+) -> str | None:
     """Why the release's content does not produce its name and manifest, or None.
 
     rows must already satisfy the release's column contract (read_rows checks it).
@@ -356,6 +358,7 @@ def identity_problem(path: Path, manifest: dict, current: bool, rows: list[dict]
         manifest.get("schema_sha256"),
         manifest["schema_version"],
         release_format=manifest.get("release_format", 2),
+        columns=columns,
     )
     if not current:
         del expected["release_format"], expected["schema_sha256"]

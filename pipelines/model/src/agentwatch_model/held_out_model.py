@@ -16,6 +16,12 @@ recorded prediction, abstention, calibrated confidence and class probability; th
 hold exactly the steps the report counts (`scored_steps` plus `joint_only_steps_not_scored`:
 M04 records a prediction for every test step but leaves joint-only ones out of its metrics),
 each a test-split step.
+
+The pair's inputs come from the feature definition its preprocessing records
+(`feature_versions`), not from the current FEATURES: the frozen pair was trained on dataset v1's
+14 `step-features-v1` inputs, so it is scored with those (`INPUTS_BY_FEATURE_VERSION`), and its
+preprocessing `features` must list exactly them. A pair recording no single known feature
+definition is refused.
 """
 
 import json
@@ -31,7 +37,7 @@ from agentwatch_model.calibrate import read_json, score_test
 from agentwatch_model.calibration import CalibrationError
 from agentwatch_model.calibration_report import Fit, Scored
 from agentwatch_model.candidates import check_lightgbm
-from agentwatch_model.features import FEATURES, feature_matrix
+from agentwatch_model.features import feature_matrix, inputs_for_feature_versions
 from agentwatch_model.held_out_scorers import ScoredStep
 from agentwatch_model.metrics import is_number
 from agentwatch_model.rule_baseline import split_identity
@@ -83,6 +89,8 @@ class FrozenClassifier:
     validation_steps: int
     calibrated_test_steps: int
     identity: dict
+    # The inputs the classifier was trained on, from its recorded feature definition.
+    inputs: tuple[str, ...]
 
 
 def read_object(path: Path, what: str) -> dict:
@@ -266,9 +274,12 @@ def load_frozen_classifier(
         f"{validation_path} sha256 against {report_path} validation_predictions.sha256",
     )
     where = str(preprocessing_path)
-    require_equal(
-        field(preprocessing, "features", where=where), list(FEATURES), f"{where} features"
-    )
+    feature_versions = field(preprocessing, "feature_versions", where=where)
+    try:
+        inputs = inputs_for_feature_versions(feature_versions)
+    except ValueError as error:
+        raise HeldOutModelError(f"{where} {error}; there are no inputs to score it with") from error
+    require_equal(field(preprocessing, "features", where=where), list(inputs), f"{where} features")
     class_order = field(preprocessing, "class_order", where=where)
     require_equal(
         field(preprocessing, "probability_columns", where=where),
@@ -293,6 +304,8 @@ def load_frozen_classifier(
         "calibration_version": calibration["version"],
         "contract": dict(ACCEPTED_CONTRACT),
         "split": split_identity(split),
+        "feature_versions": list(feature_versions),
+        "inputs": list(inputs),
         "classifier_sha256": classifier_sha,
         "preprocessing_sha256": preprocessing_sha,
         "calibration_sha256": digest(calibration_path),
@@ -310,14 +323,16 @@ def load_frozen_classifier(
         validation_steps,
         calibrated_test_steps,
         identity,
+        inputs,
     )
 
 
 def class_probabilities(model: FrozenClassifier, rows: list[dict]) -> np.ndarray:
-    """Probabilities in class_order; M03 saved the best iteration, so all iterations are used."""
+    """Probabilities in class_order, from the pair's own inputs; M03 saved the best iteration,
+    so all iterations are used."""
     if not rows:
         return np.empty((0, len(model.class_order)))
-    return np.asarray(model.booster.predict(feature_matrix(rows)))
+    return np.asarray(model.booster.predict(feature_matrix(rows, model.inputs)))
 
 
 def top_class(model: FrozenClassifier, scores: np.ndarray) -> tuple[str, dict[str, float]]:

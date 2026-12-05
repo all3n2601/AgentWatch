@@ -121,13 +121,15 @@ function GroupSummary({ group }: { group: ComparisonGroup }) {
     <li className="space-y-1 text-sm">
       <p className="font-semibold text-ink">
         {group.current
-          ? "Current serving configuration"
+          ? group.currentFeatures
+            ? "Current serving configuration"
+            : "Current serving key, earlier feature definition"
           : `Earlier serving key ${shortKey(group.servingKey)}`}
         <span className="font-normal text-ink-muted">
           {" "}
-          · {group.rows} step{group.rows === 1 ? "" : "s"} · rules{" "}
-          {versionsText(group.rulesVersions)} · training{" "}
-          {versionsText(group.trainingVersions)} · calibration{" "}
+          · {group.rows} step{group.rows === 1 ? "" : "s"} · features{" "}
+          {group.featureVersion} · rules {versionsText(group.rulesVersions)} ·
+          training {versionsText(group.trainingVersions)} · calibration{" "}
           {versionsText(group.calibrationVersions)}
         </span>
       </p>
@@ -163,8 +165,9 @@ function ComparisonSummary({ rows }: { rows: AttributionRow[] }) {
       </ul>
       {groups.length > 1 && (
         <p className="text-sm text-ink-muted">
-          Each serving key fixes the rules version, model pair and feature
-          definition, so counts are kept per key and never combined.
+          Each serving key and feature definition fixes the rules version, model
+          pair and model inputs, so counts are kept per group and never
+          combined.
         </p>
       )}
       {malformed > 0 && (
@@ -208,6 +211,13 @@ function RowFlags({ row }: { row: AttributionRow }) {
       {!row.current && (
         <StatusBadge
           label="Earlier serving key"
+          tone="info"
+          appearance="plain"
+        />
+      )}
+      {!row.currentFeatures && (
+        <StatusBadge
+          label="Earlier feature definition"
           tone="info"
           appearance="plain"
         />
@@ -648,12 +658,13 @@ function VersionsSection({ row }: { row: ValidRow }) {
       {row.model.not_promoted === true && (
         <StatusBadge label="Not promoted" tone="warning" />
       )}
-      {/* The close audit covers rows of the current serving key only (docs/live-ingestion.md). */}
-      {!row.current && !row.evidenceChanged && (
+      {/* The close audit covers rows of the current serving key and feature definition only
+          (docs/live-ingestion.md). */}
+      {(!row.current || !row.currentFeatures) && !row.evidenceChanged && (
         <p className="text-sm text-ink-muted">
-          Written under an earlier serving key, whose rows are not audited
-          again: no “Evidence changed” flag here means not audited, not
-          unchanged.
+          Written under an earlier serving key or feature definition, whose rows
+          are not audited again: no “Evidence changed” flag here means not
+          audited, not unchanged.
         </p>
       )}
     </Section>

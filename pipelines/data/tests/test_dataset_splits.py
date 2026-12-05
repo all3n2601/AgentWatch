@@ -44,15 +44,21 @@ from dataset_fixtures import make_result, write_run
 from replay_fixtures import write_experiment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-# The live contract is eval-contract-v3 (split-v3). split-v2 behavior is tested with the kept
-# eval-contract-v2 file, and split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema
-# it was validated against.
-LIVE = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+# The live contract is eval-contract-v5 (split-v5). split-v4 and split-v3 behavior is tested with
+# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and
+# split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema it was validated against.
 CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v2.toml"
 V1 = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v1.toml"
+V3_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v3.toml"
+V4_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v4.toml"
+# The live contract (eval-contract-v5, split-v5) splits the step-features-v2 rows of steps-v1.4.
+LIVE_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
 FROZEN = REPOSITORY / "pipelines" / "validation" / "schema" / "steps.pbtxt"
 FROZEN_V1_3 = REPOSITORY / "pipelines" / "validation" / "schema" / "steps-v1.3.pbtxt"
 GOLDEN = Path(__file__).parent / "fixtures"
+# The steps-v1.3 release the golden run built (format 2), kept as built: it was the quality
+# gate's fixture until steps-v1.4.
+V1_3_GOLDEN = Path(__file__).parent / "releases" / "steps-v1.3+2c1d90bf4268"
 NOW = datetime(2026, 10, 14, tzinfo=UTC)
 CPU_WORKLOAD = "fixed SHA-256 CPU task"
 
@@ -421,7 +427,7 @@ def test_splits_without_a_passing_leakage_check_are_refused_by_default(release):
 
 def test_splits_with_a_passing_leakage_check_load(release, monkeypatch):
     passed = {"status": PASSED, "reason": None}
-    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract: passed)
+    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract, features: passed)
     result = split_of(release)
     assert len(load_split(result.path, "validation", V1, FROZEN)) == 10
 
@@ -430,7 +436,7 @@ def test_splits_with_a_passing_leakage_check_load(release, monkeypatch):
 def usable_split(release, monkeypatch):
     """A split that loads with default options: its leakage check passed."""
     passed = {"status": PASSED, "reason": None}
-    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract: passed)
+    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract, features: passed)
     path = split_of(release).path
     assert len(load_split(path, "train", V1, FROZEN)) == 10
     return path
@@ -874,21 +880,48 @@ def test_the_recorded_run_splits_honestly(tmp_path):
     assert split["held_out_injection_methods"]["status"] == "not_met"
 
 
-def test_the_recorded_run_keeps_its_split_v1_id(tmp_path, monkeypatch):
+def test_the_recorded_run_keeps_its_split_v1_id(tmp_path):
     """A literal guard: the id the recorded run split to before eval-contract-v2 existed.
 
     Every split-v1 field is hashed into the id, so any change to the split-v1 document, the
-    hash assignment, or the leakage check under eval-contract-v1 changes this value.
+    hash assignment, or the leakage check under eval-contract-v1 changes this value. The release
+    is the steps-v1.3 one the golden run built (format 2), stored as built: code that reads a
+    newer schema must still split an older release exactly as before.
     """
+    release = stored_release(tmp_path, V1_3_GOLDEN)
+    assert split_of(release, contract=V1, frozen=FROZEN).split["split_id"] == (
+        "split-v1+eee68b0e3d47"
+    )
+
+
+def test_a_release_is_checked_on_its_own_feature_columns(tmp_path):
+    """A steps-v1.3 release has 14 FEATURE columns; the four steps-v1.4 ones are not read."""
+    old = stored_release(tmp_path, V1_3_GOLDEN)
+    assert splits_module.release_features(old) == FEATURES[:14]
+    new = build([Source("local", str(GOLDEN))], tmp_path / "datasets", now=NOW).release
+    assert splits_module.release_features(new) == FEATURES
+    assert len(FEATURES) == 18
+
+
+def test_the_recorded_run_built_as_steps_v1_4_keeps_its_split_v1_id(tmp_path, monkeypatch):
+    """The same guard for the current schema: steps-v1.4 changed the release identity and its
+    feature columns, so the golden run's split-v1 id changed with it, and only with it."""
     from agentwatch_data import build as builder
 
-    # Reproduce the original release format as well as the original evaluation contract.
     monkeypatch.setattr(builder, "RELEASE_FORMAT", 2)
     release = build([Source("local", str(GOLDEN))], tmp_path / "datasets", now=NOW).release
     write_verdict(release)
     assert split_of(release, contract=V1, frozen=FROZEN).split["split_id"] == (
-        "split-v1+eee68b0e3d47"
+        "split-v1+f52dcd32bce0"
     )
+
+
+def stored_release(tmp_path: Path, source: Path) -> Path:
+    """A copy of a stored release under tmp_path/datasets, with a passing verdict."""
+    release = tmp_path / "datasets" / source.name
+    shutil.copytree(source, release)
+    write_verdict(release)
+    return release
 
 
 def test_a_split_v1_contract_needs_its_group_key_column():
@@ -917,14 +950,14 @@ def test_cli_prints_the_split_and_its_leakage_status(release, capsys):
 
 def test_cli_reports_a_passing_leakage_check_quietly(release, capsys, monkeypatch):
     passed = {"status": PASSED, "reason": None}
-    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract: passed)
+    monkeypatch.setattr(splits_module, "leakage_check", lambda train, contract, features: passed)
     args = ["--release", str(release), "--contract", str(V1), "--frozen-schema", str(FROZEN)]
     assert main(args) == 0
     captured = capsys.readouterr()
     assert "leakage: passed\n" in captured.out and captured.err == ""
 
 
-def test_cli_defaults_to_the_committed_contract_and_the_steps_v1_3_schema(tmp_path, monkeypatch):
+def test_cli_defaults_to_the_committed_contract_and_the_steps_v1_4_schema(tmp_path, monkeypatch):
     seen = []
 
     def refuse(release, contract, frozen_schema):
@@ -936,7 +969,7 @@ def test_cli_defaults_to_the_committed_contract_and_the_steps_v1_3_schema(tmp_pa
     assert seen == [
         (
             Path("pipelines/model/evaluation-contract.toml"),
-            Path("pipelines/validation/schema/steps-v1.3.pbtxt"),
+            Path("pipelines/validation/schema/steps-v1.4.pbtxt"),
         )
     ]
     assert all((REPOSITORY / path).is_file() for path in seen[0])
@@ -1133,7 +1166,7 @@ def test_split_v2_summaries_report_missing_features_per_feature_version(v1_3_rel
         split_v2(v1_3_release).path, "test", CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True
     )
     missing = split["splits"]["test"]["missing"]
-    assert set(missing) == {"steps-v1.2", "step-features-v1"}
+    assert set(missing) == {"steps-v1.2", "step-features-v2"}
     for version, counts in missing.items():
         rows = [row for row in test if row["feature_version"] == version]
         assert counts == {name: sum(row[name] is None for row in rows) for name in FEATURES}
@@ -1181,12 +1214,12 @@ def test_load_split_v2_rebuilds_and_refuses_an_edited_file(v1_3_release):
 def test_a_split_v2_file_read_with_the_v3_contract_names_the_contract_to_pass(v1_3_release):
     result = split_v2(v1_3_release)
     with pytest.raises(SplitError, match="made with eval-contract-v2 .*pass the eval-contract-v2"):
-        load_split(result.path, "train", LIVE, FROZEN_V1_3, allow_unchecked_leakage=True)
+        load_split(result.path, "train", V3_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
-def test_a_split_v3_file_read_with_the_v2_contract_is_refused(v3_release):
-    result = make_split(v3_release, LIVE, FROZEN_V1_3)
-    with pytest.raises(SplitError, match="made with eval-contract-v3 .*pass the eval-contract-v3"):
+def test_a_split_v5_file_read_with_the_v2_contract_is_refused(v3_release):
+    result = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(SplitError, match="made with eval-contract-v5 .*pass the eval-contract-v5"):
         load_split(result.path, "train", CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
@@ -1407,8 +1440,8 @@ def test_import_order_has_no_cycle():
         subprocess.run([sys.executable, "-I", "-c", f"import {modules}"], check=True, timeout=60)
 
 
-# split-v3 under eval-contract-v3, the live contract. The release adds a second synthetic
-# fix-mean-empty experiment with plan "6" * 64: the store names it
+# split-v3 under the kept eval-contract-v3, which the M02-M04 results were recorded under. The
+# release adds a second synthetic fix-mean-empty experiment with plan "6" * 64: the store names it
 # replay-fix-mean-empty-r1-20261105T000000Z-de5eba, whose split-v3 hash position (0.165) is
 # below the validation share (0.176); the first one's (0.329) is above it. Every replay value
 # is invented.
@@ -1416,8 +1449,8 @@ def test_import_order_has_no_cycle():
 VALIDATION_PLAN, TRAIN_PLAN = "6" * 64, "2" * 64
 
 
-def test_the_live_contract_is_v3_selecting_split_v3():
-    c = load_contract(LIVE)
+def test_the_v3_contract_file_selects_split_v3():
+    c = load_contract(V3_CONTRACT)
     assert (c.version, c.status, c.method, c.group_key) == (
         "eval-contract-v3",
         "accepted",
@@ -1435,14 +1468,14 @@ def test_the_v2_contract_file_keeps_the_v2_identifier():
     assert load_contract(CONTRACT).sha256 == "9b55506c"
 
 
-def test_the_live_contract_keeps_the_v3_identifier():
+def test_the_v3_contract_file_keeps_the_v3_identifier():
     # 1cab0cbe identifies eval-contract-v3, which split-v3+932b2df410a7 and the M02-M04 results
     # record; any change to the parsed file needs a new version.
-    assert load_contract(LIVE).sha256 == "1cab0cbe"
+    assert load_contract(V3_CONTRACT).sha256 == "1cab0cbe"
 
 
 def test_v3_changes_only_the_split_selection():
-    v2, v3 = tomllib.loads(CONTRACT.read_text()), tomllib.loads(LIVE.read_text())
+    v2, v3 = tomllib.loads(CONTRACT.read_text()), tomllib.loads(V3_CONTRACT.read_text())
     changed = {
         ("version",): ("eval-contract-v2", "eval-contract-v3"),
         ("splits", "method"): ("split-v2", "split-v3"),
@@ -1461,7 +1494,7 @@ def test_v3_changes_only_the_split_selection():
 
 def test_a_split_v3_contract_must_group_by_task(tmp_path):
     contract = edited_contract(
-        tmp_path, ('group_key = "task_group"', 'group_key = "task_id"'), base=LIVE
+        tmp_path, ('group_key = "task_group"', 'group_key = "task_id"'), base=V3_CONTRACT
     )
     with pytest.raises(SplitError, match="split-v3 requires group_key"):
         load_contract(contract)
@@ -1474,7 +1507,7 @@ def test_an_assignment_of_another_version_is_refused(v1_3_release, tmp_path):
             'assignment = "../data/src/agentwatch_data/split-assignment-v3.toml"',
             f'assignment = "{load_contract(CONTRACT).assignment}"',
         ),
-        base=LIVE,
+        base=V3_CONTRACT,
     )
     with pytest.raises(SplitError, match="split-v2 assignment, not split-v3"):
         make_split(v1_3_release, contract, FROZEN_V1_3)
@@ -1498,43 +1531,70 @@ def v3_release(tmp_path):
     return validated_release(store, tmp_path / "datasets")
 
 
-def test_split_v3_fills_validation_and_leaves_out_other_features(v3_release):
-    result = make_split(v3_release, LIVE, FROZEN_V1_3)
+def test_split_v5_fills_validation_and_leaves_out_other_features(v3_release):
+    """split-v3's rules, as split-v5 applies them to the step-features-v2 rows of steps-v1.4."""
+    result = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
     split = result.split
-    assert split["split_id"].startswith("split-v3+") and split["split_method"] == "split-v3"
+    assert split["split_id"].startswith("split-v5+") and split["split_method"] == "split-v5"
     # The golden coding run has steps-v1.2 features, so it is in no split.
     assert split["groups"] == {"fix-mean-empty": "train", "fix-window-count": "test"}
-    checks = split["split_v3_checks"]
+    checks = split["split_v5_checks"]
     assert set(checks["excluded_feature_versions"]) == {"steps-v1.2"}
     assert checks["excluded_feature_versions"]["steps-v1.2"]["rows"] > 0
     assert checks["held_out_evaluation"]["rows"] == 0
     assert checks["independence"]["status"] == "passed"
-    # Neither held-out method has a step-features-v1 row, which the split records honestly.
+    # Neither held-out method has a step-features-v2 row, which the split records honestly.
     assert checks["held_out"]["status"] == "not_met"
-    assert split["assignment"]["version"] == "split-v3"
-    assert "split_v2_checks" not in split
+    assert split["assignment"]["version"] == "split-v5"
+    assert "split_v2_checks" not in split and "split_v3_checks" not in split
     rows = {
-        name: load_split(result.path, name, LIVE, FROZEN_V1_3, allow_unchecked_leakage=True)
+        name: load_split(
+            result.path, name, LIVE_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True
+        )
         for name in ("train", "validation", "test")
     }
     assert {row["plan_sha256"] for row in rows["validation"]} == {VALIDATION_PLAN}
     assert {row["plan_sha256"] for row in rows["train"]} == {TRAIN_PLAN}
     assert {row["task_group"] for row in rows["validation"]} == {"fix-mean-empty"}
     assert {row["task_group"] for row in rows["test"]} == {"fix-window-count"}
-    assert {row["feature_version"] for name in rows for row in rows[name]} == {"step-features-v1"}
+    assert {row["feature_version"] for name in rows for row in rows[name]} == {"step-features-v2"}
+    # The leakage check covers the release's 18 feature columns, the counters included.
+    assert {item["feature"] for item in split["leakage"]["features"]} == set(FEATURES)
 
 
-def test_split_v3_is_reused_and_verified_by_load_split(v3_release):
-    first = make_split(v3_release, LIVE, FROZEN_V1_3)
-    again = make_split(v3_release, LIVE, FROZEN_V1_3)
+@pytest.mark.parametrize("contract", [V3_CONTRACT, V4_CONTRACT])
+def test_split_v3_and_v4_refuse_a_release_without_step_features_v1_rows(v3_release, contract):
+    """Both split only step-features-v1 rows, which a steps-v1.4 release does not hold."""
+    method = load_contract(contract).method
+    with pytest.raises(SplitError, match=f"{method} splits only step-features-v1 rows"):
+        make_split(v3_release, contract, FROZEN_V1_3)
+    assert not (v3_release.parent / "splits").exists()
+
+
+def test_split_v5_refuses_a_steps_v1_3_release(tmp_path):
+    """The stored steps-v1.3 release fails the contract's schema check before any split."""
+    release = stored_release(tmp_path, V1_3_GOLDEN)
+    with pytest.raises(SplitError, match="Schema steps-v1.3 is not accepted by eval-contract-v5"):
+        make_split(release, LIVE_CONTRACT, FROZEN)
+
+
+def test_a_release_without_split_feature_rows_is_refused_by_name():
+    rows = [{"feature_version": "steps-v1.2", "task_group": "t", "run_id": "r"}]
+    with pytest.raises(SplitError, match=r"split-v5 splits only step-features-v2 rows"):
+        members_for(rows, load_contract(LIVE_CONTRACT))
+
+
+def test_split_v5_is_reused_and_verified_by_load_split(v3_release):
+    first = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+    again = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
     assert again.reused and again.path == first.path
     assert read_split_file(first.path)["split_id"] == first.split["split_id"]
 
 
-def test_the_cli_prints_the_split_v3_checks(v3_release, capsys):
-    arguments = ["--release", str(v3_release), "--contract", str(LIVE)]
+def test_the_cli_prints_the_split_v5_checks(v3_release, capsys):
+    arguments = ["--release", str(v3_release), "--contract", str(LIVE_CONTRACT)]
     assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0
     output = capsys.readouterr().out
-    assert "held-out methods (split-v3): not_met" in output
+    assert "held-out methods (split-v5): not_met" in output
     assert "left out (other feature definitions): steps-v1.2" in output
     assert "held-out evaluation set: 0 rows" in output
