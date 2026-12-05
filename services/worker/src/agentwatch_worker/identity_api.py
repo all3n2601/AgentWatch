@@ -43,11 +43,13 @@ from agentwatch_worker.identity_store import (
     SLUG_PATTERN,
     AuthFailedError,
     ConflictIdentityError,
+    CurrentPasswordError,
     IdentityStore,
     InviteInvalidError,
     NotFoundError,
     RateLimitedError,
     ResetInvalidError,
+    SessionInvalidError,
 )
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, IDENTITY_MAX_BODY_BYTES
 
@@ -109,6 +111,15 @@ async def identity_error_response(request: Request, error: Exception) -> JSONRes
         return JSONResponse(status_code=400, content={"detail": "Reset link is invalid or expired"})
     if isinstance(error, AuthFailedError):
         return JSONResponse(status_code=401, content={"detail": "Invalid email or password"})
+    if isinstance(error, CurrentPasswordError):
+        # 400, not 401: the session is fine, so a client must not treat this as signed out.
+        return JSONResponse(status_code=400, content={"detail": "Current password is incorrect"})
+    if isinstance(error, SessionInvalidError):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     raise error
 
 
@@ -199,6 +210,15 @@ class ResetPasswordRequest(AcceptInviteRequest):
     """Same shape as accepting an invite; a separate model keeps the contracts distinct."""
 
 
+class ChangePasswordRequest(RequestBody):
+    current_password: Annotated[
+        str, StringConstraints(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    ]
+    new_password: Annotated[
+        str, StringConstraints(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    ]
+
+
 class EnterpriseCreate(RequestBody):
     name: Name
     slug: Slug
@@ -210,6 +230,12 @@ class EnterpriseStatusChange(RequestBody):
 
 class UserStatusChange(RequestBody):
     status: Literal["active", "deactivated"]
+    revoke_keys: bool = Field(
+        default=False,
+        description="When deactivating, also revoke every active SDK key this user created. "
+        "Keys belong to the enterprise; a key's creator is its only link to a user. Only "
+        "allowed with status 'deactivated'.",
+    )
 
 
 class InviteCreate(RequestBody):
@@ -272,6 +298,23 @@ class AdminUserOut(UserOut):
 
 class UserListOut(BaseModel):
     users: list[AdminUserOut]
+
+
+class UserStatusOut(AdminUserOut):
+    keys_revoked: int = Field(
+        description="SDK keys created by this user that this change revoked (0 unless "
+        "revoke_keys was set)"
+    )
+
+
+class UserSessionsRevokedOut(AdminUserOut):
+    sessions_revoked: int = Field(description="Live sessions of this user that were ended")
+
+
+class PasswordChangedOut(BaseModel):
+    other_sessions_revoked: int = Field(
+        description="Live sessions of this user, other than the caller's, that were ended"
+    )
 
 
 class InviteOut(BaseModel):
@@ -447,6 +490,37 @@ def logout(request: Request, identity: Identity) -> Response:
     return Response(status_code=204)
 
 
+@auth_router.post(
+    "/change-password",
+    response_model=PasswordChangedOut,
+    dependencies=[Depends(require_session)],
+    responses={
+        **AUTH_ERRORS,
+        **BODY_ERRORS,
+        **RATE_LIMITED,
+        400: {
+            "model": ErrorResponse,
+            "description": "Current password is incorrect (counted toward the sign-in "
+            "lockout), or the body is unparseable or has an invalid Content-Length",
+        },
+    },
+)
+async def change_password(
+    body: ChangePasswordRequest, request: Request, identity: Identity, response: Response
+):
+    """Change the caller's own password; the caller's session stays, every other one ends."""
+    token = bearer_token(request)
+    if token is None:
+        raise unauthenticated()
+    # Up to two argon2 operations (hash the new password, verify the current one).
+    async with hash_slot(request):
+        changed = await anyio.to_thread.run_sync(
+            stored, identity.change_password, token, body.current_password, body.new_password
+        )
+    response.headers.update(NO_STORE)
+    return changed
+
+
 @auth_router.get("/me", response_model=MeOut, responses=AUTH_ERRORS)
 def me(identity: Identity, caller: Session):
     if caller.user_id is None:
@@ -509,14 +583,26 @@ def list_users(identity: Identity, enterprise: UUID | None = None):
 
 @admin_router.patch(
     "/users/{user_id}",
-    response_model=AdminUserOut,
+    response_model=UserStatusOut,
     responses={**BODY_ERRORS, **NOT_FOUND, **CONFLICT},
 )
 def set_user_status(user_id: UUID, body: UserStatusChange, identity: Identity, caller: Admin):
     actor = acting_user(caller)
     if body.status == "deactivated" and user_id == actor:
         raise HTTPException(409, "You cannot deactivate your own account")
-    return stored(identity.set_user_status, actor, user_id, body.status)
+    return stored(
+        lambda: identity.set_user_status(actor, user_id, body.status, revoke_keys=body.revoke_keys)
+    )
+
+
+@admin_router.post(
+    "/users/{user_id}/sessions/revoke",
+    response_model=UserSessionsRevokedOut,
+    responses={**BODY_ERRORS, **NOT_FOUND},
+)
+def revoke_user_sessions(user_id: UUID, identity: Identity, caller: Admin):
+    """Sign a user out everywhere now; their password and any pending reset link are kept."""
+    return identity.revoke_user_sessions(acting_user(caller), user_id)
 
 
 @admin_router.post(

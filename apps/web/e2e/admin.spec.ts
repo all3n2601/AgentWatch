@@ -90,7 +90,9 @@ test("an admin creates an enterprise and invites a member whose link is shown on
   );
 
   await notice.getByRole("button", { name: "Copy link" }).click();
-  await expect(notice.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(
+    notice.getByRole("button", { name: "Copied", exact: true }),
+  ).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
 
   // Shown once: dismissing or reloading loses it for good.
@@ -190,7 +192,7 @@ test("an admin issues a reset link shown once, and the user resets and is signed
   await page.goto(ACME_PAGE);
 
   await page
-    .getByRole("button", { name: `Issue a password reset for ${MEMBER_EMAIL}` })
+    .getByRole("button", { name: `Reset password for ${MEMBER_EMAIL}` })
     .click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText("one-time link");
@@ -198,7 +200,7 @@ test("an admin issues a reset link shown once, and the user resets and is signed
   await expect(page.getByTestId("revealed-link")).toHaveCount(0);
 
   await page
-    .getByRole("button", { name: `Issue a password reset for ${MEMBER_EMAIL}` })
+    .getByRole("button", { name: `Reset password for ${MEMBER_EMAIL}` })
     .click();
   await page
     .getByRole("dialog")
@@ -264,6 +266,137 @@ test("an admin issues a reset link shown once, and the user resets and is signed
   expect(await auditActions(request)).toEqual(
     expect.arrayContaining(["password.reset_requested", "password.reset"]),
   );
+});
+
+test("deactivating keeps the member's keys unless the admin ticks the counted option", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  const member = await memberSession(browser, baseUrlOf(testInfo), request);
+  await createKey(member.page, "ci-pipeline");
+  await member.context.close();
+  await signInAsAdmin(page);
+  await page.goto(ACME_PAGE);
+
+  // The users table has an Email column and the actions in their own column on the right.
+  const users = page.getByRole("region", { name: /^Users table/ });
+  await expect(users.getByRole("columnheader")).toHaveText([
+    "Email",
+    "Status",
+    "Role",
+    "Created",
+    "Actions",
+  ]);
+
+  // The option names how many keys it would revoke and starts unticked; ticking it revokes them.
+  await page
+    .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
+    .click();
+  const sheet = page.getByRole("dialog");
+  const revoke = sheet.getByRole("checkbox", {
+    name: "Also revoke the 1 SDK key they created",
+  });
+  await expect(revoke).not.toBeChecked();
+  await expect(sheet).toContainText("keys other members created keep working");
+  await revoke.check();
+  await sheet.getByRole("button", { name: "Deactivate user" }).click();
+  await expect(
+    page.getByText(
+      `${MEMBER_EMAIL} is deactivated and signed out. 1 SDK key they created was revoked.`,
+    ),
+  ).toBeVisible();
+  const keys = page.getByRole("region", { name: /SDK key table/ });
+  await expect(keys.getByRole("row", { name: /ci-pipeline/ })).toContainText(
+    "Revoked",
+  );
+  expect(await auditActions(request)).toEqual(
+    expect.arrayContaining(["key.revoked", "user.status_changed"]),
+  );
+
+  // Reactivated with no active key left, the dialog says there is nothing to revoke.
+  await page
+    .getByRole("button", { name: `Reactivate ${MEMBER_EMAIL}` })
+    .click();
+  await page
+    .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "They have created no active SDK keys, so no key is revoked.",
+  );
+  await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  // Sign in again, make a second key and deactivate without touching the option.
+  const again = await newSignedOutPage(browser, baseUrlOf(testInfo));
+  await again.page.goto("/login");
+  await submitSignIn(again.page, MEMBER_EMAIL, MEMBER_PASSWORD);
+  await expect(
+    again.page.getByRole("heading", { level: 1, name: "Home" }),
+  ).toBeVisible();
+  await createKey(again.page, "batch-jobs");
+  await again.context.close();
+
+  await page.reload();
+  await page
+    .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("checkbox", {
+        name: "Also revoke the 1 SDK key they created",
+      }),
+  ).not.toBeChecked();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Deactivate user" })
+    .click();
+  await expect(
+    page.getByText(
+      `${MEMBER_EMAIL} is deactivated and signed out. The SDK keys they created still work.`,
+    ),
+  ).toBeVisible();
+  await expect(keys.getByRole("row", { name: /batch-jobs/ })).toContainText(
+    "Active",
+  );
+});
+
+test("the reset dialog signs a member out everywhere at once", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  const member = await memberSession(browser, baseUrlOf(testInfo), request);
+  await signInAsAdmin(page);
+  await page.goto(ACME_PAGE);
+
+  await page
+    .getByRole("button", { name: `Reset password for ${MEMBER_EMAIL}` })
+    .click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText(
+    "their sessions and current password keep working",
+  );
+  await sheet.getByRole("button", { name: "Sign out everywhere now" }).click();
+  await expect(
+    page.getByText(
+      `${MEMBER_EMAIL} is signed out everywhere (1 session ended).`,
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await expect(page.getByTestId("revealed-link")).toHaveCount(0);
+
+  // The member's open browser loses its session; their password still signs in.
+  await member.page.goto("/runs");
+  await expect(member.page).toHaveURL(/\/login\?next=%2Fruns$/);
+  await submitSignIn(member.page, MEMBER_EMAIL, MEMBER_PASSWORD);
+  await expect(member.page).toHaveURL(/\/runs$/);
+  await member.context.close();
+  expect(await auditActions(request)).toContain("user.sessions_revoked");
 });
 
 test("an admin sees a member's key by prefix only and can revoke it", async ({

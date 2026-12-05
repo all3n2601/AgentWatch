@@ -331,6 +331,33 @@ test("set-password forms reject a mismatch, a short password and a missing token
   assert.equal(h.setCalls.length, 0);
 });
 
+test("set-password forms count the minimum in code points, as the worker does", async () => {
+  // Six key emoji are 12 UTF-16 code units but 6 characters to the worker's Python len().
+  const six = "\u{1F511}".repeat(6);
+  const h = harness();
+  const short = await h.actions.acceptInvite(
+    IDLE,
+    form({ token: "t", password: six, confirmPassword: six }),
+  );
+  assert.equal(short.status === "error" && short.field, "password");
+  assert.match(short.status === "error" ? short.message : "", /at least 12/);
+  const shortReset = await h.actions.resetPassword(
+    IDLE,
+    form({ token: "t", password: six, confirmPassword: six }),
+  );
+  assert.equal(shortReset.status === "error" && shortReset.field, "password");
+  assert.equal(h.calls.length, 0);
+
+  const twelve = "\u{1F511}".repeat(12);
+  await redirectOf(
+    h.actions.acceptInvite(
+      IDLE,
+      form({ token: "t", password: twelve, confirmPassword: twelve }),
+    ),
+  );
+  assert.deepEqual(h.calls, [{ method: "acceptInvite", args: ["t", twelve] }]);
+});
+
 test("an expired or used invite shows the worker's reason and keeps the form usable", async () => {
   const h = harness({
     acceptInvite: async () => ({

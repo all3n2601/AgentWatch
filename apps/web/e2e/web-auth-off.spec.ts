@@ -35,6 +35,11 @@ test("Settings explains that the admin pages need a sign-in", async ({
 });
 
 test.describe("Home with a scope", () => {
+  // These tests check figures and navigation, not the campus animation (the 3D campus tests do).
+  // Animated traffic under software WebGL (CI has no GPU) starves the page's main thread, so
+  // link clicks and streamed sections were slow enough to time out; with reduced motion the
+  // scene is drawn only on demand.
+  test.use({ reducedMotion: "reduce" });
   const SCOPE = "00000000-0000-4000-8000-000200000001";
 
   test.beforeEach(async ({ request }) => {

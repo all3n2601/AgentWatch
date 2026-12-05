@@ -2628,6 +2628,175 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   accepted (it was `409`); all enterprises share advisory locks 730502 and 730503 and there are no
   per-enterprise quotas.
 
+### Account sessions, key revocation and password change — 2026-12-02
+
+Branch `fix/enterprise-account-controls` (base `feature/enterprise-home-live-runs`; split on
+2026-12-04 from `fix/enterprise-review-fixes`, PR #120, where it was first built as
+`fix/account-sessions-and-keys`; not reviewed or merged). Operator steps: [enterprise accounts](enterprise-accounts.md#suspending-deactivating-and-revoking);
+worker contract: [ingestion API](ingestion-api.md#authentication-and-tenancy); ADR 0016 gaps 10
+and 14. No migration: keys already record `created_by`.
+
+- [x] Deactivate can revoke the user's SDK keys: the Deactivate dialog's key option (unticked by
+  default since 2026-12-04, see below) sends `revoke_keys: true`, and the worker revokes every active key whose
+  `created_by` is that user in the deactivation's transaction, with one `key.revoked` event per
+  key (`reason: creator_deactivated`). Keys created by other members and keys with no recorded
+  creator are untouched; reactivating does not restore revoked keys. Verified by
+  `services/worker/tests/test_identity_account_security.py` (revoked keys get `401` on
+  `POST /v1/live/runs`, unticked keeps them `201`, other creators' keys keep working, rollback
+  when the audit write fails leaves user, session and keys unchanged, `422` for `revoke_keys`
+  with `active`), `apps/web/tests/admin-actions.test.ts` and `e2e/admin.spec.ts` "deactivating
+  keeps the member's keys unless the admin ticks the counted option".
+- [x] Sign out everywhere: the Reset dialog's "Sign out everywhere now" calls
+  `POST /v1/admin/users/{user_id}/sessions/revoke`, which ends every live session of the user and
+  audits `user.sessions_revoked`; the password and a pending reset link are unchanged. Verified by
+  the same worker test file, `tests/admin-actions.test.ts`, `tests/identity-api.test.ts` and
+  `e2e/admin.spec.ts` "the reset dialog signs a member out everywhere at once".
+- [x] Change password in Settings > Account (`components/pages/settings/change-password-form.tsx`,
+  `lib/account-actions*.ts`) calls `POST /v1/auth/change-password`: the current password is
+  verified under the sign-in lock and failure count (a wrong one is `400` and a `login.failed` row
+  with `via: change_password`, sharing the 10-per-15-minutes lockout), the caller's session stays,
+  the others end, `password.changed` is audited. Verified by the worker test file (wrong current
+  rejected and counted, lockout `429`, other sessions ended and current kept, body validation
+  without echo, keys and service token refused), `tests/account-actions.test.ts` and
+  `e2e/auth.spec.ts` "a member changes their password in Settings and their other browser is
+  signed out".
+- [x] Users table (`components/pages/admin/user-table.tsx`): Email column and an Actions column on
+  the right; the reset button's accessible name is "Reset password for <email>" (WCAG 2.5.3).
+- [x] Real-stack check, 2026-12-02: a copy of the review database (`agentwatch_wt_accounts`,
+  dropped afterwards), the worker in `required` mode and `next dev` with web auth `required`,
+  driven by a Playwright script (not committed), while the option was still ticked by default:
+  ticked deactivation revoked the user's key (the
+  ingestion endpoint then answered `401`), unticked kept it (`201`), sign out everywhere sent two
+  open member browsers to sign-in, change password reported the wrong current password, kept the
+  changing browser signed in and signed the other out, the old password then failed and the new
+  one worked, audit rows present without passwords or keys, no page-level sideways scroll at 390
+  and 768 px and at 200% zoom (Settings): 33 of 33 checks passed. One run on one machine.
+- [ ] Not built or not verified: platform admins have no Account tab, so they cannot change their
+  password from the web (the worker route accepts an admin session; deferred item X4); sign out
+  everywhere does not block sign-in with the current password (deactivate for that); the new
+  Deactivate option and Reset dialog buttons were not axe-scanned (the Account tab with the new
+  form is, by `e2e/auth-layout.spec.ts` "member Settings fits" at 390, 768, 1280 px and 200%
+  zoom); screen readers and browsers other than Chromium were not tried; the Playwright specs
+  still need to pass in PR CI.
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  648 tests, 645 pass, 3 fail in files this branch does not touch (`sdk-snippets` and `sdk-wheel`
+  assume POSIX path separators and symlink rights); `playwright test e2e/admin.spec.ts
+  e2e/auth.spec.ts e2e/auth-layout.spec.ts` 53 passed; `ruff check .` clean; `pytest
+  services/worker/tests` with `AGENTWATCH_TEST_DATABASE_URL` set: 904 passed, none skipped, with
+  `test_gpu_probe_script.py` (13 tests that run a POSIX shell script) deselected. The root
+  `uv run pytest` cannot collect on Windows (`import resource` in the sandbox and agent
+  packages); CI on Linux is the full Python run.
+- [x] Real-stack smoke pass of the combined #120 branch, 2026-12-03, on a scratch copy of the
+  review database, admin and member at 1366 and 390 px (before the 2026-12-04 changes below):
+  member Settings change password ended 12 other sessions; admin Users columns, sign out
+  everywhere, reset link, deactivate with and without key revocation (revoked key `401`, kept key
+  `200`) and audit rows without secrets.
+- [x] Decided 2026-12-03 (owner): a password change keeps a pending admin-issued reset link
+  valid, as sign out everywhere does. Expiring it would stop a leaked link, but it would also let
+  someone holding the current password void the link given to the real user, who then could
+  not recover the account; an admin who suspects a leaked link deactivates the user instead.
+  Reversed on 2026-12-05 after the review of #122 (see below).
+- [x] Review of #120, 2026-12-04: the Deactivate dialog's key option is unticked every time the
+  dialog opens and names how many active SDK keys the member created ("Also revoke the 3 SDK keys
+  they created"), counted from the enterprise's key list read with the users
+  (`loadEnterpriseUsersWith`, `lib/revoke-keys-choice.ts`). With none it is not offered and the
+  dialog says no key is revoked; when the key list cannot be read the option is still offered and
+  says the count could not be read. Tenancy and admin guards are unchanged (the worker still
+  revokes only keys whose `created_by` is that user, inside the deactivation). Tests:
+  `tests/admin-data.test.ts` (counts 3, 0 and unreadable, and the wording) and `e2e/admin.spec.ts`
+  (unticked by default, ticking revokes, the no-key text without a checkbox, untouched keeps the
+  key working).
+- [x] Review of #120, 2026-12-04: web length checks count Unicode code points, as the worker's
+  Python `len` and pydantic limits do (`lib/character-count.ts`): new password 12 to 256 in
+  Change password and the invite and reset pages, enterprise name up to 80, invite email 3 to
+  254 and key name up to 80. Before, a JavaScript `length` counted an emoji as 2, so the web
+  refused a 130-emoji password the worker accepts and accepted a 6-emoji password the worker
+  refuses as shorter than 12. Each check was compared with its worker limit; emoji cases in
+  `tests/account-actions.test.ts`, `auth-actions.test.ts`, `admin-actions.test.ts` and
+  `key-actions.test.ts`. The inputs' HTML `maxLength` still counts UTF-16 units, so the browser
+  stops typing earlier for names or emails made of astral characters (stricter, never looser,
+  than the worker).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel. On this branch alone
+  `sdk.spec.ts:39` failed in 5 of 8 runs because a hidden streamed copy of the panel also
+  matched the page-wide test id; after the change it passed in all 5 runs.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 651 of 654 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 206 of 207 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 904 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings.
+- [x] CI fix, 2026-12-04: the `javascript` job of PR #122 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" in all four layout projects,
+  the failure #120 fixed in `fe5f16a`: under software WebGL each audited Home load takes about
+  2 s. The test is split into one test per Home state in the same way, with the base branch's
+  assertions; `auth-layout.spec.ts` 40 of 40 passed locally. `fix/enterprise-home-and-search`
+  has the same split, so a merge of both branches keeps that branch's version of the test.
+- [x] CI fix, 2026-12-04: after the per-state split, the `javascript` job of PR #122 still
+  timed out (30 s) in `auth-layout.spec.ts` "with coverage notes" and "with a long model
+  label" at 200% zoom.
+  The cause is the animated campus: under software WebGL it starves the page's main thread, so
+  sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
+  took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
+  the Home tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced motion,
+  which still draws the scene, only on demand; the layout tests then turn motion back on and
+  pause it with a dispatched click, so the audits still check the pause control. Assertions are
+  unchanged. The animated 3D campus test in `home-live.spec.ts` also timed out once (39.5 s) in
+  that container, so it loads with reduced motion too. The forged-address test in
+  `home-live.spec.ts` loaded Home seven times (16–23 s on CI), so each forged address is now its
+  own test. In that container, on the final commit: `pnpm lint` and `pnpm typecheck` clean;
+  `home-live.spec.ts` and `web-auth-off.spec.ts` with `--repeat-each=3` passed 60 of 60, the
+  slowest 15.9 s (switching models, which took up to 27.2 s before the change); the Home
+  layout tests with `--repeat-each=2` passed 48 of 48, 200% zoom at most 14.3 s (31.5 s
+  and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
+  is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
+  and counts as passed.
+- [x] Review of #122 (r7bb), 2026-12-05. Change password now expires the user's unused reset
+  link in the same transaction: a user who changes a password they think is compromised no
+  longer leaves an older link that could replace it (someone who changed the password without
+  the user's knowledge is answered by the admin issuing a new link). `reset_password`'s locked
+  re-check compares `expires_at` with `clock_timestamp()`, not `now()` (the transaction start),
+  so a reset that began before a password change or a newer link, and waited for the locks,
+  is refused once that change commits. The worker refuses a new password equal to the current
+  one with `422`, after the session and lockout checks (`401` and `429` still come first) and
+  before the current password is verified or a failure counted; the web form shows its own
+  wording for that refusal. `create_key` takes `FOR SHARE` on the creator's row and refuses a
+  deactivated creator (`409`), so a key created during a deactivation with `revoke_keys` is
+  either refused or revoked with the others. The web now shows a `409` from key creation as
+  the account's state (deactivated user or suspended enterprise, "Contact your
+  administrator"), not as a duplicate name: the worker has no unique-name rule, and the e2e
+  fixture no longer invents one (it can script the worker's `409` instead). The runbook notes
+  that wrong current passwords from a stolen session can lock the real user out of sign-in
+  for the failure window.
+  Tests in `services/worker/tests/test_identity_account_security.py`; each of these failed with
+  its fix removed:
+  `test_change_password_expires_a_pending_reset_link` (without the expiry),
+  `test_a_reset_begun_before_its_link_expired_is_refused` for a password change and for a
+  newer link (with the re-check back on `now()`),
+  `test_a_new_password_equal_to_the_current_one_is_refused` (without the equality check) and
+  `test_a_key_created_during_a_deactivation_is_revoked_with_the_others` (without `FOR SHARE`).
+  `test_a_refused_password_change_keeps_the_reset_link` and
+  `test_a_deactivated_user_cannot_create_a_key` cover the refusals; the first passes without
+  the expiry. Web: `tests/account-actions.test.ts`, `tests/key-actions.test.ts` and
+  `e2e/auth.spec.ts` "a new key's token is shown once" (a scripted `409` shows the account
+  message and leaves the name field valid).
+  Checks, 2026-12-05, on the final code (no new commits on the base or `main`): in WSL, on a
+  copy without `.git`, `uv run ruff check .` clean and `uv run pytest` against PostgreSQL 4557
+  passed, 32 skipped (28 Docker container tests without `AGENTWATCH_TEST_DOCKER`, 4 needing
+  DVC data), 2 failed only because the copy has no git metadata
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`);
+  both passed in a git clone of the same commit. On Windows `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 652 of 655 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, left to PR CI on Linux); Playwright 225 of 227: `sdk.spec.ts:70` is the
+  Windows-only clipboard line ending, and `home-live.spec.ts:293` (the 3D campus) failed once
+  while the Python suite loaded the machine; a rerun of it and `auth.spec.ts`, each twice,
+  passed 42 of 42.
+  Not changed: the Deactivate dialog's key count is still read when the page loads (the result
+  message reports the number actually revoked).
+- [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
+  in the same way; whether the product should draw it only on demand there is not decided.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
+
 ### Web sign-in and the admin dashboard — 2026-12-02
 
 Branch `feature/enterprise-web-admin` (stacked on `feature/enterprise-identity-worker`; not yet
