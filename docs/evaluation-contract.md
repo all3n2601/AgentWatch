@@ -1,6 +1,30 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v6`, accepted. It was decided on 2026-12-05 by the operator's session, on
+Status: `eval-contract-v7`, accepted in the pull request that adds it (local branch
+`feature/model-server-cpu-stall`, 2026-12-05), decided by the operator's session on Benoy's
+standing instruction to go ahead with `step-features-v3`, before any model was trained or scored
+on `step-features-v3` rows. It pins `steps-v1.5`, selects `split-v7` and
+`split-assignment-v7.toml` (`split-v6`'s assignment with `feature_versions` naming
+`step-features-v3`), and adds one reported metric that is never a gate (`[reported]`, below)
+([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)). Every threshold is
+`eval-contract-v6`'s, and so `eval-contract-v2`'s. A model under it takes 20 inputs.
+
+**Promotion budget under `split-v7`, decided 2026-12-05 before any evaluation on it.**
+`split-v7`'s test task groups are `split-v6`'s, and its test rows mix runs recorded before
+`agent-runner-v6` (the rows `split-v5` and `split-v6` tested on, with the new inputs null) and new
+ones. Evaluations on it share the count of `split-v5` and `split-v6`: evaluation 1 is used and 4
+remain, until a test split exists whose rows come only from newly measured runs.
+
+**Reported, not gated: `cpu_sandbox` recall by model server reading.** Declared before any
+`step-features-v3` row existed. Every calibration under `eval-contract-v7` reports
+`metrics.reported.cpu_sandbox_recall_by_model_server_reading`: recall of `cpu_sandbox` on the
+single-class test steps labeled `cpu_sandbox`, separately for rows whose
+`model_server_psi_stall_fraction` was measured and rows where it is null, with each group's step
+count. Abstentions count as misses. It shows whether the new input helps where it exists, without
+the rows that lack it hiding the difference; it never blocks or allows promotion.
+
+`eval-contract-v6` (2026-12-05) is kept unchanged as `pipelines/model/evaluation-contract-v6.toml`.
+It was decided on 2026-12-05 by the operator's session, on
 Benoy's standing instruction to take the recommended option, before any run of the new tasks was
 recorded; `status = "accepted"` is set in the pull request that adds it, so the identifier that
 results record does not move at merge. That pull request's approvals, on this version, are the
@@ -215,7 +239,14 @@ run close (`feature/overhead-protocol-v3`). It replaced protocol v3, whose Ollam
 inconclusive with no attempt left. (v1 was for `eval-contract-v3`, v2 for `eval-contract-v4`, v3
 and v4 for `eval-contract-v5` before any verdict was accepted, v5 for `eval-contract-v5` with the
 three verdicts, v6 for `eval-contract-v6` with none, and v7 for `eval-contract-v6` with the three
-protocol v4 verdicts.) The declaration
+protocol v4 verdicts.) `overhead-evidence-v8` (2026-12-05, `eval-contract-v7`) accepts none yet:
+models trained on `step-features-v3` data use `agent-runner-v6`, whose model server edge readings
+no earlier verdict measured. It requires the three measurements of protocol v5
+([`instrumentation-overhead-acceptance-v5`](instrumentation-overhead-protocol-v5.md)):
+`agent-overhead-v1`, `resource-sampling-overhead-v3` (GPU Ollama with the reader) and
+`resource-sampling-overhead-v4` (vLLM with DCGM, GPM and the reader). `overhead-evidence-v7` is
+kept as `pipelines/model/overhead-evidence-v7.toml` for calibrations under
+`evaluation-contract-v6.toml`. The declaration
 names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;

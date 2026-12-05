@@ -17,6 +17,14 @@ gates ([evaluation contract](evaluation-contract.md#generalization-and-evidence-
 dataset v1 they still cannot all pass, so a recalibrated pair still blocks promotion.
 Promotion checks and rollback are M05.
 
+From `steps-v1.5` (2026-12-05, [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md))
+a pair may take 20 inputs: the 18 below, then `model_server_psi_stall_fraction` and
+`model_server_psi_full_stall_fraction` (step-features-v3). A pair's `preprocessing.json`
+`features` must equal exactly one served input list, the 18 of `step-features-v2` or the 20 of
+`step-features-v3`; that fixes the feature version the worker computes for it
+(`ServedModel.feature_version`) and reports as the model status's `feature_version`. Any other
+list is refused (`features_mismatch`).
+
 From `steps-v1.4` (2026-12-04, local, unmerged;
 [ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)) the model takes 18 inputs, the
 last four the `step-features-v2` counter features, and the worker serves `step-features-v2` rows
