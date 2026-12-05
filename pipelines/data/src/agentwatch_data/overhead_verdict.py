@@ -1,13 +1,15 @@
 """Judge saved overhead measurements against the instrumentation overhead budget (A07).
 
-Applies protocol `instrumentation-overhead-acceptance-v2`
-(docs/instrumentation-overhead-protocol-v2.md) or `-v1` (docs/instrumentation-overhead-protocol.md),
-whichever the attempts were measured under: the command line must name it, so re-judging v1
-results never labels them v2. Both use the same decision rule, which this module implements, and
+Applies protocol `instrumentation-overhead-acceptance-v4`
+(docs/instrumentation-overhead-protocol-v4.md), `-v3` (docs/instrumentation-overhead-protocol-v3.md),
+`-v2` (docs/instrumentation-overhead-protocol-v2.md) or `-v1`
+(docs/instrumentation-overhead-protocol.md), whichever the attempts were measured under:
+the command line must name it, so re-judging earlier results never relabels them. All use the
+same decision rule, which this module implements, and
 the report names the one applied. An attempt the operator marks deviated (`--deviated`, with the
 reason) is judged as usual and recorded with its deviation; its group is marked `deviated`, and
-protocol v2 does not accept such a verdict as evidence. It reads the JSON that the agent's `overhead`
-(`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1`/`-v2`)
+protocols v2 to v4 do not accept such a verdict as evidence. It reads the JSON that the agent's
+`overhead` (`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1`/`-v2`)
 commands write. It reads their saved output only and never reruns a measurement.
 
 Per attempt, the uninstrumented repetition at index 2k and the instrumented one at 2k + 1 form
@@ -56,8 +58,14 @@ from agentwatch_data.optimization_manifest import (
 PROTOCOL_V1 = "instrumentation-overhead-acceptance-v1"
 # v2 (declared 2026-12-04) keeps v1's budget, decision rule and coverage limits; it restarts the
 # attempt count and declares the host conditions an attempt must meet.
-PROTOCOL = "instrumentation-overhead-acceptance-v2"
-PROTOCOLS = (PROTOCOL_V1, PROTOCOL)
+PROTOCOL_V2 = "instrumentation-overhead-acceptance-v2"
+# v3 (declared 2026-12-05) keeps v2's rule and conditions; it measures the instrumentation with the
+# final sample at run close and states measurement 2's arguments exactly.
+PROTOCOL_V3 = "instrumentation-overhead-acceptance-v3"
+# v4 (declared 2026-12-05) keeps v3 word for word and restarts the attempt count: v3's measurement 2
+# ended inconclusive with no attempt left, and the gate accepts verdicts of one protocol only.
+PROTOCOL = "instrumentation-overhead-acceptance-v4"
+PROTOCOLS = (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3, PROTOCOL)
 METHOD = "overhead-verdict-v1"
 REPORT_FILE = "overhead-verdict.json"
 DEFAULT_REPORTS = Path(".data/reports/overhead")
@@ -364,13 +372,15 @@ def evaluate(
     contract: OptimizationContract,
     host_label: str,
     seed: int = DEFAULT_SEED,
-    protocol: str = PROTOCOL,
+    *,
+    protocol: str,
     deviations: dict[int, str] | None = None,
 ) -> dict:
     """Judge attempts all measured on the host named `host_label`, under `protocol`.
 
-    `deviations` maps an attempt's 1-based position in `paths` to why it deviated from the
-    protocol's conditions.
+    `protocol` has no default, like `--acceptance-protocol`, so no caller can label v1 results
+    v2 by leaving it out. `deviations` maps an attempt's 1-based position in `paths` to why it
+    deviated from the protocol's conditions.
     """
     if protocol not in PROTOCOLS:
         raise AttemptError(f"acceptance protocol must be one of {PROTOCOLS}, got {protocol!r}")
@@ -494,8 +504,8 @@ def main(argv: list[str] | None = None) -> int:
             contract,
             args.host_label,
             args.seed,
-            args.acceptance_protocol,
-            deviations,
+            protocol=args.acceptance_protocol,
+            deviations=deviations,
         )
     except (ManifestError, AttemptError) as error:
         print(f"Overhead verdict failed: {error}", file=sys.stderr)

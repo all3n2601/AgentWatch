@@ -509,19 +509,49 @@ These can be completed before adding an agent.
   the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
   sustained sampling, and a protocol rule for when a change in host conditions allows a new
   series.
-  2026-12-04 (branch `feature/overhead-protocol-v2`, local, not pushed):
+  2026-12-04 (branch `feature/overhead-protocol-v2`, PR #128, open):
   [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
-  declared by Benoy before any measurement under it. It keeps v1's budget, decision rule and
-  coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM sampling
-  on the laptop to all be `within_budget`, restarts the attempt count, and declares the host
-  conditions; a deviated attempt cannot count. `overhead_verdict` now records the acceptance
-  protocol. No v2 measurement yet.
-  2026-12-04 (same branch, local, review fixes): `--acceptance-protocol` (`make overhead-verdict
+  declared before any measurement under it, proposed by Benoy and accepted only through
+  approval of PR #128 by all3n2601 and r7bb (not yet given). It keeps v1's budget, decision
+  rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
+  sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
+  the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
+  acceptance protocol. No v2 measurement yet.
+  2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
   group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
   passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
   `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (same branch, PR #128 review fixes): the v2 doc names who proposed it and who
+  accepts it and its verdicts, lists every change since the declaration commit, and adds dated
+  clarifications that loosen nothing: measurement 2's ten-metric probe set with NVML opened,
+  every launched attempt counting whatever its probe set, infrastructure failure versus crash,
+  failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
+  same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
+  sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). Still no v2 measurement.
+  2026-12-05 (branch `feature/overhead-protocol-v3`, stacked on `feature/overhead-protocol-v2`):
+  [protocol `instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md),
+  declared before any measurement under it. It keeps v2's rule, gate rule, attempts and host
+  conditions, and restarts the attempt count. It measures the instrumentation with the final sample
+  at run close (`feature/final-sample-at-run-close`), and it states measurement 2's arguments
+  exactly: GPU Ollama with no `--dcgm-url` and no `--gpm-file` (`resource-sampling-overhead-v1`).
+  v2's wording ("with GPU device arguments") contradicted its protocol and led to four uncounted
+  Ollama attempts on 2026-12-04. `overhead_verdict` accepts v3 and still re-judges v1 and v2.
+  v3 was measured on 2026-12-05 on the RTX 5070 Laptop (`rtx5070-laptop-wsl2`), from a clean clone
+  of the recording commit with the final sample (`agent-runner-v5`). Results:
+  - Measurement 1, per-step: `within_budget` (-0.05% and +0.16%).
+  - Measurement 2, GPU Ollama: `inconclusive`. Attempt 4 measured +1.79%, but its interval
+    reached +5.35%. Attempts 1 and 2 were infrastructure failures: the script had Windows line
+    endings and measured nothing. So no v3 attempt is left.
+  - Measurement 3, GPU vLLM with DCGM and GPM: `within_budget` (+1.12% and +1.10%).
+
+  None of these is accepted. After the inconclusive result, Benoy approved
+  [protocol `instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md). It
+  is v3 word for word with a fresh attempt count and re-measures all three measurements, because
+  the gate accepts verdicts of one protocol only. `overhead_verdict` accepts v4 and still
+  re-judges v1 to v3; the protocol is always named, with no default.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
