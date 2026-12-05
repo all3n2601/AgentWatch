@@ -173,7 +173,9 @@ the limit can land on either side, and a margin or interval would need a new con
 The calibration report records the latency report's file name and SHA-256 with the gate, and is
 logged to MLflow. Nothing records how many latency runs were measured before the one given, so
 a rerun could be given in place of an earlier one; a committed latency declaration, like the
-overhead one, is not in place yet.
+overhead one, is not in place yet. It is deferred because no report of real agent runs exists
+on this branch to declare, and which run counts belongs with the real-pair measurement
+(PR #132).
 
 ### Instrumentation-overhead evidence
 

@@ -1113,9 +1113,10 @@ frozen evaluation sets without tuning against them.
   before any verdict was accepted. Verified in WSL Ubuntu with synthetic fixtures only:
   `pipelines/model` 660 passed on 2026-12-05 (LightGBM tests included); Ruff check and format
   clean. Open: the overhead verdicts themselves, measured under protocol v2; a latency report of
-  real agent runs on a real calibrated pair, and a committed record of which latency run counts;
-  more than one task group in test and in training; held-out-method rows in a release; approval of
-  the strict rule as above.
+  real agent runs on a real calibrated pair, and a committed record of which latency run counts
+  (deferred: no real-run report exists in PR #127 to declare, and which run counts belongs with
+  PR #132's real-pair measurement); more than one task group in test and in training;
+  held-out-method rows in a release; approval of the strict rule as above.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
