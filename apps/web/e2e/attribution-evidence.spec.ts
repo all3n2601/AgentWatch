@@ -453,7 +453,7 @@ test("comparisons are counted per serving key, and earlier-key rows keep their o
   await expect(groups.nth(1)).toContainText("training training-v1+synthetic");
   await expect(groups.nth(1)).toContainText("2 compared: 1 agree, 1 differ.");
   await expect(
-    page.getByText("counts are kept per key and never combined"),
+    page.getByText("counts are kept per group and never combined"),
   ).toBeVisible();
 
   await expect(tableRow(page, "new-odd").locator("td").first()).toHaveText(
