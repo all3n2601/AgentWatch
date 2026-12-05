@@ -285,8 +285,18 @@ def test_overhead_failure_with_refused_records_exits_five(tmp_path, monkeypatch)
 def test_sampling_overhead_reads_one_dcgm_identity_for_every_request(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_measure(task, model, chat, output_dir, *, service_probes=None):
+    def fake_measure(
+        task,
+        model,
+        chat,
+        output_dir,
+        *,
+        service_probes=None,
+        model_server_cgroup=None,
+        model_server_identity=None,
+    ):
         captured["probes"] = service_probes
+        captured["cgroup"] = (model_server_cgroup, model_server_identity)
         output_dir.mkdir(parents=True)  # as the real measurement does
         return {"status": "failed", "error": "not measured in this test"}
 
@@ -300,6 +310,8 @@ def test_sampling_overhead_reads_one_dcgm_identity_for_every_request(tmp_path, m
     first, second = captured["probes"](server), captured["probes"](server)
     assert [p.resource.service_id for p in first] == ["vllm", "nvidia-dcgm"]
     assert first[1].resource.resource_id == second[1].resource.resource_id
+    # Without --model-server-cgroup-reader no edge readings are taken or resolved.
+    assert captured["cgroup"] == (None, None)
 
 
 def test_admission_overhead_saves_its_report_in_a_new_directory(tmp_path, monkeypatch):
