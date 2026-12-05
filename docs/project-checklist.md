@@ -651,8 +651,8 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   source of held-out-method rows. `agentwatch_agent experiment --inference-method prefill-flood`
   runs the flood as a replay experiment's inference injector, so its rows carry
   `prefill-flood-openai-chat-v1` with `step-features-v1` features. It needs the vLLM backend, a
-  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even`;
-  `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
+  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even` and,
+  from split-v4, `fix-config-precedence`; `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
   512 prompt tokens, and refuses the other method's injector settings; `experiment.json` records
   the versioned method ID (`services/agent/tests/test_experiment.py`; `services/agent/tests`
   1,375 passed, 5 skipped in WSL Ubuntu; Ruff clean). `prefill-batch-20261204` was recorded with this branch
@@ -979,9 +979,42 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   two 11 steps, and the model read one file in every run. `fix-retry-delay`, whose fix needed two
   documents, failed 0 of 5 in revision 1 (its `retry_policy` query matched nothing) and 0 of 5 in
   revision 2 (both sections retrieved, wrong patch chosen); it was dropped before merge. Run
-  evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Open: no
-  replay batch is recorded on the new tasks, and their train or test assignment needs
-  `split-v4`, approved by Rohit and the owner, before any batch is recorded.
+  evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Planned
+  then: their train or test assignment would get `split-v4`, approved by Rohit and the owner,
+  before any batch was recorded. That is not what happened: `replay-batch-20261115`,
+  `replay-batch-20261117` and `prefill-batch-20261204` were recorded first, and `split-v4` was
+  decided by Benoy, the owner, on 2026-12-04, after them. Rohit's approval was not obtained.
+  2026-12-04 (branch `feature/dataset-v2-split-v4`, local, not pushed): `split-v4` and
+  `eval-contract-v4`, decided by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
+  keep every `split-v3` rule and add `fix-config-precedence` as a second test task.
+  `eval-contract-v3` is kept as `evaluation-contract-v3.toml` (`1cab0cbe`). Dataset v2
+  (`steps-v1.3+ad7d56dd4344`) adds the 270 experiments of `replay-batch-20261115` and
+  `replay-batch-20261117` to the store; the quality gate passed and
+  `split-v4+5d63eb1143b5` trains on three task groups and tests on two, with class balance,
+  leakage (0.976469 against 0.98) and independence passed
+  ([data card](data-card.md#dataset-v2-steps-v13ad7d56dd4344);
+  `pipelines/data/tests/test_split_v4.py`, `test_split_v3.py`, `test_dataset_splits.py`;
+  `uv run pytest pipelines/data/tests` 1,331 passed). Unseen tasks can now be evaluated. Open:
+  the held-out method is still `not_met` (no prefill-flood or `worker_queue_blocker` rows), and
+  the split's held-out check asks for every listed method while the contract asks for one.
+  2026-12-04 (same branch, local): dataset v3 (`steps-v1.3+9e9fc3e93ff8`) adds
+  `prefill-batch-20261204`: 20 vLLM replay experiments on `fix-median-even` with the
+  prefill-flood inference injector (`feature/prefill-flood-agent-experiment`, local), recorded
+  under a declaration fixed before recording. It adds 84 `inference` rows of the held-out method,
+  only in test. The evidence store now keeps vLLM runs' `vllm-metrics-changes.jsonl`
+  (`test_replay_store.py`). Quality gate passed; `split-v4+4191d0481638` has three test task
+  groups; integrity verified
+  ([data card](data-card.md#dataset-v3-steps-v139e9fc3e93ff8)). Open: the split's check reports
+  `not_met` for want of `worker_queue_blocker` rows, so the promotion gate must count methods as
+  the contract does. Every held-out row is from one task on vLLM.
+  2026-12-04 (same branch, local, review fixes): the live contract's identifier `cea1ed2a`, which
+  both `split-v4` files record, is pinned by `test_split_v4.py` and recorded in
+  [the evaluation contract](evaluation-contract.md); `split-v4` is made and read end to end with
+  the live contract, and a `split-v3` file read with it is refused (`test_dataset_splits.py`); a
+  stored `vllm-metrics-changes.jsonl` must hold one JSON object per line
+  (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
+  for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
+  is v4 ([model training](model-training.md#running-it)).
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -1097,7 +1130,7 @@ frozen evaluation sets without tuning against them.
   `check` field states) and the contract's held-out-injection-method count on the split's rows,
   read generically from `task_group`/`task_id` and `injection_method`, with per-test-group and
   per-method metrics reported, not gated. `make calibrate` judges instrumentation overhead from
-  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v2`) accepts,
+  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`) accepts,
   and attribution latency from one `attribution-latency-v1` report given with its SHA-256. The
   declaration names the acceptance protocol verdicts must record
   (`instrumentation-overhead-acceptance-v2`) and `required`, protocol v2's three measurements on

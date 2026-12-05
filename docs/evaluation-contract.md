@@ -1,12 +1,20 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v3` (frozen identifier `1cab0cbe`), accepted. Rohit proposed it with
-Benoy on 2026-11-11; `status = "accepted"` was set on 2026-11-12 in the pull request that adds
-it (#70), at Akshay's (splits) request, so the identifier that results record does not move at
-merge. That pull request's approvals, on this version, are the acceptance record. It changes only the split: `[splits]` selects `split-v3` and its assignment file
-`split-assignment-v3.toml` ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)).
-Every threshold and every other value is
-`eval-contract-v2`'s. Thresholds live in `pipelines/model/evaluation-contract.toml`.
+Status: `eval-contract-v4` (identifier `cea1ed2a`, which both `split-v4` splits,
+`split-v4+4191d0481638` and `split-v4+5d63eb1143b5`, record), accepted. Benoy decided it on
+2026-12-04; `status = "accepted"` is set in the pull request that adds it, so the identifier that
+results record does not move at merge. That pull request's approvals, on this version, are the
+acceptance record. It changes only the split: `[splits]` selects `split-v4` and its assignment file
+`split-assignment-v4.toml`, which keeps every `split-v3` rule and adds `fix-config-precedence` as a
+second recorded test task ([ADR 0019](adr/0019-split-v4-second-test-task.md)). Every threshold and
+every other value is `eval-contract-v3`'s, and so `eval-contract-v2`'s. Thresholds live in
+`pipelines/model/evaluation-contract.toml`.
+
+`eval-contract-v3` (identifier `1cab0cbe`) is kept unchanged as
+`pipelines/model/evaluation-contract-v3.toml`. Rohit proposed it with Benoy on 2026-11-11 and it
+was accepted in #70 on 2026-11-12. It selects `split-v3` and `split-assignment-v3.toml`
+([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)); the M02-M04 results on
+dataset v1 were recorded under it.
 
 `eval-contract-v2` (identifier `9b55506c`) is kept unchanged as
 `pipelines/model/evaluation-contract-v2.toml`. Rohit confirmed it in writing on 2026-11-10 by
@@ -29,12 +37,14 @@ must be accepted or changed before first use).
 Uses `steps-v1.3` or a later compatible minor version (`steps-v1.x`, which only adds columns),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
-`split-v3` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
-assignment file `split-assignment-v3.toml` declaring the test task groups, the held-out injection
+`split-v4` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
+assignment file `split-assignment-v4.toml` declaring the test task groups (`fix-window-count`,
+`fix-median-even` and `fix-config-precedence`), the held-out injection
 methods, the feature definition split (`step-features-v1`) and the natural-overload sweeps held
 out of every split; other groups keep their `split-v1` hash position under the 70/15/15
 fractions, and whole experiments of a training task go to validation by their `split-v3` hash
-position ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md)). `mixed`
+position, kept under `split-v4` ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
+[ADR 0019](adr/0019-split-v4-second-test-task.md)). `mixed`
 is a `labels-v2` label value outside the four prediction classes. The test split contains
 `measured` runs only and is frozen, with its hash recorded, before any tuning. Label versions do
 not follow the schema's compatible-minor rule: any other label version needs a contract change.
@@ -185,7 +195,7 @@ within its protocol, with no deviation, counts. Proposed by Benoy Joseph (benoyj
 only through approval of PR #127 by the repository owner and sole CODEOWNER, Allen
 (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, this is a
 proposal. No A07 verdict recorded so far qualifies, so the file accepts none and the gate is
-`not_evaluated`. The declaration (`overhead-evidence-v2`) names:
+`not_evaluated`. The declaration (`overhead-evidence-v3`) names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record
