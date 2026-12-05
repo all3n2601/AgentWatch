@@ -482,6 +482,56 @@ def test_a_step_never_visible_is_counted_and_makes_the_result_inconclusive() -> 
     assert clock.now - 100.0 >= 60.0
 
 
+class StubWithUnsentRow(StubLiveApi):
+    """Also shows, in every run, a row for a step whose terminal event never went through the
+    proxy, as if the worker had attributed a step the tool could not see sent."""
+
+    def __call__(self, method: str, path: str, payload: bytes | None) -> bytes:
+        attributions = ATTRIBUTIONS.fullmatch(path.split("?", 1)[0])
+        if attributions:
+            run_id = attributions.group(1)
+            if all(row["record"]["step_id"] != "unsent-step" for row in self.rows[run_id]):
+                row = self.row(run_id, "unsent-step", "completed", len(self.rows[run_id]) + 1)
+                self.rows[run_id].append(row)
+        return super().__call__(method, path, payload)
+
+
+def test_a_row_for_a_step_never_seen_sent_makes_the_result_inconclusive() -> None:
+    report = measure(StubWithUnsentRow(), FakeLauncher(), runs_per_task=1)
+
+    assert report["status"] == "completed"
+    run_ids = [run["run_ids"][0] for run in report["agent_runs"]]
+    assert report["rows_without_terminal_sent"] == sorted(f"{run}/unsent-step" for run in run_ids)
+    # Every step the proxy saw was visible, but a step may be missing from the p95.
+    assert report["steps_never_visible"]["count"] == 0
+    assert report["client_latency_seconds"]["p95"] is not None
+    assert report["p95_within_limit"] is None
+
+
+class LauncherWithUnreadableBatch(FakeLauncher):
+    """Each agent also sends one records body the proxy cannot parse, before closing its run."""
+
+    def __call__(self, index: int, task: str, api_url: str) -> FakeAgent:
+        agent = super().__call__(index, task, api_url)
+
+        def unreadable() -> None:
+            path = f"/v1/live/runs/{agent.run_id}/records"
+            assert agent.proxy.handle("POST", path, b"{not json").status == 422
+
+        agent.actions.insert(len(agent.actions) - 1, unreadable)
+        return agent
+
+
+def test_a_body_the_proxy_cannot_parse_makes_the_result_inconclusive() -> None:
+    report = measure(StubLiveApi(), LauncherWithUnreadableBatch(), runs_per_task=1)
+
+    assert report["status"] == "completed"
+    assert report["proxy"]["unparsed_bodies"] == 2
+    assert report["rows_without_terminal_sent"] == []
+    assert report["steps_never_visible"]["count"] == 0
+    assert report["p95_within_limit"] is None
+
+
 @pytest.mark.parametrize(
     ("script", "message"),
     [

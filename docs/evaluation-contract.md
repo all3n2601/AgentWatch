@@ -217,9 +217,15 @@ synthetic workload does not measure the latency a served step sees, so `syntheti
 the field existed) cannot show that its run completed, so it is `not_evaluated` too; this is
 not tied to a new report version, because every such report on record is synthetic. Otherwise
 the gate is `not_evaluated` with the reason, as it is when the report's `model_states_seen`,
-`serving_key_changed` or `steps_never_visible` count is malformed. A failed run, a run that saw
-any model state other than the final ready one (`model_states_seen` must be exactly that
-state) or a changed serving key, or any step that never became visible is `inconclusive`. The
+`serving_key_changed` or `steps_never_visible` count, `rows_without_terminal_sent` list or
+`proxy.unparsed_bodies` count is malformed or missing. A failed run, a run that saw any model
+state other than the final ready one (`model_states_seen` must be exactly that state) or a
+changed serving key, any step that never became visible, any attribution row whose step's
+terminal event the tool never saw forwarded (`rows_without_terminal_sent` not empty), or any
+request or response body the tool's proxy could not parse (`proxy.unparsed_bodies` above 0)
+is `inconclusive`: each means a step may be missing from the p95. The last two conditions
+were added on 2026-12-05 at review, after the first real-pair session; that session's report
+has an empty list and 0. The
 nearest-rank p95 of client latency is recomputed from the report's steps and must match the
 value it records. With at least 30 steps, a p95 of at most 15.0 s passes and above it fails.
 Because the calibration version is fixed by `calibration.toml`, the report can be measured on
@@ -228,6 +234,15 @@ the calibrated pair and `make calibrate` run again with it. The committed report
 never count, and `make measure-attribution-latency` writes synthetic reports. A report of real
 agent runs comes from `agentwatch_worker.agent_run_latency`, which records a `status` and
 `synthetic_workload: false`.
+The committed real-pair report and its evidence are in
+[`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md).
+
+**What the latency measures.** The contract's statistic is the time "from step completion to
+a visible attribution". The gate measures it from just before the tool's recording proxy first
+forwards the request carrying a step's terminal event to the live API, on the tool's monotonic
+clock, to the first poll response holding that step's attribution. The agent's own time
+between finishing a step and sending that request (its batching and periodic flush) is not
+included, and a delivery retry counts against the latency.
 
 **Minimum steps:** a report with fewer than `MIN_LATENCY_STEPS` = 30 measured steps is
 `inconclusive`, whatever its p95. The floor was declared on 2026-12-04, before any report of a
