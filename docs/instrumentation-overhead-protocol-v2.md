@@ -127,10 +127,14 @@ keeps the deviation in the attempt notes.
 
 ## Clarifications (2026-12-05)
 
-Clarified after review, before any v2 verdict was accepted. Nothing had been measured under v2
-when these were written. They add detail and loosen nothing: the budget, decision rule, CV
-limit, coverage limits, 30-pair rule, attempt limits and measurement order are as declared on
-2026-12-04.
+Written on 2026-12-05 (12:47 to 12:52 UTC, commits `4c01cd9`, `f6f52f2` and `05575a9`), after
+review and after the v2 measurements. v2 was measured on 2026-12-04, 23:14 to 23:25 UTC. Its
+results, with the full attempt record, were committed and accepted by Benoy on PR #132 in
+`01d4071` (2026-12-04, 23:32 UTC). So every clarification in this section was written after
+those results were seen; the sections below say which ones. They add detail and loosen nothing:
+the budget, decision rule, CV limit, coverage limits, 30-pair rule, attempt limits and
+measurement order are as declared on 2026-12-04. Whether those results count as promotion
+evidence is decided by the acceptors named above, not by this PR.
 
 The text above differs from the declaration (commit `f3d07dc`) only in these later changes,
 none of which loosens a rule:
@@ -139,8 +143,10 @@ none of which loosens a rule:
   verdict-command paragraph, where `--acceptance-protocol` changed from defaulting to v2 to
   being required with no default; and the paragraph on recording a deviated attempt with
   `--deviated`.
-- 2026-12-05: the ownership wording in the status line, the pointer to measurement 2's probe set
-  below the measurements table, and the note in measurement 2's table cell.
+- 2026-12-05 (after the v2 results were committed): the ownership wording in the status line,
+  the pointer to measurement 2's probe set below the measurements table, the note in measurement
+  2's table cell, and this section's clarifications on probe sets, attempt counting, failed
+  host checks, infrastructure failures, measurement 3's DCGM/GPM choice and v2 versus v1.
 
 **Ownership.** On 2026-12-04 the status line read "Decided by Benoy (repository owner)". That
 was wrong: the repository owner and sole CODEOWNER is Allen (all3n2601). The status line now
@@ -182,6 +188,14 @@ with no probe metrics. A completed attempt with another probe set cannot support
 2's verdict, but it is still reported and still uses an attempt. "Not measurement 2" is never a
 reason to leave an attempt out.
 
+This rule was written on 2026-12-05, after the four GPU-argument Ollama attempts of
+2026-12-04 (23:16:32, 23:17:23, 23:22:32 and 23:23:24 UTC) had been run and reported. Applied
+to them, v2's measurement 2 went beyond the attempt limit: those four, then the two
+`resource-sampling-overhead-v1` attempts at 23:24:40 and 23:25:31 UTC, make six launched
+attempts against a limit of four, and none of the four was an infrastructure failure. The
+2026-12-04 record on PR #132 reports the four as "not counted"; this rule says they count. Whether the two later attempts can still be accepted is for
+the acceptors to decide on the PR that records the verdict, with this stated.
+
 **Measurement 3's probe set.** Measurement 3 runs the vLLM backend, so it records the 16
 `inference.vllm.*` metrics as well as the CPU and NVML ones. The text declared on 2026-12-04
 does not say whether DCGM (`--dcgm-url`) or GPM (`--gpm-file`) is on for measurement 3, and this
@@ -207,6 +221,9 @@ that the same across all of measurement 3's attempts.
   model server is not reachable when the attempt starts; a script fails because of a CRLF line
   ending or a typo; Docker is not running. A failure inside the measured workload, or in the
   profiler or sampler under test, is a crash. It does not allow an extra attempt.
+  The CRLF example was added on 2026-12-05, after protocol v3's first two Ollama attempts
+  failed on Windows line endings. v3 carries over these attempt rules, so this example classes
+  those two failures as infrastructure failures and gives v3 its extra two attempts.
 - Stopping an attempt and starting again until a clean run appears is refused. A stopped attempt
   is never replaced or left out; the next attempt takes the next number, within the limit of
   four.

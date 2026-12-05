@@ -455,7 +455,8 @@ These can be completed before adding an agent.
   rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
   sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
   the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
-  acceptance protocol. No v2 measurement yet.
+  acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
+  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
   2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
@@ -469,7 +470,9 @@ These can be completed before adding an agent.
   failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
   same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
   sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
-  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). Still no v2 measurement.
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
+  the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
+  that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
