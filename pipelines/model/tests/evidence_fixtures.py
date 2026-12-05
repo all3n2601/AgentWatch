@@ -136,6 +136,8 @@ def latency_report(
     state: str = "ready_not_promoted",
     serving_key_changed: bool = False,
     synthetic_workload: bool | None = False,
+    rows_without_terminal_sent: list[str] | None = None,
+    unparsed_bodies: int = 0,
 ) -> dict:
     """An attribution-latency-v1 report shaped like agentwatch_worker.agent_run_latency's."""
     values = latencies or [2.0 + index * 0.001 for index in range(LATENCY_STEPS)]
@@ -162,6 +164,8 @@ def latency_report(
             "max": max(values),
         },
         "steps_never_visible": {"count": never_visible, "step_ids": []},
+        "rows_without_terminal_sent": rows_without_terminal_sent or [],
+        "proxy": {"unparsed_bodies": unparsed_bodies, "upstream_errors": 0},
         "per_step": [
             {"step_id": f"synthetic-{index}", "client_latency_seconds": value}
             for index, value in enumerate(values)

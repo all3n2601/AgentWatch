@@ -849,6 +849,12 @@ def measure_agent_runs(
         [step.server_side_seconds for step in steps if step.server_side_seconds is not None]
     )
     sent = proxy.terminal_sends()
+    rows_without_terminal_sent = sorted(
+        f"{run_id}/{step_id}" for run_id, step_id in session.seen if (run_id, step_id) not in sent
+    )
+    # A row whose terminal event the proxy never saw forwarded, or a body it could not parse,
+    # means a step may be missing from the statistic: inconclusive, like a never-visible step.
+    unmeasured = len(never_visible) + len(rows_without_terminal_sent) + proxy.unparsed_bodies
     return header("completed", steps) | {
         "serving_key_changed": session.serving_keys_seen - {status.serving_key} != set(),
         "finished_at": finished_at.isoformat(),
@@ -858,7 +864,7 @@ def measure_agent_runs(
             "holding its attribution"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(client, len(never_visible)),
+        "p95_within_limit": p95_within_limit(client, unmeasured),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -870,11 +876,7 @@ def measure_agent_runs(
         "steps_visible_after_timeout": [
             step.name for step in steps if not step.visible and step.row_seen
         ],
-        "rows_without_terminal_sent": sorted(
-            f"{run_id}/{step_id}"
-            for run_id, step_id in session.seen
-            if (run_id, step_id) not in sent
-        ),
+        "rows_without_terminal_sent": rows_without_terminal_sent,
         "terminal_states": dict(sorted(Counter(step.terminal_state for step in steps).items())),
         "model_outcomes": dict(
             sorted(Counter(str(step.model_outcome) for step in steps if step.visible).items())
