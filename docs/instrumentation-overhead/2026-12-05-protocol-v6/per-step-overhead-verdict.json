@@ -1,0 +1,90 @@
+{
+  "bootstrap": {
+    "level": 0.95,
+    "method": "paired_bootstrap_percentile",
+    "resamples": 10000,
+    "seed": 0
+  },
+  "budget": {
+    "max_baseline_cv": 0.15,
+    "max_median_admission_overhead": 0.05,
+    "max_median_instrumentation_overhead": 0.05,
+    "min_completed_attempts": 2,
+    "min_pairs": 30
+  },
+  "contract": {
+    "sha256": "0981612d",
+    "status": "accepted",
+    "version": "opt-contract-v2"
+  },
+  "groups": [
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "baseline_cv": 0.1028423864097063,
+          "deviation": null,
+          "interval": [
+            -0.005217085013332845,
+            0.0005015510337822437
+          ],
+          "median_instrumented_seconds": 0.03202348948980216,
+          "median_uninstrumented_seconds": 0.03210805350681767,
+          "pairs": 30,
+          "reason": "Interval upper bound at most 0.05",
+          "relative_increase": -0.002633732281452472,
+          "source": "fix-mean-empty-20261205T195245Z-a4e6cf/overhead.json",
+          "source_sha256": "e2556266b07ec7ef5b0cb3e0589b233ad674054a22cca4fb5325e5a1d6fefde3",
+          "status": "completed",
+          "unpaired_repetitions": 0,
+          "verdict": "within_budget"
+        },
+        {
+          "attempt": 2,
+          "baseline_cv": 0.006021193098013025,
+          "deviation": null,
+          "interval": [
+            -0.0029840947290820097,
+            0.0030108298218691765
+          ],
+          "median_instrumented_seconds": 0.03213630999380257,
+          "median_uninstrumented_seconds": 0.03216725050879177,
+          "pairs": 30,
+          "reason": "Interval upper bound at most 0.05",
+          "relative_increase": -0.0009618638366601928,
+          "source": "fix-mean-empty-20261205T195310Z-5ece6e/overhead.json",
+          "source_sha256": "e0b99c0f3db8796cbf51f5990f39c7917df8d4c3395795dc7f509cabd847b73e",
+          "status": "completed",
+          "unpaired_repetitions": 0,
+          "verdict": "within_budget"
+        }
+      ],
+      "budget": 0.05,
+      "deviated": false,
+      "settings": {
+        "host_label": "rtx5070-laptop-wsl2",
+        "host_machine": "x86_64",
+        "host_system": "Linux",
+        "probe_metrics": [
+          "cpu.cgroup.psi.some.total_usec.v1",
+          "cpu.cgroup.throttled_usec.v1",
+          "cpu.cgroup.usage_usec.v1",
+          "cpu.psi.some.avg10.v1",
+          "cpu.psi.some.total_usec.v1"
+        ],
+        "protocol": "agent-overhead-v1",
+        "runner_version": "agent-runner-v6",
+        "sampling_interval_seconds": 0.25,
+        "task_id": "fix-mean-empty-r1"
+      },
+      "verdict": "within_budget"
+    }
+  ],
+  "limitations": [
+    "Judges saved measurements only; describes the measured hosts, not other hardware",
+    "A failed `overhead` command saves no file, so its failure is not in this report",
+    "Runner wall time only; server durations and sampler cost are reported by the measurement commands without a gate"
+  ],
+  "method": "overhead-verdict-v1",
+  "protocol": "instrumentation-overhead-acceptance-v6"
+}

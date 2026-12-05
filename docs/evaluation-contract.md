@@ -240,14 +240,16 @@ run close (`feature/overhead-protocol-v3`). It replaced protocol v3, whose Ollam
 inconclusive with no attempt left. (v1 was for `eval-contract-v3`, v2 for `eval-contract-v4`, v3
 and v4 for `eval-contract-v5` before any verdict was accepted, v5 for `eval-contract-v5` with the
 three verdicts, v6 for `eval-contract-v6` with none, and v7 for `eval-contract-v6` with the three
-protocol v4 verdicts.) `overhead-evidence-v9` (2026-12-05, `eval-contract-v7`) accepts none yet:
-models trained on `step-features-v3` data use `agent-runner-v6`, whose model server edge readings
-no earlier verdict measured. It requires the three measurements of protocol v6
-([`instrumentation-overhead-acceptance-v6`](instrumentation-overhead-protocol-v6.md)), which
-re-measures protocol v5 under its rules after v5's measurement 1 ended inconclusive; v8 required
-v5's and accepted none:
+protocol v4 verdicts.) The live declaration is `overhead-evidence-v10` (2026-12-05), for
+`eval-contract-v7`: models trained on `step-features-v3` data use `agent-runner-v6`, whose model
+server edge readings no earlier verdict measured. It requires the three measurements of protocol
+v6 ([`instrumentation-overhead-acceptance-v6`](instrumentation-overhead-protocol-v6.md)), which
+re-measures protocol v5 under its rules after v5's measurement 1 ended inconclusive:
 `agent-overhead-v1`, `resource-sampling-overhead-v3` (GPU Ollama with the reader) and
-`resource-sampling-overhead-v4` (vLLM with DCGM, GPM and the reader). `overhead-evidence-v7` is
+`resource-sampling-overhead-v4` (vLLM with DCGM, GPM and the reader). v10 accepts the three
+verdicts measured on 2026-12-05 under protocol v6
+([evidence](instrumentation-overhead/2026-12-05-protocol-v6/README.md)), which Benoy accepted
+that day. v8 required v5's measurements and v9 protocol v6's; both accepted none. `overhead-evidence-v7` is
 kept as `pipelines/model/overhead-evidence-v7.toml` for calibrations under
 `evaluation-contract-v6.toml`. The declaration
 names:

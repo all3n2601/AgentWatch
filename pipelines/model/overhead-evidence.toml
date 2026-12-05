@@ -30,8 +30,11 @@
 # (docs/instrumentation-overhead-protocol-v5.md). v9 (2026-12-05, Benoy, before any measurement
 # under protocol v6) replaces v8, which accepted no verdict: protocol v5's measurement 1 ended
 # inconclusive with no attempt left, so v9 requires the same three measurements under protocol v6
-# (docs/instrumentation-overhead-protocol-v6.md) and accepts none yet.
-version = "overhead-evidence-v9"
+# (docs/instrumentation-overhead-protocol-v6.md) and accepts none yet. v10 (2026-12-05, Benoy)
+# accepts the three verdicts measured that day under protocol v6
+# (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md); it keeps v9's required
+# measurements.
+version = "overhead-evidence-v10"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
 evaluation_contract = "eval-contract-v7"
@@ -50,7 +53,29 @@ required = [
   # 3. Sustained sampling and edge readings against vLLM at its cfg-default settings.
   { protocol = "resource-sampling-overhead-v4", host_label = "rtx5070-laptop-wsl2" },
 ]
-accepted = []
+[[accepted]]
+sha256 = "4e45dae2e7448858b0b71d118400061c46f56b585448877684043c50c496bb42"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "agent-overhead-v1"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 1, per-step instrumentation: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Protocol v5's measurement 1 was inconclusive (attempt 1's baseline CV 0.168 above 0.15) with no attempt left; it is reported, not accepted, and v6 was declared before this measurement."
+
+[[accepted]]
+sha256 = "e9e383952154e8245d3c35ac0a54836c24943e854dfd217a5597c14a44369932"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v3"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 2, GPU Ollama with the model server cgroup reader and no DCGM URL or GPM file: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads."
+
+[[accepted]]
+sha256 = "5cb294f24399ec1552893cb8227d309998cf5778a45b7393bae992a7768bd345"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v4"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes and the model server cgroup reader: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads."
 
 # Each accepted verdict group replaces `accepted = []` with one table like this:
 # [[accepted]]

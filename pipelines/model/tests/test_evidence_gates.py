@@ -99,7 +99,7 @@ V5_ACCEPTED = {
 
 
 V7_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-05"
-# overhead-evidence-v7, kept beside the live overhead-evidence-v9 for eval-contract-v6 (ADR 0022).
+# overhead-evidence-v7, kept beside the live overhead-evidence-v10 for eval-contract-v6 (ADR 0022).
 V7_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v7.toml"
 V6_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v6.toml"
 # The SHA-256 of each protocol v4 verdict file overhead-evidence-v7 accepts.
@@ -119,23 +119,54 @@ V7_ACCEPTED = {
 }
 
 
-def test_the_committed_declaration_requires_the_edge_reading_protocols_and_accepts_none(contract):
-    """overhead-evidence-v9, for eval-contract-v7, requires sampling measured with the model
-    server edge readings (protocols v3 and v4 of sampling, acceptance v6, which re-measures v5);
-    nothing is accepted yet, so the gate cannot pass, and the protocol v4 verdicts accepted for v6
-    do not count."""
+V10_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-05-protocol-v6"
+# The SHA-256 of each protocol v6 verdict file overhead-evidence-v10 accepts.
+V10_ACCEPTED = {
+    "per-step-overhead-verdict.json": (
+        "agent-overhead-v1",
+        "4e45dae2e7448858b0b71d118400061c46f56b585448877684043c50c496bb42",
+    ),
+    "ollama-v3-overhead-verdict.json": (
+        "resource-sampling-overhead-v3",
+        "e9e383952154e8245d3c35ac0a54836c24943e854dfd217a5597c14a44369932",
+    ),
+    "vllm-overhead-verdict.json": (
+        "resource-sampling-overhead-v4",
+        "5cb294f24399ec1552893cb8227d309998cf5778a45b7393bae992a7768bd345",
+    ),
+}
+
+
+def test_the_committed_declaration_accepts_protocol_v6s_three_measurements(contract):
+    """overhead-evidence-v10, for eval-contract-v7, accepts the protocol v6 verdicts, measured
+    with the model server edge readings (protocols v3 and v4 of sampling); the protocol v4
+    verdicts accepted for eval-contract-v6 do not count."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v9"
+    assert selection.version == "overhead-evidence-v10"
     assert selection.evaluation_contract == contract.version == "eval-contract-v7"
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v6"
-    assert [(need.protocol, need.host_label) for need in selection.required] == [
+    required = [(need.protocol, need.host_label) for need in selection.required]
+    assert required == [
         ("agent-overhead-v1", LAPTOP),
         ("resource-sampling-overhead-v3", LAPTOP),
         ("resource-sampling-overhead-v4", LAPTOP),
     ]
-    assert selection.accepted == ()
+    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
+    # Declared but not given: nothing is counted.
     gate = overhead_gate(contract, selection, [])
-    assert gate["outcome"] == "not_evaluated"
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
+    # The committed protocol v6 verdict files are the accepted ones, and together they pass.
+    files = [V10_VERDICTS / name for name in V10_ACCEPTED]
+    assert {path.name: sha256_of(path) for path in files} == {
+        name: sha for name, (_, sha) in V10_ACCEPTED.items()
+    }
+    assert {(entry.protocol, entry.sha256) for entry in selection.accepted} == set(
+        V10_ACCEPTED.values()
+    )
+    passed = overhead_gate(contract, selection, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    # The verdicts overhead-evidence-v7 accepted for eval-contract-v6 are given but not counted.
     v7_files = [V7_VERDICTS / name for name in V7_ACCEPTED]
     given = overhead_gate(contract, selection, v7_files)
     assert given["outcome"] == "not_evaluated"

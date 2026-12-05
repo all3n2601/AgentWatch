@@ -441,7 +441,7 @@ These can be completed before adding an agent.
   `compute_feature_rows_v3`; `split-v7` (`split-assignment-v7.toml`) is `split-v6` splitting
   `step-features-v3` rows; `eval-contract-v7` pins `steps-v1.5`, keeps every threshold and
   reports, never gates, `cpu_sandbox_recall_by_model_server_reading`; `overhead-evidence-v9`
-  requires protocol v6's three measurements and accepts none; overhead protocol v5 is declared,
+  required protocol v6's three measurements and accepted none (v10 accepts them, below); overhead protocol v5 is declared,
   with `sampling-overhead --model-server-cgroup-reader` running `resource-sampling-overhead-v3`
   (or `-v4` with service probes); the attribution package serves 20-input pairs on
   `step-features-v3` rows beside 18-input pairs on `step-features-v2` rows, the worker and web
@@ -459,8 +459,15 @@ These can be completed before adding an agent.
   0.15; attempt 2 +0.31%), `resource-sampling-overhead-v3` within budget (+0.21%, -0.87%) and
   `-v4` within budget (+1.62%, +1.42%). Benoy approved protocol v6, which re-measures all three
   under v5's rules (`docs/instrumentation-overhead-protocol-v6.md`).
-  Open: the protocol v6 measurement; versioning dataset v6 and `split-v7`; and model training and
-  evaluation 3.
+  2026-12-05: protocol v6 was measured (19:52 to 19:58 UTC) from a clean clone at `a734b39`
+  with a passing host check before every attempt and no deviated attempt: `agent-overhead-v1`
+  within budget (-0.26%, -0.10%), `resource-sampling-overhead-v3` within budget (-0.67%,
+  -1.17%) and `-v4` within budget (+1.35%, +1.28%), each sampling attempt with a resolved model
+  server identity and 60 reads. Benoy accepted the three verdicts; `overhead-evidence-v10`
+  accepts them by SHA-256 (`4e45dae2e744…`, `e9e383952154…`, `5cb294f24399…`;
+  `docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md`,
+  `pipelines/model/tests/test_evidence_gates.py`).
+  Open: versioning dataset v6 and `split-v7`; and model training and evaluation 3.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

@@ -97,10 +97,10 @@ def test_v7_changes_only_the_version_schema_split_and_reported_metric():
     assert v7 == v6
 
 
-def test_the_overhead_evidence_is_declared_for_eval_contract_v7_and_accepts_nothing_yet():
+def test_the_overhead_evidence_is_declared_for_eval_contract_v7():
     declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
-        "version": "overhead-evidence-v9",
+        "version": "overhead-evidence-v10",
         "evaluation_contract": "eval-contract-v7",
         "acceptance_protocol": "instrumentation-overhead-acceptance-v6",
         # Sampling is measured again with the model server edge readings (protocols v3, v4).
@@ -112,8 +112,13 @@ def test_the_overhead_evidence_is_declared_for_eval_contract_v7_and_accepts_noth
                 "resource-sampling-overhead-v4",
             )
         ],
-        "accepted": [],
+        "accepted": declaration["accepted"],
     }
+    assert [entry["protocol"] for entry in declaration["accepted"]] == [
+        "agent-overhead-v1",
+        "resource-sampling-overhead-v3",
+        "resource-sampling-overhead-v4",
+    ]
 
 
 def test_split_v7_is_partitioned_with_split_v3_rules():
