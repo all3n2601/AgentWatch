@@ -131,7 +131,7 @@ def evaluate(candidates: Path, calibrated: Path, bias_report: Path | None) -> di
     if bias == "fail":
         reasons.append("the bias check fails on test")
     if blocks:
-        reasons.append("it blocks promotion (contract gates not evaluated)")
+        reasons.append("it blocks promotion (a contract gate did not pass)")
     identity = {
         "training_version": training_version,
         "calibration_version": field(calibration, "version", where="calibration.json"),
