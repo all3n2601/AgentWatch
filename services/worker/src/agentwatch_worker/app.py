@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg.errors import LockNotAvailable
 
+from agentwatch_worker.admin_analysis_api import router as admin_analysis_router
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
@@ -67,6 +68,7 @@ app.include_router(attribution_router)
 app.include_router(analysis_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(admin_analysis_router)
 app.include_router(enterprise_router)
 app.add_exception_handler(IdentityError, identity_error_response)
 app.add_middleware(LiveBodyLimit)

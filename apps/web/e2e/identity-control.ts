@@ -16,6 +16,7 @@ import {
   scored,
 } from "./fixtures/attributions";
 import { at, fixtureRun, newRunId, snapshot, stepEvent } from "./live-runs";
+import type { AnalysisMode } from "./fixture-identity";
 
 // Controls for the web-auth fixture API (the second instance of e2e/fixture-api.ts), used by
 // auth.spec.ts, admin.spec.ts and auth-layout.spec.ts. Every account and token is synthetic.
@@ -207,6 +208,18 @@ export async function takeAuthLiveListDown(request: APIRequestContext) {
 export async function takeAuthLiveCountsDown(request: APIRequestContext) {
   const response = await request.post(`${CONTROL_URL}/live-counts-down`);
   if (!response.ok()) throw new Error("Taking the live run counts down failed");
+}
+
+/** What the scripted worker's `/v1/admin/analysis/*` answers until the next reset. */
+export async function setAnalysisMode(
+  request: APIRequestContext,
+  mode: AnalysisMode,
+) {
+  const response = await request.put(`${CONTROL_URL}/identity/analysis`, {
+    data: { mode },
+  });
+  if (!response.ok())
+    throw new Error(`Setting the analysis mode ${mode} failed`);
 }
 
 /** The audit actions recorded so far, oldest first. */

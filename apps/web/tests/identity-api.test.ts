@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  scriptedCustomerHealth,
+  scriptedServerLoad,
+} from "../e2e/fixtures/admin-analysis";
 import { createIdentityApi } from "../lib/identity-api";
 
 const BASE = "http://worker.test:8090";
@@ -336,6 +340,33 @@ test("identifiers are encoded into paths so they cannot add path segments", asyn
     calls[0]?.url,
     `${BASE}/v1/admin/enterprises/..%2Fadmin%2Fusers/keys`,
   );
+});
+
+test("the admin analyses read their openapi paths and reject a drifted shape", async () => {
+  const now = new Date("2026-12-03T12:00:00Z");
+  const { api, calls } = clientReturning((call) =>
+    json(
+      call.url.includes("customer-health")
+        ? scriptedCustomerHealth(now)
+        : scriptedServerLoad(now, 30),
+    ),
+  );
+  const health = await api.customerHealth();
+  assert.equal(health.ok, true);
+  assert.equal(calls[0]?.url, `${BASE}/v1/admin/analysis/customer-health`);
+  assert.equal(calls[0]?.init.method, "GET");
+  const load = await api.serverLoad(30);
+  assert.equal(load.ok && load.data.window.days, 30);
+  assert.equal(calls[1]?.url, `${BASE}/v1/admin/analysis/server-load?days=30`);
+
+  const drifted = clientReturning(() =>
+    json({ ...scriptedServerLoad(now), totals: { records: -1 } }),
+  );
+  const refused = await drifted.api.serverLoad(90);
+  assert.equal(!refused.ok && refused.kind, "invalid_response");
+  const forbidden = clientReturning(() => json({ detail: "Forbidden" }, 403));
+  const denied = await forbidden.api.customerHealth();
+  assert.equal(!denied.ok && denied.kind, "forbidden");
 });
 
 test("a trailing slash on the base URL does not double up", async () => {

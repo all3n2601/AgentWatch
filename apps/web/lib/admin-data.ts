@@ -1,3 +1,4 @@
+import type { CustomerHealth, ServerLoad } from "./admin-analysis-schema";
 import type {
   AdminUser,
   AuditEvent,
@@ -211,6 +212,25 @@ export async function loadEnterpriseRunsWith(
       hasMore: runs.length > RECENT_RUN_LIMIT || next_cursor !== null,
     },
   };
+}
+
+/** Customer health as the worker judged it; `unavailable` is not the same as no companies. */
+export async function loadCustomerHealthWith(
+  identity: Pick<IdentityApi, "customerHealth">,
+): Promise<Loaded<CustomerHealth>> {
+  const result = await identity.customerHealth();
+  if (!result.ok) return unavailable("Customer health", result, "read");
+  return { status: "ok", data: result.data };
+}
+
+/** Server load over `days` whole UTC days; `unavailable` is not the same as no reports. */
+export async function loadServerLoadWith(
+  identity: Pick<IdentityApi, "serverLoad">,
+  days: number,
+): Promise<Loaded<ServerLoad>> {
+  const result = await identity.serverLoad(days);
+  if (!result.ok) return unavailable("Server load", result, "read");
+  return { status: "ok", data: result.data };
 }
 
 const AUDIT_CURSOR = /^[1-9]\d{0,15}$/;

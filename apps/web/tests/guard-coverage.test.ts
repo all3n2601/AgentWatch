@@ -43,7 +43,11 @@ test("the admin-only pages require a platform admin", () => {
 
 test("every admin page requires a platform admin first", () => {
   const pages = files(path.join(APP, "(workspace)", "admin"), /^page\.tsx$/);
-  assert.equal(pages.length, 3, "admin, enterprise detail and audit pages");
+  assert.equal(
+    pages.length,
+    5,
+    "admin, enterprise detail, customer health, server load and audit pages",
+  );
   for (const page of pages) {
     const source = read(page);
     // The page component itself; a Suspense body above it may load data after the guard ran.

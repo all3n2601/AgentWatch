@@ -522,6 +522,10 @@ enterprise, but a run moved by hand in SQL keeps its old enterprise in the roll-
 `live_record_minutes`: the foreign key takes a key-share lock on the run's `live_runs` row and
 never rewrites it (`test_ingest_rollup.py`).
 
+The roll-up records what was stored, not how the server coped: no request timings, rejected
+requests, CPU or memory are collected, so Server load is volume, not strain (see the known gap
+in the [operator runbook](enterprise-accounts.md#known-limits)).
+
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,
 rollback, cancellation, gaps, late evidence, availability, pagination, concurrent creation

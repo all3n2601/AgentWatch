@@ -539,6 +539,58 @@ email, target and detail. Tokens and passwords are never recorded, and the page 
 secret-looking detail values as a second line of defence. Failed sign-ins also land here and are
 unbounded (ADR 0016, gap 12).
 
+## Customer health and Server load
+
+Two read-only analyses sit in the Admin area beside Enterprises and the Audit log, for platform
+admins only (a member gets `404`; the worker routes `GET /v1/admin/analysis/customer-health` and
+`/server-load` refuse members and SDK keys with `403`). Each tab leads with a one-sentence
+answer that carries the real numbers, and ends with a "How to read this" line.
+
+**Customer health** (`/admin/health`) has one row per company, worst first:
+
+- *Who needs help*: the status, the rule that decided it, why, and the suggested next action.
+  The worker judges on the real calendar, at the moment of the request, by rules R1 to R11 (the
+  first that matches wins) plus key risk F, all listed under *Why this status?* with the
+  thresholds the worker used (`services/worker/src/agentwatch_worker/customer_health.py`). A
+  week is the 7 days ending now. "Older than" comparisons are strict: an invite open exactly
+  2 days is not yet stuck.
+- *Journeys*: an adoption funnel (how many companies reached each step and the median time it
+  took) and each company's steps (created, first invite, first accepted invite, first SDK key,
+  first run, runs every week) with the real time between them.
+- *Activity*: for companies with keys or runs, runs this week against last week, this week's
+  failed share against the company's own share over the 4 weeks before (unknown with fewer than
+  5 finished runs, shown as a dash, never 0%), the typical run time (median, from each run's own
+  monotonic clock, of up to the newest 200 runs each company completed this week), people signed
+  in in the last 7 days and keys used in the last 7 days. The 200 is per company, so a busy company
+  cannot leave a quieter one unmeasured; the cost therefore grows with the number of companies,
+  and run times that the worker cannot read within 2 s show as "Unavailable" ("could not be read
+  in time") while every other figure and status is still shown.
+- Runs with no company (the platform's own producers) get their own row, judged by the same
+  activity rules.
+
+Limits that are stated on the page: a key's `last_used_at` keeps only its latest use and is
+refreshed at most every 300 seconds, so "keys used" counts keys last used in the last 7 days, not
+every key used in them. Runs record neither the person nor the key that sent them, so the page
+never says who ran what. A sign-in is a session being created; the last sign-in of a person
+with no session is not known.
+
+**Server load** (`/admin/load`) covers the last 90 whole UTC days by the server's receive time:
+
+- *Over time*: reports per day (resource samples and step events) and a day by hour grid.
+- *Senders and bursts*: each company's share of reports and payload size (Unassigned is the
+  platform's producers), and the 6 busiest minutes with the runs and tasks that caused them,
+  against a typical busy minute (the median minute that had any reports).
+- *Storage*: the weight of a typical finished run per declared sampling interval (every record
+  of each run that sent any in the period, so a run that began before it is not cut), each
+  sender's share of payload bytes, payload stored (all time) and the records table on disk, and a
+  stored-payload chart whose dotted fan is an estimate: it repeats the quietest, average and
+  busiest of the last complete weeks (up to 4) for 4 weeks, and is not drawn without a complete
+  week. Payload sizes are `pg_column_size` sums, an approximation of disk use.
+
+It is volume, not strain, and the page says so: see the known limits. The figures come from
+`live_record_minutes`, kept at ingestion ([live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009),
+which also has its check and rebuild commands).
+
 ## Behind a reverse proxy or CDN
 
 Server Actions (sign-in, sign-out, the admin and key forms) are protected by Next.js comparing
@@ -657,6 +709,14 @@ Read these before exposing the app to an enterprise.
   load limit and the reuse window (see above).
 - Per-source login rate limiting is not built (needs the web server to forward the client
   address as a trusted principal).
+- Server load is volume, not strain. The worker collects no request timings, rejected requests
+  (they leave no row), CPU or memory, so the page cannot say whether the server was slow or
+  overloaded. Collecting those (the "P1-collect" follow-up) is not built.
+- Customer health and Server load are computed on every page load (about 0.4 s and 0.07 s on a
+  copy with 1.8 million records); they are not cached, and the cost of Customer health at many
+  enterprises is not measured (its run times give up after 2 s and show as Unavailable instead
+  of failing the page). Server load needs migration `0009`; records written by an
+  application without it are not counted until `ingest_rollup rebuild` runs.
 - The browser checks use a scripted worker; the real worker was exercised by hand once (see the
   checklist for the date and what was covered, and what was not). No load or latency
   measurement of sign-in or of the per-request session lookup exists.

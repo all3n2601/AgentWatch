@@ -214,6 +214,57 @@ summary:focus-visible {
   outline-offset: 3px;
 }
 
+/* A table that becomes one card per row on narrow screens; each cell names its column with
+   data-label, so a 390 px phone reads "Status: Stuck before first run" instead of scrolling. */
+.aw-stack-table th,
+.aw-stack-table td {
+  padding: 10px 12px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--table-row-border);
+}
+.aw-stack-table thead th {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--table-header-bg);
+}
+.aw-stack-table tbody th {
+  font-weight: 400;
+}
+@media (max-width: 47.999rem) {
+  .aw-stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .aw-stack-table,
+  .aw-stack-table tbody,
+  .aw-stack-table tr,
+  .aw-stack-table th,
+  .aw-stack-table td {
+    display: block;
+    width: 100%;
+  }
+  .aw-stack-table tr {
+    padding-block: 8px;
+    border-bottom: 1px solid var(--table-row-border);
+  }
+  .aw-stack-table tbody th,
+  .aw-stack-table tbody td {
+    padding: 4px 4px;
+    border-bottom: 0;
+  }
+  .aw-stack-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 500;
+  }
+}
+
 /* Dense variant for small panels. */
 .aw-dense th {
   padding: 6px 12px;

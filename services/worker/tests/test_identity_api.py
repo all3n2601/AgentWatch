@@ -61,6 +61,8 @@ EXPECTED_ROUTES = {
     ("POST", INVITES),
     ("POST", "/v1/admin/keys/{key_id}/revoke"),
     ("GET", AUDIT),
+    ("GET", "/v1/admin/analysis/customer-health"),
+    ("GET", "/v1/admin/analysis/server-load"),
     ("GET", OWN_KEYS),
     ("POST", OWN_KEYS),
     ("POST", OWN_KEYS + "/{key_id}/revoke"),
