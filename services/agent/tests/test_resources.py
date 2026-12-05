@@ -429,13 +429,14 @@ class FailingProbe:
     metrics = (("gpu.nvml.utilization.gpu.v1", "percent"),)
     scope = "test double"
 
-    def __init__(self, good_reads):
+    def __init__(self, good_reads, error=None):
         self.good_reads = good_reads
+        self.error = error or RuntimeError("probe bug")
         self.closed = 0
 
     def read(self):
         if self.good_reads == 0:
-            raise RuntimeError("probe bug")
+            raise self.error
         self.good_reads -= 1
         return [(self.metrics[0], (1.0, "measured", None))]
 
@@ -466,6 +467,23 @@ def test_a_failing_final_round_is_reported_and_raised_through_error():
     assert len(final["ticks"]) == 1 and len(samples) == 1
     assert isinstance(instance.error, RuntimeError)
     assert probe.closed == 1
+
+
+def test_an_interrupted_final_round_still_closes_every_probe_once():
+    device = FakeGpu()
+    interrupted = FailingProbe(good_reads=1, error=KeyboardInterrupt())
+    instance, _ = started_sampler([interrupted, GpuProbe(GPU_RESOURCE, lambda: device)])
+    with pytest.raises(KeyboardInterrupt):
+        instance.stop()
+    final = instance.summary()["final_round"]
+    assert (final["status"], final["reason"]) == (
+        "failed",
+        "The final round raised KeyboardInterrupt",
+    )
+    # The interrupt propagates; it is not recorded as a sampler error for the run to re-raise.
+    assert instance.error is None
+    instance.stop()
+    assert (interrupted.closed, device.closed) == (1, 1)
 
 
 def test_stopping_a_sampler_that_never_started_takes_no_round():

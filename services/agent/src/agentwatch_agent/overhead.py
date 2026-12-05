@@ -144,6 +144,16 @@ def _end_step(recorder: StepRecorder, step: Step | None, state: str, reason: str
             recorder.fail(step, reason)
 
 
+def _end_after_error(recorder: StepRecorder, step: Step, error: BaseException) -> None:
+    """End `step` as `error` decides; a failure to record that is noted on `error`, so the
+    measurement's own error (and with it cancelled or failed) is what propagates."""
+    try:
+        _end_step(recorder, step, *_ending(error))
+    # Attached to the original error, which the caller re-raises.
+    except Exception as end_error:  # noqa: BLE001
+        error.add_note(f"The step could not be ended: {end_error!r}")
+
+
 def _close_unfinished(
     recorder: StepRecorder,
     open_step: Step | None,
@@ -281,14 +291,14 @@ def measure_overhead(
         flusher = PeriodicFlusher(delivery, FLUSH_INTERVAL_SECONDS)
         with flusher, sampler:
             open_step = recorder.submit(f"overhead-{index}", "tool", parent=None, resource=host)
-            recorder.start(open_step)
             try:
+                recorder.start(open_step)
                 wall = workload()
+                recorder.complete(open_step)
             except BaseException as error:
                 # Ended before the sampler stops, so its final round follows the step's end.
-                _end_step(recorder, open_step, *_ending(error))
+                _end_after_error(recorder, open_step, error)
                 raise
-            recorder.complete(open_step)
             open_step = None
         # A dead flusher or sampler would silently remove instrumentation work and understate
         # the overhead, so either one ends the measurement.

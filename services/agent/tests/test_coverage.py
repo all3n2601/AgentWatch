@@ -524,7 +524,7 @@ def test_report_covers_a_test_double_runner_run(mean_task, server, tmp_path):
     assert report["method"] == "coverage-v6"
     assert report["run_id"] == str(outcome.run_id)
     # Every sampled resource's final round comes at or after the last step's finish.
-    assert report["final_round_evidence"] == "recorded"
+    assert report["final_round_evidence"] == "expected"
     last_finish = max(
         entry["window"]["finished_tick_ns"] for entry in report["steps"] if entry["window"]
     )
@@ -607,9 +607,32 @@ def test_sampling_is_judged_against_the_declared_coverage_limits(tmp_path):
     assert limits["measured_gaps"] == 20 and limits["unsampled_resources"] == []
     assert limits["checks"]["interval_median"]["value"] == pytest.approx(0.1)
     assert report["short_steps"] == {"executed": 2, "shorter_than_interval": 1, "share": 0.5}
-    # Runners before agent-runner-v5 took no final round, and their evidence lists none.
-    assert report["final_round_evidence"] == "not_recorded"
+    # The fixture records no runner version, so whether a final round was due is unknown.
+    assert report["final_round_evidence"] == "unknown"
     assert [entry["final_round"] for entry in report["sampling"]] == [None, None]
+
+
+def v5_configuration(interval=0.1, version="agent-runner-v5"):
+    return {"sampling_interval_seconds": interval, "runner_version": version}
+
+
+@pytest.mark.parametrize(
+    ("version", "expectation"),
+    [
+        ("agent-runner-v5", "expected"),
+        ("agent-runner-v12", "expected"),
+        ("agent-runner-v4", "not_expected"),
+        ("not-a-runner", "unknown"),
+    ],
+)
+def test_final_round_evidence_follows_the_runner_version_not_the_keys(
+    tmp_path, version, expectation
+):
+    # A run that failed before its sampler was built has no sampling summary at all; a v5 run
+    # like that must not look like one from an earlier runner.
+    extra = {"configuration": v5_configuration(version=version), "resource_sampling": None}
+    report = coverage_report(write_run(tmp_path, [], evidence_extra=extra))
+    assert report["final_round_evidence"] == expectation
 
 
 def final_tick(resource_id, tick):
@@ -634,9 +657,9 @@ def test_a_final_round_is_reported_apart_from_the_sampling_cadence(tmp_path):
             "ticks": [final_tick("host-1", 1040 * MS), final_tick("gpu-1", 1030 * MS)],
         },
     }
-    extra = {"resource_sampling": sampling}
-    report = coverage_report(write_run(tmp_path, records, interval=0.1, evidence_extra=extra))
-    assert report["final_round_evidence"] == "recorded"
+    extra = {"configuration": v5_configuration(), "resource_sampling": sampling}
+    report = coverage_report(write_run(tmp_path, records, evidence_extra=extra))
+    assert report["final_round_evidence"] == "expected"
     gpu, host = only(report["sampling"], "gpu-1"), only(report["sampling"], "host-1")
     # Counted on the cadence, the 30 and 40 ms gaps would be early rounds.
     for entry in (gpu, host):

@@ -31,7 +31,11 @@ from agentwatch_sdk.live import ResourceRegistration
 from agentwatch_worker.nvml import NvmlDevice
 
 from agentwatch_agent.clock import MonotonicClock
-from agentwatch_agent.config import DEFAULT_CHAT_OPTIONS, DEFAULT_SAMPLING_INTERVAL_SECONDS
+from agentwatch_agent.config import (
+    DEFAULT_CHAT_OPTIONS,
+    DEFAULT_SAMPLING_INTERVAL_SECONDS,
+    RUNNER_VERSION,
+)
 from agentwatch_agent.delivery import Journal
 from agentwatch_agent.model import chat_payload
 from agentwatch_agent.overhead import merged_availability
@@ -249,6 +253,9 @@ def _report(
     return {
         "protocol": PROTOCOL,
         "recorded_at": datetime.now(UTC).isoformat(),
+        # From agent-runner-v5 each sampler takes a final round (`sampling.final_rounds`), which
+        # the protocol string does not show; the runner version tells the attempts apart.
+        "runner_version": RUNNER_VERSION,
         "task_id": task.task_id,
         "model": model,
         "request_sha256": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),

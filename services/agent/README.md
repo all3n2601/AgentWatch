@@ -465,8 +465,10 @@ the last scheduled round is usually shorter than one interval and would count as
 round. A `sampling` entry therefore excludes the final round, identified by the ticks the
 evidence lists under `final_round`, from its interval statistics and reports it as
 `final_round` (`tick_ns` and `seconds_after_last_scheduled_round`). Its readings still join
-step windows like any other. `final_round_evidence` is `not_recorded` for evidence from earlier
-runners, which took no final round.
+step windows like any other. `final_round_evidence` follows the configuration's runner
+version, not which keys the evidence holds: `expected` from agent-runner-v5 (a run that failed
+before its sampler was built has no final round even so), `not_expected` for earlier runners,
+which took none, and `unknown` without a recorded runner version.
 
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
@@ -487,8 +489,9 @@ journaled as in a run). It reports wall-time and Ollama-duration medians and p90
 token counts, and the sampler's per-round cost, in `.data/sampling-overhead/`. Each sampled
 request's samplers also take their final round after the request; `sampling.rounds` and the
 per-round cost include it, `sampling.final_rounds` counts it, and `sampling_coverage` leaves it
-out of the intervals. This output records no runner version, so results from before this
-change cannot be told apart by `runner_version`; `final_rounds` is absent from them. The command
+out of the intervals. The protocol string is unchanged, so the output records `runner_version`
+(agent-runner-v5 and later take the final round); earlier outputs have neither `runner_version`
+nor `final_rounds`. The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
 

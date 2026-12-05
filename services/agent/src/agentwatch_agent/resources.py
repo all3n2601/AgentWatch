@@ -410,16 +410,20 @@ class ResourceSampler:
         probe_ticks: list[dict] = []
         try:
             self._read_round(probe_ticks)
-        # Like a failed scheduled round: the caller fails the run on `error`.
-        except Exception as error:  # noqa: BLE001
-            self.error = error
-            return {
+        except BaseException as error:
+            self._final_round = {
                 "status": "failed",
                 "reason": f"The final round raised {type(error).__name__}",
                 # The probes read before the failure; some of their records were emitted.
                 "ticks": probe_ticks,
                 "seconds_after_last_scheduled_round": None,
             }
+            # An interrupt (KeyboardInterrupt) propagates; anything else is reported like a
+            # failed scheduled round, and the caller fails the run on `error`.
+            if not isinstance(error, Exception):
+                raise
+            self.error = error
+            return self._final_round
         self._record_cost(wall_started, cpu_started)
         previous = self._round_ticks[-1] if self._round_ticks else None
         first = probe_ticks[0]["tick_ns"] if probe_ticks else None
@@ -460,21 +464,25 @@ class ResourceSampler:
                 return
             self._stopped = True
         self._stop.set()
-        if self._thread.ident is None:
-            self._final_round = _final_round_not_taken("Sampling never started")
-        else:
+        started = self._thread.ident is not None
+        if started:
             self._thread.join(timeout=STOP_JOIN_TIMEOUT_SECONDS)
             if self._thread.is_alive():
                 self._final_round = _final_round_not_taken(
                     f"The sampling thread did not stop within {STOP_JOIN_TIMEOUT_SECONDS} s"
                 )
                 return
-            if self.error is not None:
+        try:
+            if not started:
+                self._final_round = _final_round_not_taken("Sampling never started")
+            elif self.error is not None:
                 self._final_round = _final_round_not_taken("The sampling thread had failed")
             else:
                 self._final_round = self._take_final_round()
-        for probe in self.probes:
-            probe.close()
+        # Even when the final round is interrupted, every probe closes, once.
+        finally:
+            for probe in self.probes:
+                probe.close()
 
     def __exit__(self, *_):
         self.stop()
@@ -489,7 +497,8 @@ class ResourceSampler:
             "declared_interval_seconds": self.interval_seconds,
             # Scheduled rounds only; the final round is reported under `final_round`.
             **interval_summary(ticks, self.interval_seconds),
-            # Every round read in full, scheduled and final; availability counts cover these.
+            # Every round read in full, scheduled and final. A final round that failed partway
+            # is not counted here, but the readings it took are in the availability counts.
             "rounds_read": len(walls),
             # None until the sampler is stopped.
             "final_round": self._final_round,

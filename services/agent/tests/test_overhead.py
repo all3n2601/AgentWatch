@@ -13,6 +13,7 @@ from agentwatch_agent.overhead import (
 from agentwatch_agent.sampling_limits import INTERVAL_FIELDS, judge_sampling
 from agentwatch_agent.session import CancellationState
 from agentwatch_agent.stats import summarize
+from agentwatch_agent.steps import StepRecorder
 
 
 def test_overhead_alternates_conditions_and_delivers_instrumented_steps(
@@ -232,3 +233,71 @@ def test_each_samplers_intervals_and_the_coverage_verdict_are_saved(mean_task, s
     assert len(sampling["samplers"]) == 2
     assert set(sampling["samplers"][0]) == set(INTERVAL_FIELDS)
     assert sampling["limits"] == judge_sampling(sampling["samplers"], 0.01)
+
+
+def sample_ticks(journal_path):
+    entries = [json.loads(line) for line in journal_path.read_text().splitlines()]
+    return [
+        entry["payload"]["tick_ns"]
+        for entry in entries
+        if entry["kind"] == "record" and entry["payload"]["record_type"] == "resource_sample"
+    ]
+
+
+def test_a_cancelled_repetition_stays_cancelled_when_its_step_cannot_be_ended(
+    mean_task, server, tmp_path, monkeypatch
+):
+    cancel = CancellationState()
+    real = overhead_module.run_project_tests
+
+    calls = []
+
+    def cancel_during_instrumented(*args, **kwargs):
+        # The second call is the first instrumented repetition (no warm-up).
+        calls.append(True)
+        result = real(*args, **kwargs)
+        if len(calls) == 2:
+            cancel.cancel_from_signal("signal", "Cancelled by operator signal SIGTERM")
+        return result
+
+    class JournalFailsOnCancel(overhead_module.LiveDelivery):
+        def emit(self, record):
+            if getattr(record, "state", None) == "cancelled":
+                raise OSError("journal disk full")
+            super().emit(record)
+
+    monkeypatch.setattr(overhead_module, "run_project_tests", cancel_during_instrumented)
+    monkeypatch.setattr(overhead_module, "LiveDelivery", JournalFailsOnCancel)
+    with pytest.raises(OverheadFailed) as failure:
+        measure(mean_task, server, tmp_path, cancel=cancel, repetitions=1)
+    cause = failure.value.__cause__
+    # The secondary failure is attached to the cancellation, never put in its place.
+    assert isinstance(cause, OverheadCancelled)
+    assert str(failure.value) == "Cancelled by operator signal SIGTERM"
+    notes = [note for note in cause.__notes__ if "could not be ended" in note]
+    assert len(notes) == 1 and "journal disk full" in notes[0]
+
+
+@pytest.mark.parametrize("failing", ["start", "complete"])
+def test_a_step_that_fails_to_start_or_complete_ends_before_the_final_round(
+    mean_task, server, tmp_path, monkeypatch, failing
+):
+    class Recorder(StepRecorder):
+        def start(self, step):
+            if failing == "start":
+                raise RuntimeError("start failed")
+            super().start(step)
+
+        def complete(self, step, **kwargs):
+            if failing == "complete":
+                raise RuntimeError("complete failed")
+            super().complete(step, **kwargs)
+
+    monkeypatch.setattr(overhead_module, "StepRecorder", Recorder)
+    with pytest.raises(OverheadFailed) as failure:
+        measure(mean_task, server, tmp_path, repetitions=1)
+    assert isinstance(failure.value.__cause__, RuntimeError)
+    step = server.only_run().steps["overhead-1"]
+    assert (step.state, step.reason) == ("failed", "Overhead measurement failed (RuntimeError)")
+    # Ended inside the sampler's lifetime, so the sampler's final round follows it.
+    assert max(sample_ticks(failure.value.journal)) >= step.finished_tick_ns

@@ -30,8 +30,10 @@ off the declared cadence. The evidence lists each final round's ticks, and a `sa
 excludes its final round from the interval statistics (so a short last gap is not counted as
 an early round, and does not move the median or the missed-round count) and reports it under
 `final_round`. The final round's readings stay in the journal and join step windows like any
-other reading. Evidence from earlier runners lists no final round (`final_round_evidence`
-`not_recorded`), and those runners took none.
+other reading. `final_round_evidence` comes from the configuration's runner version, not from
+which keys the evidence holds: `expected` from agent-runner-v5 (a run that failed before its
+sampler was built still has none), `not_expected` for earlier runners, which took none, and
+`unknown` when no runner version is recorded.
 
 Each executed step also reports its queue (submission to start, runner side), split into the
 runner-process admission wait (O03, from the run's admission evidence on the same clock) and
@@ -43,6 +45,7 @@ admission wait and dispatch as unknown, never as zero.
 """
 
 import json
+import re
 import statistics
 from collections import defaultdict
 from itertools import pairwise
@@ -63,6 +66,9 @@ from agentwatch_agent.service_probes import SERVICE_COUNTER_METRICS
 # The method names the output shape, so recorded documents stay readable.
 COVERAGE_METHOD = "coverage-v6"
 SAMPLING_SUMMARIES = ("resource_sampling", "service_sampling")
+RUNNER_VERSION_PATTERN = re.compile(r"agent-runner-v(\d+)")
+# The first runner whose samplers take a final round when they stop.
+FINAL_ROUND_RUNNER_VERSION = 5
 RECORD_MODELS = {"resource_sample": ResourceSample, "step_event": StepEvent}
 # The live contracts' timing-breakdown tolerance.
 TIMING_TOLERANCE_SECONDS = 1e-6
@@ -148,16 +154,14 @@ def _aggregate(metric: str, readings: list[tuple[int, float]]) -> dict:
 FinalTick = tuple[str, str, str, int]  # (resource_id, service_id, clock_id, tick_ns)
 
 
-def _final_round_ticks(evidence: dict) -> tuple[set[FinalTick], bool]:
-    """Each sampler's final-round ticks, and whether the evidence records final rounds at all."""
+def _final_round_ticks(evidence: dict) -> set[FinalTick]:
+    """Each sampler's final-round ticks, as its evidence lists them."""
     ticks: set[FinalTick] = set()
-    recorded = False
     for key in SAMPLING_SUMMARIES:
         summary = evidence.get(key)
-        if not isinstance(summary, dict) or "final_round" not in summary:
+        if not isinstance(summary, dict):
             continue
-        recorded = True
-        final = summary["final_round"]
+        final = summary.get("final_round")
         entries = final.get("ticks") if isinstance(final, dict) else None
         for entry in entries if isinstance(entries, list) else []:
             if not isinstance(entry, dict):
@@ -167,7 +171,17 @@ def _final_round_ticks(evidence: dict) -> tuple[set[FinalTick], bool]:
             # A malformed entry identifies no reading, so it excludes nothing.
             if all(isinstance(value, str) for value in identity) and type(tick) is int:
                 ticks.add((*identity, tick))
-    return ticks, recorded
+    return ticks
+
+
+def _final_round_expectation(evidence: dict) -> str:
+    """Whether the run's runner takes a final round when sampling stops (agent-runner-v5)."""
+    configuration = evidence.get("configuration")
+    version = configuration.get("runner_version") if isinstance(configuration, dict) else None
+    match = RUNNER_VERSION_PATTERN.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
+        return "unknown"
+    return "expected" if int(match[1]) >= FINAL_ROUND_RUNNER_VERSION else "not_expected"
 
 
 def _sampling_entry(
@@ -463,7 +477,7 @@ def coverage_report(run_dir: Path) -> dict:
         for entry in (evidence.get(key) or {}).get("resources", [])
         if isinstance(entry, dict) and isinstance(entry.get("resource_id"), str)
     }
-    finals, finals_recorded = _final_round_ticks(evidence)
+    finals = _final_round_ticks(evidence)
     # One entry per target and clock domain: ticks of different clocks are never compared.
     sampling = []
     for (resource_id, service_id), by_tick in sorted(rounds.items()):
@@ -500,8 +514,7 @@ def coverage_report(run_dir: Path) -> dict:
             if isinstance(r, dict)
         ],
         "sampling": sampling,
-        # Runners before agent-runner-v5 took no final round, so their evidence lists none.
-        "final_round_evidence": "recorded" if finals_recorded else "not_recorded",
+        "final_round_evidence": _final_round_expectation(evidence),
         "sampling_limits": judge_sampling(
             sampling, declared, set(scopes) - {entry["resource_id"] for entry in sampling}
         ),
