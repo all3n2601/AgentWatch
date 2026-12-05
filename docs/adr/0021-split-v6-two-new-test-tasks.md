@@ -34,6 +34,11 @@ the new tasks was recorded.
   the test groups. Their `split-v1` hash positions (0.604 and 0.524) are below the train fraction
   (0.70), so neither goes to validation whole; their experiments go to validation by their
   `split-v3:<experiment>` hash position, as every training task's do.
+- **Four further tasks (added 2026-12-05, before any of them was recorded).** `fix-password-minimum`,
+  `fix-export-separator`, `fix-rank-ties` and `fix-tag-spaces` are not test task groups, so
+  split-v6 places them by the same rule, with no change to its assignment file. Their `split-v1`
+  positions are 0.275, 0.512, 0.713 and 0.368. So `fix-rank-ties` goes to validation whole, as
+  `fix-config-precedence` did under split-v3, and the other three train.
 - **Why two go to test.** Splitting the new tasks evenly adds variety to both sides. Training
   sees two more plan shapes, and the unseen-tasks gate is judged on five declared test task
   groups instead of three. In dataset v4, three of the five have rows (`fix-window-count`,
