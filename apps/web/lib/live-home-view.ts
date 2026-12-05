@@ -55,7 +55,7 @@ export function liveScopeLine({
   listTruncated,
 }: {
   scopeName: string;
-  /** The admin scope of runs recorded before accounts; it has no enterprise name to put after "in". */
+  /** The admin scope of unassigned runs (platform principals or before accounts); it has no enterprise name to put after "in". */
   unassigned?: boolean;
   scope: Pick<
     LiveOverview["scope"],
@@ -66,7 +66,7 @@ export function liveScopeLine({
   listTruncated: boolean;
 }): string {
   const listed = unassigned
-    ? `Newest ${plural(scope.runsListed, "run")} recorded before accounts (unassigned)`
+    ? `Newest ${plural(scope.runsListed, "run")}, unassigned (recorded by platform principals or before accounts)`
     : `Newest ${plural(scope.runsListed, "recorded run")} in ${scopeName}`;
   const older = listTruncated ? " (older runs are not counted)" : "";
   const target = stepCoverageText(scope, modelLabel);

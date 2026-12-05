@@ -10,7 +10,7 @@ import {
 } from "../lib/live-api-schema";
 import { compareSource } from "../lib/compare-page";
 import { liveUnavailableDetail, runsScopeLine } from "../lib/runs-page";
-import { loadRunViewWith } from "../lib/run-load-core";
+import { loadRunViewWith, RunUnavailableError } from "../lib/run-load-core";
 import { loadRunsPageWith } from "../lib/runs-page-load-core";
 import {
   canReadSavedHistory,
@@ -85,6 +85,31 @@ test("a run the member's scope cannot see is not found, not looked up in saved h
     ),
     null,
   );
+  assert.deepEqual(reads, []);
+});
+
+test("a member's run is not reported missing when the live API fails", async () => {
+  const { reads, deps } = recorder();
+  for (const kind of [
+    "unavailable",
+    "invalid_response",
+    "invalid_request",
+  ] as const)
+    await assert.rejects(
+      loadRunViewWith(
+        {
+          ...deps,
+          liveSnapshot: async (): Promise<LiveApiResult<LiveRunSnapshot>> => ({
+            ok: false,
+            kind,
+            message: "The live API did not answer.",
+          }),
+        },
+        RUN_ID,
+        "enterprise_member",
+      ),
+      RunUnavailableError,
+    );
   assert.deepEqual(reads, []);
 });
 
