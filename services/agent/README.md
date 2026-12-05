@@ -89,17 +89,19 @@ make cgroup-reader-up   # on Windows: the Compose service, 127.0.0.1:18090, read
 ```
 
 Then pass `--model-server-cgroup-reader http://127.0.0.1:18090` (or
-`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL`) to `run`, `batch`, `experiment`, `capacity-sweep`
-or the optimization commands. `--model-server-container` (or
+`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL`) to `run`, `batch`, `experiment`, `capacity-sweep`,
+`optimization-plan`, `optimization-run` or `sampling-overhead`. The value must be an `http://`
+URL with a host, a nonzero port if one is given, and no path, query or fragment;
+`make cgroup-reader-down` stops the reader. `--model-server-container` (or
 `AGENTWATCH_MODEL_SERVER_CONTAINER`) names the container, by default `agentwatch-ollama-1` or
-`agentwatch-vllm-1` for the backend; a name starting with `-` is refused. During setup the
-runner resolves it once with `docker inspect` (`docker`, then `docker.exe`): its full ID, that
-it is running, and that it publishes the model endpoint's port on loopback. A model endpoint on
-another host is never resolved. Just before each model call starts and just after it ends, the
-runner reads the container's `cpu.pressure` (0.2 s timeout) and records the PSI `some` and `full`
-totals as `inference.server_cgroup.cpu.psi.{some,full}.total_usec.v1`, and the read's duration
-as `inference.server_cgroup.read_seconds.v1`, on the call's own `model-server-*` resource at the
-read's midpoint tick (agent-runner-v6). These readings are off the sampling
+`agentwatch-vllm-1` for the backend; a blank name or one starting with `-` is refused. During
+setup the runner resolves it once with `docker inspect` (`docker`, then `docker.exe`): its full
+ID, that it is running, and that it publishes the model endpoint's port on loopback. A model
+endpoint on another host is never resolved. Just before each model call starts and just after it
+ends, the runner reads the container's `cpu.pressure` (0.2 s timeout) and records the PSI `some`
+and `full` totals as `inference.server_cgroup.cpu.psi.{some,full}.total_usec.v1`, and the read's
+duration as `inference.server_cgroup.read_seconds.v1`, on the call's own `model-server-*`
+resource at the read's midpoint tick (agent-runner-v6). These readings are off the sampling
 cadence and cover a call of any length. A reading that cannot be measured is still recorded,
 with its reason: `unavailable` (container unresolved, reader not answering, cgroup gone, or a
 cgroup that changed during the call), `unsupported` (no `cpu.pressure` or no `full` line), or
@@ -534,7 +536,20 @@ request's samplers also take their final round after the request; `sampling.roun
 per-round cost include it, `sampling.final_rounds` counts it, and `sampling_coverage` leaves it
 out of the intervals. The protocol string is unchanged, so the output records `runner_version`
 (agent-runner-v5 and later take the final round); earlier outputs have neither `runner_version`
-nor `final_rounds`. The command
+nor `final_rounds`. With service probes (the vLLM backend, `--dcgm-url` or `--gpm-file`) the
+protocol is `resource-sampling-overhead-v2`.
+
+With `--model-server-cgroup-reader` (and optionally `--model-server-container`, as in a run;
+[ADR 0022](../../docs/adr/0022-step-features-v3-model-server-cpu-stall.md)), the protocol is
+`resource-sampling-overhead-v3`, or `-v4` with service probes: each sampled request is also
+bracketed by the two model server cgroup readings a run takes around every model call, inside
+its timed wall, so their time counts as overhead; unsampled requests take none. The container is
+resolved once before any request; if it is not resolved, the command prints the reason and exits
+2 without measuring. Each sampled measurement keeps its `edge_readings` (start and end), and
+`model_server_cpu` keeps the identity, availability counts, read latency and read cost. These are
+the model request measurements of overhead protocol v5
+([`instrumentation-overhead-acceptance-v5`](../../docs/instrumentation-overhead-protocol-v5.md)).
+The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
 
