@@ -9,7 +9,7 @@ pass.
 
 [[patches]]
 id = "add-hours"
-description = "Accept h as a unit of 3600 seconds"
+description = "Accept h as a unit of 3600 seconds and add no day unit, so d stays rejected"
 file = "units.py"
 find = """
 UNIT_SECONDS = {"s": 1, "m": 60}

@@ -44,7 +44,7 @@ content_sha256 = "a73ff8c41c392721b34c99ac80998d1f6d46dca480c2d619827f22db9ba1da
 [[task]]
 name = "fix-duration-hours"
 revision = 1
-content_sha256 = "ab71cfa8087446173a9732fe390a7dcc1a808826cf77a5180fa51e91038dc440"
+content_sha256 = "b6a5e1691b3e39c7b3ac4cb440b4d1629397155967a5c9d6679b2c10c668f162"
 
 [[task]]
 name = "fix-limit-default"
@@ -59,14 +59,14 @@ content_sha256 = "58c91c08f57bd7a179cd827cb514c50a926e9a5e6e11f50fb08a63234efa95
 [[task]]
 name = "fix-export-separator"
 revision = 1
-content_sha256 = "14200eee3861dc746e7459a9a8ed564b7f7d4a2cfadeeef45a5f6776b7464a55"
+content_sha256 = "e4e9e86495188d9fbb28dcbd46f56c253aa20cee506c0e98bfe1c0e32a4626f1"
 
 [[task]]
 name = "fix-rank-ties"
 revision = 1
-content_sha256 = "d51f898cea00667f6fad2a8b84922c0eb20b1d57fc01d410d18917053974a99d"
+content_sha256 = "3298181021f6f59d15d981b0431a47029ac1c63e4297137bd94b6019a5d6560b"
 
 [[task]]
 name = "fix-tag-spaces"
 revision = 1
-content_sha256 = "debdd51bb29d43b0e8d99e57414dc9e764453d96bb4163ec66d861a786cd298b"
+content_sha256 = "187ca75d1746a6fcc051bd978cb00c4093019aa3682c6346b499b704f1824eed"

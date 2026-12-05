@@ -8,7 +8,7 @@ fix it by applying exactly one of the listed patches, and confirm that the tests
 
 [[patches]]
 id = "collapse-spaces"
-description = "Lowercase the tag, drop spaces at the ends and turn each run of inner spaces into one space"
+description = "Lowercase the tag, remove spaces at either end, and make every run of spaces inside the tag, however long, one space"
 file = "tags.py"
 find = """
     return text.strip().lower()

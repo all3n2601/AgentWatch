@@ -9,7 +9,7 @@ that the tests pass.
 
 [[patches]]
 id = "join-with-comma"
-description = "Join fields with a comma"
+description = "Join fields with a comma and no spaces"
 file = "export_settings.py"
 find = """
 SEPARATOR = ";"
