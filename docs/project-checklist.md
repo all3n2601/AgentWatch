@@ -435,6 +435,23 @@ These can be completed before adding an agent.
   percentiles, because missing readings may cluster on contended runs (the pilot must report the
   null rate per condition). Full suite in WSL Ubuntu: 4,564 passed, 32 skipped (the same 28
   Docker sandbox and 4 DVC-data skips); Ruff check clean and the touched files formatted.
+  2026-12-05 (same branch, `step-features-v3` cascade, local, not pushed): dataset schema
+  `steps-v1.5` appends `model_server_psi_stall_fraction` and
+  `model_server_psi_full_stall_fraction` (nullable, 0 to 1.05) with replay rows built by
+  `compute_feature_rows_v3`; `split-v7` (`split-assignment-v7.toml`) is `split-v6` splitting
+  `step-features-v3` rows; `eval-contract-v7` pins `steps-v1.5`, keeps every threshold and
+  reports, never gates, `cpu_sandbox_recall_by_model_server_reading`; `overhead-evidence-v8`
+  requires protocol v5's three measurements and accepts none; overhead protocol v5 is declared,
+  with `sampling-overhead --model-server-cgroup-reader` running `resource-sampling-overhead-v3`
+  (or `-v4` with service probes); the attribution package serves 20-input pairs on
+  `step-features-v3` rows beside 18-input pairs on `step-features-v2` rows, the worker and web
+  view handle v3 rows, and `AGENTWATCH_MODEL_FEATURE_VERSION` selects the pipeline's inputs
+  (`run_pipeline.sh` pins `step-features-v2` to reproduce the evaluated model). Promotion budget:
+  `split-v7` shares `split-v5`'s and `split-v6`'s, now 2 used (2026-12-04 on `split-v5`,
+  2026-12-05 on `split-v6`) and 3 left. Full suite at `8941f3e`: 4,623 passed, 32 skipped.
+  Open: the overhead protocol v5 measurement; building dataset v6 (`steps-v1.5`) and its
+  `split-v7`; model training and evaluation 3; and TFDV validation of `steps-v1.5.pbtxt`, a
+  hand-written placeholder to re-freeze from the first real release.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

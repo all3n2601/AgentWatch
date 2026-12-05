@@ -2,9 +2,12 @@
 
 Date: December 5, 2026. Status: proposed on the local branch `feature/model-server-cpu-stall`
 (not pushed; review findings of 2026-12-05 applied). Adds runner `agent-runner-v6`, coverage
-method `coverage-v7`, three live-contracts-v1 metrics, the Compose service `model-server-cgroup-reader` and feature version
-`step-features-v3`. Keeps `step-features-v1`, `step-features-v2`, every dataset schema, split
-assignment and evaluation contract unchanged.
+method `coverage-v7`, three live-contracts-v1 metrics, the Compose service
+`model-server-cgroup-reader`, feature version `step-features-v3`, dataset schema `steps-v1.5`,
+split `split-v7`, evaluation contract `eval-contract-v7`, overhead declaration
+`overhead-evidence-v8` and overhead acceptance protocol v5. Keeps `step-features-v1`,
+`step-features-v2`, every earlier dataset schema, split assignment and evaluation contract
+unchanged.
 
 **Context.** `cpu_sandbox` is the attribution model's weakest class. On the split-v6 validation
 rows of dataset `steps-v1.4+5b53b93abed8`, the largest single gap is model calls slowed by CPU
@@ -114,16 +117,35 @@ the cgroup counters describe the runner.
 
 - `step-features-v2` rows are unchanged by the new readings (they read other metrics), and its
   code changed only by moving the bracket search into `bracket_stream` (tests compare v2 rows with
-  and without the readings, and v3's v2 part with v2). Nothing serves or releases v3 yet: the
-  worker still computes and stores `step-features-v2` rows, `MODEL_INPUTS` keeps 18 inputs, and
-  the served pair is unchanged.
-- **Not done here, and needed before a model uses v3:** a dataset schema `steps-v1.5` (two
-  appended nullable FEATURE columns, minimum 0, frozen from its first release with its TFDV
-  schema), replay rows built with `compute_feature_rows_v3`, a split assignment `split-v7` that
-  is `split-v6` with `feature_versions = ["step-features-v3"]`, an evaluation contract
-  `eval-contract-v7` pinning `steps-v1.5`, `MODEL_INPUTS` with 20 inputs (a pair trained on 18 is
-  then refused at load), worker serving of v3 with the open-bracket rule above, and the web view.
-  `split-assignment-v6.toml` and every frozen contract stay as they are.
+  and without the readings, and v3's v2 part with v2).
+- **Done on this branch (2026-12-05), so a model can use v3:**
+  - Dataset schema `steps-v1.5`: two appended nullable FEATURE columns, 0 to 1.05, with every
+    `steps-v1.4` column unchanged; replay rows are built with `compute_feature_rows_v3`. Its
+    TFDV schema `steps-v1.5.pbtxt` is a hand-written placeholder, to be re-frozen from the first
+    real release; no release has been built.
+  - `split-v7` (`split-assignment-v7.toml`): `split-v6` with
+    `feature_versions = ["step-features-v3"]`. `split-assignment-v6.toml` is unchanged.
+  - `eval-contract-v7`: pins `steps-v1.5`, selects `split-v7`, keeps every `eval-contract-v6`
+    threshold, and adds one reported metric that is never a gate,
+    `cpu_sandbox_recall_by_model_server_reading` (`cpu_sandbox` test recall with and without a
+    measured `model_server_psi_stall_fraction`). `evaluation-contract-v6.toml` is kept unchanged.
+  - Promotion budget: `split-v7`'s test task groups are `split-v6`'s, and its test rows include
+    the rows `split-v5` and `split-v6` tested on, so evaluations on it share their budget: 2 used
+    (2026-12-04 on `split-v5`, 2026-12-05 on `split-v6`), 3 left, until a test split holds only
+    newly measured runs.
+  - `overhead-evidence-v8` requires the three measurements of protocol v5
+    (`agent-overhead-v1`, `resource-sampling-overhead-v3` with the reader, and
+    `resource-sampling-overhead-v4` with vLLM, DCGM, GPM and the reader) and accepts none yet.
+  - Serving: `MODEL_INPUTS` has 20 inputs (`MODEL_INPUTS_V3`); `MODEL_INPUTS_V2` (18) stays
+    served. A pair's `features` must equal one list exactly, which fixes the feature version the
+    worker computes (with the open-bracket rule above) and reports as the model status's
+    `feature_version`; the worker writes `step-features-v3` rows when no pair is served. The web
+    view reads v3 rows. `AGENTWATCH_MODEL_FEATURE_VERSION` selects the inputs the model pipeline
+    trains (default `step-features-v3`); `run_pipeline.sh` sets `step-features-v2` to reproduce
+    the evaluated 18-input model.
+- **Still open:** measuring protocol v5, building dataset v6 (`steps-v1.5`) and its `split-v7`,
+  re-freezing and validating the TFDV schema from that release, and training and evaluating a
+  model on it (evaluation 3 of the shared budget).
 - **Recording.** Only runs recorded with the reader running and configured carry the inputs.
   The ~79k existing rows keep them null; LightGBM treats them as missing. Missing readings may
   cluster on contended runs: a starved reader or runner answers slowly, so reads time out or
@@ -136,8 +158,11 @@ the cgroup counters describe the runner.
   changes instrumentation: the instrumentation overhead must be re-measured under a declared
   protocol before a model trained on `agent-runner-v6` data can be promoted. The declared
   measurements sample around a tool step (`agent-overhead-v1`) and around a model request
-  (`resource-sampling-overhead-v1` and `-v2`) but take no edge readings, so the model-request measurement's
-  sampled condition must add them (a new protocol version, declared before measuring).
+  (`resource-sampling-overhead-v1` and `-v2`) but take no edge readings, so the model-request
+  measurement's sampled condition must add them. Protocol v5
+  ([`instrumentation-overhead-acceptance-v5`](../instrumentation-overhead-protocol-v5.md)),
+  declared on 2026-12-05 before measuring, does: `resource-sampling-overhead-v3` and `-v4` read
+  the model server cgroup just before and just after each sampled request, inside its timed wall.
   `model_server_cpu.read_cost` records each run's wall and thread CPU time of the reads.
 
 **Limitations.**

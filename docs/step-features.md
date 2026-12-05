@@ -11,7 +11,7 @@ model results is B03.
 | `steps-v1.2` | `agentwatch_features.legacy` | Completed-run sampler rows | Submission to finish, both inclusive | `pipelines/data` flattening; CPU and coding rows of released datasets |
 | `step-features-v1` | `agentwatch_features.live` | Applied live StepEvents and ResourceSamples | `[started_tick_ns, finished_tick_ns)` in the step's clock domain | Agent replay rows of `steps-v1.3` (D03 dataset v1 to v3); worker serving until `step-features-v2` |
 | `step-features-v2` | `agentwatch_features.live_v2` | As `step-features-v1` | v1's window, plus each counter's readings bracketing it | Worker join (`agentwatch_worker.live_features`); B03 serving; agent replay rows of `steps-v1.4`; held-out sweep rows |
-| `step-features-v3` | `agentwatch_features.live_v3` | As `step-features-v1` | v2's, plus the model server cgroup readings at each model call's edges | None yet: no dataset schema, split, model or server uses it ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) |
+| `step-features-v3` | `agentwatch_features.live_v3` | As `step-features-v1` | v2's, plus the model server cgroup readings at each model call's edges | Agent replay rows of `steps-v1.5` (`split-v7`, `eval-contract-v7`); worker join and B03 serving for 20-input pairs, and the rows written when no pair is served; held-out sweep rows ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) |
 
 `steps-v1.2` definitions are unchanged; see the [data card](data-card.md). The two versions use
 different windows and inputs, so their values are not interchangeable. `step-features-v1` has
@@ -43,8 +43,17 @@ four null. No `steps-v1.4` release has been built yet (2026-12-04).
 **`step-features-v3` ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).** Every
 `step-features-v2` feature, computed by the v2 code and unchanged, then two model server stall
 features for model calls (see [Model server brackets](#model-server-brackets-step-features-v3)).
-Defined and tested only (2026-12-05): no dataset schema carries it, no split assigns it and the
-worker still serves `step-features-v2`; ADR 0022 lists what using it needs.
+A `steps-v1.5` release carries them in two appended nullable FEATURE columns (0 to 1.05); its
+replay rows are `step-features-v3`, and run rows, steps that are not model calls and replays
+recorded before `agent-runner-v6` or without the reader leave the two null. `split-v7`
+(`split-assignment-v7.toml`, `eval-contract-v7`) is `split-v6` with `feature_versions =
+["step-features-v3"]`. The model pipeline trains these 20 inputs (`MODEL_INPUTS_V3`) unless
+`AGENTWATCH_MODEL_FEATURE_VERSION` names `step-features-v2` (18 inputs). The worker computes and
+stores rows of the served pair's feature version, `step-features-v3` when no pair is served, and
+keeps serving 18-input pairs with `step-features-v2` rows
+([serving contract](model-serving-contract.md)). No `steps-v1.5` release has been built yet
+(2026-12-05), and its TFDV schema (`steps-v1.5.pbtxt`) is a hand-written placeholder to
+re-freeze from the first release.
 
 ## Using it
 
