@@ -12,7 +12,9 @@ from agentwatch_worker.ollama import CHAT_TIMEOUT_SECONDS
 # server metrics and per-request trace spans, and optional DCGM device fields.
 # v4 (O03, ADR 0010): model requests and test jobs wait for runner-process admission permits
 # under the active concurrency policy; the declared queue bounds are part of the configuration.
-RUNNER_VERSION = "agent-runner-v4"
+# v5: stopping a sampler takes a final round of every probe after every step has ended and
+# before the run closes, so each step has a reading at or after its finish.
+RUNNER_VERSION = "agent-runner-v5"
 MODEL_BACKENDS = ("ollama", "vllm")
 # Model calls stream so the runner observes the first output. Recorded so that a different
 # transport, if one is added, never shares a digest with streamed runs.
@@ -28,7 +30,9 @@ MODEL_SOCKET_TIMEOUT_SECONDS = CHAT_TIMEOUT_SECONDS
 DEFAULT_SAMPLING_INTERVAL_SECONDS = 0.25
 DEFAULT_CANCEL_POLL_SECONDS = 1.0
 # The live API retains at most 100,000 records per run; keep sampling well below that so step
-# events always fit. Each sampling round emits one record per sampled metric.
+# events always fit. Each sampling round emits one record per sampled metric. The budget
+# counts timeout / interval rounds; the immediate first round and the final round at stop add
+# two rounds per sampler, which the 20,000-record headroom covers.
 MAX_SAMPLE_RECORDS_PER_RUN = 80_000
 
 
