@@ -17,12 +17,13 @@ import { resetFixtureApi } from "./fixture-control";
 const TOUCH_TARGET_PX = 44;
 
 const NAVIGATION = [
-  "Overview",
+  "Home",
   "Runs",
+  "Analysis",
   "Experiments",
   "Compare",
   "Data quality",
-  "Live runs",
+  "Live",
   "Controls",
   "Settings",
 ];
@@ -33,7 +34,7 @@ const PAGE_ACTIONS: Record<
   (page: Page, seeded: SeededWorkspace) => Locator[]
 > = {
   runs: (page) => [
-    page.getByRole("searchbox", { name: /Search loaded runs/ }),
+    page.getByRole("searchbox", { name: /Search runs by ID/ }),
     page.getByRole("combobox", { name: "Source", exact: true }),
     page.getByRole("combobox", { name: "State", exact: true }),
     page.getByRole("combobox", { name: "Kind", exact: true }),

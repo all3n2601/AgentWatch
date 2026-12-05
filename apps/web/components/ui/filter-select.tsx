@@ -29,6 +29,8 @@ function FilterSelect({
   onValueChange,
   options,
   placeholder,
+  onOpenChange,
+  onClosed,
   className,
 }: {
   label: string;
@@ -38,10 +40,24 @@ function FilterSelect({
   onValueChange: (value: string) => void;
   options: readonly FilterOption[];
   placeholder?: string;
+  /**
+   * The option list opened or started to close. A value can also change while the list is
+   * closed (typing on the focused trigger selects by typeahead), and no close follows that.
+   */
+  onOpenChange?: (open: boolean) => void;
+  /**
+   * Called once the option list has closed and left the page (after its exit animation), for
+   * work that must not start while the list is still on screen.
+   */
+  onClosed?: () => void;
   className?: string;
 }) {
   return (
-    <Select value={value} onValueChange={onValueChange}>
+    <Select
+      value={value}
+      onValueChange={onValueChange}
+      onOpenChange={onOpenChange}
+    >
       <SelectTrigger
         aria-label={label}
         className={cn(
@@ -62,7 +78,10 @@ function FilterSelect({
           <SelectValue placeholder={placeholder ?? label} />
         )}
       </SelectTrigger>
-      <SelectContent className="rounded-xl border-line bg-glass-strong backdrop-blur-xl">
+      <SelectContent
+        className="rounded-xl border-line bg-glass-strong backdrop-blur-xl"
+        onCloseAutoFocus={onClosed}
+      >
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}
@@ -73,4 +92,31 @@ function FilterSelect({
   );
 }
 
-export { FilterSelect };
+/**
+ * Handlers for a FilterSelect whose choice navigates. A choice made in the open list waits
+ * until the list has left the page: navigating at once let the new page's render hold the
+ * closing list on screen until it finished loading. A choice made by typing on the closed
+ * trigger has no list to wait for and is passed on at once. Escape chooses nothing.
+ */
+function useNavigatingChoice(onChoose: (value: string) => void) {
+  const chosen = React.useRef<string | null>(null);
+  const listOpen = React.useRef(false);
+  return {
+    onValueChange: (value: string) => {
+      if (listOpen.current) chosen.current = value;
+      else onChoose(value);
+    },
+    onOpenChange: (open: boolean) => {
+      listOpen.current = open;
+      // A new list starts with no choice; Escape then leaves the value as it is.
+      if (open) chosen.current = null;
+    },
+    onClosed: () => {
+      const value = chosen.current;
+      chosen.current = null;
+      if (value !== null) onChoose(value);
+    },
+  };
+}
+
+export { FilterSelect, useNavigatingChoice };

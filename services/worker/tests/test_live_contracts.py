@@ -8,7 +8,15 @@ import pytest
 from agentwatch_features.live import validate_interval
 from agentwatch_sdk.client import LiveClient
 from agentwatch_sdk.live import LiveBatch, ResourceSample, RunCreate, StepEvent
-from agentwatch_worker.export_live_contracts import openapi_document, typescript_document
+from agentwatch_worker.export_live_contracts import (
+    analysis_openapi_document,
+    analysis_typescript_document,
+    attribution_openapi_document,
+    identity_openapi_document,
+    openapi_document,
+    policy_openapi_document,
+    typescript_document,
+)
 from pydantic import ValidationError
 from test_live_api import event, sample
 
@@ -21,6 +29,56 @@ def test_published_live_contracts_match_router():
     assert (ROOT / "packages/sdk-typescript/src/live.ts").read_text() == typescript_document(
         document
     )
+
+
+def test_published_analysis_contracts_match_router():
+    document = analysis_openapi_document()
+    assert json.loads((ROOT / "api/openapi/analysis.json").read_text()) == document
+    assert (ROOT / "packages/sdk-typescript/src/analysis.ts").read_text() == (
+        analysis_typescript_document(document, openapi_document())
+    )
+
+
+def test_published_identity_contract_matches_router():
+    assert json.loads((ROOT / "api/openapi/identity.json").read_text()) == (
+        identity_openapi_document()
+    )
+
+
+# The sign-in routes are the only operations reachable without credentials.
+OPEN_IDENTITY_OPERATIONS = {
+    ("post", "/v1/auth/login"),
+    ("post", "/v1/auth/accept-invite"),
+    ("post", "/v1/auth/reset-password"),
+}
+
+
+def test_every_guarded_operation_documents_credential_errors():
+    error = {"$ref": "#/components/schemas/ErrorResponse"}
+    for document in (
+        openapi_document(),
+        policy_openapi_document(),
+        attribution_openapi_document(),
+        analysis_openapi_document(),
+        identity_openapi_document(),
+    ):
+        for path, operations in document["paths"].items():
+            for method, operation in operations.items():
+                responses = operation["responses"]
+                if (method, path) in OPEN_IDENTITY_OPERATIONS:
+                    assert "403" not in responses, (method, path)
+                    continue
+                for status in ("401", "403"):
+                    assert responses[status]["content"]["application/json"]["schema"] == error, (
+                        method,
+                        path,
+                        status,
+                    )
+
+
+def test_login_documents_failed_sign_in_and_rate_limit():
+    login = identity_openapi_document()["paths"]["/v1/auth/login"]["post"]["responses"]
+    assert {"401", "429", "413"} <= set(login)
 
 
 def test_nonfinite_and_strict_producer_records():
@@ -232,3 +290,41 @@ def test_vllm_and_dcgm_metrics_are_bounded_inference_readings(metric, definition
 def test_gpu_percentages_are_bounded(metric):
     with pytest.raises(ValidationError, match="outside registered bounds"):
         ResourceSample.model_validate(gpu_sample(metric, value=100.5))
+
+
+@pytest.mark.parametrize(
+    ("label", "valid"),
+    [
+        ("qwen3:1.7b", True),
+        ("hf.co/org/model-Q4_K_M:latest", True),
+        ("modèle 日本語", True),
+        ("a" * 128, True),
+        ("a" * 129, False),
+        ("", False),
+        (" ", False),
+        ("tab\there", False),
+        ("new\nline", False),
+        ("nul\x00", False),
+        ("esc\x1b[0m", False),
+        ("rlo\u202e", False),
+        ("lone\ud800", False),
+        (7, False),
+        (True, False),
+    ],
+)
+def test_model_label_bounds_and_characters(registration, label, valid):
+    declared = registration | {"model": label}
+    if valid:
+        assert RunCreate.model_validate(declared).model == label
+        assert RunCreate.model_validate_json(json.dumps(declared)).model == label
+    else:
+        with pytest.raises(ValidationError):
+            RunCreate.model_validate(declared)
+
+
+def test_unset_model_is_not_serialized(registration):
+    undeclared = RunCreate.model_validate(registration | {"model": None})
+    assert undeclared.model is None
+    assert "model" not in undeclared.model_dump(mode="json")
+    assert "model" not in json.loads(undeclared.model_dump_json())
+    assert json.loads(RunCreate.model_validate(registration).model_dump_json()) == registration

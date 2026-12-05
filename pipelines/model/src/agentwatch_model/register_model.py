@@ -18,6 +18,7 @@ from agentwatch_data.extract import canonical_sha256
 from agentwatch_data.files import file_sha256, json_text, write_atomic
 
 from agentwatch_model.candidates import HASH_DIGITS
+from agentwatch_model.evaluation_ledger import HELD_OUT
 from agentwatch_model.metrics import is_number
 from agentwatch_model.rule_baseline import EXIT_ERROR
 from agentwatch_model.tracking import (
@@ -100,6 +101,26 @@ def field(document: dict, *keys: str, where: str):
     return value
 
 
+def test_split_reasons(uses) -> list[str]:
+    """Why a test split cannot back a promotion claim; empty when it is held-out evidence.
+
+    A report without the ledger block is refused: whether its test tasks were already evaluated
+    is then unknown, and unknown is not held out.
+    """
+    if not isinstance(uses, dict) or "evidence" not in uses:
+        return ["its report has no test_split_uses, so it is not known to be held-out evidence"]
+    if uses["evidence"] == HELD_OUT:
+        return []
+    reasons = uses.get("reasons")
+    detail = (
+        "; ".join(r for r in reasons if isinstance(r, str)) if isinstance(reasons, list) else ""
+    )
+    return [
+        f"its test split is {uses['evidence']!r} evidence, not held out"
+        + (f" ({detail})" if detail else "")
+    ]
+
+
 def evaluate(candidates: Path, calibrated: Path, bias_report: Path | None) -> dict:
     """The model's identity, gate outcomes and eligibility, after every consistency check."""
     where = str(candidates / "report.json")
@@ -132,6 +153,7 @@ def evaluate(candidates: Path, calibrated: Path, bias_report: Path | None) -> di
         reasons.append("the bias check fails on test")
     if blocks:
         reasons.append("it blocks promotion (a contract gate did not pass)")
+    reasons.extend(test_split_reasons(report.get("test_split_uses")))
     identity = {
         "training_version": training_version,
         "calibration_version": field(calibration, "version", where="calibration.json"),

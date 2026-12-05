@@ -11,8 +11,9 @@ from agentwatch_model.calibration import (
 )
 from agentwatch_model.calibration_report import GENERALIZATION_SOURCE, carried_gates
 from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
+from agentwatch_model.evaluation_ledger import LedgerError
 from agentwatch_model.evidence_gates import LatencyEvidence
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS
 from agentwatch_model.rule_baseline import RowError
 from calibration_fixtures import (
     COLUMNS,
@@ -262,6 +263,50 @@ def test_missing_features_are_reported_as_their_own_slice(tmp_path):
     assert missing["missing_any"]["steps"] == 30 and missing["complete"]["steps"] == 90
     assert missing["steps_missing_each_feature"]["queue_seconds"] == 30
     assert missing["missing_any"]["ece_calibrated"] is not None
+    # The same counts per labelled class add up to the overall ones.
+    by_class = missing["by_class"]
+    expected = {}
+    for row in test:
+        expected[row["label_resource"]] = expected.get(row["label_resource"], 0) + 1
+    assert {label: block["steps"] for label, block in by_class.items()} == expected
+    assert sum(block["missing_any"] for block in by_class.values()) == 30
+    for label, block in by_class.items():
+        rows = [row for row in test if row["label_resource"] == label]
+        assert block["missing_each_feature"]["queue_seconds"] == sum(
+            row["queue_seconds"] is None for row in rows
+        )
+        assert block["missing_each_feature"]["cpu_seconds"] == 0
+
+
+def test_the_calibration_report_carries_the_recorded_uses_of_its_test_tasks(tmp_path):
+    split, candidates = prepare(tmp_path)
+    calibrate(tmp_path, split, candidates)
+    uses = read(tmp_path / "out" / "report.json")["test_split_uses"]
+    assert uses["split"] == "split"
+    assert uses["test_task_groups"] == sorted(
+        {row.get("task_group") or row["task_id"] for row in TEST}
+    )
+    assert uses["cap_enforced"] is False and uses["evidence"] == "held_out"
+
+
+def test_a_malformed_ledger_does_not_stand_in_the_way_of_a_blocked_report(tmp_path):
+    ledger = tmp_path / "test-split-uses.toml"
+    ledger.write_text('version = "v"\n')
+    split, candidates = prepare(tmp_path, status="blocked")
+    outcome = calibrate(tmp_path, split, candidates, ledger_path=ledger)
+    assert outcome.status == "blocked"
+    split, candidates = prepare(tmp_path / "evaluated")
+    with pytest.raises(LedgerError, match="at least one"):
+        calibrate(tmp_path / "evaluated", split, candidates, ledger_path=ledger)
+
+
+def test_an_attempt_trained_on_other_inputs_is_refused_by_name(tmp_path):
+    """A 14-input step-features-v1 attempt cannot be calibrated by this code: its rows lack the
+    counter columns the report reads, so it is refused with what to do, not a KeyError."""
+    split, candidates = prepare(tmp_path, features=STEP_FEATURES_V1_INPUTS)
+    with pytest.raises(CalibrationError, match=f"not this code's {len(FEATURES)} inputs.*Archival commands"):
+        calibrate(tmp_path, split, candidates)
+    assert not (tmp_path / "out" / "report.json").exists()
 
 
 def test_early_stopping_on_the_fit_split_is_recorded_as_a_limitation(tmp_path):
@@ -648,10 +693,31 @@ def test_main_accepts_evidence_arguments_and_refuses_a_latency_report_without_it
     with pytest.raises(SystemExit) as stopped:
         main([*common, "--attribution-latency-report", str(report)])
     assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
+    # A hash without its report (make calibrate LATENCY_SHA256=... alone) is refused too.
+    with pytest.raises(SystemExit) as stopped:
+        main([*common, "--attribution-latency-sha256", sha256_of(report)])
+    assert stopped.value.code == 2 and "go together" in capsys.readouterr().err
     latency = ["--attribution-latency-report", str(report)]
     assert main([*common, *latency, "--attribution-latency-sha256", sha256_of(report)]) == 0
     gate = read(tmp_path / "out" / "report.json")["gates"]["attribution_latency"]
     assert gate["outcome"] == "pass"
+
+
+@pytest.mark.parametrize("training_version", [None, ""])
+def test_a_pair_that_cannot_name_itself_is_a_configuration_error(
+    tmp_path, monkeypatch, capsys, training_version
+):
+    monkeypatch.setattr(
+        "agentwatch_model.calibrate.load_split",
+        split_loader({"validation": VALIDATION, "test": TEST}),
+    )
+    split, candidates = prepare(tmp_path, training_version=training_version)
+    args = ["--split", str(split), "--candidates", str(candidates), "--output", str(tmp_path / "o")]
+    tracking_args = ["--tracking-uri", f"sqlite:///{tmp_path / 'mlflow.db'}"]
+    assert main([*args, *tracking_args, "--artifact-root", str(tmp_path / "artifacts")]) == 2
+    error = capsys.readouterr().err
+    assert "do not name the pair's training_version" in error
+    assert not (tmp_path / "o" / "report.json").exists()
 
 
 def test_main_exits_two_on_a_malformed_overhead_declaration(tmp_path, capsys):

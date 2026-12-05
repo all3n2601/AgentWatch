@@ -1,5 +1,6 @@
 """Transactional PostgreSQL history with immutable, idempotent evidence imports."""
 
+from collections.abc import Mapping
 from importlib.resources import files
 
 import psycopg
@@ -7,6 +8,15 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from agentwatch_worker.contracts import RunIngest, TelemetryBatch
+
+DEFAULT_DATABASE_URL = "postgresql://agentwatch:agentwatch_dev@localhost:5432/agentwatch"
+
+
+def database_url(environ: Mapping[str, str]) -> str:
+    """The one place the worker's PostgreSQL DSN and its local-development default are chosen."""
+    # The default applies only when the variable is unset: an empty value must not silently
+    # select the development credentials.
+    return environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
 class ConflictError(Exception):

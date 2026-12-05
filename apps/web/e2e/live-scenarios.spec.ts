@@ -24,7 +24,6 @@ test("the former replay parameter no longer serves synthetic data", async ({
 }) => {
   await page.goto("/live?replay=active-steps");
   await expect(page.getByText("Development replay")).toHaveCount(0);
-  await expect(
-    page.getByText("Read from the live API while this page is open"),
-  ).toBeVisible();
+  // The real live page renders instead: its subtitle names the live API as the source.
+  await expect(page.getByText("Runs reported to the live API")).toBeVisible();
 });

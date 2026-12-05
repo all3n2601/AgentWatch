@@ -34,6 +34,11 @@ export interface StageStatus {
   /** One line for the label chip and screen readers. */
   summary: string;
   facts: StageFact[];
+  /**
+   * The badge word when `tone` is null. Absent, the badge reads "No data"; a stage that has
+   * figures but cannot be judged (or whose figures are unavailable) says so instead.
+   */
+  statusWord?: string;
 }
 
 /** What a traffic bead stands for; the scene maps each kind to a colour. */

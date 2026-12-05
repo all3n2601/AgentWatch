@@ -6,6 +6,7 @@ import pytest
 from frozen_model_fixtures import (
     CALIBRATED_PREDICTIONS,
     CALIBRATION,
+    CURRENT_FEATURE_VERSION,
     SYNTHETIC_VERSIONS,
     TEMPERATURE,
     THRESHOLD,
@@ -18,8 +19,9 @@ from training_fixtures import dataset, require_lightgbm
 require_lightgbm()
 
 from agentwatch_data.files import file_sha256
+from agentwatch_features import FEATURE_VERSION, FEATURE_VERSION_V2
 from agentwatch_model.candidates import predict
-from agentwatch_model.features import feature_matrix
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS, feature_matrix
 from agentwatch_model.held_out_model import (
     CLASSIFIER_SCORER,
     FROZEN_CALIBRATION_VERSION,
@@ -108,6 +110,39 @@ def test_a_matching_pair_loads_and_records_its_identity(pair, split):
         pair.calibrated_dir / CALIBRATED_PREDICTIONS
     )
     check_reproduces_validation(model, pair.validation_rows, pair.candidates_dir)
+
+
+def test_a_current_pair_is_scored_with_the_current_inputs(pair, split):
+    model = load(pair, split)
+
+    assert model.inputs == FEATURES and len(FEATURES) == 20
+    assert model.identity["feature_versions"] == [CURRENT_FEATURE_VERSION]
+    assert model.identity["inputs"] == list(FEATURES)
+
+
+def test_a_14_input_pair_is_scored_with_its_step_features_v1_inputs(tmp_path, split):
+    """The frozen M03/M04 pair was trained on dataset v1's 14 step-features-v1 inputs. Its
+    split rows have no step-features-v2 column, and held-out rows are step-features-v2 rows,
+    whose first 14 features are v1's; both are scored through the v1 inputs."""
+    v1 = write_frozen_pair(tmp_path / "v1", split, feature_version=FEATURE_VERSION)
+    assert all("cpu_psi_stall_fraction" not in row for row in v1.validation_rows + v1.test_rows)
+
+    model = load(v1, split)
+
+    assert model.inputs == STEP_FEATURES_V1_INPUTS and len(model.inputs) == 14
+    assert model.identity["feature_versions"] == [FEATURE_VERSION]
+    assert model.identity["inputs"] == list(STEP_FEATURES_V1_INPUTS)
+    check_reproduces_validation(model, v1.validation_rows, v1.candidates_dir)
+    check_reproduces_calibration(model, v1.test_rows, v1.calibrated_dir)
+    held_out = dataset(3, "held")  # 18-column rows, as held-out rows are
+    counters = {"cpu_psi_stall_fraction": 0.9, "cgroup_cpu_usage_rate": 4.0}
+    with_counters = [row | counters for row in held_out]
+    expected = model.booster.predict(feature_matrix(held_out, STEP_FEATURES_V1_INPUTS))
+    scored = frozen_scores(model, with_counters)
+    assert [s.label for s in scored] == [
+        model.class_order[int(values.argmax())] for values in expected
+    ]
+    assert frozen_scores(model, held_out) == scored  # the counter columns are never read
 
 
 def test_loaded_scores_equal_the_trained_candidate(pair, split):
@@ -267,6 +302,30 @@ def m04_report_missing(pair, split):
     (pair.calibrated_dir / REPORT).unlink()
 
 
+def feature_versions_unknown(pair, split):
+    edit(pair.candidates_dir / PREPROCESSING, lambda p: p.update(feature_versions=["step-v9"]))
+    rebind_preprocessing(pair)
+
+
+def feature_versions_mixed(pair, split):
+    versions = [FEATURE_VERSION, FEATURE_VERSION_V2]
+    edit(pair.candidates_dir / PREPROCESSING, lambda p: p.update(feature_versions=versions))
+    rebind_preprocessing(pair)
+
+
+def feature_versions_missing(pair, split):
+    edit(pair.candidates_dir / PREPROCESSING, lambda p: p.pop("feature_versions"))
+    rebind_preprocessing(pair)
+
+
+def feature_versions_not_the_trained_inputs(pair, split):
+    # An 18-input classifier claiming step-features-v1 rows: its features are not v1's inputs.
+    edit(
+        pair.candidates_dir / PREPROCESSING, lambda p: p.update(feature_versions=[FEATURE_VERSION])
+    )
+    rebind_preprocessing(pair)
+
+
 M04_REPORT = r"calibration[\\/]report\.json"
 REFUSALS = [
     (split_other, "split"),
@@ -294,6 +353,10 @@ REFUSALS = [
     (m04_predictions_edited_without_rebinding, f"{M04_REPORT} predictions\\.sha256"),
     (m03_report_edited_after_calibration, "candidates\\.report_sha256"),
     (m04_report_missing, "M04 report"),
+    (feature_versions_unknown, "feature_versions .*step-v9"),
+    (feature_versions_mixed, "feature_versions .*is not exactly one of"),
+    (feature_versions_missing, "feature_versions"),
+    (feature_versions_not_the_trained_inputs, r"preprocessing\.json features"),
 ]
 
 

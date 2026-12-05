@@ -9,6 +9,17 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 
 ## Transport and producer flow
 
+Every route below needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`) or a member
+session records and reads the runs of its own enterprise, and a platform principal reads all
+runs or one enterprise's. A run of another enterprise is `404`, exactly like an unknown UUID.
+An absent credential is `401` in the default `required` mode and the platform service in `open`
+mode (local development only; the worker refuses to start in `open` mode when the database holds
+an enterprise account unless `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`). A run's policy view
+(`GET /v1/live/runs/{UUID}/policy`) returns `operator`, `reason` and `request_id` as `null` to
+members and SDK keys and in full to platform principals. Principals, modes, the route access table and the
+per-enterprise `request_id` rule are in
+[ingestion-api](ingestion-api.md#authentication-and-tenancy).
+
 1. `POST /v1/live/runs` with a retained `request_id`, `task_id`, lowercase SHA-256
    `configuration_digest`, unique `clock_ids` and resource/service registrations. The digest
    identifies configuration; the service cannot verify the underlying inputs. Resources are
@@ -25,6 +36,19 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
    undeclared interval is omitted from the stored registration, so retrying a registration
    created before the field existed stays an exact retry; reusing a `request_id` with a
    different (or newly declared) interval returns `409`.
+
+   Optional `model` labels the model the producer ran: 1 to 128 characters with a non-blank
+   character and no control, format, line-separator or unassigned characters, otherwise `422`.
+   The agent runner sends its configured model name; the SDK and worker never guess one, so a
+   run registered without it has no model recorded. Like the interval, an unset label is omitted
+   from the stored registration, so retrying a registration created before the field existed
+   stays an exact retry; reusing a `request_id` with a different (or newly declared) `model`
+   returns `409`. The label is the producer's claim, not a verified model identity. The web Home
+   groups an enterprise's runs by it and lists runs without one as "No model recorded" (see the
+   [operator runbook](enterprise-accounts.md#enterprise-home)). Registration
+   bodies are strict, so a worker that predates the field answers `422` to a registration that
+   carries it (the agent runner always sends its model name): upgrade the worker before its
+   producers.
 2. `POST /v1/live/runs/{UUID}/state` with a retained `change_id`, `expected_revision`, `state`
    and explicit nullable `reason`. Revision zero starts queued. Allowed transitions are
    queued → running → completed/failed/cancelled, or queued → failed/cancelled. Failure and
@@ -34,7 +58,9 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 3. `POST /v1/live/runs/{UUID}/records` with `{"records": [...]}` containing StepEvent and/or
    ResourceSample. Run/task/clock/resource/service must match registration. The batch is
    atomic: one invalid record or identity conflict rolls back all additions. Record UUIDs
-   share one namespace across live runs and record types.
+   share one namespace across record types within a run. Since migration `0007` they are
+   unique per run, so the same UUID in another run, even of the same enterprise, is a separate
+   record (before `0007` it was `409`).
 4. Poll `GET /v1/live/runs/{UUID}?after=0&limit=256` for current run/validated step states,
    derived timings, closure/change history, gaps and a bounded record page. Drain pages using
    `next_cursor`; retain the largest received record `sequence` for later polls, including
@@ -42,6 +68,8 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
    to disposition. Always consume the full `steps` and `gaps` snapshot: older pending records
    can become applied/expired without a new arrival. Reconnect with the selected UUID/cursor.
 5. `GET /v1/live/runs?limit=50&before=...` lists live registrations and current run states.
+   Optional `q`, repeated `state` and `include_counts=true` search and count the whole history
+   in the caller's scope; see [ingestion API](ingestion-api.md#searching-the-live-run-list).
    History cursors decrease; record cursors increase. A missing selected live UUID is `404`.
    Both cursor parameters are bounded by PostgreSQL's signed bigint maximum (`2**63 - 1`);
    out-of-range cursors return `422` and the SDK rejects them before sending a request.
@@ -49,6 +77,14 @@ models/client live in `agentwatch_sdk`; generated TypeScript types are exported 
 The integration transport is polling, not SSE/WebSocket delivery. Producer instrumentation
 is an A02 follow-up; the dashboard's live consumer (F02) now polls the live read API. Poll
 intervals are caller choices; B01 makes no live-latency or instrumentation-overhead claim.
+
+`GET /v1/live/runs/counts` (2026-12-02) counts every run in the caller's read scope, the same
+scope as the list (members and SDK keys their own enterprise; platform principals everything,
+or one enterprise or `unassigned` with `?enterprise=`), by stored state: `total`, `queued`,
+`running`, `completed`, `failed` and `cancelled`, with the oldest and newest `created_at`
+(`first_created_at`, `last_created_at`, null only when `total` is 0). It is one aggregate
+statement over `live_runs`, not a page, and is bounded by the same 5 s statement timeout; the
+enterprise Home uses it for all-time totals beside its newest-50 page.
 
 ## Bounds, retries and gaps
 
@@ -89,10 +125,15 @@ start ticks are checked even on pending evidence. Completed steps cannot receive
 exact retries remain valid. Completed runs cannot receive new step events; registered late
 samples are permitted.
 
-Errors: `400` unparseable body/invalid Content-Length, `413` body size, `408` body timeout,
-`422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
+Errors: `401` absent, malformed, unknown, revoked or expired credential, `403` a principal the
+route does not allow or one whose enterprise is suspended, `404` unknown run or one outside the
+caller's enterprise, `400` unparseable body/invalid Content-Length, `413` body size, `408` body
+timeout, `422` invalid/unsupported data or capacity bound, `409` identity/lifecycle conflict,
 `503` database unavailable or lock/statement timeout, and `500` unexpected internal storage
-failures. Oversized declared lengths are rejected before requesting a body/100 Continue.
+failures. Oversized declared lengths are rejected before requesting a body/100 Continue; a chunked body
+without a length is read only until it exceeds the cap, then refused with `413`. The body bounds
+run before authentication, so an unauthenticated caller can receive `400`, `408` or `413`, and
+malformed JSON can receive `422` before the credential is checked.
 Compressed bodies are not decompressed. Large integer/deep nesting parser limits can produce
 `400`; data parsed successfully but incompatible with the request envelope produces `422`.
 NUL/unpaired-surrogate text and timestamps outside the UTC datetime range are rejected as
@@ -203,7 +244,11 @@ states and the latency measurement are in [attribution serving](attribution-serv
   is set only when more rows exist: drain with it, then keep polling with the largest
   `sequence` received. Out-of-range values return `422`. A run's rows commit in `sequence`
   order (its inserts are serialized), so that cursor never skips a row.
-- `GET /v1/live/attribution/model` returns the same `model` object on its own.
+- `GET /v1/live/attribution/model` returns the same `model` object on its own; it is platform-only.
+- Attribution pages follow run scope: a member or key reads the attributions of its own
+  enterprise's runs and a foreign UUID is `404`, with no attribution work done for it. The
+  per-run `model` object and learned-model readings in those pages are visible to the run's own
+  enterprise; the model status route (and any future promotion or audit route) is platform-only.
 
 An unknown UUID returns `404` (`Live run not found`); the service never substitutes another
 run. A run that exists but has no terminal step returns `200` with an empty `attributions`
@@ -285,12 +330,109 @@ and `worker_capacity`. Others are missing when their reading is, for example
 the prediction. A verdict or prediction attributes the resource a step likely waited on; it
 does not establish a cause, so never describe it causally.
 
+## Run analyses
+
+Two read-only reports over the ended runs in the caller's read scope (2026-12-03), scoped exactly
+like `GET /v1/live/runs` (members and SDK keys their own enterprise, whatever `?enterprise=`
+says; platform principals everything, or one enterprise or `unassigned`). Contract:
+`api/openapi/analysis.json` (TypeScript `packages/sdk-typescript/src/analysis.ts`, Python
+`agentwatch_sdk.analysis`; `AgentWatchClient.slow_runs()` and `run_paths(task, model_server)`).
+Implementation: `run_analysis.py` (calculations), `run_analysis_store.py` (statements),
+`run_analysis_cache.py` (reuse) and `run_analysis_api.py` (routes) in
+`services/worker/src/agentwatch_worker/`. Each report is read in one repeatable-read transaction
+under the worker's 5 s statement timeout; no rows are locked or written, and no index or
+migration was added (the statements are measured in the [project checklist](project-checklist.md)).
+
+**Reuse** ([ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md), 2026-12-03). The
+worker keeps the newest report per endpoint, resolved read scope and query parameters, at most
+128 per process (least recently used dropped first). Every request first reads the scope's
+change marker (one statement over the scope's ended runs, a few milliseconds) and gets the kept
+report only when the marker equals the one read with it; otherwise the report is recalculated.
+The marker changes with a new ended run, a state change, records added to an ended run, a run
+moved to or from the scope and a policy link added to an ended run; runs that have not ended
+and step attributions are not read, so they change nothing. A row in another table that
+references an ended run by foreign key only takes a key-share lock on the `live_runs` row, which
+leaves its `xmin` alone, so it changes nothing either (`test_run_analysis_cache.py`). A failed
+marker read fails the request (503) instead of serving the kept report, and a failed calculation
+is never kept.
+Reports are kept per worker process, so each process and each restart calculates its own.
+`computed_at` (optional, absent from older workers) is the database time a report's data was
+read; a reused report keeps it.
+
+`GET /v1/live/analysis/slow-runs` groups the newest `completed` and `failed` runs by registered
+`task_id` (exactly as registered), model server and limit setting. Cancelled runs are not read,
+as in the paths report below. Only a group's completed runs set its baseline (2026-12-04,
+review of #121): its median, 95th percentile, typical parts and typical estimate come from
+them, so quick failures cannot lower the time the group's runs are judged against; completed
+and failed runs are both judged against it.
+
+- **Model server** is the distinct `service_id`s of the run's model calls, joined with `+`, or
+  "not recorded" when it made none.
+- **Limit setting** comes from the concurrency policy versions linked to the run (`No limit
+  set`, `Limits turned off`, `Inference requests limited to 1`, `Limit changed while the run was
+  open`), or null when none was linked; such a group says so and is in effect grouped by task and
+  model server.
+- **Run time** is the single top-level step's started-to-finished ticks (nanoseconds on the
+  run's one monotonic clock; ticks on different clocks are never subtracted). **Parts**, from
+  its direct children: `queue` (submitted to started, waiting for a runner slot), `model`,
+  `tools`, `retrieval` (started to finished of those step types) and `other` (the rest of the run
+  time), so the parts add up to the run time. Runs without one timed top-level step, with a child
+  that has not ended or lacks ticks, with steps on several clocks or with overlapping children
+  are counted in `untimed_runs` by reason and left out, never timed as zero.
+- **Unusual** is slower than the 95th percentile (linear interpolation) of the group's
+  completed runs and more than twice their median (`rule`: `percentile` 0.95,
+  `median_multiple` 2, `min_group_runs` 20; named constants in `run_analysis.py`). Groups with
+  fewer than 20 timed completed runs are not judged, however many failed; the first 20 are
+  listed in `small_groups`. Each group gives `runs` (timed completed and failed runs) and
+  `baseline_runs` (timed completed runs).
+- Each slow run (at most 50, most extra seconds first) has its seconds, the sum of the
+  completed runs' per-part medians as `typical_seconds`, each part against the completed runs'
+  median part, and its slowest step against that step's median over the completed runs.
+  `extra_by_part` sums the parts' extra seconds over every slow run.
+- `estimated_model_queue` (per run and in total) is an **estimate** for vLLM runs whose resource
+  samples recorded the server's `inference.vllm.request_queue.seconds_total.v1` and
+  `inference.vllm.request_queue.requests_total.v1` counters on one resource and clock: the
+  change in queue seconds per request over the run's samples, times the run's model calls,
+  capped at its model time. The counters are server-wide, so runs open at the same time share
+  it; it is reported beside the measured parts and never added to or subtracted from them. Its
+  typical value needs 20 completed runs of the group with estimates. The counters only grow
+  while the server runs, so a reading lower than the one before it (a server restart or reset
+  inside the run's window) makes the run's estimate unavailable (null) rather than a wrong
+  number.
+
+`GET /v1/live/analysis/paths?task=&model_server=` lists up to 100 tasks with their passed
+(ended `completed`) and failed (ended `failed`) run counts, comparable tasks (at least one of
+each) first and then most failed runs. A live run records no separate task result; cancelled
+runs are left out. With `task` it also compares that task's runs (with `model_server`, only runs
+on that server; `server_outcomes` counts each server):
+
+- A run's **path** is its steps under the top-level step other than model calls, in submission
+  order, each named from its step id (`tool-<n>-<name>` gives `<name>`; another id loses a
+  trailing number), with its occurrence (the second `read_file` is occurrence 2) and whether it
+  failed (state `failed`, which includes a call the runner refused), with the most common
+  recorded reason (at most 200 characters). Runs whose steps are on several clocks cannot be
+  ordered; they are counted in `unordered_runs` and left out.
+- The most common passed path and the most common failed path are aligned by longest common
+  subsequence into `rows` (an index into each path, or null when that side skipped the step);
+  `difference_rows` are the rows only one side took. Up to 10 rarer paths per outcome are in
+  `other_passed_paths` and `other_failed_paths`. Each path carries its model servers, limit
+  settings and first and last `created_at`, so a reader can see what else differs.
+- `comparison` is null when the task has no passed or no failed run in that scope and server.
+
+Both read at most the newest 10,000 completed and failed runs and 400,000 step events;
+`truncated` is true when either bound cut the read, and the run the step bound cut mid-way is
+dropped with every older run.
+`task` and `model_server` are 1 to 128 characters, not blank and without NUL (`422` otherwise).
+Only the step id, type, state, parent, clock, service id, ticks and reason are read; tool
+arguments are not recorded, so no report names a file.
+
 ## Producer and frontend handoff
 
 ```python
 from uuid import uuid4
 from agentwatch_sdk import LiveClient, RunCreate, RunChange
 
+# The key (Settings > SDK keys) is read from AGENTWATCH_API_KEY; pass api_key= to override.
 client = LiveClient("http://127.0.0.1:8090", timeout_seconds=10)
 registration = RunCreate(
     contract_version="live-contracts-v1",
@@ -300,6 +442,7 @@ registration = RunCreate(
     clock_ids=[producer_clock_id],
     resources=[],  # Register actual targets before emitting resource records.
     sampling_interval_seconds=producer_sampling_interval_seconds,  # Omit if not sampling.
+    model="qwen3:1.7b",  # Optional label of the model that ran; omit if there is none.
 )
 run_id = client.create_run(registration).run_id
 client.change_state(run_id, RunChange(
@@ -309,7 +452,12 @@ snapshot = client.get_run(run_id)
 ```
 
 The task/configuration/clock variables must come from actual producer settings; this snippet
-creates no measured telemetry. Retain each change object before sending, for idempotent retries.
+creates no measured telemetry. [`packages/sdk-python/examples/record_run.py`](../packages/sdk-python/examples/record_run.py)
+is a complete minimal run (register, one step, finish) that the tests run against a real worker.
+A key the worker refuses raises `AgentWatchAuthError` (an `HTTPError` for `401` or `403`) whose
+message names `AGENTWATCH_API_KEY`; the key never appears in it. The client reads the key once,
+rejects one containing whitespace or non-ASCII characters before sending, and does not forward it
+across a redirect; see the [SDK README](../packages/sdk-python/README.md). Retain each change object before sending, for idempotent retries.
 Benoy/Akshayaa can emit shared `StepEvent`, `ResourceSample` and `LiveBatch` models. Meghana can
 consume `RunSnapshot`, `RunPage` and `BatchResult` types after validating external responses;
 wire types alone cannot validate runtime measurements. Regenerate schemas/types with
@@ -325,21 +473,79 @@ still need explicit contract/version coordination.
 
 ## Migration, recovery and verification
 
+**After migration `0007` (enterprise identity), rolling the application back is not safe.** The
+pre-`0007` application has no authentication and no tenant isolation, so a rollback removes
+ALL of both, and its `request_id` lookup becomes ambiguous (it can return another enterprise's
+run) once enterprises share ids. Roll back the application alone only on a private
+single-operator network before any enterprise data exists; otherwise restore the backup taken
+before the upgrade. See [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md) and the
+Recovery paragraph of [ingestion API](ingestion-api.md#authentication-and-tenancy). The rest of
+this section describes the migrations before `0007`.
+
 Startup applies ordered `0002_live_lifecycle.sql` under existing migration locking and
 transactionality. It adds live tables/indexes without rewriting runs/spans/samples. Back up
-before deployment. For application rollback, retain added tables and migration records;
-the old application ignores them. Never drop history or rewrite an applied migration. A failed
+before deployment. For application rollback across migrations before `0007`, retain added
+tables and migration records; the old application ignores them. Never drop history or rewrite an applied migration. A failed
 migration transaction rolls back; repair its cause and restart. Operational backup/restore
 verification remains D04, distinct from B01's populated-schema upgrade regression.
 Live queries select explicit columns so additive future table columns do not leak into the
 wire response or break an application rollback. Audit migration `0003_remove_duplicate_live_step_index.sql`
 removes only the redundant step index; the unique constraint supplies the same index ordering.
 The populated-0002 upgrade preserves evidence and retry/conflict behavior. Existing migration
-files remain unchanged. An application rollback needs no index restoration because the unique
-index remains available to both application versions.
+files remain unchanged. For migrations before `0007`, an application rollback needs no index
+restoration because the unique index remains available to both application versions.
+
+### Per-minute record totals (migration 0009)
+
+Migration `0009_live_record_minutes.sql` adds `live_record_minutes`: per run and UTC minute of
+`received_at`, the number of step events and resource samples stored, their payload sizes
+(`pg_column_size(payload)`, an approximation of disk use) and the number of accepted batches. It
+is kept for the platform-admin Server load analysis, which reads only this table. Ingestion adds
+a batch's newly inserted records to it in the same transaction (`ingest_rollup.count_inserted`),
+so a duplicate or retried record is never counted twice and a rejected batch (`409`, `422`)
+rolls its counts back with its records. `received_at` is the transaction's start time, so one
+batch always lands in one minute and counts as one batch.
+
+The migration locks `live_records` in `SHARE` mode (ingestion waits; reads continue) and
+backfills from every existing record in the same transaction. On a copy with 1,835,811 records
+(2.2 GB) the migration and backfill took 8.1 s; the roll-up has 6,289 rows (896 kB). Plan for
+that pause when deploying to a large history; it grows with the number of records.
+
+Choice of roll-up over an index on `received_at`, measured with `EXPLAIN ANALYZE` on that copy:
+the preview's full analysis took 11.0 s; a day by hour count and payload-size scan took 1.6 s
+cold (a parallel sequential scan with a 750 MB sort on disk). A temporary `received_at` index
+(0.4 s to build, 14 MB) made an hourly count an index-only scan of 152 ms, but adding payload
+sizes still read the heap (963 ms), because `pg_column_size` needs the row; index-only scans also
+depend on the visibility map, and both costs grow with every record. The whole analysis over the
+roll-up takes 0.07 s. The cost is one upsert per accepted batch per run.
+
+Check and repair: `uv run --package agentwatch-worker python -m agentwatch_worker.ingest_rollup
+verify` compares the roll-up with a fresh count from `live_records` and exits `1` listing up to
+20 differing rows (2.6 s on that copy); `... ingest_rollup rebuild` locks `live_records`, then
+replaces the roll-up from the records in one transaction. Both read `DATABASE_URL`. Rebuild after
+restoring `live_records` from a backup taken without the roll-up, or if a version without this
+change wrote records after `0009` was applied (a rolling deploy, or an application rollback: the
+older application ignores the table and does not count, so `verify` reports the gap). Rolling the
+application back is otherwise safe; the table and its migration record stay. The roll-up keeps
+each run's enterprise as it was when its records were counted; no API moves a run to another
+enterprise, but a run moved by hand in SQL keeps its old enterprise in the roll-up until
+`rebuild`, which reads the run's current enterprise. Counting and `rebuild` write only
+`live_record_minutes`: the foreign key takes a key-share lock on the run's `live_runs` row and
+never rewrites it (`test_ingest_rollup.py`).
+
+The roll-up records what was stored, not how the server coped: no request timings, rejected
+requests, CPU or memory are collected, so Server load is volume, not strain (see the known gap
+in the [operator runbook](enterprise-accounts.md#known-limits)).
 
 Run `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest` and
 `uv run ruff check .`. Live tests use isolated schemas for retries, ordering, identities,
 rollback, cancellation, gaps, late evidence, availability, pagination, concurrent creation
-and populated-schema upgrades. Synthetic fixtures are test-only evidence. This API inherits
-the current local ingestion deployment boundary; authenticated shared deployment is B04 work.
+and populated-schema upgrades. Synthetic fixtures are test-only evidence. Authentication,
+enterprise scoping, the SDK-key and session store and the first-admin command are implemented in
+the worker (tests `test_auth.py`, `test_identity_*.py`, `test_tenancy_*.py`; migration `0007`;
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md)); the web sign-in and admin pages that
+use it are described in the [operator runbook](enterprise-accounts.md). The SDK API-key header,
+the `model` label and the enterprise Home (grouped by that label) are done. Not done: assigning
+existing runs to an enterprise, and opaque per-scope cursors (global `sequence` values still let one enterprise
+infer the other enterprises' aggregate volume). Containerized deployment of the worker remains
+B04 work.

@@ -64,10 +64,24 @@ after the response; a read attributes any terminal step still lacking a row. Row
 append-only. Field meanings, cursors and the late-sample flag are in
 [live ingestion](live-ingestion.md#attribution).
 
+**Runs attributed before `step-features-v2`.** The worker now stores `step-features-v2` rows
+only, and a step's row is looked up by feature version and serving key. So a saved run that
+holds only `step-features-v1` rows gains one `step-features-v2` row per terminal step at its
+next attribution read (or the next ingest pass), as it would after any change of serving key.
+Its `step-features-v1` rows are never rewritten, re-audited or removed and keep their
+`sequence`, so a poller's cursor stays valid and the new rows come after them; later reads add
+nothing. The page returns both, each with its `feature_version`
+(`test_a_saved_run_with_only_step_features_v1_rows_gains_one_v2_row_per_step`, PostgreSQL).
+
 ## Measuring step completion to visible attribution
 
 `agentwatch_worker.attribution_latency` drives a synthetic workload through a running worker's
-live API and writes a JSON report:
+live API and writes a JSON report. The client sends `AGENTWATCH_API_KEY` as the bearer when set and reads the
+platform-only model status route, so against a worker in the default `required` mode set it to
+the worker's `AGENTWATCH_SERVICE_TOKEN` value (an enterprise SDK key gets `403` there). With it
+unset the worker must run with `AGENTWATCH_AUTH_MODE=open` (`make dev-worker` sets it), only for
+a single operator on a private network with no enterprise data; otherwise every request is
+`401`:
 
 ```bash
 make measure-attribution-latency BASE_URL=http://127.0.0.1:8090 STEPS=50 \
@@ -108,7 +122,8 @@ passes. The run is closed as completed afterwards (cancelled if a request fails)
   `p95_within_limit: null`. A report it cannot write is reported on stderr with exit `1`.
   Settings rejected before any request exit `2` and write no report. `status` is an additive
   field of `attribution-latency-v1`: the three 2026-11-18 reports below predate it, have no
-  `status` and are completed runs, so a reader treats a missing `status` as completed.
+  `status` and are completed runs. The attribution-latency promotion gate (PR #127) refuses a
+  report without a nonblank `status` as `not_evaluated`, and never counts a synthetic report.
 
 ### Declared workload and acceptance
 
@@ -130,6 +145,8 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 - **Worker and database.** One `uvicorn agentwatch_worker.app:app` process (no reload) on
   `127.0.0.1:8091`, against a throwaway database `agentwatch_latency` created for the
   measurement in the local PostgreSQL 17.11 test cluster on port 55432 and dropped afterwards.
+  That worker predates authentication; repeating the run on a worker with migration `0007`
+  needs `AGENTWATCH_AUTH_MODE=open` on that process.
   The client, worker and database run on the same machine.
 - **Machine.** Apple M4 Pro, 14 CPUs, 24 GiB memory, macOS 27.0.1 (arm64), Python 3.14.7. Other
   desktop applications stay open; nothing else is deliberately loaded.
@@ -146,8 +163,9 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
   and B are both within it; a `false` or `null` in either is the result. Run C is reported but
   decides nothing. Every run is reported whatever it shows. A run that aborts with an error is
   recorded as failed with its error, not replaced. No run is repeated to improve a number.
-- **Scope.** This is one input to the attribution-latency gate on a synthetic workload; it is
-  not promotion evidence and changes no gate or promotion state.
+- **Scope.** This measures latency on a synthetic workload; it is not promotion evidence and
+  changes no gate or promotion state. The attribution-latency gate counts only reports of real
+  agent runs (`synthetic_workload: false`), so these reports never count toward it.
 
 ### Results
 
@@ -195,8 +213,9 @@ prediction quality.
   `worker_capacity`) and are passed to the model as missing.
 - The current M03/M04 pair is not promoted, and four contract gates remain `not_evaluated`
   (held-out injection method, unseen tasks, instrumentation overhead and attribution latency).
-  This synthetic result is one input to the attribution-latency gate, not promotion evidence;
-  no gate or promotion state changes. A latency measurement with the real pair is still open.
+  This synthetic result is not promotion evidence, and the attribution-latency gate never
+  counts it (`synthetic_workload: true`); no gate or promotion state changes. A latency
+  measurement of real agent runs with the real pair is still open.
   Promotion is M05.
 - No deployment passes the `AGENTWATCH_MODEL_*` variables yet: Compose has no worker service
   (the worker runs on the host with `make dev-worker`), so containerized serving with a model is

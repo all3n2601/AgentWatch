@@ -1,18 +1,14 @@
-import { liveRunsUrl, policyUrl } from "@/lib/experiments";
+import { serverPolicyApi } from "@/lib/experiments";
 import { parseListQuery } from "@/lib/live-api";
-import {
-  createPolicyApi,
-  MAX_POLICY_BODY_BYTES,
-  policyFailureResponse,
-} from "@/lib/policy-api";
+import { MAX_POLICY_BODY_BYTES, policyFailureResponse } from "@/lib/policy-api";
 import { policyChangeSchema } from "@/lib/policy-api-schema";
+import { guardedRoute } from "@/lib/route-guard";
 export const dynamic = "force-dynamic";
 
-const api = () =>
-  createPolicyApi({ policy: policyUrl(), liveRuns: liveRunsUrl() });
+const api = serverPolicyApi;
 
 /** The active coding-agent policy and one page of its versions, newest first. */
-export async function GET(request: Request) {
+export const GET = guardedRoute("admin", async (request: Request) => {
   const query = parseListQuery(new URL(request.url).searchParams);
   if (!query.success)
     return policyFailureResponse({
@@ -30,10 +26,10 @@ export async function GET(request: Request) {
     { active: active.data, history: history.data },
     { headers: { "Cache-Control": "no-store" } },
   );
-}
+});
 
 /** Records a validated policy change; 201 when stored, 200 when the request was a replay. */
-export async function POST(request: Request) {
+export const POST = guardedRoute("admin", async (request: Request) => {
   const origin = request.headers.get("origin");
   // Next can normalize the URL to its listening hostname. Host is the authority the client used.
   const url = new URL(request.url);
@@ -117,4 +113,4 @@ export async function POST(request: Request) {
     status: result.data.created ? 201 : 200,
     headers: { "Cache-Control": "no-store" },
   });
-}
+});

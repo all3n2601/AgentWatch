@@ -7,6 +7,7 @@ runs verify instrumentation and lifecycle plumbing, not model behaviour.
 
 import json
 import os
+import secrets
 import socket
 import threading
 import time
@@ -36,6 +37,12 @@ def live_api(monkeypatch):
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("DATABASE_URL", make_conninfo(dsn, options=f"-csearch_path={schema}"))
+    # The worker requires credentials; the agent presents the platform service token the way an
+    # operator would, through AGENTWATCH_API_KEY, which LiveClient reads.
+    service_token = secrets.token_urlsafe(24)
+    monkeypatch.setenv("AGENTWATCH_AUTH_MODE", "required")
+    monkeypatch.setenv("AGENTWATCH_SERVICE_TOKEN", service_token)
+    monkeypatch.setenv("AGENTWATCH_API_KEY", service_token)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -100,6 +107,7 @@ def test_completed_run_is_correlated_in_live_history(mean_task, live_api, tmp_pa
     assert (outcome.state, outcome.delivery_complete) == ("completed", True)
     snapshot = live_api.get_run(outcome.run_id)
     assert snapshot.state == "completed"
+    assert snapshot.registration.model == ScriptedModel.name
     assert snapshot.gaps == []
     assert snapshot.registration.task_id == "fix-mean-empty-r1"
     steps = {view.event.step_id: view for view in snapshot.steps}

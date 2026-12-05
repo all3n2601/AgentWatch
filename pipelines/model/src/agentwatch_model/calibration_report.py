@@ -23,7 +23,7 @@ from agentwatch_model.calibration import (
 )
 from agentwatch_model.comparison import gain_gate, mixed_gain_gate
 from agentwatch_model.contract import Contract
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, missing_by_class
 from agentwatch_model.metrics import class_scores, confusion_matrix, macro_f1, macro_f1_all_classes
 from agentwatch_model.mixed import is_joint_only, is_mixed, mixed_summary
 from agentwatch_model.report import clean_gates, summary
@@ -186,6 +186,7 @@ def slices(contract: Contract, scored: Scored, scorable: Scored) -> dict:
             "steps_missing_each_feature": {
                 name: sum(1 for row in rows if row[name] is None) for name in FEATURES
             },
+            "by_class": missing_by_class(rows),
         },
         "mixed_contention": mixed_slice(contract, scored, scorable),
     }

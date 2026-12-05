@@ -27,7 +27,12 @@ import {
 import type { ScenePalette } from "@/components/widgets/campus-canvas";
 import { StatusBadge, TONE_DOT } from "@/components/ui/status-badge";
 import { KeyValueList } from "@/components/widgets/evidence-lists";
-import type { RoadTraffic, StageId, StageStatus } from "@/lib/campus-status";
+import type {
+  BeadKind,
+  RoadTraffic,
+  StageId,
+  StageStatus,
+} from "@/lib/campus-status";
 import {
   componentModels,
   OVERVIEW_SCENE_IMAGES,
@@ -66,6 +71,13 @@ const TONE_WORDS: Record<Tone, string> = {
  */
 const FLOATING =
   "fit:relative fit:z-10 fit:pointer-events-none fit:[&_a]:pointer-events-auto fit:[&_button]:pointer-events-auto fit:[&_[data-slot=glass-panel]]:pointer-events-auto";
+
+/**
+ * Grows a control's pointer and touch area to 44 CSS pixels without changing how it looks
+ * (the visible chips are smaller so that they do not cover the scene).
+ */
+const HIT_AREA =
+  "relative after:absolute after:top-1/2 after:left-1/2 after:h-11 after:w-[max(100%,2.75rem)] after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']";
 
 /** Campus-wide overlays fade in and out with the open stage. */
 const CAMPUS_ONLY = "transition-opacity duration-300";
@@ -170,7 +182,9 @@ function StageCard({
         )}
       </div>
       <StatusBadge
-        label={stage.tone ? TONE_WORDS[stage.tone] : "No data"}
+        label={
+          stage.tone ? TONE_WORDS[stage.tone] : (stage.statusWord ?? "No data")
+        }
         tone={stage.tone ?? "info"}
       />
       <KeyValueList
@@ -185,36 +199,53 @@ function StageCard({
   );
 }
 
+/** What each bead colour stands for on the dataset Overview. */
+export const DATASET_LEGEND_ITEMS: readonly LegendItem[] = [
+  { id: "normal", label: "Step" },
+  { id: "excess", label: "Step with excess wait" },
+  { id: "passed", label: "Passed run" },
+  { id: "failed", label: "Failed run" },
+];
+
+export interface LegendItem {
+  id: BeadKind;
+  label: string;
+}
+
+const LEGEND_SWATCHES: Record<BeadKind, string> = {
+  normal: "bg-[var(--aw-scene-bead)] border border-line",
+  excess: "bg-caution-solid",
+  passed: "bg-success-solid",
+  failed: "bg-danger-solid",
+};
+
+/** Legend text sizes: `compact` (12 px) for the dataset Overview, `readable` (14 px). */
+export type LegendSize = "compact" | "readable";
+
 function Legend({
-  releaseName,
+  items,
+  caption,
+  interactiveCaption,
   interactive,
+  size,
   control,
   className,
 }: {
-  releaseName: string;
+  items: readonly LegendItem[];
+  caption: string;
+  interactiveCaption?: string;
   interactive: boolean;
+  size: LegendSize;
   className?: string;
   /** The play/pause control, when traffic is animated. */
   control?: ReactNode;
 }) {
-  const items = [
-    {
-      id: "normal",
-      label: "Step",
-      className: "bg-[var(--aw-scene-bead)] border border-line",
-    },
-    {
-      id: "excess",
-      label: "Step with excess wait",
-      className: "bg-caution-solid",
-    },
-    { id: "passed", label: "Passed run", className: "bg-success-solid" },
-    { id: "failed", label: "Failed run", className: "bg-danger-solid" },
-  ];
+  const readable = size === "readable";
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted fit:max-w-[38rem]",
+        "flex flex-wrap items-center gap-x-5 gap-y-2 text-ink-muted fit:max-w-[38rem]",
+        readable ? "text-sm" : "text-xs",
         FLOATING,
         className,
       )}
@@ -224,18 +255,34 @@ function Legend({
         aria-label="Traffic legend"
       >
         {items.map((item) => (
-          <li key={item.id} className="flex items-center gap-1.5 text-ink">
+          <li
+            key={item.id}
+            className={cn(
+              "flex items-center text-ink",
+              readable ? "gap-2 font-medium" : "gap-1.5",
+            )}
+          >
             <i
               aria-hidden
-              className={cn("size-2.5 rounded-full", item.className)}
+              className={cn(
+                "rounded-full",
+                readable ? "size-3" : "size-2.5",
+                LEGEND_SWATCHES[item.id],
+              )}
             />
             {item.label}
           </li>
         ))}
       </ul>
       <p className="min-w-0">
-        Recorded in {releaseName}, not live traffic
-        {interactive && " · select a building to open it"}
+        {interactive && interactiveCaption !== undefined ? (
+          interactiveCaption
+        ) : (
+          <>
+            {caption}
+            {interactive && " · select a building to open it"}
+          </>
+        )}
       </p>
       {control}
     </div>
@@ -253,7 +300,11 @@ export function CampusLiveScene({
   stages,
   traffic,
   labels,
-  releaseName,
+  caption,
+  interactiveCaption,
+  legendItems = DATASET_LEGEND_ITEMS,
+  legendSize = "compact",
+  legendClassName,
   overlay,
   header,
   className,
@@ -262,7 +313,21 @@ export function CampusLiveScene({
   traffic: Record<string, RoadTraffic>;
   /** Label text per stage; the model label carries the model name and run count. */
   labels: Record<StageId, string>;
-  releaseName: string;
+  /** What the traffic is: the legend's sentence about where the figures come from. */
+  caption: string;
+  /**
+   * The caption once buildings can be selected, written as one sentence. Without it the
+   * selection hint is appended to `caption` after a "·".
+   */
+  interactiveCaption?: string;
+  /** Bead colours the traffic can show; defaults to the dataset Overview's. */
+  legendItems?: readonly LegendItem[];
+  legendSize?: LegendSize;
+  /**
+   * Extra classes for the legend block, which floats over the scene's left in the one-screen
+   * layout: a page with a long caption narrows it so the text wraps clear of the stage chips.
+   */
+  legendClassName?: string;
   overlay?: ReactNode;
   /** Page title block; in the one-screen layout it floats over the scene. */
   header?: ReactNode;
@@ -374,7 +439,10 @@ export function CampusLiveScene({
         type="button"
         onClick={() => setPaused((value) => !value)}
         aria-pressed={paused}
-        className="glass-raised inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40"
+        className={cn(
+          "glass-raised inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
+          HIT_AREA,
+        )}
       >
         {paused ? (
           <Play className="size-4" aria-hidden />
@@ -482,6 +550,7 @@ export function CampusLiveScene({
                   onBlur={() => setHovered(null)}
                   className={cn(
                     "glass-raised pointer-events-auto inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-semibold whitespace-nowrap text-ink transition-shadow outline-none @4xl:min-h-9 @4xl:gap-2 @4xl:px-3 @4xl:text-sm",
+                    HIT_AREA,
                     "focus-visible:ring-[3px] focus-visible:ring-brand/40",
                     shown === id && "shadow-glow",
                   )}
@@ -527,7 +596,10 @@ export function CampusLiveScene({
               <button
                 type="button"
                 onClick={clearSelection}
-                className="glass-raised ml-auto flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40"
+                className={cn(
+                  "glass-raised ml-auto flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
+                  HIT_AREA,
+                )}
               >
                 <ArrowLeft className="size-4" aria-hidden />
                 Back to campus
@@ -567,9 +639,13 @@ export function CampusLiveScene({
           "order-5 fit:order-2",
           CAMPUS_ONLY,
           live && selected !== null && STEPPED_ASIDE,
+          legendClassName,
         )}
-        releaseName={releaseName}
+        items={legendItems}
+        caption={caption}
+        interactiveCaption={interactiveCaption}
         interactive={live}
+        size={legendSize}
         control={
           pauseControl && <span className="fit:hidden">{pauseControl}</span>
         }

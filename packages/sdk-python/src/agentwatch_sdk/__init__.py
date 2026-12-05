@@ -1,10 +1,11 @@
 """Public Python SDK for AgentWatch."""
 
-from agentwatch_sdk.client import LiveClient
+from agentwatch_sdk.client import AgentWatchAuthError, LiveClient
 from agentwatch_sdk.live import LiveBatch, ResourceSample, RunChange, RunCreate, StepEvent
 from agentwatch_sdk.policy import PolicyChange, PolicyLimits
 
 __all__ = [
+    "AgentWatchAuthError",
     "LiveBatch",
     "LiveClient",
     "PolicyChange",

@@ -1,44 +1,28 @@
 import "server-only";
-import { liveRunsUrl, loadExperiments } from "./experiments";
-import { createLiveApi } from "./live-api";
-import { liveRunSummaries } from "./live-feed-data";
-import {
-  liveRow,
-  savedRow,
-  type LiveRunsResult,
-  type RunsPageData,
-  type RunsQuery,
-} from "./runs-page";
+import { enterpriseScopeFor } from "./enterprise-scope";
+import { loadExperiments, serverLiveApi } from "./experiments";
+import type { Role } from "./identity-api";
+import type { RunsPageData, RunsQuery } from "./runs-page";
+import { loadRunsPageWith } from "./runs-page-load-core";
 
-async function loadLiveRows(query: RunsQuery): Promise<LiveRunsResult> {
-  if (query.liveBeforeError)
-    return { status: "unavailable", reason: query.liveBeforeError };
-  const result = await createLiveApi(liveRunsUrl()).runPage(
-    query.liveBefore ?? undefined,
-  );
-  return result.ok
-    ? {
-        status: "ready",
-        rows: liveRunSummaries(result.data).map(liveRow),
-        nextCursor: result.data.next_cursor,
-      }
-    : { status: "unavailable", reason: result.message };
-}
-
-/** The first page of saved history and one page of live runs, read together. */
-export async function loadRunsPage(query: RunsQuery): Promise<RunsPageData> {
-  const [history, live] = await Promise.all([
-    loadExperiments(),
-    loadLiveRows(query),
-  ]);
-  return {
-    saved: {
-      rows: history.experiments.map(savedRow),
-      source: history.source ?? "local",
-      warnings: history.warnings,
-      nextCursor: history.nextCursor ?? null,
+/**
+ * The Runs page's data for this role. `enterprise` is the raw `?enterprise=` value; only a
+ * platform admin's validated value reaches the worker.
+ */
+export function loadRunsPage(
+  query: RunsQuery,
+  role: Role,
+  enterprise?: string,
+): Promise<RunsPageData> {
+  const scope = enterpriseScopeFor(role, enterprise);
+  const api = serverLiveApi(scope);
+  return loadRunsPageWith(
+    {
+      runPage: api.runPage,
+      loadExperiments: () => loadExperiments(),
     },
-    live,
-    liveBefore: query.liveBefore,
-  };
+    query,
+    role,
+    scope,
+  ).then((data) => ({ ...data, enterprise: scope }));
 }

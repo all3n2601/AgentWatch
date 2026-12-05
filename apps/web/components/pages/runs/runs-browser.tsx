@@ -21,6 +21,7 @@ import { StatStrip } from "@/components/widgets/stat";
 import {
   EmptyState,
   ErrorState,
+  Skeleton,
   UnavailableState,
 } from "@/components/widgets/state-views";
 import { displayName } from "@/lib/dataset-view";
@@ -34,6 +35,7 @@ import {
   filterMenu,
   filterRows,
   MAX_QUERY_LENGTH,
+  liveUnavailableDetail,
   mergeOlderSaved,
   parseOlderSaved,
   RUNS_PAGE_SIZE,
@@ -48,6 +50,13 @@ import {
   type RunsView,
   writeRunsQuery,
 } from "@/lib/runs-page";
+import {
+  liveListFilter,
+  liveMatchLine,
+  noMatchDetail,
+  savedMatchLine,
+  sameLiveFilter,
+} from "@/lib/runs-live-list";
 import type { RunSource, StateGroup } from "@/lib/unified-runs";
 import {
   CompareControls,
@@ -56,6 +65,7 @@ import {
 } from "./run-compare";
 import { RunPreview } from "./run-preview";
 import { RunRow, RunRowHeader } from "./run-row";
+import { useLiveRuns } from "./use-live-runs";
 
 const count = (value: number) => formatQuantity(value, "count");
 
@@ -94,22 +104,30 @@ function isGroup(value: string): value is StateGroup | "all" {
 
 /**
  * Mirrors the selection into the address bar so a refresh or a shared link reopens it.
- * `replaceState` adds no history entry; other parameters (`view`, `liveBefore`) are kept.
+ * `replaceState` adds no history entry; other parameters (`view`, `enterprise`) are kept.
+ * `liveBefore` is dropped once the shown live page is the newest one (a new search or State
+ * filter reads from the newest page), so a reload reads the same page.
  */
-function useSelectionInUrl(selection: RunsSelection) {
+function useSelectionInUrl(
+  selection: RunsSelection,
+  liveBefore: number | null,
+) {
   const search = new URLSearchParams(runsSelectionQuery(selection)).toString();
   React.useEffect(() => {
     const url = new URL(window.location.href);
     writeRunsQuery(url, new URLSearchParams(search));
+    if (liveBefore === null) url.searchParams.delete("liveBefore");
     if (url.href !== window.location.href)
       window.history.replaceState(window.history.state, "", url);
-  }, [search]);
+  }, [search, liveBefore]);
 }
 
 /**
  * The Runs page body: the header, filters and summary above two tabs, the run
  * list with a preview of the selected run, and the runs ticked for
- * comparison. Filters apply to the runs loaded so far. The filters, page,
+ * comparison. Search and State are applied to live runs by the worker across
+ * the whole live history (`useLiveRuns`); every other filter, and every filter
+ * on saved runs, applies to the runs loaded so far. The filters, page,
  * previewed run and ticked runs live in the URL (see `RunsSelection`); values
  * that no longer match a loaded run fall back to the defaults. On `fit` screens
  * the page does not scroll; the list and the preview scroll inside their panels.
@@ -153,12 +171,25 @@ export function RunsBrowser({
   const previewId = React.useId();
   const listHeadingId = React.useId();
   const searchId = React.useId();
+  const matchLinesId = React.useId();
 
   React.useEffect(() => () => olderRequest.current?.abort(), []);
 
+  const {
+    live,
+    before: liveBefore,
+    loading: liveLoading,
+    retry: retryLive,
+  } = useLiveRuns({
+    initial: data.live,
+    initialBefore: data.liveBefore,
+    wanted: liveListFilter(filters),
+    enterprise: data.enterprise,
+  });
+  // Rows read for an earlier filter are not listed while the new filter is read.
   const liveRows = React.useMemo(
-    () => (data.live.status === "ready" ? data.live.rows : []),
-    [data.live],
+    () => (live.status === "ready" && !liveLoading ? live.rows : []),
+    [live, liveLoading],
   );
   const rows = React.useMemo(() => [...saved, ...liveRows], [saved, liveRows]);
   const options = React.useMemo(() => filterOptions(rows), [rows]);
@@ -186,7 +217,7 @@ export function RunsBrowser({
     previewKey: previewRow && previewRow.key === previewKey ? previewKey : null,
     compareKeys,
   };
-  useSelectionInUrl(selection);
+  useSelectionInUrl(selection, liveBefore);
 
   const update = (next: Partial<RunsPageFilters>) => {
     setFilters((old) => ({ ...old, ...next }));
@@ -249,16 +280,42 @@ export function RunsBrowser({
     }
   }
 
-  const liveUnavailable = data.live.status === "unavailable";
+  const liveUnavailable = !liveLoading && live.status === "unavailable";
   // Another live page holds other rows, so it opens on its first list page.
-  const otherLivePage = runsSelectionQuery({ ...selection, page: 0 });
+  const otherLivePage = {
+    ...runsSelectionQuery({ ...selection, page: 0 }),
+    enterprise: data.enterprise,
+  };
+  // A cursor belongs to the filter it was read with, so it is offered only for that filter.
   const liveNext =
-    data.live.status === "ready" && data.live.nextCursor !== null
+    !liveLoading && live.status === "ready" && live.nextCursor !== null
       ? routes.runs({
           ...otherLivePage,
-          liveBefore: String(data.live.nextCursor),
+          liveBefore: String(live.nextCursor),
         })
       : null;
+  const savedHistoryShown =
+    data.saved.source === "database" || data.saved.source === "local";
+  const matchLines = [
+    liveMatchLine(live, filters, liveLoading),
+    savedHistoryShown
+      ? savedMatchLine({
+          filters,
+          matched: filtered.filter((row) => row.source === "saved").length,
+          loaded: saved.length,
+          moreHistory: savedCursor !== null,
+        })
+      : null,
+  ].filter((line) => line !== null);
+  // Nothing in either store, as opposed to nothing matching the filters.
+  const nothingRecorded =
+    saved.length === 0 &&
+    !liveLoading &&
+    live.status === "ready" &&
+    (live.counts
+      ? live.counts.total === 0
+      : live.rows.length === 0 &&
+        sameLiveFilter(live.filter, { search: "", group: "all" }));
 
   const clearCompare = () => setCompareKeys([]);
 
@@ -270,7 +327,7 @@ export function RunsBrowser({
     >
       <div className="relative col-span-2 min-w-0 md:max-w-sm md:flex-1">
         <label htmlFor={searchId} className="sr-only">
-          Search loaded runs by ID, task, workload or model
+          Search runs by ID, task, workload or model
         </label>
         <Search
           className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-ink-muted"
@@ -282,6 +339,7 @@ export function RunsBrowser({
           value={filters.query}
           maxLength={MAX_QUERY_LENGTH}
           onChange={(event) => update({ query: event.target.value })}
+          aria-describedby={matchLines.length > 0 ? matchLinesId : undefined}
           placeholder="Search ID, task, workload or model…"
           className="glass-raised h-12 w-full rounded-2xl pr-4 pl-12 text-[15px] text-ink outline-none placeholder:text-ink-subtle focus-visible:ring-[3px] focus-visible:ring-brand/40"
         />
@@ -366,12 +424,23 @@ export function RunsBrowser({
       </div>
     ) : (
       <div className="fit:min-h-0 fit:flex-1 fit:overflow-y-auto">
-        {filters.source === "live" && liveUnavailable ? (
+        {liveLoading && filters.source !== "saved" ? (
+          <div className="space-y-2">
+            <Skeleton className="h-16 w-full" label="Searching live runs" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : liveUnavailable &&
+          (filters.source === "live" || saved.length === 0) ? (
           <UnavailableState
             title="Live runs unavailable"
-            reason={data.live.status === "unavailable" ? data.live.reason : ""}
+            reason={live.status === "unavailable" ? live.reason : ""}
+            action={
+              <Button variant="glass" size="pill" onClick={retryLive}>
+                Try again
+              </Button>
+            }
           />
-        ) : rows.length === 0 ? (
+        ) : nothingRecorded ? (
           <EmptyState
             title="No runs recorded yet"
             detail="Neither run history nor the live API returned any runs."
@@ -379,7 +448,7 @@ export function RunsBrowser({
         ) : (
           <EmptyState
             title="No runs match these filters"
-            detail="Filters apply to the runs loaded so far. Load older runs or clear a filter."
+            detail={noMatchDetail(live, filters, savedHistoryShown)}
             action={
               <Button
                 variant="glass"
@@ -422,7 +491,7 @@ export function RunsBrowser({
           </Button>
         </nav>
         <div className="flex flex-wrap items-center gap-2">
-          {data.liveBefore !== null && (
+          {liveBefore !== null && (
             <Button asChild variant="glass" size="pill">
               <Link href={routes.runs(otherLivePage)}>Newest live runs</Link>
             </Button>
@@ -465,6 +534,10 @@ export function RunsBrowser({
     </div>
   );
 
+  // Members and enterprise-filtered admins read no saved history, so there is nothing to tick.
+  const savedHistoryRead =
+    data.saved.source !== "restricted" && data.saved.source !== "filtered_out";
+
   const allRuns = (
     // On fit screens the one grid row takes the panel height; the list and
     // the preview each scroll inside their own panel.
@@ -482,8 +555,8 @@ export function RunsBrowser({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <CompareControls selected={compareRows} onClear={clearCompare} />
           <p className="min-w-[min(100%,14rem)] flex-1 text-xs text-ink-muted">
-            Newest first. Select a run to preview it; tick two saved runs to
-            compare.
+            Newest first. Select a run to preview it
+            {savedHistoryRead && "; tick two saved runs to compare"}.
           </p>
         </div>
         <CompareNote selected={compareRows} hideHint />
@@ -507,14 +580,23 @@ export function RunsBrowser({
       badge: count(filtered.length),
       content: allRuns,
     },
-    {
-      id: "compare",
-      label: "Compare selection",
-      badge: `${count(compareRows.length)} of 2`,
-      content: (
-        <CompareSelectionView selected={compareRows} onClear={clearCompare} />
-      ),
-    },
+    // Only saved runs can be ticked, so without saved history the tab would only tell the user
+    // to tick runs that are not there.
+    ...(savedHistoryRead
+      ? [
+          {
+            id: "compare" as const,
+            label: "Compare selection",
+            badge: `${count(compareRows.length)} of 2`,
+            content: (
+              <CompareSelectionView
+                selected={compareRows}
+                onClear={clearCompare}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -544,18 +626,18 @@ export function RunsBrowser({
             <AlertBanner
               tone="warning"
               title="Live runs could not be read"
-              detail={`${data.live.status === "unavailable" ? data.live.reason : ""} The list shows saved runs only.`}
+              detail={liveUnavailableDetail({ ...data, live })}
             />
           )}
           {filterBar}
           <StatStrip
-            label="Runs matching the filters"
+            label="Loaded runs matching the filters"
             items={[
               {
                 id: "total",
                 icon: Layers,
                 value: count(summary.total),
-                label: `of ${count(rows.length)} match`,
+                label: `of ${count(rows.length)} loaded match`,
               },
               {
                 id: "done",
@@ -580,6 +662,17 @@ export function RunsBrowser({
               },
             ]}
           />
+          {matchLines.length > 0 && (
+            <div
+              id={matchLinesId}
+              aria-live="polite"
+              className="space-y-0.5 text-xs text-ink-muted"
+            >
+              {matchLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
+          )}
         </div>
       }
     />

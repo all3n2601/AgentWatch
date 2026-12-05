@@ -42,6 +42,7 @@ from agentwatch_worker.attribution import (
     predict_batch,
 )
 from agentwatch_worker.attribution_model import ModelService
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.store import RunStore
@@ -137,10 +138,12 @@ class AttributionStore:
         the run is closed, those whose stored row is not yet audited, so a late sample inside a
         stored step's window is noticed. Every pass on a closed run audits what is left, so a
         failed pass is retried by the next one. While the run is open a pass costs only the
-        pending steps. A step is also left pending, while the run is open, until every counter
-        metric read on its clock has a reading at or after its finish (`open_bracket_step_ids`);
-        a clock without counter readings never waits, and once the run closes the step is
-        stored with whatever brackets closed. The feature read takes no lock on the run row
+        pending steps. A step is also left pending, while the run is open, until every usable
+        counter stream on its clock has a reading at or after its finish, or that stream's own
+        source has a reading `CLOSING_READING_WAIT_INTERVALS` declared sampling intervals past
+        the finish (`open_bracket_step_ids`). A clock without usable counter streams never
+        waits; a run without a declared interval, or a source that stops entirely, waits until
+        the run closes. A step stored after the wait keeps whatever brackets closed. The feature read takes no lock on the run row
         (`live_feature_rows(lock=False)`), so neither a long pass nor a poll delays ingest.
 
         All pending rows are scored in one model call, outside any transaction. They are then
@@ -186,7 +189,9 @@ class AttributionStore:
             new_rows, changed, unchanged = [], [], []
             # Until the run closes, a step whose counter brackets may still close stays pending:
             # its counter inputs would be null only because the reading after its finish has not
-            # arrived, where the training rows, read from whole journals, had them.
+            # arrived, where the training rows, read from whole journals, had them. The wait is
+            # bounded in sampling intervals of the counter's own source when the run declares an
+            # interval and that source keeps reporting; otherwise only the run's close ends it.
             waiting = set() if closed else set(features.open_bracket_step_ids)
             for row in features.rows:
                 known = stored.get(row.step_id)
@@ -271,14 +276,17 @@ class AttributionStore:
             ).fetchone()
         return bool(row["work"])
 
-    def page(self, run_id: UUID, after: int, limit: int) -> dict:
+    def page(self, run_id: UUID, after: int, limit: int, scope: Scope) -> dict:
         """Stored rows of the selected run after the `after` cursor, oldest first.
+
+        A run outside `scope` is reported as missing, exactly like an unknown run.
 
         Rows of every serving key are returned; each carries its own. `next_cursor` is set only
         when more rows exist.
         """
         if after < 0 or limit < 1:
             raise ValueError("after must be non-negative and limit at least 1")
+        self.live.require_in_scope(run_id, scope)
         with self.live.connect() as conn:
             self.require_run(conn, run_id)
             rows = conn.execute(

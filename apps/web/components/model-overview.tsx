@@ -118,7 +118,7 @@ function ReadyOverview({ overview }: { overview: ModelOverview }) {
         }
         stages={campusStages(overview)}
         traffic={campusTraffic(overview)}
-        releaseName={overview.releaseName}
+        caption={`Recorded in ${overview.releaseName}, not live traffic`}
         labels={{
           gateway: "Agent gateway",
           model: `${overview.model.name} · ${count(overview.runs)} runs`,

@@ -735,7 +735,9 @@ def test_the_prefill_task_groups_are_the_live_split_test_task_groups():
     assert list(PREFILL_TEST_TASK_GROUPS) == live_test_task_groups()
 
 
-@pytest.mark.parametrize("task_id", ["fix-median-even-r1", "fix-window-count-r2"])
+@pytest.mark.parametrize(
+    "task_id", ["fix-median-even-r1", "fix-window-count-r2", "fix-config-precedence-r1"]
+)
 def test_a_prefill_flood_is_allowed_on_a_declared_test_task(task_id):
     ExperimentSettings(cpu_workers=1, inference_method="prefill-flood").require_task(task_id)
 

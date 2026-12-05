@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ExperimentsPage } from "@/components/pages/experiments/experiments-page";
 import { loadExperimentsPage } from "@/lib/experiments-page-load";
+import { requirePageAdmin } from "@/lib/page-guards";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -13,6 +14,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
+  await requirePageAdmin();
   const { view } = await searchParams;
   return (
     <ExperimentsPage

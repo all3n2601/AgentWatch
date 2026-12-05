@@ -11,7 +11,8 @@ The approved direction is the "aggregate glass workspace" and its six supporting
 panels on a soft green-grey canvas, one brand green, an isometric campus on the Overview,
 and solid-versus-hatched bars for work versus waiting.
 
-Review every component at `/design-system` while running `pnpm --filter @agentwatch/web dev`.
+Review every component at `/design-system` while running `make dev-web` (or `pnpm --filter
+@agentwatch/web dev` with `AGENTWATCH_WEB_AUTH=off`; without it the app asks you to sign in).
 The page shows illustrative values only and returns 404 in production builds.
 
 ## Tokens
@@ -28,6 +29,7 @@ to Tailwind colours:
 | Brand | `bg-brand`, `bg-brand-strong` (white text, 5.3:1), `bg-brand-soft`, `text-brand-ink` |
 | Tones | `{success,warning,caution,danger,info}` plus `-soft`, `-line`, `-solid` |
 | Bars | `bg-bar`, `bg-bar-track`, `hatch` (waiting time) |
+| Data series | `series-step`, `series-sample`, `series-volume`, `series-volume-soft`, `series-earlier` |
 | Elevation | `shadow-panel`, `shadow-raised`, `shadow-glow` |
 
 Layout: every workspace page lives in the `app/(workspace)/` route group, whose layout renders
@@ -66,6 +68,30 @@ reduced transparency, panels become opaque.
 - **Invalid proportions are refused.** `layoutSegments` (`lib/segments.ts`) rejects negative,
   non-finite or duplicate segments and reports an all-zero total as empty instead of drawing it.
 - **Every page states its scope** through `PageHeader`'s `scope` line.
+- **One subtitle line.** How a page gets its data ("Counts are read from the worker when the page
+  loads") goes in `PageHeader`'s `info`, an `InfoTip` at the end of the last subtitle line, not
+  in a second line.
+
+### Data series and status colours in the admin analyses
+
+The Customer health and Server load pages (`components/pages/admin/analysis/`) keep one meaning
+per colour on every chart, light and dark:
+
+| Token | Meaning |
+|---|---|
+| `series-sample` (teal) | resource samples |
+| `series-step` (violet) | step events |
+| `series-volume` (blue) | a count or size of something measured (runs this week, reports, stored payload); `series-volume-soft` is its fill and the light end of the heat grid |
+| `series-earlier` (grey) | the period before (last week) |
+
+Customer health statuses use the tones: `danger` needs help now, `warning` is worth watching,
+`success` is healthy and `info` (grey-blue) has nothing to do yet or is inactive, always beside the
+status name (`HEALTH_TONE` in `lib/customer-health-view.ts`). An estimate is drawn dotted, and an
+estimated figure has a dashed border and an "estimate" tag. Each chart is one tab stop: the
+arrow keys move between its marks, Home and End jump to the ends, and a polite readout line says
+the focused or hovered mark in a full sentence (`use-roving-readout.ts`); a details table under
+the chart holds every number. Each view starts with a one-sentence answer that carries the real
+number and ends with a "How to read this" line.
 
 ## Components
 
@@ -74,8 +100,11 @@ Primitives in `components/ui/` (extending the existing shadcn set):
 - `Button` gains `brand`, `brand-soft` and `glass` variants and `pill` / `icon-round` sizes.
 - `Tabs` gains a `glass` list variant (Diagnosis | Timeline | ...).
 - `GlassPanel`, `InsetCard`, `PanelHeader`; `StatusBadge`, `StatusIcon`; `Chip`, `CopyChip`;
-  `FilterSelect` (over the existing Select); `SearchField`; `SegmentedControl` (radio group);
-  `Switch`; `FieldRow`, `FieldSection`, `GlassInput`.
+  `FilterSelect` (over the existing Select; `onClosed` runs once its list has left the page, so
+  a choice that navigates never leaves the list over the next page); `SearchField`;
+  `SegmentedControl` (radio group); `Switch`; `FieldRow`, `FieldSection`, `GlassInput`.
+- `InfoTip` — a 44 px round "i" button over the existing `Tooltip`. It opens on hover and focus,
+  and on click or tap since touch screens have no hover; Escape or a press elsewhere closes it.
 
 Widgets in `components/widgets/`:
 
@@ -94,8 +123,15 @@ Tabs that lay out a main panel beside an evidence column share `components/shell
 Shell in `components/shell/`: `AppShell`, `TopBar` (+ `RoundIconButton`), `NavRail`,
 `AssistantRail`, `PageHeader`, `BrandMark`. `NavRail` is a client component, so its items take
 rendered icon elements (`icon: <House />`), not icon components. Below `xl` the assistant rail
-sits above the content as a collapsed bar; below `md` the nav rail is a scrolling bar under the
-header.
+sits above the content as a collapsed bar; below `md` the nav rail is a five-column grid under the
+header (two rows for an admin), each item a small label under its icon, so every page is in view
+without scrolling; the Collapsed preference applies from `md` up. From `lg` the `TopBar` stays one
+row: the search gives up width, while the workspace name and the action buttons never wrap.
+
+The root layout's theme script is `ThemeScript` (`components/theme-script.tsx`, over
+`InlineScript`): when the browser renders the root layout itself, as a not-found page thrown while
+streaming does, the script is a `text/plain` data block (React does not warn about it) and a
+layout effect applies the stored theme instead.
 
 Not included on purpose: the search microphone and notification bell from the mockups. Neither
 has a backend, and the shell does not show controls that do nothing.

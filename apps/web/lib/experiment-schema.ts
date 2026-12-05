@@ -66,7 +66,11 @@ export type Experiment = z.infer<typeof experimentSchema> & {
 export type DashboardData = {
   experiments: Experiment[];
   warnings: string[];
-  source?: "database" | "local";
+  /**
+   * "local" is the local-artifact fallback; "restricted" means saved research history does not
+   * apply to this account, so nothing was read from the database or from local files.
+   */
+  source?: "database" | "local" | "restricted";
   nextCursor?: number | null;
   /** ISO time this server load or refresh completed. */
   loadedAt?: string;

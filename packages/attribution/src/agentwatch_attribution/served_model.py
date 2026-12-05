@@ -331,8 +331,7 @@ def load_served_model(candidates_dir: Path, calibration_dir: Path) -> ServedMode
         served = {version: list(names) for version, names in INPUTS_BY_FEATURE_VERSION.items()}
         raise ServedModelError(
             "features_mismatch",
-            f"{pre_path} features {features!r} equal no served feature version's inputs "
-            f"{served!r}",
+            f"{pre_path} features {features!r} equal no served feature version's inputs {served!r}",
         )
     inputs = INPUTS_BY_FEATURE_VERSION[feature_version]
     classes = class_order(preprocessing, pre_path)

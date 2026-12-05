@@ -19,11 +19,14 @@ export function RunDetailPage({
   view,
   data,
   insightsEnabled,
+  showAssistant,
 }: {
   view: RunView;
   data: DashboardData;
   /** Whether the server has an AI endpoint configured (summary and assistant). */
   insightsEnabled: boolean;
+  /** False for accounts that may not use the assistant; its rail would only say it is off. */
+  showAssistant: boolean;
 }) {
   const model = buildRunDetail(view);
   const shortId = model.runId.slice(0, 8);
@@ -32,15 +35,17 @@ export function RunDetailPage({
   return (
     <WorkspacePage
       rail={
-        <AssistantRail title="Ask about this run">
-          <AssistantChat
-            enabled={insightsEnabled}
-            suggestions={[
-              `Why did run ${shortId} wait?`,
-              `Which step of run ${shortId} queued longest?`,
-            ]}
-          />
-        </AssistantRail>
+        showAssistant ? (
+          <AssistantRail title="Ask about this run">
+            <AssistantChat
+              enabled={insightsEnabled}
+              suggestions={[
+                `Why did run ${shortId} wait?`,
+                `Which step of run ${shortId} queued longest?`,
+              ]}
+            />
+          </AssistantRail>
+        ) : undefined
       }
     >
       {/* On fit screens the header and tab bar stay put and the active tab fills the rest. */}

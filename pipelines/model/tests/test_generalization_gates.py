@@ -53,6 +53,8 @@ def test_unseen_tasks_pass_with_two_unseen_test_groups_and_two_training_groups(c
         unseen_tasks_gate, contract, train, task("train-a"), task("test-c") + task("test-d")
     )
     assert gate["outcome"] == "pass" and gate["shared_with_training"] == []
+    # A pass is a disjointness check, and the gate says so.
+    assert gate["check"].startswith("Disjointness only:")
     assert gate["test_task_groups"] == ["test-c", "test-d"]
     per_group = gate["per_test_task_group"]["test-c"]
     assert per_group["steps"] == 2 and per_group["support"] == {"none": 1, "cpu_sandbox": 1}

@@ -79,7 +79,13 @@ def feature_version_of(inputs: Sequence[str]) -> str | None:
 def feature_matrix(
     rows: Sequence[Mapping[str, object]], inputs: Sequence[str] = MODEL_INPUTS
 ) -> np.ndarray:
-    """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given)."""
+    """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given).
+
+    Training uses the pipeline's selected inputs. Serving passes the loaded pair's own inputs
+    (an 18-input step-features-v2 pair or a 20-input step-features-v3 pair), and the model
+    pipeline's scoring of a pair frozen under an earlier feature definition passes that
+    definition's inputs.
+    """
     matrix = np.empty((len(rows), len(inputs)), dtype=np.float64)
     for index, row in enumerate(rows):
         missing = [name for name in inputs if name not in row]

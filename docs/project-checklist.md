@@ -375,7 +375,7 @@ These can be completed before adding an agent.
   conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
   as the protocol expects. Open: full-run coverage on other hosts.
 - [ ] Give every step a resource sample at or after its finish. 2026-12-04 (branch
-  `feature/final-sample-at-run-close`, local, not pushed or reviewed): the sampler thread
+  `feature/final-sample-at-run-close`, PR #135): the sampler thread
   stopped at run close without another round, so a step finishing in the run's last interval
   had no later reading. A read-only check of the recorded journals in the split-v4 evidence
   store found 4,930 of 18,920 executed tool steps finishing after their run's last sample, by
@@ -389,11 +389,16 @@ These can be completed before adding an agent.
   the cadence statistics. Regression tests: `services/agent/tests/test_resources.py` (final
   round after the last finish, cadence exclusion, unavailable probe, idempotent stop, failed
   thread or final round), `test_runner.py` (completed, failed and cancelled runs),
-  `test_overhead.py` and `test_coverage.py`; 1,371 agent tests passed in WSL. Open: no real run
-  has been recorded with it yet. This changes instrumentation, so the instrumentation overhead
-  must be re-measured (under protocol v3, declared separately) before any model trained on data
-  recorded with `agent-runner-v5` can be promoted; earlier overhead results do not cover the
-  final round.
+  `test_overhead.py` and `test_coverage.py`; 1,371 agent tests passed in WSL. 2026-12-05
+  (recording): `replay-batch-20261205` recorded 384 experiments with this runner, and every
+  source run recorded a final sampling round (the recording is described in PR #138). This
+  changes instrumentation, so the instrumentation overhead had to be re-measured before any
+  model trained on data recorded with `agent-runner-v5` can be promoted; earlier overhead
+  results do not cover the final round. Protocol v3 was declared for that and ended
+  inconclusive for GPU Ollama; the re-measurement is judged under
+  `instrumentation-overhead-acceptance-v4` (declared in PR #137, accepted in PR #138), which
+  that PR reports as within budget. Open: those protocol PRs are not merged, so this is not yet
+  promotion evidence.
 - [x] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
   `feature/model-server-cpu-stall`, local, not pushed; reviewed by an agent;
   [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)): on split-v6 validation
@@ -560,7 +565,8 @@ These can be completed before adding an agent.
   rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
   sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
   the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
-  acceptance protocol. No v2 measurement yet.
+  acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
+  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
   2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
@@ -574,7 +580,9 @@ These can be completed before adding an agent.
   failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
   same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
   sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
-  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). Still no v2 measurement.
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
+  the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
+  that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
   2026-12-05 (branch `feature/overhead-protocol-v3`, stacked on `feature/overhead-protocol-v2`):
   [protocol `instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md),
   declared before any measurement under it. It keeps v2's rule, gate rule, attempts and host
@@ -799,8 +807,8 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   source of held-out-method rows. `agentwatch_agent experiment --inference-method prefill-flood`
   runs the flood as a replay experiment's inference injector, so its rows carry
   `prefill-flood-openai-chat-v1` with `step-features-v1` features. It needs the vLLM backend, a
-  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even`;
-  `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
+  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even` and,
+  from split-v4, `fix-config-precedence`; `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
   512 prompt tokens, and refuses the other method's injector settings; `experiment.json` records
   the versioned method ID (`services/agent/tests/test_experiment.py`; `services/agent/tests`
   1,375 passed, 5 skipped in WSL Ubuntu; Ruff clean). `prefill-batch-20261204` was recorded with this branch
@@ -1163,6 +1171,23 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
   for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
   is v4 ([model training](model-training.md#running-it)).
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`; for the two one-document tasks this shows only that the
+  contract is found). 2026-12-05: a task-development pilot on Ollama `qwen3:1.7b` (5 runs per
+  task, not evidence) passed all eight 5 of 5. Four of them first needed revised wording, since
+  the model chose a wrong patch; `services/agent/README.md` lists each revision. 2026-12-05
+  (recording): `replay-batch-20261205` recorded all eight, 4 rounds and 384 experiments on GPU
+  Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
+  recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
+  vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -1271,29 +1296,48 @@ frozen evaluation sets without tuning against them.
   mostly missing in train too. The held-out model calls are slower than the train steps (median
   `execution_seconds` 0.71 s against 0.15 s) but almost all lie inside the train range (0.8% above
   its maximum). The effect of either on the held-out misses was not tested.
-  2026-12-04 (branch `feature/evaluate-promotion-gates`, local and unmerged, no PR): the four
-  promotion gates that were always `not_evaluated` are now evaluated
-  ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)); no
-  contract value or version changed. `make train-candidates` judges unseen tasks and the
-  contract's held-out-injection-method count on the split's rows, read generically from
-  `task_group`/`task_id` and `injection_method`, with per-test-group and per-method metrics
-  reported, not gated. `make calibrate` judges instrumentation overhead from the A07 verdicts
-  that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`) accepts, checked by
-  SHA-256, host label, protocol, optimization contract and budget, and attribution latency from
-  one `attribution-latency-v1` report given with its SHA-256 that names this contract and
-  measured the calibrated pair. The declaration is committed empty: which verdicts count was
-  Benoy's open decision, and he decided it on 2026-12-04 (`b3c5055`): strict, so only a verdict
-  measured within its protocol with no deviation counts; none recorded so far qualifies, and
-  overhead stays `not_evaluated`. On data shaped like dataset v1 (one
-  training and one test task group, no held-out-method row) unseen tasks is `inconclusive`,
-  held-out method `fail`, and promotion stays blocked
-  (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun on dataset
-  v1 itself. Verified in WSL Ubuntu with synthetic fixtures only:
-  `pipelines/model/tests pipelines/data/tests` 1,939 passed (LightGBM tests included);
-  `tests/contract`, `packages/attribution/tests` and the worker latency tests 180 passed, 5
-  skipped (DVC data not pulled, no test database); Ruff check and format clean. Open: a latency
-  report of a real calibrated pair, more than one task group in test and in training, and
-  held-out-method rows in a release.
+  2026-12-04, review fixes 2026-12-05 (PR #127, `feature/evaluate-promotion-gates`): the four
+  promotion gates that were always `not_evaluated` are now evaluated ([evaluation
+  contract](evaluation-contract.md#generalization-and-evidence-gates)); no contract value or
+  version changed. `make train-candidates` judges unseen tasks (a disjointness check, which its
+  `check` field states) and the contract's held-out-injection-method count on the split's rows,
+  read generically from `task_group`/`task_id` and `injection_method`, with per-test-group and
+  per-method metrics reported, not gated. `make calibrate` judges instrumentation overhead from
+  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`) accepts,
+  and attribution latency from one `attribution-latency-v1` report given with its SHA-256. The
+  declaration names the acceptance protocol verdicts must record
+  (`instrumentation-overhead-acceptance-v2`) and `required`, protocol v2's three measurements on
+  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
+  `within_budget` with no deviated attempt, fails on any `over_budget`, lists what is missing
+  otherwise, and never passes on a declaration that requires nothing. Each accepted entry's
+  `reason` must say the verdict holds every attempt for its protocol and host, or name the
+  attempts it leaves out (checked in review, not by the gate). It accepts nothing under the strict
+  rule (only a verdict within its protocol with no deviation counts; none recorded so far
+  qualifies), so overhead stays `not_evaluated`. The strict rule was proposed by Benoy Joseph
+  (benoyj20); it is accepted only through approval of PR #127 by the repository owner and sole
+  CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb), and until both
+  approve it is a proposal. The latency report counts only when it names this contract and limit,
+  measured the calibrated pair (identity values must be nonempty strings), has
+  `synthetic_workload: false` and records `status: completed`, with at least `MIN_LATENCY_STEPS` =
+  30 steps (declared 2026-12-04 before any real-pair measurement, reused from `bias-v1`'s minimum
+  slice size; a floor, not a confidence bound), and with `model_states_seen` exactly the final
+  ready state. The only report generator here is synthetic, so the latency gate cannot pass on
+  this PR's tools; the committed synthetic-pair reports count for no pair. Malformed `groups`,
+  `model_states_seen`, `serving_key_changed` or never-visible counts give `not_evaluated` with the
+  reason instead of a crash; `held_out_injection_methods` must be at least 1; a `not_evaluated`
+  generalization gate is carried without the metrics note; `LATENCY_SHA256` without
+  `LATENCY_REPORT` exits 2. On data shaped like dataset v1 (one training and one test task group,
+  no held-out-method row) unseen tasks is `inconclusive`, held-out method `fail`, and promotion
+  stays blocked (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun
+  on dataset v1 itself. History: the declaration was first committed as `overhead-evidence-v1`,
+  requiring and accepting nothing; v2 added the acceptance protocol and the required measurements
+  before any verdict was accepted. Verified in WSL Ubuntu with synthetic fixtures only:
+  `pipelines/model` 660 passed on 2026-12-05 (LightGBM tests included); Ruff check and format
+  clean. Open: the overhead verdicts themselves, measured under protocol v2; a latency report of
+  real agent runs on a real calibrated pair, and a committed record of which latency run counts
+  (deferred: no real-run report exists in PR #127 to declare, and which run counts belongs with
+  PR #132's real-pair measurement); more than one task group in test and in training;
+  held-out-method rows in a release; approval of the strict rule as above.
   2026-12-04 (branch `feature/step-features-v2`, local and unmerged, no PR): evaluation 1 on
   dataset v3 (`steps-v1.3+9e9fc3e93ff8`, `split-v4+4191d0481638`) passed nine contract gates but
   failed the bias check. The `cpu_sandbox` weakness was first seen on test (test recall 0.27,
@@ -1306,7 +1350,7 @@ frozen evaluation sets without tuning against them.
   clock and metric only, computed from counters every journal since October 25 already
   records. Added `steps-v1.4` (four FEATURE columns, `contracts/steps-v1.4.json`,
   `steps-v1.4.pbtxt` frozen from the golden fixture release), `split-v5` and `eval-contract-v5`
-  (`eval-contract-v4` kept, `cea1ed2a`), `overhead-evidence-v3` (still empty), 18
+  (`eval-contract-v4` kept, `cea1ed2a`), `overhead-evidence-v4` (still empty; it names the acceptance protocol and the three required measurements), 18
   `MODEL_INPUTS`, and worker serving of `step-features-v2` rows only (a 14-input pair is
   refused). Verified in WSL Ubuntu with synthetic fixtures (targeted: features, attribution,
   `pipelines/data/tests`, the touched model and worker tests): 1,883 passed, none skipped,
@@ -1439,6 +1483,36 @@ frozen evaluation sets without tuning against them.
   - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
     entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
     `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
+  2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
+  evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
+  evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
+  rows. Eight recorded evaluations have scored these test tasks (five on `split-v3`, one on
+  `split-v4`, two on `split-v5`); they are declared in `pipelines/model/test-split-uses.toml`,
+  and every evaluated M03 and M04 report now carries `test_split_uses` with the count, the
+  unenforced cap and `development` or `held_out`
+  ([evaluation contract](evaluation-contract.md#test-split-uses),
+  `test_evaluation_ledger.py`). The results table is committed as development evidence
+  ([model training](model-training.md#results-on-dataset-v4-development-evidence)). A promotion
+  claim needs a test split frozen from newly measured runs. Also:
+  - `score-held-out` and `held-out-feature-availability` score the frozen 14-input M03/M04 pair
+    with the `step-features-v1` inputs its preprocessing records and refuse an unknown feature
+    definition; `make calibrate` refuses an attempt trained on other inputs by name.
+  - The dataset v1 training commands are archival: they rebuild at `8267eb8` with its default
+    contract (`eval-contract-v3`). #127, #129 and #130 are now squash-merged on `main` (#130 as
+    `8ebf13d`).
+  - The worker waits for a closing counter reading on single-source streams only, at most three
+    declared sampling intervals of the counter's own source; a run without a declared interval,
+    or a source that stops entirely, waits until the run closes. A read-only replay of the 4,736
+    recorded replay journals of dataset v4 (tick order) found no step cut off before its closing
+    reading under this rule or the earlier clock-wide one (0 of 35,958 in every class).
+  - The M03 and M04 reports count missing inputs per labelled class.
+  - A run holding only `step-features-v1` rows gains one v2 row per step and keeps its v1 rows
+    (PostgreSQL test).
+
+  Verified in WSL Ubuntu, on a copy on WSL's disk: `ruff check .` clean; the full Python suite
+  4,384 passed, 32 skipped (Docker-container and DVC-data tests), PostgreSQL tests included.
+  Open: a test split frozen from newly measured runs; the `cpu_window_seconds` ablation and a
+  capped-bracket run on train and validation.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
@@ -2487,3 +2561,1022 @@ serving metadata retain the full label-version set beside the legacy singular fi
   against a baseline where one exists. Live runs outside an experiment have no baseline, and only
   the untracked import map links dataset runs to live runs until a stored source run ID exists.
 
+### Enterprise identity and tenant isolation in the worker — 2026-12-02
+
+Branch `feature/enterprise-identity-worker` (not yet reviewed or merged). Design:
+[enterprise accounts](superpowers/specs/2026-12-02-enterprise-accounts-design.md); decision and
+known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP behaviour:
+[ingestion API](ingestion-api.md#authentication-and-tenancy). Current behaviour, worker side only.
+
+- [x] Migration `0007_enterprise_identity.sql`: enterprises, users, invites, sessions, API keys,
+  audit events, nullable `enterprise_id` on `live_runs` and `runs`, `request_id` unique per
+  enterprise, live record and change ids unique per run. Existing rows stay unassigned and no
+  history is rewritten. Verified by `test_identity_migration.py` (4 tests, upgrade from a `0006`
+  schema holding runs, a live record and a live run change; since 2026-12-02 the seeded record and
+  change are checked to survive under the `(run_id, record_id)` and `(run_id, change_id)` primary
+  keys) against `AGENTWATCH_TEST_DATABASE_URL`, in isolated schemas.
+- [x] Argon2id passwords, hashed random session, invite and SDK-key tokens, login rate limit and
+  bounded hashing concurrency, audit events, suspension and revocation on the next request, and
+  `make create-admin`. Verified by `test_credentials.py`, `test_identity_store.py` (39),
+  `test_identity_sessions.py` (34), `test_identity_api.py` (64), `test_identity_cli.py` (16),
+  `test_auth.py` (76).
+- [x] 2026-12-02 final-review fixes. A failed sign-in whose typed value is not a valid email
+  (`validate_email`) is audited (and rate limited) as `hash:` plus 16 hex characters of its
+  SHA-256, never as the typed text (a password that passes the email check is still stored); `revoke_key` filters by enterprise in its `WHERE`, so a member never waits on another
+  enterprise's key row lock; a service token that is not valid UTF-8 stops startup. Verified by
+  `test_identity_sessions.py` and `test_auth.py`.
+- [x] 2026-12-02: the auth settings are parsed before migrating, so a malformed
+  `AGENTWATCH_AUTH_MODE`, `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES` or service token leaves the
+  schema untouched; `open` mode logs a warning at every startup and refuses to start when any
+  enterprise exists unless `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES=1`. Verified by
+  `test_worker_startup.py` (8, each against an empty isolated schema).
+- [x] 2026-12-02: `GET /v1/live/runs/{id}/policy` returns `operator`, `reason` and `request_id` as
+  `null` to members and SDK keys and in full to platform principals (route description in
+  `api/openapi/live.json` regenerated). Verified by `test_tenancy_other_routes.py`
+  (`test_run_policy_withholds_platform_operator_detail_from_enterprises`).
+- [x] Tenant scope in the store queries for live runs, records, state changes, policy links and
+  attributions; legacy `/v1/runs*`, policy writes and the model status route are platform-only;
+  body caps (live and policy 1 MiB, identity 16 KiB, legacy 16 MiB, 10 s) with 408. Verified by
+  `test_live_limits.py` (the 408 timeout, `/v1/live` only),
+  `test_tenancy_live.py` (28) and `test_tenancy_other_routes.py` (23), including the cross-tenant
+  404s, a chunked oversize legacy body without `Content-Length` rejected `413` (added
+  2026-12-02) and a route-inventory test that fails on an unclassified route.
+- [x] `api/openapi/identity.json` generated by `export_live_contracts.py`; 401/403 (and
+  400/408/413/429 where they apply) documented on the guarded routes in the live, policy,
+  attribution and identity documents; the committed documents are compared with the routers by
+  `test_live_contracts.py`, `test_policy_contracts.py` and `test_attribution_api.py`. No
+  generated TypeScript changed (wire schemas are unchanged).
+- [x] Local checks run 2026-12-02 on the final commits: `uv run ruff check .` clean; `ruff format
+  --check` clean on every Python file the branch touches (`tests/test_health.py` already fails
+  format on `origin/main` and is untouched); full `uv run pytest` with a dedicated PostgreSQL
+  test database: 4374 passed, 32 skipped, 0 failed (28 container-isolation tests need
+  `AGENTWATCH_TEST_DOCKER=1` and the sandbox image; 4 held-out tests need DVC data), 748 of those
+  in `services/worker/tests`; `docker compose -f deploy/compose/compose.yaml config --quiet`
+  and the GPU/`llm` variant pass. A manual run against a throwaway database with
+  `AGENTWATCH_AUTH_MODE=required` over real HTTP (login, enterprise, invite, accept, SDK key,
+  run registration, a second enterprise's `404` and empty list, `401` without a credential,
+  suspension `403`) matched the tests; the transcript is in the PR description. Re-run after
+  the final-review fixes (2026-12-02): `services/worker/tests` 774 passed, 0 skipped;
+  `services/agent/tests/test_live_integration.py` 5 passed; `ruff check .`, `ruff format --check`
+  on touched files, `git diff --check` and the Compose config clean. The full repository
+  `pytest` was not re-run after these fixes.
+- [x] `requirements.txt` re-exported (`make requirements`) for `argon2-cffi`, which CI checks.
+  The agent's live integration tests first ran their worker in `open` mode because the agent sent
+  no credential; since PR 3 task 1 they run it in `required` mode with the service token as
+  `AGENTWATCH_API_KEY`.
+- [ ] Not run locally, so unverified here: `pnpm lint/typecheck/test/build` and Playwright, the Go
+  checks, the pipelines versioning/orchestration/validation suites, `make sandbox-image` with
+  `AGENTWATCH_TEST_DOCKER=1`; the required `javascript`, `python`, `go` and `infrastructure` CI
+  checks must pass on the PR. None of these areas changed except `requirements.txt`,
+  `.env.example`, the `dev-worker` line and the `measure-attribution-latency` help text of the
+  `Makefile`, and the up-front `401` probe in `deploy/diagnostics/gpu-sampled-llm-run.sh`
+  (exercised by hand against a `required` and an `open` worker on 2026-12-02).
+- [x] Worker support for the admin pages (2026-12-02, branch `feature/enterprise-web-admin`):
+  `GET /v1/admin/enterprises/{id}/keys`, admin-issued single-use password reset
+  (`POST /v1/admin/users/{id}/password-reset`, public `POST /v1/auth/reset-password`, migration
+  `0008`), tested in `services/worker/tests/test_identity_reset.py` and
+  `test_identity_admin_keys.py` (including the 0007 to 0008 upgrade over existing invites);
+  full `services/worker/tests` 804 passed against a dedicated PostgreSQL test database, `ruff
+  check .` clean. Open: an operator CLI to reset the last platform admin, and the web pages
+  that call these routes.
+- [x] Web sign-in, accept-invite and admin pages, the role-aware shell and the key manager (PR 2,
+  2026-12-02, branch `feature/enterprise-web-admin`, not yet reviewed or merged); see "Web sign-in
+  and the admin dashboard" below for what was verified and what was not.
+- [x] Python SDK API key and `model` label (PR 3 task 1, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): `LiveClient(api_key=...)` or
+  `AGENTWATCH_API_KEY` sends `Authorization: Bearer`, rejects a key with whitespace or
+  non-ASCII characters at construction, never forwards it across a redirect or prints it, and
+  raises `AgentWatchAuthError` (an `HTTPError`, so the agent's retry logic is unchanged) on `401`
+  or `403`; `RunCreate.model` (optional, omitted when unset, a changed value is a `409`); the
+  agent runner sends its model name, the attribution-latency client sends the bearer, and
+  `packages/sdk-python/examples/record_run.py` plus its README are run against a real
+  `required`-mode worker. Verified by `services/worker/tests/test_sdk_client.py` (37, including a
+  real worker, an enterprise key, a revoked key, the shipped example and the redirect diagnostic:
+  a `401` after a redirect says the key was not forwarded and names the final address), the `model` cases in
+  `test_live_api.py` and `test_live_contracts.py` (contracts regenerated), and the agent's
+  `test_delivery.py`, `test_runner.py` and `test_live_integration.py` (now against a `required`
+  worker with the service token as `AGENTWATCH_API_KEY`); `services/worker` and
+  `pipelines/data` 2218 and `services/agent/tests` 1369 passed against the dedicated
+  `agentwatch_test_web` PostgreSQL database in the final run (2026-12-02), `ruff check .` clean. `deploy/diagnostics/gpu-sampled-llm-run.sh` was exercised only against a stub `curl`,
+  not a GPU host. Still open: the run
+  publisher (`agentwatch_worker.publish`) and the dataset extractor's API source
+  (`agentwatch_data.extract`, used by the pipeline DAG when `AGENTWATCH_DATASET_API_URL` is set)
+  still send no credential and get `401` from a `required` worker (the extractor is part of the
+  replay label fingerprint, so changing it needs a label-version decision; the Go CLI never calls
+  the worker); the SDK does not require `https`; a worker that predates `model` answers
+  `422` to the agent runner, so upgrade the worker first.
+- [x] Reproducible SDK wheel and manifest (PR 3 task 2, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): `make sdk-wheel`
+  (`scripts/build_sdk_wheel.py`) builds `agentwatch_sdk-<version>-py3-none-any.whl` and
+  `manifest.json` (`filename`, `version`, `sha256`, `size_bytes`, `requires_python`,
+  `built_from_commit`) into the gitignored `dist/sdk/`; `SOURCE_DATE_EPOCH` defaults to the HEAD
+  commit time; the wheel is built in a scratch directory and moved into place, manifest last.
+  The version has one source (`agentwatch_sdk.__version__`, read by hatch) and the build backend
+  is pinned (`hatchling==1.33.0`). The same commit, `SOURCE_DATE_EPOCH`, uv and hatchling give the
+  same SHA-256; the manifest records the commit, not the toolchain, so the build prints the uv and
+  hatchling versions. Verified by `services/worker/tests/test_sdk_wheel.py` (two builds in
+  different directories give the same SHA-256, a different clock changes it, manifest equals the
+  wheel's own metadata, the pin matches the wheel's `Generator`, wheel holds only the SDK package,
+  a missing `uv` or clock fails with a message, and the wheel installs into a clean venv with
+  its locked `pydantic` from uv's wheel cache and imports: `uv sync --frozen --offline
+  --no-install-project`, `uv pip install --offline --no-deps`, `uv pip check`). That test needs
+  the wheels `uv sync --frozen` caches, as CI's step does; it was run after a fresh-cache,
+  fresh-venv `uv sync --all-packages --frozen`, but not in CI itself. Still open: reproducibility
+  was checked on one machine and one platform (macOS arm64, uv 0.13.1), not across machines or
+  CI; wheel signing and publication to a package index (the SHA-256 in the manifest is an
+  integrity check against corruption on the server, not a signature).
+- [x] SDK download in member Settings (PR 3 task 3, 2026-12-02, branch
+  `feature/enterprise-sdk-download`, not yet reviewed or merged): the **SDK** tab shows the
+  wheel's version, its own Python requirement, file name and size, the manifest's build label,
+  the SHA-256 (copy button), a download button, the `pip` and `uv pip` install commands and the
+  first-run steps with the text of `packages/sdk-python/examples/record_run.py`;
+  `GET /api/sdk/wheel` (`guardedRoute("session")`, so members and platform admins; `401` JSON
+  with no session, `403` suspended) reads the manifest and the wheel once, checks size and
+  SHA-256, and returns those bytes, or `503` JSON (`not_built`, `unreadable`, `integrity`) with
+  no wheel bytes; the file name is taken only from a manifest value matching the wheel pattern
+  and is read from inside `AGENTWATCH_SDK_DIR` without following a symlink on POSIX (`O_NOFOLLOW`;
+  where it is missing, such as Windows, the guard is not applied). Verified by
+  `tests/sdk-wheel.test.ts` (20: valid, wrong-shape and traversal manifests, tamper, truncation,
+  symlink, route status and headers, no query input), `tests/sdk-snippets.test.ts` (6, including
+  the drift test against the example file), `tests/sdk-api-address.test.ts` (5: validation of the
+  operator-set `AGENTWATCH_SDK_API_URL`, one warning that never repeats the value) and `tests/guard-coverage.test.ts`; `e2e/sdk.spec.ts`
+  (6: download bytes equal the displayed SHA-256, copy buttons, tampered and not-built states,
+  `401`, admin) and `e2e/auth-layout.spec.ts` (ready and damaged SDK tab at 390, 768, 1280 and
+  200% zoom, no page-level horizontal scroll, no serious or critical axe finding), all against a
+  tiny fake wheel in a temporary `AGENTWATCH_SDK_DIR` for the auth web server only. Real-wheel
+  hand check, 2026-12-02: `make sdk-wheel`, a throwaway database (dropped afterwards), the worker
+  in `required` mode, the production web build; an admin created two enterprises and invited a
+  member to each; member A downloaded the wheel in the browser (SHA-256 equal to the one shown
+  and to the manifest), installed it into a fresh venv (`uv pip install --offline`), and ran the
+  shipped example with a new SDK key and `--model qwen3:1.7b`: the run appeared for member A, the
+  admin unscoped and the admin filtered to enterprise A, not for member B (also with a forged
+  `?enterprise=`, and `404` on its id), not under Beta Corp or Unassigned; the registration held
+  `model`; a revoked key printed the `401` message that names `AGENTWATCH_API_KEY` and Settings >
+  SDK keys and not the key. One run on one machine, not a repeatable test; the screenshots are
+  not committed. Still open: no per-download audit event (the worker audit log has no such
+  action); members are not shown the API address (the tab gives a placeholder), so an operator
+  has to tell them; the platform admin's Settings has no SDK tab (the route works for admins);
+  the wheel is only as trustworthy as the directory (no signature); the run publisher and dataset
+  extractor still send no credential (an owner decision on the frozen replay label version);
+  200% zoom and screen readers were not checked against the real stack. Final-review fixes
+  (2026-12-02): an operator-set `AGENTWATCH_SDK_API_URL` replaces the placeholder in the tab's
+  environment commands (otherwise `https://<worker-address-from-your-administrator>`), the
+  not-built text names `make sdk-wheel`, the tab shows `sha256sum`, `shasum -a 256` and
+  `Get-FileHash` commands, and a `401` after a redirect says the key was not forwarded.
+  Final-run counts: `pnpm test` 542 passed, `pnpm test:e2e` 183 passed (`e2e/sdk.spec.ts` 6),
+  `pnpm lint`, `typecheck` and `build` clean.
+- [x] Enterprise Home on live runs (PR 4, 2026-12-02): `/` shows a member's own recorded runs
+  grouped by the SDK's `model` label, with runs that sent none as "No model recorded"; a platform
+  admin without a scope still sees the dataset Home and, with the selector or `?enterprise=<id>`
+  (or `unassigned`), that scope's live Home. Counts come from the newest 50 runs; step figures
+  from the newest 20 runs of the selected model, and the page states both. A figure a live run
+  cannot supply (largest observed slowdown, task pass or fail, host telemetry or attribution
+  readings that were not read or not recorded, the learned model unless promoted) reads
+  "Unavailable" with its reason. Behaviour:
+  [enterprise accounts](enterprise-accounts.md#enterprise-home).
+  Verified: unit tests (`live-overview`, `live-overview-load`, `live-home-view`, `home-audience`);
+  scripted-worker browser specs `e2e/home-live.spec.ts` (grouping, model switch, other
+  enterprise absent, unavailable rows, a truncated attribution page, forged `?model=` and
+  `?enterprise=`, empty state, list failure, admin scope), `e2e/web-auth-off.spec.ts` (an admin's
+  `?enterprise=` with web auth off) and `e2e/auth-layout.spec.ts` (390, 768, 1280 and 200% zoom,
+  axe serious or critical clean, no sideways scroll, targets of at least 44 px; this found and
+  fixed two layout faults, a long model label overflowing the header and a keyboard-unreachable
+  scrolling main column). Real stack (2026-12-02, a throwaway database, the worker in `required`
+  mode, the production web build, the SDK wheel installed offline into a fresh venv): member A's
+  Home grouped exactly its runs (two of `qwen3:1.7b`, one of `llama3:8b`, one with no model),
+  queue and execution totals matched the run pages, enterprise B's run with the same label was
+  absent and a forged `?enterprise=` changed nothing; a failed and a cancelled run counted apart;
+  the admin saw the dataset Home's unavailable state without a scope (no dataset configured) and
+  each enterprise's live Home through the selector. One run on one machine, not a repeatable
+  test. Final-run counts before the final-review fixes: `pnpm test` 600 passed, `pnpm test:e2e`
+  202 passed (`e2e/home-live.spec.ts` 9, the Home layout tests in `auth-layout.spec.ts` at four
+  viewports), worker and `pipelines/data` pytest 2218 passed and `services/agent/tests` 1369
+  passed against `agentwatch_test_web`, `ruff`, `pnpm lint`, `typecheck` and `build` clean.
+  Final-review fixes (2026-12-02): a signed-in user runs one Home load at a time (another request
+  shows "Your Home is still loading from another request. Reload in a few seconds." without a
+  worker read), requests are compared by the group they resolve to rather than by `?model=` text,
+  a settled successful load is reused for 5 seconds per user, scope and group
+  (`AGENTWATCH_HOME_COOLDOWN_SECONDS`, 0 turns it off), the "no attributions" reason separates
+  none recorded, recorded under an earlier configuration and a truncated first page, timing notes
+  name only the cause that applies, and a truncated page's telemetry ratio is no longer worded as
+  a lower bound. Unit tests cover each (`pnpm test` 615 passed after these fixes; the e2e
+  suite, 202 passed, ran with the Home reuse set to 0 for the auth web server).
+  Not verified: **CI has not run** the new `home-live` and Home layout e2e specs (local runs
+  only); 360 and 1440 px and 200% zoom on the real stack; web auth `off` with `?enterprise=` on
+  the real stack (scripted only); a truncated attribution page on the real stack (scripted
+  only); behaviour under load (no load test was run, so no latency or connection count is
+  claimed); screen readers and browsers other than Chromium.
+  Still open: the sample is the newest 50 and 20 runs, not every run (exact counts need a
+  worker aggregate such as `GET /v1/live/runs/summary` with an expression index; since
+  2026-12-02 `GET /v1/live/runs/counts` gives all-time state totals per scope, not per model); no
+  self-refresh; an uncached load makes up to 1 list + 20 snapshot + 20 attribution reads (41
+  requests), each request opens its own database connections (the worker has no pool) and
+  snapshot reads lock the run row; the per-user limit and the 5 s reuse are per web-server
+  process (several instances multiply them) and there is no worker-side rate limit; a request
+  that joins a running load or hits the reuse is served from reads made with the first
+  request's session (same user id, within the 20 s read deadline plus the 5 s reuse); no pass or
+  fail figure because live runs record no task result.
+  2026-12-02, the 3D campus on the enterprise Home: the live Home now draws the dataset Home's
+  campus scene, fed by `lib/live-campus-status.ts`; `lib/campus-status.ts` behaviour is unchanged
+  (an optional `statusWord` field was added to `StageStatus`). Excess wait is intentionally
+  unmeasured for live runs (no clean-replay baseline), so the model, retrieval and CPU-tool
+  buildings show recorded call counts with no colour and read "Not judged" or "Unavailable"; the
+  Complete building judges only the failed share of completed or failed runs (never "passed");
+  the middle roads carry plain beads and the exit road flags failed runs. Every step-derived
+  count (chip names, cards, gateway "Steps recorded") names the runs it covers ("across 5 of 20
+  sampled runs", "Step figures from: 5 of the newest 20 runs of <model>") and reads "at least"
+  when some sampled run's steps were not read or steps wait for a revision.
+  Shared interfaces changed by this (see `docs/enterprise-accounts.md`): `CampusLiveScene` takes
+  a required `caption` instead of `releaseName` plus optional `legendItems` and `legendClassName`
+  (the only other caller, `components/model-overview.tsx`, passes the same text as before);
+  `StageStatus.statusWord`; `KeyValueList` values may wrap; the scene's stage chips and its
+  pause and back buttons gained a 44 px invisible hit area (classes only); the 44 px gate in
+  `auth-layout.spec.ts` also accepts a 44 px `::after` and now fails when page title or legend
+  text runs under a stage chip.
+  Verified by automated checks: `tests/live-campus-status.test.ts` (wording, null tones,
+  unavailable steps, covered < sampled, covered = sampled, no run read, state counts, shares, no
+  NaN or Infinity), `pnpm test` 636 passed, `pnpm lint`, `pnpm typecheck` and `pnpm build` clean,
+  full `pnpm test:e2e` 204 passed (including the known expected failure in `keyboard.spec.ts`),
+  with `home-live.spec.ts` (scene status text, coverage in chip names, legend, caption, no scene
+  when the list is down, admin scope) and the Home layout spec at 390, 768, 1280 and 200% zoom
+  (no sideways scroll, axe, 44 px, no title or legend over a chip, including a 128-character
+  model label).
+  Checked by eye on the final layout (Chromium, real stack, member `member@acme-labs.test`,
+  2026-12-02): 1280x800 with WebGL (also with a 128-character model label, and a model card
+  opened), 768 wide and 390 wide full-page with WebGL, and 1280x800 with WebGL disabled (static
+  picture with the same chips, legend and caption). The admin view and 640 px (200% zoom) were
+  checked only by spec and by scroll-width, not by eye, on the final layout. No browser test
+  renders the dataset Home's ready-state scene (no dataset is configured on the dev stack or in
+  CI), so the dataset defaults (`DATASET_LEGEND_ITEMS`, the caption text, `statusWord` absent)
+  are verified by code reading and unit tests only.
+  Not verified: a real screen reader, 360 and 1440 px, browsers other than Chromium, WebGL on a
+  low-end GPU. Open: the static fallback picture and the 3D buildings carry green accent
+  panels that are art, not status. Closed: the "Agent gateway" chip is cut at the left edge at
+  390 px on the dataset Home as well (same anchor, centring and `overflow-x-clip` in the shared
+  scene; the live Home adds nothing to it). Not done: beads still move on roads whose stage has
+  0 recorded calls.
+  2026-12-02, Home review fixes (branch `fix/enterprise-home-labels-and-window`): model labels
+  are shown exactly as the SDK recorded them (the dataset's `modelDisplayName` is no longer
+  applied, so `review-model:1b` stays `review-model:1b` and `qwen3:1.7b` and `Qwen3:1.7B` stay
+  apart); under the title the Home states the listed window with its UTC dates ("Newest 50 runs ·
+  Nov 26, 2026, 22:38–22:48 UTC"), an all-time line from the new worker route
+  `GET /v1/live/runs/counts` (one aggregate statement in the list's exact scope: member's own
+  enterprise, admin's chosen enterprise or Unassigned; "Unavailable" with the reason when it cannot
+  be read, never zero) and the step-figure sample; the Run states donut repeats its window; the
+  duplicate Run states callout and the Unavailable cards for the slowdown, the learned model and
+  task pass or fail are one "Not measured for live runs" line with a "Why" disclosure; the scope
+  lines are in normal flow above the scene, and the legend and one-sentence caption are 14 px.
+  Shared interfaces: the new route and `RunStateCounts` (Python SDK model and
+  `LiveClient.run_state_counts`, regenerated `api/openapi/live.json` and
+  `packages/sdk-typescript/src/live.ts`), `CampusLiveScene`'s optional `interactiveCaption` and
+  `legendSize` (the dataset Overview keeps its defaults), and the Home loader's required
+  `runCounts` dependency. Verified: `services/worker/tests/test_live_counts.py` (7, PostgreSQL
+  isolated schemas: every state, more runs than one page, empty scope, member and key pinning,
+  platform filters, refused filters and credentials, route order) and the SDK counts test;
+  `tests/live-run-counts.test.ts`, `live-overview` (label regression), `live-home-view`,
+  `live-overview-load` (counts read once per load and shared, failure unavailable and not
+  reused) and `live-campus-status`; `pnpm test` 645 passed with 3 failures that also fail at the
+  branch's base on this Windows machine (`sdk-snippets`, `sdk-wheel`); `pnpm lint`,
+  `pnpm typecheck` and `pnpm build` clean; e2e `home-live.spec.ts` 12 passed, and
+  `web-auth-off.spec.ts` and `auth-layout.spec.ts` passed in the same run (41 tests, the 2
+  `home-live` failures there fixed in the spec and rerun); `uv run ruff check .` clean;
+  `services/worker/tests` 896 passed, 13 failed, all in `test_gpu_probe_script.py` (a shell probe
+  run on Windows; untouched here). Checked by eye in Chromium against a copy of the review
+  database: admin Unassigned (newest 50 from Nov 26; all time 5,928 runs, 5,750 completed, 177
+  failed, 1 cancelled, matching SQL on `live_runs`), admin Review Co and member, at 1366x800 and
+  390 px, plus 1280x800 and 1920x1080 for Unassigned; no sideways scroll. Not verified: CI; the
+  full root `uv run pytest` (on Windows `services/agent`, `tests/contract` and
+  `packages/attribution` fail to import or abort for platform reasons); the count's cost on a
+  large history (no index covers state, so it scans the scope's rows within the 5 s statement
+  timeout); 768 px and 200% zoom by eye (spec only); the scene is shorter in the one-screen
+  layout because the title block no longer floats over it.
+- [ ] Assigning existing unassigned runs to an enterprise with an audit event.
+- [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
+  other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
+  counting is not fully met (ADR 0016, gap 1).
+- [ ] Open limits recorded in ADR 0016: learned-model readings stay visible to a run's own
+  enterprise (a refinement of the spec); a suspended enterprise's member cannot log out;
+  hashing limits are per process; platform principals may ingest into any enterprise's run;
+  `audit_events` is append-only by convention only; `/docs` and `/openapi.json` are public and
+  malformed JSON can get `422` before `401`; after accepting an invite on an email under a
+  sign-in lockout the new user cannot sign in until the 15-minute window passes; migration
+  `0007` cannot be rolled back in place once enterprises share ids, and rolling the application
+  back removes all authentication and tenant scoping, so recovery is a backup restore (an
+  application-only rollback only on a private single-operator network before any enterprise data).
+- [ ] Password recovery is admin-issued only (2026-12-02): the worker routes are done (see above)
+  and the admin dashboard's "Reset password" and `/reset-password` page call them. Still open: an
+  operator CLI to reset the last platform admin when no admin session is left; the web reset flow
+  was not exercised against the real worker in the 2026-12-02 hand check (only the invite flow);
+  it has the scripted-worker browser spec named above and unit tests of its actions.
+- [ ] The per-email sign-in lockout (10 failures per 15 minutes, counted for unknown emails too)
+  can be sustained indefinitely by anyone who can reach the worker, including against every
+  platform admin. It blocks new sign-ins, so `/v1/admin/*` administration is blocked once
+  existing admin sessions expire (12 h idle, 7 d absolute); live sessions keep access. Follow-up: per-source limiting (the
+  web server forwards the client address as a trusted service principal) and/or an operator-side
+  unlock command. The limiter is unchanged in this PR.
+- [ ] No load or latency measurement of sign-in or of the added per-request principal lookup was
+  made; the login limits are bounded by design and tested for correctness, not measured.
+- [ ] Open gaps recorded 2026-12-02 from the final branch review (ADR 0016, gaps 12 to 18), not
+  built here: unauthenticated `login.failed` rows can flood `audit_events` and bury admin events
+  (follow-up: a separate prunable `login_attempts` table); invites cannot be listed or revoked
+  and a `platform_admin` invite stays valid for 7 days (follow-up before the admin dashboard PR);
+  SDK keys keep working after their creator is deactivated; the service token needs only 16
+  characters and its attempts are not throttled (use 32+ random bytes); every authenticated
+  request opens an extra PostgreSQL connection and `resolve_session` writes `last_seen_at` on
+  each request, unmeasured; the same record or change UUID in two runs of one enterprise is now
+  accepted (it was `409`); all enterprises share advisory locks 730502 and 730503 and there are no
+  per-enterprise quotas.
+
+### Account sessions, key revocation and password change — 2026-12-02
+
+Branch `fix/enterprise-account-controls` (base `feature/enterprise-home-live-runs`; split on
+2026-12-04 from `fix/enterprise-review-fixes`, PR #120, where it was first built as
+`fix/account-sessions-and-keys`; not reviewed or merged). Operator steps: [enterprise accounts](enterprise-accounts.md#suspending-deactivating-and-revoking);
+worker contract: [ingestion API](ingestion-api.md#authentication-and-tenancy); ADR 0016 gaps 10
+and 14. No migration: keys already record `created_by`.
+
+- [x] Deactivate can revoke the user's SDK keys: the Deactivate dialog's key option (unticked by
+  default since 2026-12-04, see below) sends `revoke_keys: true`, and the worker revokes every active key whose
+  `created_by` is that user in the deactivation's transaction, with one `key.revoked` event per
+  key (`reason: creator_deactivated`). Keys created by other members and keys with no recorded
+  creator are untouched; reactivating does not restore revoked keys. Verified by
+  `services/worker/tests/test_identity_account_security.py` (revoked keys get `401` on
+  `POST /v1/live/runs`, unticked keeps them `201`, other creators' keys keep working, rollback
+  when the audit write fails leaves user, session and keys unchanged, `422` for `revoke_keys`
+  with `active`), `apps/web/tests/admin-actions.test.ts` and `e2e/admin.spec.ts` "deactivating
+  keeps the member's keys unless the admin ticks the counted option".
+- [x] Sign out everywhere: the Reset dialog's "Sign out everywhere now" calls
+  `POST /v1/admin/users/{user_id}/sessions/revoke`, which ends every live session of the user and
+  audits `user.sessions_revoked`; the password and a pending reset link are unchanged. Verified by
+  the same worker test file, `tests/admin-actions.test.ts`, `tests/identity-api.test.ts` and
+  `e2e/admin.spec.ts` "the reset dialog signs a member out everywhere at once".
+- [x] Change password in Settings > Account (`components/pages/settings/change-password-form.tsx`,
+  `lib/account-actions*.ts`) calls `POST /v1/auth/change-password`: the current password is
+  verified under the sign-in lock and failure count (a wrong one is `400` and a `login.failed` row
+  with `via: change_password`, sharing the 10-per-15-minutes lockout), the caller's session stays,
+  the others end, `password.changed` is audited. Verified by the worker test file (wrong current
+  rejected and counted, lockout `429`, other sessions ended and current kept, body validation
+  without echo, keys and service token refused), `tests/account-actions.test.ts` and
+  `e2e/auth.spec.ts` "a member changes their password in Settings and their other browser is
+  signed out".
+- [x] Users table (`components/pages/admin/user-table.tsx`): Email column and an Actions column on
+  the right; the reset button's accessible name is "Reset password for <email>" (WCAG 2.5.3).
+- [x] Real-stack check, 2026-12-02: a copy of the review database (`agentwatch_wt_accounts`,
+  dropped afterwards), the worker in `required` mode and `next dev` with web auth `required`,
+  driven by a Playwright script (not committed), while the option was still ticked by default:
+  ticked deactivation revoked the user's key (the
+  ingestion endpoint then answered `401`), unticked kept it (`201`), sign out everywhere sent two
+  open member browsers to sign-in, change password reported the wrong current password, kept the
+  changing browser signed in and signed the other out, the old password then failed and the new
+  one worked, audit rows present without passwords or keys, no page-level sideways scroll at 390
+  and 768 px and at 200% zoom (Settings): 33 of 33 checks passed. One run on one machine.
+- [ ] Not built or not verified: platform admins have no Account tab, so they cannot change their
+  password from the web (the worker route accepts an admin session; deferred item X4); sign out
+  everywhere does not block sign-in with the current password (deactivate for that); the new
+  Deactivate option and Reset dialog buttons were not axe-scanned (the Account tab with the new
+  form is, by `e2e/auth-layout.spec.ts` "member Settings fits" at 390, 768, 1280 px and 200%
+  zoom); screen readers and browsers other than Chromium were not tried; the Playwright specs
+  still need to pass in PR CI.
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  648 tests, 645 pass, 3 fail in files this branch does not touch (`sdk-snippets` and `sdk-wheel`
+  assume POSIX path separators and symlink rights); `playwright test e2e/admin.spec.ts
+  e2e/auth.spec.ts e2e/auth-layout.spec.ts` 53 passed; `ruff check .` clean; `pytest
+  services/worker/tests` with `AGENTWATCH_TEST_DATABASE_URL` set: 904 passed, none skipped, with
+  `test_gpu_probe_script.py` (13 tests that run a POSIX shell script) deselected. The root
+  `uv run pytest` cannot collect on Windows (`import resource` in the sandbox and agent
+  packages); CI on Linux is the full Python run.
+- [x] Real-stack smoke pass of the combined #120 branch, 2026-12-03, on a scratch copy of the
+  review database, admin and member at 1366 and 390 px (before the 2026-12-04 changes below):
+  member Settings change password ended 12 other sessions; admin Users columns, sign out
+  everywhere, reset link, deactivate with and without key revocation (revoked key `401`, kept key
+  `200`) and audit rows without secrets.
+- [x] Decided 2026-12-03 (owner): a password change keeps a pending admin-issued reset link
+  valid, as sign out everywhere does. Expiring it would stop a leaked link, but it would also let
+  someone holding the current password void the link given to the real user, who then could
+  not recover the account; an admin who suspects a leaked link deactivates the user instead.
+  Reversed on 2026-12-05 after the review of #122 (see below).
+- [x] Review of #120, 2026-12-04: the Deactivate dialog's key option is unticked every time the
+  dialog opens and names how many active SDK keys the member created ("Also revoke the 3 SDK keys
+  they created"), counted from the enterprise's key list read with the users
+  (`loadEnterpriseUsersWith`, `lib/revoke-keys-choice.ts`). With none it is not offered and the
+  dialog says no key is revoked; when the key list cannot be read the option is still offered and
+  says the count could not be read. Tenancy and admin guards are unchanged (the worker still
+  revokes only keys whose `created_by` is that user, inside the deactivation). Tests:
+  `tests/admin-data.test.ts` (counts 3, 0 and unreadable, and the wording) and `e2e/admin.spec.ts`
+  (unticked by default, ticking revokes, the no-key text without a checkbox, untouched keeps the
+  key working).
+- [x] Review of #120, 2026-12-04: web length checks count Unicode code points, as the worker's
+  Python `len` and pydantic limits do (`lib/character-count.ts`): new password 12 to 256 in
+  Change password and the invite and reset pages, enterprise name up to 80, invite email 3 to
+  254 and key name up to 80. Before, a JavaScript `length` counted an emoji as 2, so the web
+  refused a 130-emoji password the worker accepts and accepted a 6-emoji password the worker
+  refuses as shorter than 12. Each check was compared with its worker limit; emoji cases in
+  `tests/account-actions.test.ts`, `auth-actions.test.ts`, `admin-actions.test.ts` and
+  `key-actions.test.ts`. The inputs' HTML `maxLength` still counts UTF-16 units, so the browser
+  stops typing earlier for names or emails made of astral characters (stricter, never looser,
+  than the worker).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel. On this branch alone
+  `sdk.spec.ts:39` failed in 5 of 8 runs because a hidden streamed copy of the panel also
+  matched the page-wide test id; after the change it passed in all 5 runs.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 651 of 654 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 206 of 207 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 904 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings.
+- [x] CI fix, 2026-12-04: the `javascript` job of PR #122 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" in all four layout projects,
+  the failure #120 fixed in `fe5f16a`: under software WebGL each audited Home load takes about
+  2 s. The test is split into one test per Home state in the same way, with the base branch's
+  assertions; `auth-layout.spec.ts` 40 of 40 passed locally. `fix/enterprise-home-and-search`
+  has the same split, so a merge of both branches keeps that branch's version of the test.
+- [x] CI fix, 2026-12-04: after the per-state split, the `javascript` job of PR #122 still
+  timed out (30 s) in `auth-layout.spec.ts` "with coverage notes" and "with a long model
+  label" at 200% zoom.
+  The cause is the animated campus: under software WebGL it starves the page's main thread, so
+  sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
+  took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
+  the Home tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced motion,
+  which still draws the scene, only on demand; the layout tests then turn motion back on and
+  pause it with a dispatched click, so the audits still check the pause control. Assertions are
+  unchanged. The animated 3D campus test in `home-live.spec.ts` also timed out once (39.5 s) in
+  that container, so it loads with reduced motion too. The forged-address test in
+  `home-live.spec.ts` loaded Home seven times (16–23 s on CI), so each forged address is now its
+  own test. In that container, on the final commit: `pnpm lint` and `pnpm typecheck` clean;
+  `home-live.spec.ts` and `web-auth-off.spec.ts` with `--repeat-each=3` passed 60 of 60, the
+  slowest 15.9 s (switching models, which took up to 27.2 s before the change); the Home
+  layout tests with `--repeat-each=2` passed 48 of 48, 200% zoom at most 14.3 s (31.5 s
+  and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
+  is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
+  and counts as passed.
+- [x] Review of #122 (r7bb), 2026-12-05. Change password now expires the user's unused reset
+  link in the same transaction: a user who changes a password they think is compromised no
+  longer leaves an older link that could replace it (someone who changed the password without
+  the user's knowledge is answered by the admin issuing a new link). `reset_password`'s locked
+  re-check compares `expires_at` with `clock_timestamp()`, not `now()` (the transaction start),
+  so a reset that began before a password change or a newer link, and waited for the locks,
+  is refused once that change commits. The worker refuses a new password equal to the current
+  one with `422`, after the session and lockout checks (`401` and `429` still come first) and
+  before the current password is verified or a failure counted; the web form shows its own
+  wording for that refusal. `create_key` takes `FOR SHARE` on the creator's row and refuses a
+  deactivated creator (`409`), so a key created during a deactivation with `revoke_keys` is
+  either refused or revoked with the others. The web now shows a `409` from key creation as
+  the account's state (deactivated user or suspended enterprise, "Contact your
+  administrator"), not as a duplicate name: the worker has no unique-name rule, and the e2e
+  fixture no longer invents one (it can script the worker's `409` instead). The runbook notes
+  that wrong current passwords from a stolen session can lock the real user out of sign-in
+  for the failure window.
+  Tests in `services/worker/tests/test_identity_account_security.py`; each of these failed with
+  its fix removed:
+  `test_change_password_expires_a_pending_reset_link` (without the expiry),
+  `test_a_reset_begun_before_its_link_expired_is_refused` for a password change and for a
+  newer link (with the re-check back on `now()`),
+  `test_a_new_password_equal_to_the_current_one_is_refused` (without the equality check) and
+  `test_a_key_created_during_a_deactivation_is_revoked_with_the_others` (without `FOR SHARE`).
+  `test_a_refused_password_change_keeps_the_reset_link` and
+  `test_a_deactivated_user_cannot_create_a_key` cover the refusals; the first passes without
+  the expiry. Web: `tests/account-actions.test.ts`, `tests/key-actions.test.ts` and
+  `e2e/auth.spec.ts` "a new key's token is shown once" (a scripted `409` shows the account
+  message and leaves the name field valid).
+  Checks, 2026-12-05, on the final code (no new commits on the base or `main`): in WSL, on a
+  copy without `.git`, `uv run ruff check .` clean and `uv run pytest` against PostgreSQL 4557
+  passed, 32 skipped (28 Docker container tests without `AGENTWATCH_TEST_DOCKER`, 4 needing
+  DVC data), 2 failed only because the copy has no git metadata
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`);
+  both passed in a git clone of the same commit. On Windows `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 652 of 655 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, left to PR CI on Linux); Playwright 225 of 227: `sdk.spec.ts:70` is the
+  Windows-only clipboard line ending, and `home-live.spec.ts:293` (the 3D campus) failed once
+  while the Python suite loaded the machine; a rerun of it and `auth.spec.ts`, each twice,
+  passed 42 of 42.
+  Not changed: the Deactivate dialog's key count is still read when the page loads (the result
+  message reports the number actually revoked).
+- [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
+  in the same way; whether the product should draw it only on demand there is not decided.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 changes.
+
+### Web sign-in and the admin dashboard — 2026-12-02
+
+Branch `feature/enterprise-web-admin` (stacked on `feature/enterprise-identity-worker`; not yet
+reviewed or merged). Operator steps and what a member can see:
+[enterprise accounts](enterprise-accounts.md); decision and limits:
+[ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md#web-layer-pr-2).
+
+- [x] Sign-in, invite acceptance, password reset and sign-out pages; session cookie
+  (`HttpOnly`, `SameSite=Lax`, `Secure` in a production build); proxy plus per-page, per-route and
+  per-action session checks; a safe `?next=`; a suspended-account notice; role-aware navigation
+  (members: Home, Runs, Compare, Live, Settings); admin-only pages answer 404 and admin-only API
+  routes 403 for members. Verified by `apps/web` unit tests (`pnpm test`: 510 pass, 0 fail,
+  including the guard-coverage test that fails when a page, route or action lacks its guard) and
+  by the browser specs `e2e/auth.spec.ts` and `e2e/admin.spec.ts` against a scripted worker
+  (`e2e/fixture-identity.ts`, web auth `required`, synthetic `aw_*_TEST_*` tokens). The password
+  reset is covered in the browser only against that scripted worker, by the `admin.spec.ts` test
+  "an admin issues a reset link shown once, and the user resets and is signed in" (confirm sheet,
+  link shown once and gone after dismiss and reload, the user sets a new password on
+  `/reset-password` and is signed in, the old session and old password stop working, the link is
+  single use, audit events); the worker side is covered by `test_identity_reset.py`. It was not
+  run against the real worker.
+- [x] Final-review fixes (2026-12-02, same branch): with `AGENTWATCH_WEB_AUTH=off` the Admin link,
+  `/admin/**` (404), the Settings "Open Admin" link and the Runs/Live enterprise selector are
+  hidden, because the worker's admin routes need a real platform-admin session
+  (`e2e/web-auth-off.spec.ts`, `tests/session.test.ts`, `tests/navigation.test.ts`); a member's run
+  page no longer polls the admin-only current-policy route (`tests/run-policy-read.test.ts`,
+  `e2e/auth.spec.ts` "member run policy"); deactivating a user and suspending an enterprise
+  expire pending reset links (and, for a suspension, unused invites)
+  (`services/worker/tests/test_identity_reset.py`); `pnpm test` 510 pass, `pnpm test:e2e` 173
+  passed, `services/worker/tests` 804 passed against a dedicated PostgreSQL test database, `ruff
+  check .` clean.
+- [x] Member Settings: account details and an SDK key manager (a key's token is shown once, in
+  component state only; revoke asks for confirmation); admin dashboard: enterprises, users,
+  invites (link shown once), resets (link shown once), suspend and reactivate, key revoke and
+  audit log. Verified by the same specs (token and link absent after dismiss and after reload,
+  and absent from the audit page).
+- [x] Layout and accessibility: `e2e/auth-layout.spec.ts` checks `/login` (including its error and
+  suspended states, `/accept-invite`), member Settings (account, empty keys, new-key notice,
+  revoke sheet) and the admin enterprises, enterprise (with the invite-link notice) and audit
+  pages at 390, 768 and 1280 px and at 200% zoom (a 640 by 400 CSS pixel viewport at device scale
+  factor 2, the audit's `zoom-200`): no page-level horizontal scroll, wide content only inside
+  labelled regions, and no serious or critical axe-core finding (WCAG 2.x A/AA). The member and
+  admin pages were also measured at 390, 768 and 1280 px against the real worker (below).
+- [x] Real-stack hand check, 2026-12-02: a throwaway database (`agentwatch_web_demo`, dropped
+  afterwards, the development database untouched), the worker in `required` mode and the production web
+  build with `AGENTWATCH_WEB_AUTH=required`; the first admin from `identity_cli create-admin`.
+  Driven with a Playwright script (not committed): admin sign-in, two enterprises, two invite
+  links copied and accepted in separate browser contexts, one SDK key per member, one live run
+  registered with each SDK key over the worker's HTTP API, a member sees only its own run (a
+  forged `?enterprise=` and the other enterprise's run page give nothing and 404), the admin
+  sees both through the enterprise scope, suspend and reactivate, key revoke (the worker then
+  answers 401 to the key), audit events present with no token or password, sign-out, and no
+  horizontal scroll at 390, 768 and 1280 px: 50 of 50 checks passed. Screenshots are listed in the
+  PR description, not committed. This was one run on one machine, not a repeatable test.
+- [ ] Not verified: the web password-reset flow against the real worker; 200% zoom against the real
+  worker (zoom was checked only against the scripted worker); screen reader use; browsers other
+  than Chromium; any load or latency measurement; the Playwright specs in CI (they run in the
+  existing `javascript` job through `pnpm test:e2e` and must be confirmed on the PR).
+- [ ] Known web limits, listed in [enterprise accounts](enterprise-accounts.md#known-limits): a
+  member's run page shows the run's own concurrency policy but not the operator's current policy
+  ("Not shown to enterprise accounts"; that route is admin-only); Compare is empty for
+  members (their own live runs cannot be compared yet); the admin enterprise page shows 10 recent
+  runs and reads the enterprise list twice; Server Actions behind a proxy need
+  `serverActions.allowedOrigins`; per-source login rate limiting is not built.
+- [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
+  are built (see above).
+
+### Per-minute live record roll-up — 2026-12-03
+
+Branch `feature/live-record-minute-rollup` (base `fix/enterprise-home-and-search`, which it uses
+nothing from; split on 2026-12-04 from `feature/live-and-platform-analysis`, PR #121, where it was
+built on `feature/admin-customer-health-and-server-load`; not reviewed or merged). Its reader, the
+Server load analysis, is `feature/admin-customer-health-and-server-load-pages`, stacked on it.
+Design: [ADR 0017](adr/0017-live-record-minute-rollup.md); operation and recovery:
+[live ingestion](live-ingestion.md#per-minute-record-totals-migration-0009).
+
+- [x] Migration `0009_live_record_minutes.sql` and per-batch counting at ingestion
+  (`agentwatch_worker/ingest_rollup.py`, called from `LiveStore` in the accepting transaction);
+  roll-up chosen over a `received_at` index with `EXPLAIN ANALYZE` measurements and recorded in
+  ADR 0017. Regression tests in `services/worker/tests/test_ingest_rollup.py`: totals match a
+  fresh count, a retried or duplicate batch is not counted twice, rejected batches (`409`
+  conflict, `422` invalid clock) roll their counts back, enterprise runs count under their
+  enterprise, `verify` and `rebuild`, and an upgrade from `0008` backfills exactly.
+- [x] Review of #121, 2026-12-04: migration 0009's comment, ADR 0017, `ingest_rollup.py` and the
+  live ingestion runbook agree. No API moves a run between enterprises; a run moved by hand in SQL
+  keeps its old enterprise in the roll-up until `ingest_rollup rebuild`
+  (`test_a_run_moved_by_hand_keeps_its_old_enterprise_until_rebuild`: `verify` reports it and
+  `rebuild` repairs it). The migration's comment used to say a run's owner never changes; the
+  edit is to a comment only, and the migration is not applied anywhere shared. Counting and
+  `rebuild` take only the foreign key's key-share lock and never rewrite a `live_runs` row
+  (`test_counting_and_rebuild_never_rewrite_the_run_row` compares the row's `xmin`), which the run
+  analyses' change marker (ADR 0018, on `feature/live-run-analysis-page`) relies on.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 657 of 660 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 224 of 225 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 936 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only),
+  `test_ingest_rollup.py` and the upgrade from `0008` included. The exported contracts are
+  unchanged apart from line endings.
+- [ ] Not measured: the per-batch cost the roll-up adds to ingestion.
+- [ ] Still open: CI.
+
+### Platform-admin Customer health and Server load — 2026-12-03
+
+Branch `feature/admin-customer-health-and-server-load-pages` (stacked on
+`feature/live-record-minute-rollup`, whose `live_record_minutes` Server load reads; split on
+2026-12-04 from `feature/live-and-platform-analysis`, PR #121, where it was built as
+`feature/admin-customer-health-and-server-load`; not reviewed or merged). Specification: the
+approved preview of the two admin analyses (C1 Customer health, P1 Server load and its storage
+view).
+
+- [x] `GET /v1/admin/analysis/customer-health` and `/server-load?days=` behind the platform-admin
+  guard, one read-only snapshot each, `503` on the statement timeout; rules R1 to R11 and key risk
+  F as a pure module with named thresholds (`customer_health.py`). Tests:
+  `test_customer_health_rules.py` (every rule and boundary) and `test_admin_analysis_api.py`
+  (PostgreSQL: access `401`/`403`/`200`, empty history, each journey and activity rule, run time
+  from one clock, server-load figures after real ingestion, `days` validation, the storage
+  projection, `503`). `api/openapi/identity.json` regenerated with the exporter.
+- [x] Web pages `/admin/health` and `/admin/load` in the Admin sub-navigation, platform admins
+  only, with zod-checked clients, unavailable and empty states kept distinct, one-sentence
+  answers, "How to read this" lines, keyboard-readable charts and a stacked table at 390 px.
+  Unit tests (`node:test` through `tsx`, the repository's runner, not vitest):
+  `customer-health-view.test.ts`, `server-load-view.test.ts`, `storage-chart.test.ts`, and the
+  analysis cases in `admin-data.test.ts` and `identity-api.test.ts`. Browser tests:
+  `e2e/admin-analysis.spec.ts` (both pages, keyboard readout, empty, unavailable, member `404`,
+  390 px) and the analysis case in `auth-layout.spec.ts` (every tab, every audit viewport, axe).
+- [x] Real-stack check on a scratch copy of the review database (1,835,811 records, not the
+  shared databases), worker and web dev server with sign-in required, 2026-12-03: admin sees both
+  pages at 1366 and 390 px; member gets `404` on both pages and `403` from both routes; no
+  credential `401`; `days=0` and `days=367` `422`. Statuses on the real calendar: Review Co,
+  Demo — Northwind (with key risk "creator deactivated") and Demo — Saltmarsh New (R10); Flow Co
+  Nobody active (R4); Demo — Juniper Bay and Demo — Lantern Works Setting up (R6, R5); Demo —
+  Quarry Lane Invited, waiting (R3); the unassigned producers Failing more than usual (R8,
+  155 of 328 finished runs this week against a usual 0.4%). The demo companies are a few hours
+  old, so none is stuck on the real calendar. Server load: 1,835,811 reports, the busiest minute
+  Nov 11 21:20 UTC with 71,810 (33 times a typical busy minute of 2,182), resource samples 87.5%
+  of payload bytes, records table 2.32 GB on disk (the preview's 2.51 GB was measured before the
+  copy was restored compactly). Customer health took 0.36 s and Server load 0.07 s on that copy.
+- [x] Review fixes, 2026-12-03: Server load storage figures keep a readable unit (4 MB no longer
+  reads "0.00 gigabytes"), declared sampling intervals are named as declared (1.5 s no longer
+  reads "2 second"), and the daily chart's last day is the UTC day
+  (`tests/server-load-view.test.ts`). The admin analyses run with the session time zone set to UTC, so windows are whole UTC days in
+  a daylight-saving database zone, and each finished run's weight counts every record it stored,
+  not only the part inside the window (`test_admin_analysis_api.py`:
+  `test_window_starts_at_midnight_utc_in_a_daylight_saving_session`,
+  `test_run_weight_counts_a_run_whole_when_it_began_before_the_window`).
+- [x] Review of #121, 2026-12-04: run weight groups declared sampling intervals by their numeric
+  value in the worker's query, so `1` and `1.0` are one group
+  (`test_runs_declaring_equal_intervals_written_differently_are_one_group`).
+- [x] Review of #121, 2026-12-04: with older payload stored but no report in the window, Storage
+  says "No reports arrived in the last N days, so there is no resource-sample share or run weight
+  for it" and its figure reads "No reports" instead of a dash (`tests/server-load-view.test.ts`,
+  "older payload with no reports in the window says so instead of a missing share").
+- [x] Review of #121, 2026-12-04: Customer health's typical run time, its only statement over
+  `live_records`, no longer turns a timeout into a `503` for the whole page. It is read last, in
+  a savepoint, under a 2 s statement timeout; when that runs out the answer is `200` with
+  `run_times_available: false`, every other figure and status is unchanged, and the Activity tab
+  shows the run times as "Unavailable" ("could not be read in time") with a sentence in its
+  answer. The newest-200 bound stays per company: a global bound would let a busy company leave a
+  quieter one's run time unmeasured, so the statement's cost grows with the number of companies,
+  which the timeout bounds. Tests:
+  `test_run_times_that_run_out_of_time_are_unavailable_and_the_rest_is_read` (compares every
+  other field with the full answer), `tests/customer-health-view.test.ts` and
+  `e2e/admin-analysis.spec.ts` (the `no-run-times` fixture mode). `api/openapi/identity.json`
+  regenerated.
+- [ ] Not built: collecting request timings, rejected requests, CPU and memory (P1-collect), so
+  Server load remains volume, not strain.
+- [ ] Not measured: Customer health's cost with many enterprises (bounded by the 2 s run-time
+  timeout and the 5 s statement timeout, not measured).
+- [x] `e2e/admin-analysis.spec.ts`, 2026-12-04: the run-times test reads its sentence from the
+  Activity panel (a region named "Activity of companies that have keys or runs"); the page's own
+  answer is about status, so the first version of the test failed.
+- [x] Checks on Windows, 2026-12-04, on this branch: `uv run ruff check .` clean; worker `pytest`
+  979 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only); `pnpm test`
+  694 of 697 (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the
+  base). After the rebase onto the roll-up branch with the Home test fixes, on the final code:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; Playwright 238 of 240. The two failures
+  are the Windows-only clipboard line ending in `sdk.spec.ts:70` and `live-run-page.spec.ts:160`
+  ("polling pauses while the page is hidden"), a test from `main` this branch does not touch,
+  which failed 1 of 15 repeats on its own. The exported contracts match the committed ones apart
+  from line endings.
+- [ ] Still open: CI; the real-stack check above was made before the 2026-12-04 changes.
+
+### Runs search and filters across the live history — 2026-12-02
+
+Branch `feature/live-runs-server-search` (from `feature/enterprise-home-live-runs`; not yet
+reviewed or merged). Review item B2: Runs search and State covered only the loaded page of live
+runs, so a search that found nothing looked as if the run did not exist.
+
+- [x] `GET /v1/live/runs` takes `q` (run id prefix, task id or model label; at most 200
+  characters, control characters refused), repeated `state` and `include_counts=true`
+  (`counts: {total, matched}` for the caller's whole scope, read in the page's snapshot). The
+  filter is SQL with bound parameters inside the existing tenancy predicate and pages with the
+  existing `sequence` cursor; no migration or index ([ingestion API](ingestion-api.md#searching-the-live-run-list)).
+  OpenAPI, the Python SDK (`list_runs(search=, states=, include_counts=)`) and the TypeScript
+  types are regenerated. Verified by `services/worker/tests/test_live_run_search.py` against
+  PostgreSQL (isolated schema): prefix, full id, task and model search, state mapping, cursor
+  paging under a filter with counts unchanged across pages, isolation between two enterprises
+  (including a member's forged `?enterprise=`), admin enterprise and Unassigned scopes, `%`,
+  `_`, `\` and quote input matched literally, empty results, `422` for overlong, control
+  character, unknown-state and over-repeated input, and the SDK's request and checks.
+- [x] `/runs` asks the worker for each new search or State (typing waits 300 ms; a newer request
+  aborts an older one), keeps `?q=` and `?state=` in the address, drops `?liveBefore=` when a
+  new filter reads the newest page, and says how many live runs match across the whole history.
+  Kind and Top resource stay page-local and say why (every live run is an agent run; the live
+  list records no attribution); saved-run filters say they apply to loaded saved runs. The
+  State labels and groups are unchanged. Verified by `apps/web` unit tests
+  (`tests/runs-live-list.test.ts`, `live-api.test.ts`, `runs-page.test.ts`,
+  `role-loaders.test.ts`) and the browser specs in `e2e/runs-filters.spec.ts` against the
+  scripted worker (search beyond the loaded page, State with Next/Previous and Older live runs,
+  the Kind and Top resource labels).
+- [x] Checks on 2026-12-02 after the final code change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` pass; `pnpm test` 643 of 646 pass, the 3 failures being Windows-only path and
+  symlink assumptions in `sdk-snippets.test.ts` and `sdk-wheel.test.ts`, untouched here;
+  `pnpm test:e2e` 206 passed and 1 failed (`sdk.spec.ts` first-run commands, the same Windows
+  line difference); `uv run ruff check .` clean; `uv run pytest` in a Linux container
+  (`python:3.13-bookworm`, PostgreSQL test database, no database test skipped) 4,560 passed,
+  38 skipped (container isolation without `AGENTWATCH_TEST_DOCKER`, root permissions, DVC
+  data) and 2 failed because `git` cannot read this worktree from the container
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, which passes on Windows, and
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, which fails the
+  same way in WSL). CI must confirm the Linux results.
+- [x] Real-stack check on a copy of the review database (5,929 live runs, 1,835,229 live
+  records; the copy dropped afterwards), worker in `required` mode and `next dev` with web auth
+  `required`, driven with a Playwright script (not committed): the oldest run (21 October, not
+  in the newest 100) found by id prefix and full id; 681 `fix-mean` runs, 178 needing
+  attention, 5,751 done and 0 in progress, each matching SQL counts; Next and Previous and
+  four Older live pages under Needs attention (50 + 50 + 50 + 28, ending with the one cancelled
+  run); the Unassigned scope (178 of 5,928); a Review Co member sees only its own run, also with
+  a forged `?enterprise=unassigned`; no page-level horizontal scroll at 390 px: 35 of 35 checks
+  passed. Timings are in the ingestion API document.
+- [ ] Not verified: the browser checks at 768 px and 200% zoom on the real stack (the scripted
+  specs `responsive.spec.ts` and `a11y.spec.ts` cover all audit viewports); behaviour with far
+  more runs in one scope than the 5,929 measured; screen reader announcement of the match line.
+- [ ] Known limits: Kind and Top resource are applied in the browser (a kind other than agent
+  excludes every live run, and Top resource leaves live runs out); saved-run search and filters still cover loaded saved runs only; a run whose
+  state changes while it is paged can be missed or repeated under a State filter; live search
+  does not match the workload or a substring inside a run id.
+
+### Workspace UI cleanup — 2026-12-02
+
+Branch `fix/workspace-ui-cleanup` (from `feature/enterprise-home-live-runs`; not yet reviewed or
+merged). Review items U1, U2, U6–U9, S3, S4 and S5 (404 script).
+
+- [x] Top bar stays on one row from 1024 px with the enterprise selector shown: the search
+  shrinks and the workspace name and buttons do not wrap (`components/shell/top-bar.tsx`).
+- [x] Admin, Audit log, Live and Settings headers have one subtitle line; the how-it-works
+  sentence moved into an info tooltip (`components/ui/info-tip.tsx`, `PageHeader`'s `info`),
+  opened by hover, focus or tap and closed by Escape or an outside tap.
+- [x] Members whose server has no SDK package built see only "Ask your administrator"; the
+  operator hint travels only in a platform admin's `/api/sdk/wheel` 503 body (`operatorHint`).
+- [x] Below 768 px the navigation is a labelled grid with every page in view (two rows for a
+  platform admin, one for a member); the Collapsed preference applies from 768 px.
+- [x] Settings has one subtitle line and a full-width member Account card.
+- [x] The live run header reads "N records received" with the full ID kept in the copy chip.
+- [x] "Check for late evidence" shows when it checked and what the response reported (no new
+  records, N new records, or the failure).
+- [x] The enterprise selector's list closes before navigation starts (checked with the CPU
+  throttled 6×).
+- [x] The 404 theme script no longer warns when `notFound()` re-renders the root layout on the
+  client, and the stored theme is re-applied, so a light-theme user stays light on 404 pages
+  (`components/theme-script.tsx`, `lib/theme.ts`).
+- [ ] Not reproduced, so not fixed: the hydration mismatches reported on the enterprise page
+  after Suspend and on admin Settings (tried suspend and reactivate, de-DE with Asia/Tokyo,
+  non-default saved preferences).
+- [x] Checks on Windows, 2026-12-02: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 634 of 637 pass, the 3 failures being the Windows-only `sdk-snippets` and
+  `sdk-wheel` path, symlink and line-ending assumptions, which also fail at the branch base;
+  Playwright `live-feed`, `live-smoke`, `a11y` and `responsive` 31 of 31 passed.
+
+### Combined review of the four enterprise branches — 2026-12-03
+
+Branch `fix/enterprise-home-and-search` (base `feature/enterprise-home-live-runs` at `d97a79c`;
+not yet reviewed or merged). Split on 2026-12-04 from `fix/enterprise-review-fixes` (PR #120),
+which merged `fix/account-sessions-and-keys`, `fix/workspace-ui-cleanup`,
+`fix/enterprise-home-labels-and-window` and `feature/live-runs-server-search`: this branch keeps
+the Home, search and workspace changes, and the account changes are on
+`fix/enterprise-account-controls`, which merges independently of this one.
+
+- [x] The enterprise selector switches scope when a scope is chosen by typing on the closed
+  selector (Radix typeahead): it used to wait for a list close that never came, then applied the
+  stale choice on the next Escape (`components/shell/enterprise-selector.tsx`,
+  `home-live.spec.ts` "typing a scope's first letter").
+- [x] When no attribution row could be read, the learned model reads "Unavailable — <reason>" in
+  its own section beside Host telemetry and Rule baseline instead of being listed as "Not measured
+  for live runs" (`learnedModelPlacement` in `lib/live-home-view.ts`).
+- [x] `live-scenarios.spec.ts` checks the Live subtitle the page now shows, and
+  `home-live.spec.ts` and `web-auth-off.spec.ts` wait for the streamed Home before reading its
+  scope sentence:
+  the loading state shares that sentence, and React keeps the streamed copy hidden in the DOM
+  until it reveals it, so only one copy is ever visible.
+- [x] Real-stack smoke pass on a scratch copy of the review database (5,928 unassigned runs),
+  admin and member at 1366 and 390 px: raw label `review-model:1b`, window, all-time and step
+  lines, one scope sentence and no hidden copy after load; Runs search of the oldest run, State
+  counts 178 / 5,750 / 0 matching SQL, paging under a filter; Live header and late-evidence
+  check; member Settings (full-width Account card, SDK tab "not built" with no operator hint);
+  404 page keeps the light theme; no page-level overflow at 390 px. (The account checks of the
+  same pass are recorded with the account changes, now on `fix/enterprise-account-controls`.)
+- [ ] Not fixed, explained: the hydration warnings reported on the enterprise page and Settings
+  were reproduced only when the script clicked during hydration (a Radix dialog's
+  `aria-hidden` on a not-yet-hydrated sibling, and a Radix radio bubble input's style); not seen
+  on an idle load. Pre-existing component behaviour, not changed by these branches.
+- [x] Checks on Windows, 2026-12-03, after the last change: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 669 of 672 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 211 of 212 (the Windows-only clipboard line
+  ending in `sdk.spec.ts`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 944 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+- [x] `e2e/sdk.spec.ts`, 2026-12-04: the Copied button is matched by its exact name (from #121's
+  `b360f69`), and the SDK hash is read inside its tab panel, so a hidden streamed copy of the
+  panel never matches too (the same change as on `fix/enterprise-account-controls`, where
+  `sdk.spec.ts:39` failed without it).
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 657 of 660 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 224 of 225 (the Windows-only clipboard line
+  ending in `sdk.spec.ts:68`, also failing at the base); `uv run ruff check .` clean; worker
+  `pytest` 928 passed against PostgreSQL (`test_gpu_probe_script.py` deselected, Windows-only).
+  The exported contracts match the committed ones apart from line endings. Not yet run: CI.
+- [x] CI fix, 2026-12-03: the `javascript` job of PR #120 timed out (30 s) in
+  `auth-layout.spec.ts` "the enterprise Home fits in every state" at 1280 px and 200% zoom. Under
+  software WebGL (no GPU, as on CI) the animated campus keeps the page's main thread busy, so each
+  page evaluation took about 2 s and the test's five audited loads ran 28–32 s; the same test
+  timed out at the base `d97a79c` too (3 of 4 viewports in a 4-CPU Linux Playwright 1.64.1
+  container). The test is now one test per Home state with the same assertions; in that container
+  `--repeat-each=3` of the spec passed 120 of 120, the slowest Home state 20.7 s.
+- [x] CI fix, 2026-12-04: after the per-state split, the `javascript` job of PR #123 still
+  timed out (30 s) in `auth-layout.spec.ts` "with coverage notes" at 200% zoom, and on PR #124
+  `home-live.spec.ts` (switching models; the admin's Home) and `web-auth-off.spec.ts` (the
+  unassigned scope) timed out or missed a navigation or a streamed section.
+  The cause is the animated campus: under software WebGL it starves the page's main thread, so
+  sign-up, link clicks, streamed sections and page evaluations all slow down (a click on Pause
+  took 11 s at 200% zoom in a 4-CPU Linux Playwright 1.64.1 container). The Home layout tests and
+  the Home tests in `home-live.spec.ts` and `web-auth-off.spec.ts` now load with reduced motion,
+  which still draws the scene, only on demand; the layout tests then turn motion back on and
+  pause it with a dispatched click, so the audits still check the pause control. Assertions are
+  unchanged. The animated 3D campus test in `home-live.spec.ts` also timed out once (39.5 s) in
+  that container, so it loads with reduced motion too. The forged-address test in
+  `home-live.spec.ts` loaded Home seven times (16–23 s on CI), so each forged address is now its
+  own test. In that container, on the final commit: `pnpm lint` and `pnpm typecheck` clean;
+  `home-live.spec.ts` and `web-auth-off.spec.ts` with `--repeat-each=3` passed 66 of 66, the
+  slowest 15.7 s (switching models, which took up to 27.2 s before the change); the Home
+  layout tests with `--repeat-each=2` passed 48 of 48, 200% zoom at most 13.2 s (31.5 s
+  and a timeout on CI before). `keyboard.spec.ts:94` is not flaky: it
+  is the `test.fail()` known failure (F04 finding 3), which the list reporter marks with a cross
+  and counts as passed.
+- [ ] Still open: on a computer without GPU acceleration the animated campus slows the whole Home
+  in the same way; whether the product should draw it only on demand there is not decided.
+
+### Unusually slow runs and passed vs failed paths on the Analysis page — 2026-12-03
+
+Branch `feature/run-slowdown-and-path-analysis` (from `fix/enterprise-review-fixes` at `1f64733`),
+then part of #121; since 2026-12-04 on `feature/live-run-analysis-page` (from
+`fix/enterprise-home-and-search`), not yet reviewed or merged. Contract `api/openapi/analysis.json`; behaviour in
+[live ingestion](live-ingestion.md#run-analyses) and
+[the Analysis page](enterprise-accounts.md#unusually-slow-runs-and-passed-vs-failed-paths).
+
+- [x] `GET /v1/live/analysis/slow-runs`: ended runs grouped by registered task, model server and
+  limit setting; unusual is slower than the group's 95th percentile and more than twice its
+  median, with groups under 20 timed runs not judged (named constants in `run_analysis.py`);
+  extra seconds split into queue wait, model, tools, retrieval and other from each run's own
+  ticks; untimed runs counted by reason, never timed as zero; vLLM queue time as a separate
+  estimate shared by overlapping runs, never mixed into the measured parts
+  (`services/worker/tests/test_run_analysis.py`, `test_run_analysis_api.py`).
+- [x] `GET /v1/live/analysis/paths?task=&model_server=`: tasks with passed (ended `completed`)
+  and failed counts; the most common passed and failed step paths aligned by longest common
+  subsequence, failed and refused steps marked with their most common reason, rarer paths
+  counted. Both reports are read-only, scoped by `read_scope` (a forged `?enterprise=` from a
+  member changes nothing, tested), bounded to the newest 10,000 runs and 400,000 step events,
+  and say when cut.
+- [x] Python SDK `slow_runs()` and `run_paths()`, TypeScript types, and the web client validate
+  responses with zod (`tests/run-analysis.test.ts`, 16 tests with `node:test`, the repository's
+  unit runner).
+- [x] The analyses have their own page, **Analysis** (`/analysis`), in the side and mobile
+  navigation for members and admins, and Home no longer reads them (first built as two Home
+  sections; the browser test checks that a Home view makes no `/v1/live/analysis` request). The
+  page is guarded like the other workspace pages and scoped like Live and Runs: a member's own
+  enterprise whatever `?enterprise=` says, an admin's choice from the header's Enterprise
+  selector (an enterprise, Unassigned, or every enterprise), which drops `?task=` and
+  `?server=` when it changes. A one-line subtitle names the scope, with an info tooltip.
+- [x] A summary at the top answers both questions with the real numbers and links to each
+  section; a summary and its section share one worker read per view (React `cache`). Each chart
+  leads with a sentence holding the real number and a "How to read this" line; "Where the extra
+  time went" is one directly labelled bar per part, largest first and highlighted, with its share
+  of the time the drawn parts added (the lead sentence's and the chart name's denominator, so the
+  drawn shares add up to 100%); run bars are labelled on the bar where wide enough (a
+  container query) and named in a line of words; colours keep one meaning across the page (amber
+  waiting, green working, grey outside the steps, red a failed step, orange a step one path
+  skipped). Task and model server chips became `FilterSelect` menus whose values are the page
+  URLs, so the choice survives a reload (`useNavigatingChoice`, now shared with the Enterprise
+  selector). Empty, not judged and unreadable states stay distinct and no figure is filled in
+  (`tests/run-analysis.test.ts`, `tests/home-audience.test.ts`, `tests/navigation.test.ts`,
+  `tests/routes.test.ts`; `e2e/analysis.spec.ts`, 11 tests against the scripted worker; the
+  Analysis case of `e2e/auth-layout.spec.ts` at 390, 768, 1280 and 200% zoom with the axe scan).
+- [x] Checked by hand on the review copy (dev server, `?enterprise=unassigned`, and the review
+  member with a forged `?enterprise=unassigned`, which still shows only Review Co) at 1366 and
+  390 px in light and dark themes: no sideways scroll, the menus change `?task=` and `?server=`
+  by pointer and keyboard and survive a reload.
+- [x] Measured on a scratch copy of the review database (5,928 unassigned runs, 1.8M records),
+  2026-12-03, warm cache, 5 runs each: the slow-runs store call took a median 970 ms, one task's
+  paths 230 ms and the task list 28 ms. `EXPLAIN ANALYZE` with the store's own parameters: runs
+  16 ms (index on `live_runs.sequence`), steps 250 ms and vLLM counters 254 ms (sequential scans
+  of `live_records`), tasks 2 ms. No index was added: the scope here holds every record, and the
+  plans are far inside the 5 s statement timeout.
+- [x] Real numbers on that copy: 292 slow runs with 3,337 s extra, 93% of it model time (which
+  includes waiting inside the model server); for the 43 slow vLLM runs about 361 s of the model's
+  586 s extra is the queue estimate, so without it model work is about 82% of the extra.
+  `fix-window-count-r1`: 507 passed (Ollama) and 94 failed (vLLM); the failed path skips the
+  second file read and the passed path's refused call and adds a test run.
+  `fix-config-precedence-r1` on vLLM only: 9 passed, 73 failed; the most common failed path (53
+  runs) adds a second, refused patch.
+- [x] Checks on Windows, 2026-12-03, for the endpoints and the first Home sections:
+  `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 685 of 688 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures, also failing at the base); Playwright 219
+  of 220 (the Windows-only clipboard line ending in `sdk.spec.ts`, also failing at the base);
+  `uv run ruff check .` clean; worker `pytest` 983 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected).
+- [x] Checks on Windows, 2026-12-03, after moving the analyses to the Analysis page (web only, no
+  Python changed): `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 692 of 695
+  (the same 3 Windows-only failures); Playwright 242 of 243 (the same `sdk.spec.ts` clipboard
+  line).
+- [x] Slowest-run rows redrawn so each says its purpose (2026-12-03, web only): the run time as
+  the headline with "51.1 seconds extra · 3.2× normal" beside it (one full sentence for screen
+  readers), then one bar of the run time on one scale under two edge-to-edge brackets, "normal
+  23.1 seconds" over an empty outline (no longer a light grey fill that could read as time
+  outside the steps) and a bolder "extra 51.1 seconds" over the coloured parts; a label that does
+  not fit moves to its own line with a leader. A key in the bar's colours lists the parts largest
+  first, with parts under 1% of the extra added into "Other parts"; the slowest step, quicker
+  parts, the vLLM estimate and exact part seconds sit behind a per-row Details. The bar now adds
+  up to the run time: a part quicker than normal shortens the outline and is said in words,
+  instead of the bar being drawn longer than the run (`tests/run-analysis.test.ts`,
+  `e2e/analysis.spec.ts`). Checked on the review copy at 1366 and 390 px, light and dark, with no
+  sideways scroll; `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 695 of 698 (the same 3 Windows-only failures);
+  `e2e/analysis.spec.ts` and `e2e/auth-layout.spec.ts` 55 of 55, with the axe scan.
+- [x] The worker reuses each report until the runs it reads change (2026-12-03,
+  `run_analysis_cache.py`, [ADR 0018](adr/0018-run-analyses-reused-until-their-runs-change.md)):
+  one report per endpoint, resolved read scope and query parameters, at most 128 per process,
+  least recently used dropped first. Every request reads the scope's change marker (count, newest
+  sequence and a `(run_id, xmin)` hash sum of its ended runs, and their policy links) and gets
+  the kept report only when it equals the marker read in that report's own snapshot. Reports gain
+  an optional `computed_at` (OpenAPI, both SDKs). Tested against PostgreSQL in
+  `test_run_analysis_cache.py` (15 tests): a repeat read with no change is not recalculated;
+  a new ended run, a state change to an ended state, late records for an ended run, an
+  enterprise reassignment (written in SQL; no API does it yet) and a policy link added to an
+  ended run each recalculate; registering, running and recording a run that has not ended, and
+  a retried batch that adds nothing, do not; members, keys, an admin per enterprise, every
+  enterprise and unassigned each get their own report; a failed calculation is not kept, a
+  failed marker read answers 503 instead of the kept report, identical concurrent misses share
+  one calculation, and the entry bound holds. Breaking the marker (no `xmin`, or no policy link
+  count) fails the late-record, reassignment and policy-link tests.
+- [x] Measured on `agentwatch_enterprise_review`, 2026-12-03, read-only: `EXPLAIN ANALYZE` of the
+  marker, six runs each, 3.0 to 5.0 ms for every enterprise's runs, 4.1 to 6.1 ms for the
+  unassigned scope (5,928 runs; a hash join of the links and two bitmap scans of
+  `live_runs_enterprise_sequence`) and 0.4 to 0.5 ms for the one-run enterprise. Through a worker
+  on that database with the platform service token, first and then five repeat requests: the
+  unassigned slow-run report 0.95 s, then 21 to 45 ms; every enterprise's 0.97 s, then 21 to 45
+  ms; one task's paths 0.23 s, then 19 to 43 ms; the task list 48 ms, then 29 to 43 ms. The
+  repeats are mostly the request's new database connection and authentication.
+- [x] Checks on Windows, 2026-12-03, for the reuse: `uv run ruff check .` clean; worker `pytest`
+  998 passed against PostgreSQL (`test_gpu_probe_script.py` deselected); `pnpm lint` and
+  `pnpm typecheck` clean; `pnpm test` 694 of 697 (the same 3 Windows-only failures); Playwright
+  `e2e/analysis.spec.ts` 11 of 11 (no web code changed).
+- [ ] Not verified: CI; behaviour under load, and the cost at larger histories (the step and
+  counter statements scan `live_records` and grow with it, and the change marker reads every
+  ended run of the scope); screen readers and browsers other than Chromium; reuse across
+  several worker processes (each keeps its own reports).
+- [ ] Still open: the web still asks the worker on every Analysis view, outside the per-user load
+  limit and the 5 s reuse (the worker now answers from its kept report while the runs are
+  unchanged); "passed" is a run that ended `completed`, not a recorded task result; tool names
+  come only from the `tool-<n>-<name>` step id convention and tool arguments are not recorded;
+  the vLLM queue estimate is server-wide; Ollama reports no queue time.
+
+### Analysis page split from #121 and Allen's review — 2026-12-04
+
+Branch `feature/live-run-analysis-page` (from `fix/enterprise-home-and-search`; replaces the run
+analysis part of #121, which also held the record roll-up and the admin analyses, now
+`feature/live-record-minute-rollup` and `feature/admin-customer-health-and-server-load-pages`).
+It does not depend on the roll-up: no file here reads `live_record_minutes`.
+
+- [x] Slow-run part shares use one denominator, the seconds the drawn parts added: the chart,
+  its accessible name, the lead and the page summary agree and add up to 100% (before: 91% and
+  11% drawn, 89% in the chart name, and "250%" with a large quicker part). Tests:
+  `tests/run-analysis.test.ts` ("a part quicker than typical never pushes a drawn share past
+  100%"), `e2e/analysis.spec.ts`.
+- [x] A request that waited for another request's calculation checks that report's marker again
+  and calculates anew when the scope changed after the shared calculation began, so a report
+  older than the request is never served (`run_analysis_cache.py`, ADR 0018 "Never stale").
+  Test: `test_run_analysis_cache.py::test_a_waiter_recalculates_when_the_scope_changed_after_the_shared_calculation_began`
+  (fails on the previous cache).
+- [x] The slow-run baseline (median, 95th percentile, typical parts and typical estimate) comes
+  from a group's completed runs only, so quick failures cannot lower it; completed and failed
+  runs are both judged, cancelled runs are not read (as in the paths report), and a group needs
+  20 timed completed runs. Groups report `runs` and the new `baseline_runs`
+  (`api/openapi/analysis.json`, both SDKs, web schema). The page's rule text, "How to read
+  this" and info tooltip say so. Tests: `test_run_analysis.py` (quick failures do not lower the
+  baseline, a failed run judged against completed runs, the minimum counts completed runs,
+  cancelled runs refused), `test_run_analysis_api.py`
+  (`test_cancelled_runs_are_not_read_and_failed_runs_do_not_set_the_baseline`),
+  `tests/run-analysis.test.ts`, `e2e/analysis.spec.ts`.
+- [x] The vLLM queue estimate is unavailable (null) for a run whose server-wide counters went
+  down inside its window (a restart or reset); it was last minus first, which could pass the
+  `requests > 0` and `queue_seconds >= 0` guards. Test:
+  `test_run_analysis_api.py::test_a_queue_counter_that_went_down_during_the_run_gives_no_estimate`.
+- [x] The combined branch's test that rebuilt the roll-up (`ingest_rollup`) is replaced here by
+  one that needs no roll-up: a key-share lock on an ended run's row, which any table referencing
+  `live_runs` by foreign key takes, leaves the kept report in use
+  (`test_a_foreign_key_lock_on_an_ended_run_does_not_recalculate`). The roll-up branch tests
+  that `ingest_rollup rebuild` rewrites no `live_runs` row.
+- [x] Docs agree: no API moves a run between enterprises; a run moved by hand in SQL rewrites
+  its `live_runs` row, which the change marker covers (ADR 0018, `run_analysis_store.py`,
+  [live ingestion](live-ingestion.md#run-analyses)).
+- [ ] Still open from the review: a slow run's "normal" time is the sum of its group's per-part
+  medians, which can differ from the group median the rule uses, so "N times normal" can read
+  below 2 for a run the rule judged more than twice the median.
+- [x] `e2e/analysis.spec.ts`, 2026-12-04: the slow-runs test expects the new rule wording
+  ("slower than 95% of the completed runs …") and the sentence that cancelled runs are left out;
+  the first local run after the baseline fix still expected the old wording.
+- [x] Checks on Windows, 2026-12-04, on this branch: `pnpm lint`, `pnpm typecheck` and
+  `pnpm build` clean; `pnpm test` 684 of 687 (the 3 Windows-only `sdk-snippets` and `sdk-wheel`
+  failures, also failing at the base); Playwright 242 of 244, the two failures being the
+  Windows-only clipboard line ending in `sdk.spec.ts:70` (also failing at the base) and the
+  slow-runs wording test above, which then passed with the whole `analysis.spec.ts` (11 of 11);
+  `uv run ruff check .` clean; worker `pytest` 990 passed against PostgreSQL
+  (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
+  committed ones apart from line endings.
+- [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.

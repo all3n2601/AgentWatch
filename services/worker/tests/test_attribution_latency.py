@@ -11,6 +11,7 @@ import tomllib
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 import pytest
@@ -669,3 +670,44 @@ def test_measurement_drives_the_real_live_api(
     run = client.get(f"/v1/live/runs/{report['run_id']}").json()
     assert run["state"] == "completed"
     assert run["registration"]["task_id"] == "synthetic-latency-v1"
+
+
+class RecordedResponse:
+    def __init__(self, body: bytes = b"{}") -> None:
+        self.body = body
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def read(self, _limit: int) -> bytes:
+        return self.body
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"), [("service-secret-123", "Bearer service-secret-123"), (None, None)]
+)
+def test_http_transport_sends_the_bearer_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, configured: str | None, expected: str | None
+) -> None:
+    if configured is None:
+        monkeypatch.delenv("AGENTWATCH_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTWATCH_API_KEY", configured)
+    sent = []
+
+    def fake_urlopen(request, timeout):
+        sent.append(request)
+        return RecordedResponse()
+
+    monkeypatch.setattr(attribution_latency, "urlopen", fake_urlopen)
+    attribution_latency.HttpTransport("http://127.0.0.1:8090")("GET", "/v1/live/runs", None)
+    assert sent[0].get_header("Authorization") == expected
+
+
+def test_http_transport_rejects_a_key_it_cannot_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENTWATCH_API_KEY", "bad key\n")
+    with pytest.raises(ValueError, match="AGENTWATCH_API_KEY"):
+        attribution_latency.HttpTransport("http://127.0.0.1:8090")

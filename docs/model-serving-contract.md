@@ -12,7 +12,7 @@ under `eval-contract-v3` (`1cab0cbe`, accepted). It is **not promotable**: `cali
 records `blocks_promotion: true`, because four contract gates are `not_evaluated`: held-out
 injection method, unseen tasks, instrumentation overhead and attribution latency. Serve it only
 behind a flag that labels it as not promoted, or not at all, until a pair has
-`blocks_promotion: false`. From 2026-12-04 (local, unmerged) the pipeline evaluates those four
+`blocks_promotion: false`. From 2026-12-04 (PR #127) the pipeline evaluates those four
 gates ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)); on
 dataset v1 they still cannot all pass, so a recalibrated pair still blocks promotion.
 Promotion checks and rollback are M05.
@@ -101,11 +101,13 @@ Encoding (`packages/attribution/src/agentwatch_attribution/inputs.py`, `encode` 
   (`pipelines/data/src/agentwatch_data/schema.py`); a server computing them from live spans
   must use the same windows, brackets and clocks as `step-features-v2`
   ([step features](step-features.md)); the worker computes them with the same function.
-- Live, the worker keeps a step pending until each counter metric read on its clock has a
-  reading at or after its finish (up to one sampling interval later), or until the run closes,
-  so a served step does not lack counter inputs that its training rows had only because the
-  closing reading was late. After the run closes, a still-unbracketed step is scored with
-  those inputs missing.
+- Live, the worker keeps a step pending until each usable counter stream on its clock has a
+  reading at or after its finish (normally up to one sampling interval later), so a served step
+  does not lack counter inputs that its training rows had only because the closing reading was
+  late. The wait ends when the counter's own source has a reading three declared sampling
+  intervals past the finish (`CLOSING_READING_WAIT_INTERVALS`), or when the run closes; a run
+  without a declared interval, or a source that stops entirely, waits until the run closes. A
+  step scored after the wait ends without its closing reading has those inputs missing.
 
 The current pair was trained only on `step-features-v1` rows (agent replays, mostly on Ollama).
 On the held-out A06 vLLM sweeps its timing inputs were present but shifted: median

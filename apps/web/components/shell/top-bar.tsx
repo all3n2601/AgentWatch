@@ -2,8 +2,10 @@ import * as React from "react";
 import Link from "next/link";
 import { SlidersHorizontal } from "lucide-react";
 import { BrandMark } from "@/components/shell/brand-mark";
+import { UserMenu } from "@/components/shell/user-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SearchField } from "@/components/ui/search-field";
+import type { AccountSummary } from "@/lib/account-summary";
 import { cn } from "@/lib/utils";
 
 const ROUND_ICON =
@@ -18,11 +20,14 @@ export function TopBar({
   workspace,
   searchAction = "/runs",
   actions,
+  account,
   className,
 }: {
   workspace?: string;
   searchAction?: string;
   actions?: React.ReactNode;
+  /** The signed-in user; omitted where there is none to show. */
+  account?: AccountSummary;
   className?: string;
 }) {
   return (
@@ -42,15 +47,16 @@ export function TopBar({
         </span>
       </Link>
       {workspace && (
-        <span className="hidden border-l border-line pl-6 text-sm text-ink-muted md:block">
+        <span className="hidden shrink-0 border-l border-line pl-6 text-sm whitespace-nowrap text-ink-muted md:block">
           {workspace}
         </span>
       )}
       <SearchField
         action={searchAction}
-        className="order-last basis-full lg:order-none lg:mx-auto lg:max-w-xl lg:basis-auto"
+        // From lg the search is the one item that gives up width, so the bar stays one row.
+        className="order-last basis-full lg:order-none lg:mx-auto lg:min-w-0 lg:max-w-xl lg:flex-1 lg:basis-auto"
       />
-      <div className="ml-auto flex items-center gap-2 lg:ml-0">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 lg:ml-0 lg:shrink-0 lg:flex-nowrap">
         {actions}
         <ThemeToggle
           compact
@@ -66,6 +72,7 @@ export function TopBar({
         >
           <SlidersHorizontal className="size-5" aria-hidden />
         </Link>
+        {account && <UserMenu {...account} />}
       </div>
     </header>
   );

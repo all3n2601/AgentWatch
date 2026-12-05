@@ -141,6 +141,39 @@ def test_failed_gates_or_bias_keep_a_model_out_of_champion(
     assert aliases(registry) == {CANDIDATE: 1}
 
 
+def test_the_trained_fixture_is_held_out_evidence(trained):
+    uses = json.loads((trained / "report.json").read_text())["test_split_uses"]
+    assert uses["evidence"] == "held_out"
+
+
+@pytest.mark.parametrize(
+    ("uses", "reason"),
+    [
+        (
+            {"evidence": "development", "reasons": ["8 recorded evaluations already scored it"]},
+            "'development' evidence, not held out (8 recorded evaluations already scored it)",
+        ),
+        ({"evidence": "development"}, "'development' evidence, not held out"),
+        (None, "has no test_split_uses"),
+        ({"note": "no evidence field"}, "has no test_split_uses"),
+    ],
+)
+def test_a_test_split_that_is_not_held_out_keeps_a_model_out_of_champion(
+    trained, tmp_path, registry, uses, reason
+):
+    folder, version = candidates_copy(trained, tmp_path / "a")
+    report = json.loads((folder / "report.json").read_text())
+    if uses is None:
+        del report["test_split_uses"]
+    else:
+        report["test_split_uses"] = uses
+    (folder / "report.json").write_text(json.dumps(report))
+    calibration = calibrated(tmp_path / "a-cal", version)
+    outcome = register(folder, calibration, None, output=tmp_path / "a-out", **registry)
+    assert outcome["eligible"] is False and reason in outcome["reason"]
+    assert aliases(registry) == {CANDIDATE: 1}
+
+
 def test_unevaluated_candidates_or_an_unfitted_calibration_are_refused(trained, tmp_path, registry):
     with pytest.raises(RegistryError, match="fitted"):
         push(trained, tmp_path, registry, "a", calibration={"fitted": False})

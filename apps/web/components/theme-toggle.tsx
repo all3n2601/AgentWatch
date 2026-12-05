@@ -3,9 +3,9 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
+  applyThemePreference,
   DEFAULT_THEME_PREFERENCE,
-  parseThemePreference,
-  resolveTheme,
+  readStoredThemePreference,
   THEME_CHANGE_EVENT,
   THEME_STORAGE_KEY,
   type ThemePreference,
@@ -24,14 +24,6 @@ const options = [
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-function readPreference(): ThemePreference {
-  try {
-    return parseThemePreference(localStorage.getItem(THEME_STORAGE_KEY));
-  } catch {
-    return DEFAULT_THEME_PREFERENCE;
-  }
-}
-
 function subscribe(onChange: () => void) {
   window.addEventListener(THEME_CHANGE_EVENT, onChange);
   window.addEventListener("storage", onChange);
@@ -39,15 +31,6 @@ function subscribe(onChange: () => void) {
     window.removeEventListener(THEME_CHANGE_EVENT, onChange);
     window.removeEventListener("storage", onChange);
   };
-}
-
-function applyTheme(preference: ThemePreference) {
-  const dark =
-    resolveTheme(preference, window.matchMedia(DARK_QUERY).matches) === "dark";
-  const root = document.documentElement;
-  root.classList.toggle("dark", dark);
-  root.classList.toggle("light", !dark);
-  root.style.colorScheme = dark ? "dark" : "light";
 }
 
 /**
@@ -63,7 +46,7 @@ export function ThemeToggle({
 }) {
   const preference = useSyncExternalStore(
     subscribe,
-    readPreference,
+    readStoredThemePreference,
     () => DEFAULT_THEME_PREFERENCE,
   );
 
@@ -72,7 +55,7 @@ export function ThemeToggle({
   // the hydration-time snapshot, avoids a flash of the wrong theme.
   useEffect(() => {
     const query = window.matchMedia(DARK_QUERY);
-    const sync = () => applyTheme(readPreference());
+    const sync = () => applyThemePreference(readStoredThemePreference());
     query.addEventListener("change", sync);
     window.addEventListener("storage", sync);
     return () => {
@@ -87,7 +70,7 @@ export function ThemeToggle({
     } catch {
       // Storage can be blocked; the choice then lasts until the next reload.
     }
-    applyTheme(next);
+    applyThemePreference(next);
     window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   }, []);
 

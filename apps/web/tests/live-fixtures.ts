@@ -12,7 +12,14 @@ export const at = (second: number) =>
 export const runIdFor = (n: number) =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
 
-const registration = (runId = RUN_ID) => ({
+/**
+ * A run registration. `model` is the SDK's optional label: omitted keeps the field absent (a
+ * run recorded before labels existed), `null` is an explicit "no label".
+ */
+export const registration = (
+  runId = RUN_ID,
+  { model }: { model?: string | null } = {},
+) => ({
   contract_version: "live-contracts-v1",
   request_id: `request-${runId}`,
   task_id: TASK_ID,
@@ -25,16 +32,22 @@ const registration = (runId = RUN_ID) => ({
       resource_class: "cpu_sandbox",
     },
   ],
+  ...(model === undefined ? {} : { model }),
 });
 
-export function runSummary(runId = RUN_ID, sequence = 1, state = "running") {
+export function runSummary(
+  runId = RUN_ID,
+  sequence = 1,
+  state = "running",
+  { model, createdAt }: { model?: string | null; createdAt?: string } = {},
+) {
   return {
     run_id: runId,
-    registration: registration(runId),
+    registration: registration(runId, { model }),
     state,
     revision: state === "queued" ? 0 : 1,
     cleanup_requested: false,
-    created_at: at(0),
+    created_at: createdAt ?? at(0),
     updated_at: at(1),
     sequence,
   };
@@ -116,6 +129,40 @@ export function stepView(event: Event) {
       queue_fraction: queue !== null && duration ? queue / duration : null,
     },
   };
+}
+
+/**
+ * A terminal step view with measured queue and execution time: submitted at 0, started after
+ * `queue` seconds, finished `execution` seconds later.
+ */
+export function finishedStepView(
+  stepId: string,
+  {
+    runId = RUN_ID,
+    type = "tool",
+    state = "completed",
+    queue = 0.5,
+    execution = 1,
+    parent = null,
+  }: {
+    runId?: string;
+    type?: "model_call" | "tool" | "retrieval" | "other";
+    state?: "completed" | "failed" | "cancelled";
+    queue?: number;
+    execution?: number;
+    parent?: string | null;
+  } = {},
+) {
+  return stepView(
+    stepEvent(stepId, 2, state, {
+      runId,
+      type,
+      parent,
+      submitted: 0,
+      started: queue,
+      finished: queue + execution,
+    }),
+  );
 }
 
 export function resourceSample(

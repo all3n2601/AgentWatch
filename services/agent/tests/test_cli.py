@@ -37,10 +37,18 @@ def test_tasks_command_lists_pinned_identities(capsys):
     lines = capsys.readouterr().out.splitlines()
     assert [line.split("\t")[1] for line in lines] == [
         "fix-config-precedence-r1",
+        "fix-duration-hours-r1",
+        "fix-export-separator-r1",
         "fix-fahrenheit-offset-r1",
+        "fix-limit-default-r1",
         "fix-mean-empty-r1",
         "fix-median-even-r1",
+        "fix-page-offset-r1",
+        "fix-password-minimum-r1",
+        "fix-price-rounding-r1",
+        "fix-rank-ties-r1",
         "fix-slug-case-r1",
+        "fix-tag-spaces-r1",
         "fix-window-count-r1",
     ]
 
@@ -1005,3 +1013,54 @@ def test_a_run_timeout_beyond_the_injector_bound_is_refused_before_anything_runs
     monkeypatch.setattr(cli, "validate_sample_budget", lambda *_args: None)
     code = cli.main(sweep_argv(tmp_path, "--run-timeout", "1790"))
     assert_refused_before_running(code, tmp_path, sweep_stubs, capsys, "max_duration_seconds")
+
+
+@pytest.mark.parametrize("name", ["m" * 129, "bad\nname", " "])
+def test_model_flag_the_live_api_would_refuse_is_a_usage_error(name, tmp_path, capsys):
+    argv = ["run", "--task", "fix-mean-empty", "--output-dir", str(tmp_path), "--model", name]
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(argv)
+    assert exit_info.value.code == 2
+    error = capsys.readouterr().err
+    assert "must be 1 to 128 characters" in error
+    assert name.strip() not in error or name.strip() == ""
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("backend", "variable"),
+    [("vllm", "VLLM_MODEL"), ("ollama", "AGENTWATCH_LLM_MODEL")],
+)
+def test_an_over_long_configured_model_name_fails_before_the_run_starts(
+    backend, variable, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setenv(variable, "m" * 129)
+    code = cli.main(
+        [
+            "run",
+            "--task",
+            "fix-mean-empty",
+            "--output-dir",
+            str(tmp_path),
+            "--model-backend",
+            backend,
+        ]
+    )
+    assert code == 2
+    error = capsys.readouterr().err
+    assert "must be 1 to 128 characters" in error and variable in error
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_model_name_within_the_limit_is_accepted():
+    args = cli.parser().parse_args(["run", "--task", "t", "--model", "m" * 128])
+    assert cli.build_model(args).name == "m" * 128
+
+
+@pytest.mark.parametrize("command", [["run", "--task", "fix-mean-empty"], ["tasks"]])
+def test_a_malformed_api_key_is_an_error_and_exit_2_not_a_traceback(command, monkeypatch, capsys):
+    monkeypatch.setenv("AGENTWATCH_API_KEY", "aw_live_abc\r\n")
+    assert cli.main(command) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("error: AGENTWATCH_API_KEY must be")
+    assert "aw_live_abc" not in error

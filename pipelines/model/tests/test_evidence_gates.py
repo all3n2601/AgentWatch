@@ -530,9 +530,15 @@ def test_a_malformed_latency_run_record_is_not_evaluated(tmp_path, contract, cha
     assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
 
 
-def test_a_report_written_before_status_existed_counts_as_completed(tmp_path, contract):
-    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version, status=None))
-    assert gate["outcome"] == "pass"
+@pytest.mark.parametrize("status", [None, 1, "", "  "])
+def test_a_latency_report_without_a_run_status_is_not_evaluated(tmp_path, contract, status):
+    report = latency_report(IDENTITY, contract.version, status=None)
+    if status is not None:
+        report["status"] = status
+    gate = latency(tmp_path, contract, report)
+    assert gate["outcome"] == "not_evaluated"
+    assert "does not record whether the run completed" in gate["reason"]
+    assert gate["report"]["status"] == status
 
 
 def test_no_latency_report_is_not_evaluated(contract):
@@ -566,6 +572,22 @@ def test_a_latency_report_of_another_model_pair_is_not_evaluated(
     report = latency_report(IDENTITY | change, contract.version)
     gate = latency(tmp_path, contract, report)
     assert gate["outcome"] == "not_evaluated" and message in gate["reason"]
+
+
+@pytest.mark.parametrize("missing", [None, "", "  ", 7])
+def test_an_unnamed_expected_identity_value_never_matches(tmp_path, contract, missing):
+    # The report omits regressor_sha256, so a missing expected value would compare equal to it.
+    served = {key: value for key, value in IDENTITY.items() if key != "regressor_sha256"}
+    report = latency_report(served, contract.version)
+    expected = IDENTITY | {"regressor_sha256": missing}
+    gate = latency(tmp_path, contract, report, expected=expected)
+    assert gate["outcome"] == "not_evaluated"
+    assert "the evaluated pair has no regressor_sha256" in gate["reason"]
+
+
+def test_an_empty_expected_identity_never_matches(tmp_path, contract):
+    gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version), expected={})
+    assert gate["outcome"] == "not_evaluated" and "has no identity" in gate["reason"]
 
 
 @pytest.mark.parametrize(

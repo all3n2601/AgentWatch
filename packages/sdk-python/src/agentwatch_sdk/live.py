@@ -2,6 +2,7 @@
 
 import math
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -20,13 +21,29 @@ def postgres_text(value: str) -> str:
     return value
 
 
+def label_text(value: str) -> str:
+    """Display-safe text: no control, format, separator or unassigned characters."""
+    postgres_text(value)
+    for character in value:
+        category = unicodedata.category(character)
+        if category[0] == "C" or category in {"Zl", "Zp"}:
+            raise ValueError("Text must not contain control characters")
+    return value
+
+
 Identifier = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(postgres_text)
+]
+# A producer-chosen model name (for example "qwen3:1.7b"), recorded as given and never guessed.
+ModelLabel = Annotated[
+    str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(label_text)
 ]
 Reason = Annotated[
     str, Field(min_length=1, max_length=512, pattern=r"\S"), AfterValidator(postgres_text)
 ]
 MAX_CURSOR = 2**63 - 1
+# Longest search text `GET /v1/live/runs?q=` accepts (the dashboard's own search limit).
+MAX_RUN_SEARCH_LENGTH = 200
 Tick = Annotated[int, Field(strict=True, ge=0, le=9007199254740991)]
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 Seconds = Annotated[Number, Field(ge=0)]
@@ -93,6 +110,10 @@ class RunCreate(LiveModel):
     sampling_interval_seconds: SamplingIntervalSeconds | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # An optional label for the model the producer ran. Omitted from dumps when None for the
+    # same reason as the interval: unlabelled registrations stay byte-identical to rows stored
+    # before the field existed, and a retry that adds, drops or changes it is a 409 conflict.
+    model: ModelLabel | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def registrations(self) -> Self:
@@ -471,9 +492,39 @@ class RunSnapshot(RunSummary):
     next_cursor: int | None
 
 
+class RunCounts(ResponseModel):
+    """Whole-history counts for a filtered list, read in the same snapshot as its page."""
+
+    # Every run in the caller's scope, whatever the filters.
+    total: int
+    # Runs in that scope matching the search and state filters, across all pages.
+    matched: int
+
+
 class RunPage(ResponseModel):
     runs: list[RunSummary]
     next_cursor: int | None
+    # Present only when the request asks for counts (`include_counts=true`).
+    counts: RunCounts | None = None
+
+
+class RunStateCounts(ResponseModel):
+    """Every live run in the caller's read scope by recorded state, read in one statement.
+
+    The state is the run's stored state, as `RunSummary.state` reports it; the service stores
+    only these five states, so the counts sum to `total`. `first_created_at` and
+    `last_created_at` are the oldest and newest registration times in the scope, and are null
+    only when `total` is 0.
+    """
+
+    total: int
+    queued: int
+    running: int
+    completed: int
+    failed: int
+    cancelled: int
+    first_created_at: datetime | None
+    last_created_at: datetime | None
 
 
 class ValidationIssue(ResponseModel):

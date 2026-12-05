@@ -3,6 +3,11 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { experimentSchema, type DashboardData } from "./experiment-schema";
+import { createLiveApi } from "./live-api";
+import { createPolicyApi } from "./policy-api";
+import { createAnalysisApi } from "./run-analysis-api";
+import { apiUrl } from "./worker-fetch-core";
+import { workerFetch } from "./worker-fetch";
 
 /** Run ids are UUIDs in both run history and the worker's local artifacts. */
 export const isRunId = (value: string) => z.uuid().safeParse(value).success;
@@ -65,14 +70,27 @@ export function dataDirectory() {
     path.resolve(process.cwd(), "../../.data")
   );
 }
-export function apiUrl() {
-  return process.env.AGENTWATCH_API_URL || "http://127.0.0.1:8090";
-}
+export { apiUrl };
 /** The B01 live runs collection; live runs are not part of saved run history. */
 export const liveRunsUrl = () => `${apiUrl()}/v1/live/runs`;
 /** The O02 concurrency policy of the only supported target, `coding-agent`. */
 export const policyUrl = () =>
   `${apiUrl()}/v1/policies/concurrency/coding-agent`;
+/** Live runs API client for the web server: worker calls carry the signed-in session. */
+export const serverLiveApi = (enterprise?: string) =>
+  createLiveApi(liveRunsUrl(), { fetchImpl: workerFetch, enterprise });
+/** Run analyses client for the web server: worker calls carry the signed-in session. */
+export const serverAnalysisApi = (enterprise?: string) =>
+  createAnalysisApi(`${apiUrl()}/v1/live/analysis`, {
+    fetchImpl: workerFetch,
+    enterprise,
+  });
+/** Policy API client for the web server: worker calls carry the signed-in session. */
+export const serverPolicyApi = () =>
+  createPolicyApi(
+    { policy: policyUrl(), liveRuns: liveRunsUrl() },
+    { fetchImpl: workerFetch },
+  );
 const historySchema = z.object({
   runs: z.array(
     z.object({
@@ -85,7 +103,7 @@ const historySchema = z.object({
 });
 export async function loadExperiments(before?: number): Promise<DashboardData> {
   try {
-    const response = await fetch(
+    const response = await workerFetch(
       `${apiUrl()}/v1/runs?limit=100${before ? `&before=${before}` : ""}`,
       { cache: "no-store", signal: AbortSignal.timeout(3000) },
     );
@@ -144,7 +162,7 @@ export async function loadRequestedRuns(
       if (data.experiments.some((run) => run.run_id === id)) return;
       try {
         if (!isRunId(id)) throw new Error("Invalid run ID");
-        const response = await fetch(`${apiUrl()}/v1/runs/${id}`, {
+        const response = await workerFetch(`${apiUrl()}/v1/runs/${id}`, {
           cache: "no-store",
           signal: AbortSignal.timeout(3000),
         });

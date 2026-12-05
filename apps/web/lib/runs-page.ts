@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { evidenceUrl, stepsOf } from "./dashboard-data";
+import { formatQuantity } from "./measurement-format";
 import { experimentSchema, type Experiment } from "./experiment-schema";
+import { LIVE_RUN_LIST_LIMIT } from "./live-api";
 import type { LiveRunSummary } from "./live-feed-data";
 import {
   compareConfiguration,
@@ -8,6 +10,7 @@ import {
   type Compatibility,
   type RecordedConfiguration,
 } from "./run-compatibility";
+import type { LiveRunsResult } from "./runs-live-list";
 import type { Tone } from "./tone";
 import {
   filterRuns,
@@ -16,6 +19,7 @@ import {
   stateGroup,
   type RunFilters,
   type RunState,
+  type StateGroup,
   type UnifiedRun,
 } from "./unified-runs";
 
@@ -167,22 +171,28 @@ function matchesQuery(row: RunsPageRow, needle: string) {
 }
 
 /**
- * Source, state and kind use the shared `filterRuns` rules; search also looks
- * at a saved run's workload and model, and the resource filter is page-local.
+ * The loaded rows the filters keep. Live rows arrive already searched and state-filtered by
+ * the worker (`lib/runs-live-list.ts`), whose search also matches the model label, so only
+ * source, kind and resource apply to them here. Saved rows use the shared `filterRuns` rules,
+ * and their search also looks at the workload and model.
  */
 export function filterRows(
   rows: readonly RunsPageRow[],
   filters: RunsPageFilters,
 ): RunsPageRow[] {
-  const structural = new Set<UnifiedRun>(
+  const saved = new Set<UnifiedRun>(
     filterRuns([...rows], { ...filters, query: "" }),
   );
+  const live = new Set<UnifiedRun>(
+    filterRuns([...rows], { ...filters, group: "all", query: "" }),
+  );
   const needle = filters.query.trim().toLowerCase();
-  return rows.filter(
-    (row) =>
-      structural.has(row) &&
-      matchesResource(row, filters.resource) &&
-      matchesQuery(row, needle),
+  return rows.filter((row) =>
+    row.source === "live"
+      ? live.has(row) && matchesResource(row, filters.resource)
+      : saved.has(row) &&
+        matchesResource(row, filters.resource) &&
+        matchesQuery(row, needle),
   );
 }
 
@@ -313,6 +323,8 @@ export function toggleCompare(
 
 export type RunsQuery = {
   query: string;
+  /** The State filter from `?state=`, which the worker applies to live runs. */
+  group: StateGroup | "all";
   /** Live-run cursor from `?liveBefore=`; null for the newest page. */
   liveBefore: number | null;
   liveBeforeError?: string;
@@ -325,13 +337,19 @@ export function parseRunsQuery(
   params: Record<string, string | string[] | undefined>,
 ): RunsQuery {
   const query = (first(params.q) ?? "").slice(0, MAX_QUERY_LENGTH);
+  const group = oneOf(GROUPS, first(params.state)) ?? "all";
   const rawCursor = first(params.liveBefore);
   if (rawCursor === undefined || rawCursor === "")
-    return { query, liveBefore: null };
+    return { query, group, liveBefore: null };
   const cursor = Number(rawCursor);
   return Number.isSafeInteger(cursor) && cursor > 0
-    ? { query, liveBefore: cursor }
-    : { query, liveBefore: null, liveBeforeError: "Invalid live run cursor." };
+    ? { query, group, liveBefore: cursor }
+    : {
+        query,
+        group,
+        liveBefore: null,
+        liveBeforeError: "Invalid live run cursor.",
+      };
 }
 
 /**
@@ -458,21 +476,66 @@ export function parseRunsView(
   return RUNS_VIEWS.find((option) => option === view) ?? RUNS_VIEWS[0];
 }
 
-export type LiveRunsResult =
-  | { status: "ready"; rows: RunsPageRow[]; nextCursor: number | null }
-  | { status: "unavailable"; reason: string };
+const count = (value: number) => formatQuantity(value, "count");
+
+function savedScope(data: RunsPageData) {
+  switch (data.saved.source) {
+    case "restricted":
+      return null;
+    case "filtered_out":
+      return "saved project history excluded under the enterprise filter";
+    case "database":
+      return `${count(data.saved.rows.length)} saved runs (newest history page)`;
+    case "local":
+      return `${count(data.saved.rows.length)} local artifact files (history unavailable)`;
+  }
+}
+
+/**
+ * The Runs page's scope line: what the list covers, and what it deliberately leaves out. Live
+ * search and State run over the whole live history; saved-run filters over loaded saved runs.
+ */
+export function runsScopeLine(data: RunsPageData) {
+  const saved = savedScope(data);
+  const live =
+    data.live.status === "ready"
+      ? `live runs searched across the whole history, ${LIVE_RUN_LIST_LIMIT} per page`
+      : "live runs unavailable";
+  const savedFilters =
+    data.saved.source === "database" || data.saved.source === "local"
+      ? " · saved-run filters apply to loaded saved runs"
+      : "";
+  return `${saved ? `${saved} · ` : ""}${live}${savedFilters}`;
+}
+
+/** What the page tells the viewer when the live list cannot be read. */
+export function liveUnavailableDetail(data: RunsPageData): string {
+  const reason = data.live.status === "unavailable" ? data.live.reason : "";
+  const saved =
+    data.saved.source === "database" || data.saved.source === "local"
+      ? "The list shows saved runs only."
+      : "No saved runs apply to this view, so the list is empty until live runs can be read.";
+  return `${reason} ${saved}`;
+}
 
 export type RunsPageData = {
   saved: {
     rows: RunsPageRow[];
-    /** "local" means run history was unreachable and local artifacts are shown. */
-    source: "database" | "local";
+    /**
+     * "local" means run history was unreachable and local artifacts are shown;
+     * "restricted" means saved research history does not apply to this account;
+     * "filtered_out" means an enterprise filter excludes it (saved project history
+     * has no enterprise, so it cannot match one).
+     */
+    source: "database" | "local" | "restricted" | "filtered_out";
     warnings: string[];
     nextCursor: number | null;
   };
   live: LiveRunsResult;
   /** The live-run cursor this page was read at; null for the newest page. */
   liveBefore: number | null;
+  /** The enterprise filter applied to the live list (a platform admin's); kept across live pages. */
+  enterprise?: string;
 };
 
 const olderHistorySchema = z.object({

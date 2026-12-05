@@ -140,9 +140,10 @@ step ends. It is off the declared cadence, so interval summaries and `coverage` 
 from the gaps, early, late and missed rounds and report it separately (`final_round`): it never
 adds a gap, and `agent-overhead-v1` coverage stays `not_evaluated`. It is real instrumentation
 work, so it is included in round counts, round cost and the instrumented runner CPU. Overhead
-results recorded before it do not cover it; the overhead must be re-measured (protocol v3,
-declared separately) before a model trained on data recorded with `agent-runner-v5` is
-promoted.
+results recorded before it do not cover it; the overhead must be re-measured before a model
+trained on data recorded with `agent-runner-v5` is promoted. Protocol v3 was declared for
+that and ended inconclusive for GPU Ollama; the re-measurement is judged under protocol v4
+(`docs/instrumentation-overhead-protocol-v4.md`, declared in PR #137).
 
 ## Identical settings for paired GPU runs
 

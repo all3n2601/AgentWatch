@@ -5,3 +5,7 @@ data/*.dvc merge=dvc
 # text, so they must check out with LF line endings on every platform (including
 # core.autocrlf=true on Windows).
 services/agent/src/agentwatch_agent/task_fixtures/** text eol=lf
+# The SDK example is shown verbatim in the Settings SDK tab and compared byte for byte with its
+# copy in apps/web/lib/sdk-snippets.ts, so both must check out with LF line endings everywhere.
+packages/sdk-python/examples/record_run.py text eol=lf
+apps/web/lib/sdk-snippets.ts text eol=lf

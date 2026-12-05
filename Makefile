@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -13,14 +13,21 @@ dev: ## Start infrastructure and print app development commands
 	$(MAKE) infra-up
 	@echo "Run in separate terminals: make dev-web, make dev-api, make dev-worker"
 
-dev-web: ## Start the Next.js app
-	pnpm --filter @agentwatch/web dev
+dev-web: ## Start the Next.js app (web sign-in off: local development only)
+	AGENTWATCH_WEB_AUTH=off pnpm --filter @agentwatch/web dev
 
 dev-api: ## Start the Go control plane
 	go run ./apps/control-plane/cmd/server
 
-dev-worker: ## Start the ingestion API and initialize PostgreSQL schema
-	uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --reload --port 8090
+dev-worker: ## Start the ingestion API (auth mode open: local development only) and initialize PostgreSQL schema
+	AGENTWATCH_AUTH_MODE=open uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --reload --port 8090
+
+# EMAIL (a command-line or environment variable) reaches the recipe as an exported environment
+# value and is read as "$$EMAIL", so it is never interpolated into the command text. A
+# target-specific `export` is avoided because GNU Make 3.81 (macOS) does not support it.
+create-admin: ## Create the first platform admin (EMAIL=you@example.com; password from AGENTWATCH_ADMIN_PASSWORD or a prompt)
+	$(if $(EMAIL),,$(error Set EMAIL=you@example.com))
+	uv run --package agentwatch-worker python -m agentwatch_worker.identity_cli create-admin --email "$$EMAIL"
 
 demo-cpu: ## Run the local CPU queue experiment and generate a report
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo
@@ -28,13 +35,13 @@ demo-cpu: ## Run the local CPU queue experiment and generate a report
 demo-coding: ## Profile a real Python test tool with clean and busy-worker runs
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --workload coding --output .data/coding-demo
 
-record-coding: ## Run the coding experiment and save it in PostgreSQL through the API
+record-coding: ## Run the coding experiment and save it through the API (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --workload coding --output .data/coding-demo --publish
 
-record-cpu: ## Run the CPU experiment and save it through the API
+record-cpu: ## Run the CPU experiment and save it through the API (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.demo --publish
 
-import-runs: ## Import existing local experiment results, spans, and samples
+import-runs: ## Import existing local experiment results, spans, and samples (publisher sends no credential: needs open auth)
 	uv run --package agentwatch-worker python -m agentwatch_worker.publish --output .data/coding-demo --kind coding
 	uv run --package agentwatch-worker python -m agentwatch_worker.publish --output .data/cpu-demo --kind cpu
 
@@ -52,7 +59,7 @@ add-evidence: ## Validate recorded run directories or replay experiment director
 	$(if $(RUN),,$(error Set RUN to one or more recorded run directories or replay experiment directories, for example RUN=.data/coding-demo))
 	$(DATA).evidence --store $(DATASET_EVIDENCE) $(RUN)
 
-dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090")
+dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential)
 	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)
 
 VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.5.pbtxt
@@ -159,7 +166,8 @@ CALIBRATION_OUTPUT ?= .data/calibration
 # it is split on spaces, so give relative paths without spaces (for other paths, run the module with
 # --overhead-verdict). OVERHEAD_EVIDENCE is the declaration, which must be for EVALUATION_CONTRACT
 # (overhead-evidence-v5.toml for evaluation-contract-v5.toml). LATENCY_REPORT and LATENCY_SHA256
-# name an attribution-latency report of the calibrated pair.
+# name an attribution-latency report of the calibrated pair; each is passed only when set, so
+# giving one without the other exits 2.
 OVERHEAD_EVIDENCE ?= pipelines/model/overhead-evidence.toml
 OVERHEAD_VERDICTS ?=
 LATENCY_REPORT ?=
@@ -167,7 +175,7 @@ LATENCY_SHA256 ?=
 
 calibrate: ## Calibrate the trained candidates on validation and score abstention on test (SPLIT=the split train-candidates used; blocked runs exit 1)
 	@test -n "$(SPLIT)" || { echo "Set SPLIT to the split train-candidates used: make calibrate SPLIT=<split.json>" >&2; exit 2; }
-	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) --overhead-evidence $(OVERHEAD_EVIDENCE) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)" --attribution-latency-sha256 "$(LATENCY_SHA256)")
+	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) --overhead-evidence $(OVERHEAD_EVIDENCE) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)") $(if $(LATENCY_SHA256),--attribution-latency-sha256 "$(LATENCY_SHA256)")
 
 HELD_OUT_SCORES_OUTPUT ?= .data/a06-scoring/scores
 SWEEP_ROOT ?= data/held-out/a06-20261111/capacity-sweeps
@@ -184,7 +192,7 @@ held-out-feature-availability: ## Compare the frozen classifier's feature availa
 	@test -n "$(SPLIT)" || { echo 'Set SPLIT to the frozen split file: make held-out-feature-availability TRUTH="<truth dir> ..." SPLIT=<split file>' >&2; exit 2; }
 	uv run --package agentwatch-model python -m agentwatch_model.feature_availability --truth $(TRUTH) --sweep-root "$(SWEEP_ROOT)" --split "$(SPLIT)" --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --candidates $(CANDIDATES_OUTPUT) --calibrated $(CALIBRATION_OUTPUT) --output $(HELD_OUT_FEATURES_OUTPUT)
 
-measure-attribution-latency: ## Time step completion to visible attribution on a synthetic workload through a running worker (BASE_URL, STEPS, POLL_INTERVAL_SECONDS, STEP_DURATION_SECONDS, VISIBLE_TIMEOUT_SECONDS, OUTPUT optional)
+measure-attribution-latency: ## Time step completion to visible attribution on a synthetic workload through a running worker: auth mode open (make dev-worker) or, in required mode, AGENTWATCH_API_KEY set to the worker's service token (BASE_URL, STEPS, POLL_INTERVAL_SECONDS, STEP_DURATION_SECONDS, VISIBLE_TIMEOUT_SECONDS, OUTPUT optional)
 	uv run --package agentwatch-worker python -m agentwatch_worker.attribution_latency --base-url "$(or $(BASE_URL),http://127.0.0.1:8090)" --steps "$(or $(STEPS),50)" --poll-interval-seconds "$(or $(POLL_INTERVAL_SECONDS),2.0)" --step-duration-seconds "$(or $(STEP_DURATION_SECONDS),0.2)" --visible-timeout-seconds "$(or $(VISIBLE_TIMEOUT_SECONDS),30)" --output "$(or $(OUTPUT),.data/attribution-latency/report.json)"
 
 freeze-dataset-schema: ## Regenerate the frozen TFDV schema from the newest release; review the diff in a PR
@@ -241,6 +249,10 @@ requirements: ## Export pinned requirements.txt files from the uv lockfiles, for
 	cd pipelines/validation && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 	cd pipelines/versioning && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
 	cd pipelines/orchestration && uv export --frozen --no-dev --no-hashes --quiet -o requirements.txt
+
+sdk-wheel: ## Build the Python SDK wheel and manifest.json into dist/sdk (SDK_WHEEL_DIR=<dir> optional; see docs/enterprise-accounts.md)
+	@command -v uv >/dev/null || { echo "uv is required to build the SDK wheel: https://docs.astral.sh/uv/" >&2; exit 1; }
+	uv run --no-project python scripts/build_sdk_wheel.py $(if $(SDK_WHEEL_DIR),--output "$(SDK_WHEEL_DIR)")
 
 pipeline-setup: ## Prepare every stage environment once and warm TensorFlow, so the first DAG run does not pay for it
 	uv sync --frozen --all-packages --compile-bytecode

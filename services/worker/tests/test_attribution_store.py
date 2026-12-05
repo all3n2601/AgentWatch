@@ -21,11 +21,19 @@ import psycopg
 import pytest
 from agentwatch_attribution.inputs import MODEL_INPUTS_V2
 from agentwatch_attribution.rules import Rules, load_rules
-from agentwatch_features import FEATURE_VERSION_V2, FEATURE_VERSION_V3, FeatureRow, live_v3
+from agentwatch_features import (
+    FEATURE_NAMES,
+    FEATURE_NAMES_V2,
+    FEATURE_VERSION_V2,
+    FEATURE_VERSION_V3,
+    FeatureRow,
+    live_v3,
+)
 from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore, StoredRow
+from agentwatch_worker.auth import Scope
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import MissingRunError
 from agentwatch_worker.store import RunStore
@@ -33,11 +41,17 @@ from fastapi.testclient import TestClient
 from pair_fixtures import CALIBRATION_VERSION, TRAINING_VERSION, write_synthetic_pair
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 from test_live_api import change, event, post, sample
 
 INTERVAL_SECONDS = 5e-9  # a 10 ns window holds two whole intervals
 MIGRATION = "0005_step_attributions.sql"
 AUDIT_MIGRATION = "0006_attribution_evidence_audit.sql"
+LATER_MIGRATIONS = (
+    "0007_enterprise_identity.sql",
+    "0008_password_reset.sql",
+    "0009_live_record_minutes.sql",
+)
 # An ingest or poll that waited behind an attribution transaction would take the 3 s lock_timeout.
 PROMPT_SECONDS = 2.0
 SECRET = "producer-secret-7f3a"
@@ -302,7 +316,7 @@ def test_late_sample_sets_evidence_changed_and_keeps_the_stored_row(
     feature_row = after["record"]["feature_row"]
     assert feature_row["source_sample_ids"] == [first_sample["sample_id"]]
     assert feature_row["features"]["cpu_pressure_max_avg10"] == 7.0
-    [served] = attribution.page(UUID(live), 0, 10)["attributions"]
+    [served] = attribution.page(UUID(live), 0, 10, Scope("all"))["attributions"]
     assert served["evidence_changed"] is True
 
 
@@ -310,10 +324,11 @@ PSI_TOTAL = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
 
 
 def test_a_step_waits_for_its_closing_counter_reading(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
     """Scored before the reading after its finish arrives, the step would have null counter
     inputs that its training rows had; it stays pending until that reading arrives."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)  # runs 10-20 ns
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     attribution = attribution_for(client, rules, unavailable)
@@ -334,8 +349,9 @@ def test_a_step_waits_for_its_closing_counter_reading(
 
 
 def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     assert change(client, live, "running", 0).status_code == 200
@@ -350,6 +366,49 @@ def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
     assert feature_row["features"]["cpu_psi_stall_fraction"] is None
     assert feature_row["counter_sample_ids"] == []
     assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is True
+
+
+def test_a_stopped_counter_is_waited_for_three_intervals_then_scored_with_null_counters(
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
+) -> None:
+    """A sampler that stops one counter must not hold the step pending until the run closes:
+    once another reading on the step's clock is three declared intervals (15 ns) past its
+    finish (20 ns), the open run's step is stored with that counter's inputs null."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+
+    assert post(client, live, sample(live, tick_ns=30, value=7)).status_code == 200  # PSI avg10
+    assert attribution.attribute_run(UUID(live)) == 0  # 10 ns past the finish: still waiting
+    assert post(client, live, sample(live, tick_ns=35, value=7)).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    feature_row = row["record"]["feature_row"]
+    assert feature_row["features"]["cpu_psi_stall_fraction"] is None
+    assert feature_row["counter_sample_ids"] == []
+    assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is False  # the run is still open
+
+
+def test_a_run_without_a_declared_interval_waits_for_counters_until_it_closes(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    """No declared sampling interval bounds the wait, so the step waits for its closing reading
+    however far the run's other readings go, and is stored without it once the run closes."""
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    assert post(client, live, sample(live, tick_ns=10_000, value=7)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0
+
+    assert change(client, live, "completed", 1).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+    [row] = stored(client, live)
+    assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
     assert row["evidence_audited"] is True
 
 
@@ -393,7 +452,7 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
     assert model["calibration_version"] == CALIBRATION_VERSION
     assert rows[2]["record"]["rules"]["version"] == "rules-v1+synthetic"
     assert not old.has_attribution_work(UUID(live))
-    served = new.page(UUID(live), 0, 10)
+    served = new.page(UUID(live), 0, 10, Scope("all"))
     assert served["model"]["state"] == "ready_not_promoted"
     assert served["model"]["reason"] is None
     assert served["model"]["not_promoted"] is True
@@ -403,7 +462,7 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
     # Every stored serving configuration stays readable: the page is not filtered to one key,
     # and names the current key so superseded rows are never mistaken for current ones.
     for store, current_row in ((old, rows[0]), (new, rows[1]), (other_rules, rows[2])):
-        page = store.page(UUID(live), 0, 10)
+        page = store.page(UUID(live), 0, 10, Scope("all"))
         assert page["model"]["serving_key"] == store.serving_key
         assert len(page["attributions"]) == 3
         current = [a for a in page["attributions"] if a["serving_key"] == store.serving_key]
@@ -503,6 +562,88 @@ def test_invalid_model_server_evidence_still_gets_a_rules_verdict_without_a_pair
     assert model_of(row["record"])["outcome"] == "unavailable"
 
 
+def store_step_features_v1_row(
+    client: TestClient, run_id: str, attribution: AttributionStore, *, audited: bool
+) -> dict:
+    """Store the row the worker wrote for a step before step-features-v2: the same step's record
+    with the 14-input `step-features-v1` feature row, under the current serving key."""
+    store = store_of(client)
+    [row] = live_feature_rows(store, UUID(run_id), None).rows
+    record = attribution_store.build_attribution(
+        row, "completed", attribution.rules, attribution.model.status, attribution.model.served
+    )
+    v1_row = {
+        key: value for key, value in record["feature_row"].items() if key != "counter_sample_ids"
+    }
+    v1_row["feature_version"] = "step-features-v1"
+    v1_row["features"] = {
+        name: value
+        for name, value in v1_row["features"].items()
+        if name not in FEATURE_NAMES_V2[len(FEATURE_NAMES) :]
+    }
+    record |= {"feature_version": "step-features-v1", "feature_row": v1_row}
+    with store.connect() as conn:
+        received = attribution.terminal_steps(conn, UUID(run_id))[row.step_id].received_at
+        conn.execute(
+            "INSERT INTO live_step_attributions(run_id,step_id,feature_version,serving_key,"
+            "record,step_terminal_received_at,evidence_audited) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (
+                run_id,
+                row.step_id,
+                "step-features-v1",
+                attribution.serving_key,
+                Jsonb(record),
+                received,
+                audited,
+            ),
+        )
+    [stored_row] = stored(client, run_id)
+    return stored_row
+
+
+@pytest.mark.parametrize("audited", [True, False])
+def test_a_saved_run_with_only_step_features_v1_rows_gains_one_v2_row_per_step(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, audited: bool
+) -> None:
+    """A run attributed before step-features-v2 holds only v1 rows. Reading it again appends one
+    v2 row per step for the current serving key, as a new serving configuration does; the v1
+    rows are never rewritten, re-audited or removed, keep their sequence (so a poller's cursor
+    stays valid), and later reads add nothing."""
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=12, value=7)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    assert change(client, live, "completed", 1).status_code == 200  # a saved, closed run
+    attribution = attribution_for(client, rules, unavailable)
+    v1 = store_step_features_v1_row(client, live, attribution, audited=audited)
+
+    assert attribution.has_attribution_work(UUID(live))
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    rows = stored(client, live)
+    assert rows[0] == v1  # record, sequence, committed_at and both evidence flags unchanged
+    assert [row["feature_version"] for row in rows] == ["step-features-v1", FEATURE_VERSION_V2]
+    assert rows[1]["sequence"] > v1["sequence"]
+    assert rows[1]["serving_key"] == v1["serving_key"] == attribution.serving_key
+    assert rows[1]["evidence_audited"] is True  # computed from the closed run's whole evidence
+    # Later reads find no work and add no row: one v1 and one v2 row per step, no duplicates.
+    assert not attribution.has_attribution_work(UUID(live))
+    assert attribution.attribute_run(UUID(live)) == 0
+    assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 0
+    assert stored(client, live) == rows
+    page = attribution.page(UUID(live), 0, 10, Scope("all"))["attributions"]
+    assert [a["sequence"] for a in page] == [row["sequence"] for row in rows]
+    assert [a["record"]["feature_version"] for a in page] == [
+        "step-features-v1",
+        FEATURE_VERSION_V2,
+    ]
+    assert (
+        attribution.page(UUID(live), v1["sequence"], 10, Scope("all"))["attributions"][0][
+            "sequence"
+        ]
+        == (rows[1]["sequence"])
+    )
+
+
 def test_page_cursor_and_limit(
     client: TestClient, live: str, rules: Rules, unavailable: ModelService
 ) -> None:
@@ -512,7 +653,7 @@ def test_page_cursor_and_limit(
     assert attribution.attribute_run(UUID(live)) == 3
     sequences = [row["sequence"] for row in stored(client, live)]
 
-    first = attribution.page(UUID(live), 0, 2)
+    first = attribution.page(UUID(live), 0, 2, Scope("all"))
     assert first["run_id"] == live
     assert first["model"] == {
         "state": "not_configured",
@@ -525,12 +666,12 @@ def test_page_cursor_and_limit(
     assert [a["sequence"] for a in first["attributions"]] == sequences[:2]
     assert all(set(a) == ATTRIBUTION_KEYS for a in first["attributions"])
     assert first["next_cursor"] == sequences[1]
-    second = attribution.page(UUID(live), first["next_cursor"], 2)
+    second = attribution.page(UUID(live), first["next_cursor"], 2, Scope("all"))
     assert [a["sequence"] for a in second["attributions"]] == sequences[2:]
     assert [a["record"]["step_id"] for a in second["attributions"]] == ["tool-3"]
     assert second["next_cursor"] is None
-    assert attribution.page(UUID(live), 0, 3)["next_cursor"] is None
-    beyond = attribution.page(UUID(live), sequences[-1], 2)
+    assert attribution.page(UUID(live), 0, 3, Scope("all"))["next_cursor"] is None
+    beyond = attribution.page(UUID(live), sequences[-1], 2, Scope("all"))
     assert beyond["attributions"] == []
     assert beyond["next_cursor"] is None
 
@@ -543,13 +684,13 @@ def test_unknown_run_raises_missing_run_error_and_empty_run_is_an_empty_page(
     with pytest.raises(MissingRunError):
         attribution.attribute_run(unknown)
     with pytest.raises(MissingRunError):
-        attribution.page(unknown, 0, 10)
+        attribution.page(unknown, 0, 10, Scope("all"))
     with pytest.raises(MissingRunError):
         attribution.has_attribution_work(unknown)
 
     assert attribution.attribute_run(UUID(live)) == 0
     assert not attribution.has_attribution_work(UUID(live))
-    empty = attribution.page(UUID(live), 0, 10)
+    empty = attribution.page(UUID(live), 0, 10, Scope("all"))
     assert empty["run_id"] == live
     assert empty["attributions"] == []
     assert empty["next_cursor"] is None
@@ -575,11 +716,11 @@ def test_attribution_never_mixes_runs(
 
     assert attribution.attribute_run(UUID(live)) == 1
     assert attribution.has_attribution_work(UUID(other))
-    assert attribution.page(UUID(other), 0, 10)["attributions"] == []
+    assert attribution.page(UUID(other), 0, 10, Scope("all"))["attributions"] == []
     assert attribution.attribute_run(UUID(other)) == 1
 
     for run_id, expected_sample in ((live, live_sample), (other, other_sample)):
-        [served] = attribution.page(UUID(run_id), 0, 10)["attributions"]
+        [served] = attribution.page(UUID(run_id), 0, 10, Scope("all"))["attributions"]
         record = served["record"]
         assert record["run_id"] == run_id
         assert record["feature_row"]["run_id"] == run_id
@@ -1212,6 +1353,12 @@ def test_migration_is_additive_and_applies_after_0004(pre_0005_dsn: str) -> None
             "INSERT INTO live_runs(run_id,request_id,registration) VALUES (%s,%s,'{}')",
             (run_id, request_id),
         )
+        # This test scopes additivity to 0005 and 0006. Later migrations change other tables
+        # on purpose (0007 adds enterprise_id, 0008 adds invite columns, 0009 adds the per-minute
+        # record totals, which reference 0007's enterprises), so mark them applied
+        # and let migrate() skip them.
+        for later in LATER_MIGRATIONS:
+            conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (later,))
         before = schema_shape(conn)
         existing = conn.execute("SELECT * FROM live_runs").fetchall()
 
@@ -1224,10 +1371,10 @@ def test_migration_is_additive_and_applies_after_0004(pre_0005_dsn: str) -> None
         versions = [
             row[0]
             for row in conn.execute(
-                "SELECT version FROM schema_migrations ORDER BY applied_at,version"
+                "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == [*EARLIER_MIGRATIONS, MIGRATION, AUDIT_MIGRATION]
+        assert versions == [*EARLIER_MIGRATIONS, MIGRATION, AUDIT_MIGRATION, *LATER_MIGRATIONS]
         columns = conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE "
             "table_schema=current_schema() AND table_name='live_step_attributions' ORDER BY 1"

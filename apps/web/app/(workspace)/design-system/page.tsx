@@ -53,6 +53,7 @@ import {
   Skeleton,
   UnavailableState,
 } from "@/components/widgets/state-views";
+import { requirePageAdmin } from "@/lib/page-guards";
 import { TONES } from "@/lib/tone";
 import {
   SAMPLE_CALL_TYPES,
@@ -91,7 +92,8 @@ function Section({
  * Component review page for the approved glass design system. Development
  * only: it shows illustrative values, which must not reach a deployed build.
  */
-export default function DesignSystemPage() {
+export default async function DesignSystemPage() {
+  await requirePageAdmin();
   if (process.env.NODE_ENV === "production") notFound();
 
   return (

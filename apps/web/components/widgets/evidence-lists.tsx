@@ -42,7 +42,7 @@ export function KeyValueList({
           </dt>
           <dd
             className={cn(
-              "text-right text-ink tabular-nums",
+              "min-w-0 text-right wrap-anywhere text-ink tabular-nums",
               !item.status && "col-span-2",
             )}
           >

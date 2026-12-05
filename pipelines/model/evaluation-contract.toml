@@ -131,13 +131,14 @@ max_macro_f1_drop = 0.01
 max_clean_none_rate_drop = 0.0
 max_mae_increase = 0.01
 # Proposed. After this many promotion evaluations, freeze a new test split from newly
-# measured runs so repeated comparisons cannot overfit one split. A split whose test rows are an
-# earlier split's shares its count: split-v6 of dataset v4 tests on split-v5's rows, so it started
-# with one of the five used (ADR 0021). split-v7 tests on the same tasks, and its test rows mix runs recorded
-# before agent-runner-v6 (split-v5's and split-v6's rows, with the new inputs null) and new ones,
-# so it shares that count too (ADR 0022) until a test split holds only newly measured runs:
-# two of the five are used (evaluation 1 on split-v5, 2026-12-04; evaluation 2 on
-# split-v6+ae8fa086c3b4, 2026-12-05) and three remain.
+# measured runs so repeated comparisons cannot overfit one split. No code enforces it: every
+# recorded test-split evaluation is declared in test-split-uses.toml, and each evaluated report
+# carries the count for its test tasks (`test_split_uses`). split-v5's test rows are split-v4's
+# tasks on the same evidence; split-v6 keeps those rows and adds two new test tasks, and
+# split-v7 tests on split-v6's tasks with rows recorded before and after agent-runner-v6
+# (ADR 0021, ADR 0022). A new split name does not restart the count, so their results are
+# development evidence, not held-out evidence, and the ledger says how many evaluations the
+# test tasks have had.
 max_promotion_evaluations_per_test_split = 5
 # With no registered model yet, the rule baseline is the incumbent for classification.
 first_incumbent = "rule_baseline"

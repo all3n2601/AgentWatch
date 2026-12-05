@@ -44,6 +44,9 @@ class Contract:
     held_out_injection_methods: int
     max_median_wall_time_increase: float
     max_attribution_latency_p95_seconds: float
+    # Declared, not enforced by any check: reports carry it beside the recorded evaluations of
+    # their test tasks (`test_split_uses`).
+    max_promotion_evaluations_per_test_split: int
     # eval-contract-v7 [reported]: report cpu_sandbox recall with and without a measured model
     # server reading. Never a gate; False for contracts that do not declare it.
     cpu_sandbox_recall_by_model_server_reading: bool = False
@@ -183,6 +186,9 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
         max_median_wall_time_increase=share(parsed, "overhead", "max_median_wall_time_increase"),
         max_attribution_latency_p95_seconds=positive_number(
             parsed, "overhead", "max_attribution_latency_p95_seconds"
+        ),
+        max_promotion_evaluations_per_test_split=positive_count(
+            parsed, "promotion", "max_promotion_evaluations_per_test_split"
         ),
         cpu_sandbox_recall_by_model_server_reading=reported_flag(
             parsed, "cpu_sandbox_recall_by_model_server_reading"
