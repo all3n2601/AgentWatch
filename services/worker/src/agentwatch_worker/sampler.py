@@ -5,14 +5,19 @@ import time
 from pathlib import Path
 
 
-def read_pressure(path: Path) -> dict:
+def parse_pressure(text: str) -> dict:
+    """A PSI file's lines as {kind: {field: value}}; ValueError when a line is malformed."""
     result = {}
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         kind, *fields = line.split()
         result[kind] = {
             key: float(value) for key, value in (field.split("=", 1) for field in fields)
         }
     return result
+
+
+def read_pressure(path: Path) -> dict:
+    return parse_pressure(path.read_text())
 
 
 def read_cpu_stat(path: Path) -> dict:
