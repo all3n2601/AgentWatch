@@ -507,14 +507,16 @@ def test_a_saved_run_with_only_step_features_v1_rows_gains_one_v2_row_per_step(
     assert attribution.attribute_run(UUID(live)) == 0
     assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 0
     assert stored(client, live) == rows
-    page = attribution.page(UUID(live), 0, 10)["attributions"]
+    page = attribution.page(UUID(live), 0, 10, Scope("all"))["attributions"]
     assert [a["sequence"] for a in page] == [row["sequence"] for row in rows]
     assert [a["record"]["feature_version"] for a in page] == [
         "step-features-v1",
         FEATURE_VERSION_V2,
     ]
     assert (
-        attribution.page(UUID(live), v1["sequence"], 10)["attributions"][0]["sequence"]
+        attribution.page(UUID(live), v1["sequence"], 10, Scope("all"))["attributions"][0][
+            "sequence"
+        ]
         == (rows[1]["sequence"])
     )
 
