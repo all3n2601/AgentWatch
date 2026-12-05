@@ -174,7 +174,7 @@ def test_report_records_the_runner_version_and_each_samplers_final_round(mean_ta
     # The protocol string is unchanged, so only the runner version tells attempts recorded
     # before and after the final round apart.
     assert report["protocol"] == PROTOCOL
-    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v5"
+    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v6"
     # One sampler per sampled request, each with its final round.
     assert report["sampling"]["final_rounds"] == 3
     assert len(report["sampling_coverage"]["samplers"]) == 3

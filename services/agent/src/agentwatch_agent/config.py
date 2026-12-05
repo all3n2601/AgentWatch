@@ -14,7 +14,9 @@ from agentwatch_worker.ollama import CHAT_TIMEOUT_SECONDS
 # under the active concurrency policy; the declared queue bounds are part of the configuration.
 # v5: stopping a sampler takes a final round of every probe after every step has ended and
 # before the run closes, so each step has a reading at or after its finish.
-RUNNER_VERSION = "agent-runner-v5"
+# v6 (ADR 0022): with a cgroup reader configured, the model server container's cgroup CPU PSI
+# totals are read just before and just after every model call (`model_call_counters`).
+RUNNER_VERSION = "agent-runner-v6"
 MODEL_BACKENDS = ("ollama", "vllm")
 # Model calls stream so the runner observes the first output. Recorded so that a different
 # transport, if one is added, never shares a digest with streamed runs.
@@ -32,8 +34,11 @@ DEFAULT_CANCEL_POLL_SECONDS = 1.0
 # The live API retains at most 100,000 records per run; keep sampling well below that so step
 # events always fit. Each sampling round emits one record per sampled metric. The budget
 # counts timeout / interval rounds; the immediate first round and the final round at stop add
-# two rounds per sampler, which the 20,000-record headroom covers.
+# two rounds per sampler, which the 20,000-record headroom covers. Readings bracketing model
+# calls (agent-runner-v6) are off the cadence and counted per call on top of the rounds.
 MAX_SAMPLE_RECORDS_PER_RUN = 80_000
+# Each model call is bracketed by a start and an end reading of every model-call counter.
+READINGS_PER_MODEL_CALL = 2
 
 
 def _positive_int(name: str, value: object) -> None:
@@ -52,15 +57,29 @@ def _positive_seconds(name: str, value: object) -> None:
 
 
 def validate_sample_budget(
-    run_timeout_seconds: float, sampling_interval_seconds: float, records_per_round: int
+    run_timeout_seconds: float,
+    sampling_interval_seconds: float,
+    records_per_round: int,
+    bracket_records: int = 0,
 ) -> None:
-    """Refuse settings whose resource samples could exceed the live per-run record budget."""
+    """Refuse settings whose resource samples could exceed the live per-run record budget.
+
+    `bracket_records` are the most off-cadence readings the run can take (model-call brackets).
+    """
     _positive_seconds("run_timeout_seconds", run_timeout_seconds)
     _positive_seconds("sampling_interval_seconds", sampling_interval_seconds)
     _positive_int("records_per_round", records_per_round)
+    if type(bracket_records) is not int or bracket_records < 0:
+        raise ValueError("bracket_records must be a nonnegative integer")
+    if bracket_records >= MAX_SAMPLE_RECORDS_PER_RUN:
+        raise ValueError(
+            f"{bracket_records} model-call readings exceed the {MAX_SAMPLE_RECORDS_PER_RUN}-record "
+            "sample budget per live run; allow fewer model calls"
+        )
     rounds = run_timeout_seconds / sampling_interval_seconds
-    if rounds * records_per_round > MAX_SAMPLE_RECORDS_PER_RUN:
-        longest = MAX_SAMPLE_RECORDS_PER_RUN / records_per_round * sampling_interval_seconds
+    budget = MAX_SAMPLE_RECORDS_PER_RUN - bracket_records
+    if rounds * records_per_round > budget:
+        longest = budget / records_per_round * sampling_interval_seconds
         raise ValueError(
             f"A {run_timeout_seconds:g} s run sampled every {sampling_interval_seconds:g} s "
             f"exceeds the {MAX_SAMPLE_RECORDS_PER_RUN}-record sample budget per live run; "
@@ -115,6 +134,10 @@ class RunConfiguration:
     # consults no concurrency policy. The policy version in force is evidence, not
     # configuration: it can change while the run is open.
     admission: dict | None = None
+    # Counters read at the start and end of every model call (agent-runner-v6), in order;
+    # empty when no model server cgroup reader is configured. Whether a host could read them
+    # is evidence, not configuration.
+    model_call_counters: tuple[str, ...] = ()
     runner_version: str = RUNNER_VERSION
     contract_version: str = CONTRACT_VERSION
 
@@ -131,6 +154,7 @@ class RunConfiguration:
             self.limits.run_timeout_seconds,
             self.sampling_interval_seconds,
             len(self.sampled_metrics),
+            self.limits.max_model_calls * READINGS_PER_MODEL_CALL * len(self.model_call_counters),
         )
 
     def as_dict(self) -> dict:

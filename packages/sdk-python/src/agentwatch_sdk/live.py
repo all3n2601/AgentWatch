@@ -247,6 +247,11 @@ METRICS = {
     "gpu.gpm.fp16_util.v1": ("inference", "percent", 0, 100),
     "gpu.gpm.pcie_tx.v1": ("inference", "mebibytes_per_second", 0, None),
     "gpu.gpm.pcie_rx.v1": ("inference", "mebibytes_per_second", 0, None),
+    # ADR 0022: the model server container's own cgroup CPU PSI totals (`some` and `full`),
+    # read just before and just after each model call rather than on the sampling cadence,
+    # so the increase between a call's two readings covers that call.
+    "inference.server_cgroup.cpu.psi.some.total_usec.v1": ("inference", "microseconds", 0, None),
+    "inference.server_cgroup.cpu.psi.full.total_usec.v1": ("inference", "microseconds", 0, None),
 }
 
 

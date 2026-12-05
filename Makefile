@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -283,6 +283,12 @@ dcgm-up: ## Start dcgm-exporter on 127.0.0.1:9400 (NVIDIA GPU); runs sample it w
 
 dcgm-down: ## Stop dcgm-exporter
 	docker compose -f deploy/compose/compose.yaml stop dcgm-exporter
+
+cgroup-reader-up: ## Start the model server cgroup reader on 127.0.0.1:18090; runs read it with --model-server-cgroup-reader
+	docker compose -f deploy/compose/compose.yaml --profile cgroup-reader up -d model-server-cgroup-reader
+
+cgroup-reader-down: ## Stop the model server cgroup reader
+	docker compose -f deploy/compose/compose.yaml stop model-server-cgroup-reader
 
 gpm-exporter: ## On Windows: write NVML GPM windows to .data/gpm/gpm.prom for WSL runs (--gpm-file); Ctrl-C stops
 	uv run --package agentwatch-worker python -m agentwatch_worker.gpm_exporter --output .data/gpm/gpm.prom

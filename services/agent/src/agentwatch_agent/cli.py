@@ -77,6 +77,7 @@ from agentwatch_agent.config import (
     DEFAULT_MODEL,
     DEFAULT_SAMPLING_INTERVAL_SECONDS,
     MODEL_BACKENDS,
+    READINGS_PER_MODEL_CALL,
     RunLimits,
     validate_sample_budget,
 )
@@ -101,6 +102,11 @@ from agentwatch_agent.experiment import (
 )
 from agentwatch_agent.host_identity import host_label
 from agentwatch_agent.model import ChatModel, OllamaChatModel, VllmChatModel
+from agentwatch_agent.model_server_cgroup import (
+    DEFAULT_CONTAINERS,
+    MODEL_CALL_COUNTER_NAMES,
+    ModelServerCgroupSettings,
+)
 from agentwatch_agent.optimization_experiment import ExperimentError, read_experiment
 from agentwatch_agent.optimization_host import (
     DEFAULT_PACING_SECONDS,
@@ -190,6 +196,15 @@ def http_url(value: str) -> str:
     if port == 0:
         raise argparse.ArgumentTypeError(f"invalid port in {value!r}: 0")
     return value
+
+
+def cgroup_reader_url(value: str) -> str:
+    """An http://host:port base URL with no path, as the cgroup reader serves its route."""
+    checked = http_url(value)
+    parsed = urllib.parse.urlsplit(checked)
+    if parsed.scheme != "http" or parsed.path.strip("/") or parsed.query or parsed.fragment:
+        raise argparse.ArgumentTypeError(f"expected http://host:port with no path, got {value!r}")
+    return checked
 
 
 def positive_seconds(value: str) -> float:
@@ -295,6 +310,23 @@ def add_gpu_device_arguments(command: argparse.ArgumentParser) -> None:
     )
 
 
+def add_model_server_cgroup_arguments(command: argparse.ArgumentParser) -> None:
+    """Optional model server cgroup PSI at the edges of each model call (ADR 0022)."""
+    command.add_argument(
+        "--model-server-cgroup-reader",
+        type=cgroup_reader_url,
+        default=os.environ.get("AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL") or None,
+        help="Base URL of the model-server-cgroup-reader Compose service; the model server's "
+        "cgroup is not read without it",
+    )
+    command.add_argument(
+        "--model-server-container",
+        default=os.environ.get("AGENTWATCH_MODEL_SERVER_CONTAINER") or None,
+        help="Container serving the model endpoint (default: agentwatch-ollama-1 or "
+        "agentwatch-vllm-1, by backend)",
+    )
+
+
 def add_server_evidence_arguments(command: argparse.ArgumentParser) -> None:
     """Optional evidence beside the run's own samples: vLLM request spans and GPU device fields."""
     command.add_argument(
@@ -304,6 +336,7 @@ def add_server_evidence_arguments(command: argparse.ArgumentParser) -> None:
         help="OTLP JSON lines the Compose collector writes (vLLM backend only)",
     )
     add_gpu_device_arguments(command)
+    add_model_server_cgroup_arguments(command)
 
 
 def add_admission_arguments(command: argparse.ArgumentParser) -> None:
@@ -355,11 +388,19 @@ def build_model(args: argparse.Namespace) -> ChatModel:
     return OllamaChatModel(args.ollama_url, name)
 
 
+def model_server_cgroup_settings(args: argparse.Namespace) -> ModelServerCgroupSettings | None:
+    if args.model_server_cgroup_reader is None:
+        return None
+    container = args.model_server_container or DEFAULT_CONTAINERS[args.model_backend]
+    return ModelServerCgroupSettings(args.model_server_cgroup_reader, container)
+
+
 def server_evidence(args: argparse.Namespace) -> dict:
     return {
         "dcgm_metrics_url": args.dcgm_url,
         "gpm_file": args.gpm_file,
         "vllm_traces_file": args.vllm_traces_file,
+        "model_server_cgroup": model_server_cgroup_settings(args),
     }
 
 
@@ -1329,6 +1370,9 @@ def capacity_sweep_command(args: argparse.Namespace) -> int:
                     gpm=args.gpm_file is not None,
                 )
             ),
+            limits.max_model_calls
+            * READINGS_PER_MODEL_CALL
+            * (len(MODEL_CALL_COUNTER_NAMES) if args.model_server_cgroup_reader else 0),
         )
         sources = load_sweep_sources(args.source)
         for _task, plan in sources:

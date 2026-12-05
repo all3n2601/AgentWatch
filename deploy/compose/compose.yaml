@@ -97,6 +97,28 @@ services:
               count: all
               capabilities: [gpu]
 
+  # Optional reader of the model server container's cgroup CPU pressure (ADR 0022). Docker
+  # Desktop's containers live in another WSL2 distribution's cgroup namespace, so the runner
+  # reads their `cpu.pressure` through this service at the edges of each model call
+  # (`--model-server-cgroup-reader`). It sees every container's cgroup read-only, runs as nobody
+  # with no capabilities, and answers on loopback only.
+  model-server-cgroup-reader:
+    image: python@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
+    profiles: [cgroup-reader]
+    cgroup: host
+    init: true
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-I", "/app/cgroup_reader_server.py", "--port", "8000"]
+    volumes:
+      - ../../services/agent/src/agentwatch_agent/cgroup_reader_server.py:/app/cgroup_reader_server.py:ro
+    ports:
+      - "127.0.0.1:${MODEL_SERVER_CGROUP_READER_HOST_PORT:-18090}:8000"
+    mem_limit: 64m
+    pids_limit: 64
+
   postgres:
     image: postgres:17-alpine
     environment:
