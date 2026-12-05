@@ -56,13 +56,16 @@ Rate = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 # The features each counter metric produces, in COUNTER_METRICS order.
 COUNTER_FEATURES = ("cpu_psi_stall_fraction", "cgroup_psi_stall_fraction", "cgroup_cpu_usage_rate")
 # How long a live scorer waits for a step's closing counter reading, in the run's declared
-# sampling intervals past the step's finish, measured on the step's own clock by the latest
-# reading of any metric there. The closing reading is due at the first sampling round after the
-# finish, at most one interval later; three intervals also allow two late or missed rounds in a
-# row. Recorded runs show such rounds only singly and rarely (the 2026-11-11 preflight: the
-# service sampler had 28 late and 4 missed of 1,453 rounds), so a counter still silent after
-# three intervals while other readings advance has most likely stopped, and waiting longer would
-# hold every later step pending until the run closes.
+# sampling intervals past the step's finish. The limit advances only on readings from the
+# counter's own source (its resource and service) on the step's clock: the agent reads a
+# resource's counters and its other CPU metrics in one probe, at one tick, so a round that is
+# late (as rounds are under CPU contention) delays the counter and the readings that advance
+# the limit alike, and cannot cut a contended step off early. Three rounds of that source past
+# the finish without the counter means the source still reports but has stopped this metric.
+# Three, not one, because a round's records can be delivered in two batches and a third-party
+# sampler may read its metrics at different ticks. A source that stops entirely does not
+# advance the limit, so its steps wait until the run closes; so does every step of a run that
+# declares no sampling interval, since nothing bounds the wait in intervals.
 CLOSING_READING_WAIT_INTERVALS = 3
 
 
@@ -146,36 +149,39 @@ class CounterIndex:
             if len(sources[key]) == 1
         }
         self.ticks = {key: [s.tick_ns for s in stream] for key, stream in self.streams.items()}
-        # Latest reading of each usable (single-source) counter stream on each clock, of any
-        # availability. A stream dropped as ambiguous never gives a bracket, so it is not here.
-        self.latest_tick: dict[str, dict[str, int]] = defaultdict(dict)
-        for (clock_id, metric), ticks in self.ticks.items():
-            self.latest_tick[clock_id][metric] = ticks[-1]
-        # How far each clock's evidence has reached: its latest reading of any metric or source.
-        self.clock_reached: dict[str, int] = {}
+        # Each usable (single-source) stream's source and latest reading, of any availability.
+        # A stream dropped as ambiguous never gives a bracket, so it is not here.
+        self.stream_source = {key: next(iter(sources[key])) for key in self.streams}
+        # How far each source's readings on each clock have reached, over every metric.
+        self.source_reached: dict[tuple[str, str, str], int] = {}
         for sample in samples:
-            reached = self.clock_reached.get(sample.clock_id)
+            source = (sample.clock_id, sample.resource_id, sample.service_id)
+            reached = self.source_reached.get(source)
             if reached is None or sample.tick_ns > reached:
-                self.clock_reached[sample.clock_id] = sample.tick_ns
+                self.source_reached[source] = sample.tick_ns
 
     def awaits_closing_reading(
         self, clock_id: str, finished_tick_ns: int, wait_ns: int | None
     ) -> bool:
         """Whether a usable counter stream on this clock has no reading at or after the finish
-        yet, and the clock has not moved `wait_ns` past the finish.
+        yet, while its own source has not reported `wait_ns` past the finish.
 
         Such a step's bracket can still close: a reading taken after the finish may not have
-        arrived. A clock with no usable counter stream never waits, nor does any step when
-        `wait_ns` is None (no declared sampling interval bounds the wait). Once a reading of any
-        metric on the clock is `wait_ns` past the finish, a counter still without a closing
-        reading is taken as stopped and is no longer waited for.
+        arrived. A clock with no usable counter stream never waits. Once the stream's source
+        has a reading of any metric `wait_ns` past the finish, the counter is taken as stopped
+        and is no longer waited for. With `wait_ns` None (no declared sampling interval) the
+        stream is waited for until the run closes.
         """
-        if wait_ns is None:
-            return False
-        latest = self.latest_tick.get(clock_id, {})
-        if not any(tick < finished_tick_ns for tick in latest.values()):
-            return False
-        return self.clock_reached.get(clock_id, finished_tick_ns) < finished_tick_ns + wait_ns
+        for key, ticks in self.ticks.items():
+            if key[0] != clock_id or ticks[-1] >= finished_tick_ns:
+                continue
+            if wait_ns is None:
+                return True
+            resource, service = self.stream_source[key]
+            reached = self.source_reached[(clock_id, resource, service)]
+            if reached < finished_tick_ns + wait_ns:
+                return True
+        return False
 
     def bracket(
         self, clock_id: str, metric: str, started_tick_ns: int, finished_tick_ns: int
@@ -251,10 +257,11 @@ class FeatureRowsV2:
 
     `open_bracket_step_ids` lists the rows whose counter brackets may still close: a usable
     counter stream is read on the step's clock, but no reading at or after the step's finish has
-    arrived yet, and the clock has not yet moved CLOSING_READING_WAIT_INTERVALS declared
-    sampling intervals past the finish, so the row's counter features may be null only for now.
-    A live scorer waits for those steps, at most until the run closes; an offline reader of a
-    whole journal has every reading there will ever be. With no declared interval no step waits.
+    arrived yet, and the stream's own source has not reported CLOSING_READING_WAIT_INTERVALS
+    declared sampling intervals past the finish, so the row's counter features may be null only
+    for now. A live scorer waits for those steps, at most until the run closes; an offline reader
+    of a whole journal has every reading there will ever be. With no declared interval, a step
+    waits for the reading until the run closes.
     """
 
     rows: list[FeatureRowV2]

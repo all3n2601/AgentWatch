@@ -96,18 +96,24 @@ Until both approve, this is a proposal.
   with whatever brackets closed, so its counter inputs can be null. A waiting step is scored by
   the next attribution read (poll) or the pass that follows the run's close, which adds up to
   one sampling interval plus a poll interval to its attribution latency.
-  **Changed in review of #133 (2026-12-05, Rohit's request):** the wait is bounded and covers
-  usable streams only. A stream dropped as ambiguous (two sources in one clock domain) is never
-  waited for, since no reading can close its bracket. A step stops waiting once the clock's
-  latest reading of any metric is `CLOSING_READING_WAIT_INTERVALS` = 3 declared sampling
-  intervals past its finish: the reading due at the next round plus two late or missed rounds in
-  a row. Recorded runs show late or missed rounds only singly and rarely (the 2026-11-11
-  preflight in the [capacity record](../capacity-record.md): 28 late and 4 missed of 1,453
-  service-sampler rounds). Without the bound, a sampler that stops one counter kept every later
-  step pending until the run closed. A run registered without a sampling interval has nothing
-  to bound the wait with, so it does not wait. Steps stored after the bound have their counter
-  inputs null even if the reading comes later, while the offline rows of the same journal would
-  have them; that difference is accepted to keep the wait bounded.
+  **Changed in review of #133 (2026-12-05, Rohit's request):** the wait covers usable streams
+  only and is bounded by the counter's own source. A stream dropped as ambiguous (two sources in
+  one clock domain) is never waited for, since no reading can close its bracket. A step stops
+  waiting for a counter once that counter's source (its resource and service) has a reading of
+  any metric `CLOSING_READING_WAIT_INTERVALS` = 3 declared sampling intervals past the step's
+  finish. Only that source counts: the agent reads a resource's counters and its other CPU
+  metrics in one probe at one tick, so a round that is late, as rounds are under CPU
+  contention, delays the counter and the readings that advance the limit together. Readings of
+  other samplers (a model server, a GPU sampler) never end the wait, so the cutoff cannot fall
+  early on contended `cpu_sandbox` steps and make their nulls follow the label. Three rounds of
+  the same source without the counter mean that source still reports but has stopped this
+  metric; three rather than one because a round's records can arrive in two delivery batches and
+  a third-party sampler may read its metrics at different ticks. Without the bound, a sampler
+  that stops one counter kept every later step pending until the run closed. A source that stops
+  entirely, and every step of a run registered without a sampling interval, still waits until
+  the run closes, as before. Steps stored after the bound have their counter inputs null even if
+  the reading comes later, while the offline rows of the same journal would have them; that
+  difference is accepted to keep the wait bounded.
 - A step whose own evidence fails validation (for example a counter gain too large for a finite
   rate) is isolated like any other invalid step: the worker leaves it pending and a release
   rejects only that step (`feature_row_missing`).

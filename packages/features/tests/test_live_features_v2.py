@@ -431,11 +431,29 @@ def test_an_ambiguous_counter_stream_is_never_waited_for():
     assert compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids == []
 
 
-def test_without_a_declared_interval_no_step_waits():
-    """Nothing bounds the wait in sampling intervals, so the step is scored at once."""
-    samples = [counter(START_NS, 0.0)]
-    assert compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids == ["tool-1"]
-    assert compute_feature_rows_v2(completed(), samples, None).open_bracket_step_ids == []
+def test_without_a_declared_interval_a_step_waits_until_the_run_closes():
+    """Nothing bounds the wait in sampling intervals, so the step waits for its closing reading
+    however far the source's other readings go; only the run's close ends the wait."""
+    samples = [counter(START_NS, 0.0)] + series(V1_PSI, (1.0,) * 8, start_ns=FINISH_NS)
+    assert compute_feature_rows_v2(completed(), samples, None).open_bracket_step_ids == ["tool-1"]
+    assert compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids == []
+
+
+def test_only_the_counters_own_source_advances_the_limit():
+    """Another sampler's readings say nothing about whether this counter's source is late: a
+    model server's readings well past the finish do not end the wait, so a contended tool host
+    whose rounds lag is never cut off early; the tool host's own readings do end it."""
+    model_server = ("model-server-1", "ollama")
+    started = [counter(START_NS, 0.0)]
+    elsewhere = series(V1_PSI, (1.0,) * 8, start_ns=FINISH_NS, target=model_server)
+
+    def waiting(samples):
+        return compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids
+
+    assert waiting(started + elsewhere) == ["tool-1"]  # the tool host has stopped entirely
+    own = series(V1_PSI, (1.0, 2.0, 3.0, 4.0), start_ns=FINISH_NS)  # 3-3.75 s, tool host
+    assert waiting(started + elsewhere + own[:3]) == ["tool-1"]
+    assert waiting(started + elsewhere + own) == []
 
 
 def test_a_clock_without_counters_and_an_unstarted_step_never_wait():

@@ -155,19 +155,21 @@ a counter feature without its two readings, and counter features on a step that 
 Live serving sees a closing reading only after it arrives, up to one interval after the step
 finishes. `FeatureRowsV2.open_bracket_step_ids` lists the steps for which a usable counter
 stream (one source in the clock domain) on their clock has no reading at or after their finish
-yet, while the clock's latest reading of any metric is less than
+yet, while that stream's own source (resource and service) has no reading of any metric
 `CLOSING_READING_WAIT_INTERVALS` (3) declared sampling intervals past the finish. The worker
-keeps those steps pending until the reading arrives, the clock moves past that limit, or the run
-closes, so it does not store counter inputs that are null only because a closing reading was a
-little late. Three intervals cover the round that is due plus two late or missed rounds in a
-row; recorded runs show such rounds only singly and rarely. A counter that is still silent then
-is taken as stopped, so one stopped stream cannot hold every later step until the run closes.
-A clock without usable counter streams never waits, an ambiguous stream (two sources) is never
-waited for, and a run registered without a sampling interval never waits, since nothing bounds
-the wait. If every reading on the clock stops, the clock does not advance and steps wait until
-a reading arrives or the run closes. A step stored after the limit keeps its counter inputs
-null even if the reading arrives later; offline, the whole journal would give it a bracket, so
-live and training rows can differ for such a step.
+keeps those steps pending until the reading arrives, the source reports past that limit, or the
+run closes, so it does not store counter inputs that are null only because a closing reading was
+late. Only the counter's own source advances the limit: the agent reads a resource's counters
+and its other CPU metrics in one probe at one tick, so a late round (as under CPU contention)
+delays both together, and another sampler's readings never cut a step off. A source that keeps
+reporting for three rounds without the counter has stopped that metric, so one stopped stream
+cannot hold every later step until the run closes; three rounds rather than one allow for a
+round delivered in two batches and for third-party samplers that read metrics at different
+ticks. A clock without usable counter streams never waits and an ambiguous stream (two sources)
+is never waited for. A source that stops entirely, and a run registered without a sampling
+interval, wait until the run closes. A step stored after the limit keeps its counter inputs null
+even if the reading arrives later; offline, the whole journal would give it a bracket, so live
+and training rows can differ for such a step.
 
 ## Verification and limitations
 

@@ -361,16 +361,23 @@ def test_a_stopped_counter_is_waited_for_three_intervals_then_scored_with_null_c
     assert row["evidence_audited"] is False  # the run is still open
 
 
-def test_a_run_without_a_declared_interval_does_not_wait_for_counters(
+def test_a_run_without_a_declared_interval_waits_for_counters_until_it_closes(
     client: TestClient, live: str, rules: Rules, unavailable: ModelService
 ) -> None:
-    """No declared sampling interval bounds the wait, so the step is scored at once."""
-    finish_step(client, live)
+    """No declared sampling interval bounds the wait, so the step waits for its closing reading
+    however far the run's other readings go, and is stored without it once the run closes."""
+    finish_step(client, live)  # runs 10-20 ns
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    assert post(client, live, sample(live, tick_ns=10_000, value=7)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
     attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0
+
+    assert change(client, live, "completed", 1).status_code == 200
     assert attribution.attribute_run(UUID(live)) == 1
     [row] = stored(client, live)
     assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
+    assert row["evidence_audited"] is True
 
 
 def test_a_clock_without_counter_readings_is_scored_at_once(
