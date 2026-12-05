@@ -37,9 +37,9 @@ from agentwatch_agent.config import (
     DEFAULT_CANCEL_POLL_SECONDS,
     DEFAULT_CHAT_OPTIONS,
     DEFAULT_SAMPLING_INTERVAL_SECONDS,
-    READINGS_PER_MODEL_CALL,
     RunConfiguration,
     RunLimits,
+    model_call_records,
     validate_sample_budget,
 )
 from agentwatch_agent.delivery import (
@@ -66,7 +66,7 @@ from agentwatch_agent.model import (
     wait_interruptibly,
 )
 from agentwatch_agent.model_server_cgroup import (
-    MODEL_CALL_COUNTER_NAMES,
+    MODEL_CALL_METRIC_NAMES,
     NOT_CONFIGURED,
     EdgeReading,
     ModelServerCgroupSettings,
@@ -319,7 +319,7 @@ class AgentRunner:
             checked.run_timeout_seconds,
             sampling_interval_seconds,
             len(self._sampled_metrics()),
-            checked.max_model_calls * READINGS_PER_MODEL_CALL * len(self._model_call_counters()),
+            model_call_records(checked.max_model_calls, len(self._model_call_metrics())),
         )
         self.task = task
         self.vllm_traces_file = vllm_traces_file
@@ -682,7 +682,7 @@ class AgentRunner:
             admission=(
                 self.admission.controller.configuration() if self.admission is not None else None
             ),
-            model_call_counters=self._model_call_counters(),
+            model_call_metrics=self._model_call_metrics(),
         )
 
     def _attempt[Result](
@@ -844,8 +844,8 @@ class AgentRunner:
             )
         )
 
-    def _model_call_counters(self) -> tuple[str, ...]:
-        return MODEL_CALL_COUNTER_NAMES if self.model_server_cgroup is not None else ()
+    def _model_call_metrics(self) -> tuple[str, ...]:
+        return MODEL_CALL_METRIC_NAMES if self.model_server_cgroup is not None else ()
 
     def _sampled_metrics(self) -> tuple[str, ...]:
         return sampled_metric_names(

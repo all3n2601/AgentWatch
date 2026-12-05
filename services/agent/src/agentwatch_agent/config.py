@@ -15,7 +15,7 @@ from agentwatch_worker.ollama import CHAT_TIMEOUT_SECONDS
 # v5: stopping a sampler takes a final round of every probe after every step has ended and
 # before the run closes, so each step has a reading at or after its finish.
 # v6 (ADR 0022): with a cgroup reader configured, the model server container's cgroup CPU PSI
-# totals are read just before and just after every model call (`model_call_counters`).
+# totals are read just before and just after every model call (`model_call_metrics`).
 RUNNER_VERSION = "agent-runner-v6"
 MODEL_BACKENDS = ("ollama", "vllm")
 # Model calls stream so the runner observes the first output. Recorded so that a different
@@ -37,7 +37,7 @@ DEFAULT_CANCEL_POLL_SECONDS = 1.0
 # two rounds per sampler, which the 20,000-record headroom covers. Readings bracketing model
 # calls (agent-runner-v6) are off the cadence and counted per call on top of the rounds.
 MAX_SAMPLE_RECORDS_PER_RUN = 80_000
-# Each model call is bracketed by a start and an end reading of every model-call counter.
+# Each model call is bracketed by a start and an end reading of every model-call metric.
 READINGS_PER_MODEL_CALL = 2
 
 
@@ -54,6 +54,11 @@ def _positive_seconds(name: str, value: object) -> None:
         or value <= 0
     ):
         raise ValueError(f"{name} must be finite and positive seconds")
+
+
+def model_call_records(max_model_calls: int, metrics_per_reading: int) -> int:
+    """The most records the edge readings of a run's model calls can add to its samples."""
+    return max_model_calls * READINGS_PER_MODEL_CALL * metrics_per_reading
 
 
 def validate_sample_budget(
@@ -134,10 +139,10 @@ class RunConfiguration:
     # consults no concurrency policy. The policy version in force is evidence, not
     # configuration: it can change while the run is open.
     admission: dict | None = None
-    # Counters read at the start and end of every model call (agent-runner-v6), in order;
+    # Metrics recorded at the start and end of every model call (agent-runner-v6), in order;
     # empty when no model server cgroup reader is configured. Whether a host could read them
     # is evidence, not configuration.
-    model_call_counters: tuple[str, ...] = ()
+    model_call_metrics: tuple[str, ...] = ()
     runner_version: str = RUNNER_VERSION
     contract_version: str = CONTRACT_VERSION
 
@@ -154,7 +159,7 @@ class RunConfiguration:
             self.limits.run_timeout_seconds,
             self.sampling_interval_seconds,
             len(self.sampled_metrics),
-            self.limits.max_model_calls * READINGS_PER_MODEL_CALL * len(self.model_call_counters),
+            model_call_records(self.limits.max_model_calls, len(self.model_call_metrics)),
         )
 
     def as_dict(self) -> dict:

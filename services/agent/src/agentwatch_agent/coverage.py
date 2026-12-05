@@ -40,8 +40,10 @@ server container's cgroup PSI totals just before and just after every model call
 readings are not sampling rounds: they are left out of `sampling`, the cadence limits and every
 step window, and each model call reports them under `model_server_cpu`, matched by the exact
 ticks its evidence records (`model_calls[].model_server_cpu`): each metric's availability at
-both edges, and its increase and stall fraction (increase over the ticks' span, in
-microseconds) when both readings were measured and the counter did not decrease.
+both edges, its increase when both were measured and the counter did not decrease, and its
+stall fraction (increase over the ticks' span, in microseconds), or the reason it is null: an
+unmeasured reading or read duration, a reset, reads longer together than 10% of the span, or a
+fraction above 1.05 (`model_server_cgroup.stall_fraction`, ADR 0022).
 
 Each executed step also reports its queue (submission to start, runner side), split into the
 runner-process admission wait (O03, from the run's admission evidence on the same clock) and
@@ -63,7 +65,12 @@ from agentwatch_sdk.live import ResourceSample, StepEvent
 from pydantic import ValidationError
 
 from agentwatch_agent.admission import ADMITTED_TOOLS
-from agentwatch_agent.model_server_cgroup import MODEL_CALL_COUNTER_NAMES
+from agentwatch_agent.model_server_cgroup import (
+    MODEL_CALL_COUNTER_METRICS,
+    MODEL_CALL_METRIC_NAMES,
+    READ_SECONDS_METRIC,
+    stall_fraction,
+)
 from agentwatch_agent.resources import COUNTER_METRICS, interval_summary
 from agentwatch_agent.sampling_limits import judge_sampling, short_steps
 from agentwatch_agent.service_probes import SERVICE_COUNTER_METRICS
@@ -186,7 +193,6 @@ def _final_round_ticks(evidence: dict) -> set[FinalTick]:
 
 
 BracketKey = tuple[str, str, str, int]  # (resource_id, service_id, clock_id, tick_ns)
-NANOSECONDS_PER_MICROSECOND = 1_000
 
 
 def _bracket_ticks(evidence: dict) -> tuple[str, dict[str, tuple[int | None, int | None]]]:
@@ -229,24 +235,26 @@ def _model_server_cpu(
         # The call never started, or its start reading is not in the journal.
         return {"status": "missing", "start_tick_ns": start_tick, "end_tick_ns": end_tick}
     span_ns = end_tick - start_tick if end and end_tick is not None else None
+    reads = tuple(_measured(edge.get(READ_SECONDS_METRIC[0])) for edge in (start, end))
     metrics = {}
-    for metric in MODEL_CALL_COUNTER_NAMES:
+    for metric, _unit in MODEL_CALL_COUNTER_METRICS:
         first, last = start.get(metric), end.get(metric)
+        values = (_measured(first), _measured(last))
         increase = fraction = None
-        if (
-            first is not None
-            and last is not None
-            and first["availability"] == last["availability"] == "measured"
-            and last["value"] >= first["value"]
-            and span_ns
-        ):
-            increase = last["value"] - first["value"]
-            fraction = increase * NANOSECONDS_PER_MICROSECOND / span_ns
+        if not end:
+            reason = "no end reading"
+        elif None in values:
+            reason = "an edge reading was not measured"
+        elif None in reads:
+            reason = "an edge read's duration was not measured"
+        else:
+            fraction, increase, reason = stall_fraction(*values, span_ns, reads)
         metrics[metric] = {
             "start_availability": first["availability"] if first else None,
             "end_availability": last["availability"] if last else None,
             "increase_usec": increase,
             "stall_fraction": fraction,
+            "stall_fraction_null_reason": reason,
         }
     return {
         # No end reading: a call ended by cancellation is closed after the run stops.
@@ -254,8 +262,15 @@ def _model_server_cpu(
         "start_tick_ns": start_tick,
         "end_tick_ns": end_tick if end else None,
         "span_seconds": span_ns / 1e9 if span_ns is not None else None,
+        "read_seconds": {"start": reads[0], "end": reads[1]},
         "metrics": metrics,
     }
+
+
+def _measured(reading: dict | None) -> float | None:
+    if reading is None or reading.get("availability") != "measured":
+        return None
+    return reading["value"]
 
 
 def _final_round_expectation(evidence: dict) -> str:
@@ -555,7 +570,7 @@ def coverage_report(run_dir: Path) -> dict:
     for record in records:
         if record.get("record_type") != "resource_sample":
             continue
-        if record["metric"] in MODEL_CALL_COUNTER_NAMES:
+        if record["metric"] in MODEL_CALL_METRIC_NAMES:
             key = (
                 record["resource_id"],
                 record["service_id"],

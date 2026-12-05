@@ -9,19 +9,21 @@ journal back through the dataset pipeline's strict journal reader and computes v
 import threading
 
 import pytest
-from agent_test_doubles import SOLVE_MEAN, FakeLiveServer, ScriptedModel
+from agent_test_doubles import SOLVE_MEAN, FakeLiveServer
+from agentwatch_agent import model_server_cgroup
 from agentwatch_agent.config import RunLimits
 from agentwatch_agent.delivery import RetryPolicy
 from agentwatch_agent.model_server_cgroup import ModelServerCgroupSettings, PressureReading
 from agentwatch_agent.runner import AgentRunner
 from agentwatch_agent.tasks import load_task
 from agentwatch_data.replay_journal import read_journal
-from agentwatch_features import FEATURE_NAMES_V2, compute_feature_rows_v2, compute_feature_rows_v3
-from test_model_server_cgroup import ENDPOINT, docker_runner
-
-
-class PublishedModel(ScriptedModel):
-    endpoint = ENDPOINT
+from agentwatch_features import (
+    FEATURE_NAMES_V2,
+    compute_feature_rows_v2,
+    compute_feature_rows_v3,
+    live_v3,
+)
+from test_model_server_cgroup import PublishedModel, docker_runner
 
 
 class GrowingReader:
@@ -71,7 +73,8 @@ def test_every_model_call_gets_v3_model_server_inputs_and_nothing_else_does(tmp_
         # One request between the call's two reads: each gain over the same span in us.
         span_us = 2_000.0 / some
         assert 500.0 / full == pytest.approx(span_us)
-        assert len(row.model_server_sample_ids) == 4
+        # Two readings per metric, then the two reads' durations.
+        assert len(row.model_server_sample_ids) == 6
         # The bracket spans the call plus the reads around it.
         assert span_us >= row.timings.execution_seconds * 1e6
     for row in others:
@@ -88,3 +91,13 @@ def test_a_run_without_a_reader_still_gets_v3_rows_with_missing_inputs(tmp_path)
     rows = compute_feature_rows_v3(journal.events, journal.samples, 0.05).rows
     assert rows and all(row.model_server_sample_ids == [] for row in rows)
     assert {row.features.model_server_psi_stall_fraction for row in rows} == {None}
+
+
+def test_the_runner_and_the_features_declare_the_same_bounds_and_metrics():
+    # Neither package imports the other, so the declared values are compared here.
+    assert model_server_cgroup.MAX_READ_SHARE_OF_SPAN == live_v3.MAX_READ_SHARE_OF_SPAN == 0.10
+    assert model_server_cgroup.STALL_FRACTION_TOLERANCE == live_v3.STALL_FRACTION_TOLERANCE
+    assert live_v3.STALL_FRACTION_TOLERANCE == 0.05
+    counters = tuple(name for name, _unit in model_server_cgroup.MODEL_CALL_COUNTER_METRICS)
+    assert counters == live_v3.SERVER_METRICS
+    assert model_server_cgroup.READ_SECONDS_METRIC[0] == live_v3.SERVER_READ_SECONDS_METRIC

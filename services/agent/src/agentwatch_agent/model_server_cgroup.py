@@ -15,8 +15,11 @@ all (`full`) of the cgroup's runnable tasks waited for a CPU; the increase betwe
 readings covers that call, however short. These are bracketing counter readings on the call's
 edges, not samples on the sampling cadence.
 
-Each reading is two ResourceSamples (`some`, `full`) of the model call's own inference
-resource at one tick, taken just before the read. A reading that cannot be measured is still
+Each reading is three ResourceSamples of the model call's own inference resource at one tick:
+the `some` and `full` totals and the read's own duration. The tick is the midpoint of ticks
+taken just before and just after the read, so each total is placed within half the read's
+duration of when it was read; the duration lets consumers refuse brackets whose reads were
+slow against the call (`step-features-v3`, `coverage-v7`). A reading that cannot be measured is still
 emitted, with a reason, so an absent reading never looks like zero stall: `unavailable` when
 the container could not be resolved, the reader did not answer, the cgroup is gone, or the
 cgroup ID differs from the call's start reading (the container restarted during the call);
@@ -26,8 +29,10 @@ call ended by cancellation (closed later, at run end) has no end reading.
 """
 
 import http.client
+import ipaddress
 import json
 import math
+import re
 import statistics
 import subprocess
 import time
@@ -46,25 +51,38 @@ from agentwatch_agent.config import CONTRACT_VERSION
 from agentwatch_agent.docker_inspect import (
     Runner,
     container_document,
+    container_name,
     inspect_container,
     published_ports,
     serves_port,
 )
+from agentwatch_agent.stats import p95
 
 SOME_METRIC = ("inference.server_cgroup.cpu.psi.some.total_usec.v1", "microseconds")
 FULL_METRIC = ("inference.server_cgroup.cpu.psi.full.total_usec.v1", "microseconds")
-# Read together at both edges of every model call, in this order.
+READ_SECONDS_METRIC = ("inference.server_cgroup.read_seconds.v1", "seconds")
+# The cumulative counters read at both edges of every model call, in this order.
 MODEL_CALL_COUNTER_METRICS = (SOME_METRIC, FULL_METRIC)
-MODEL_CALL_COUNTER_NAMES = tuple(metric for metric, _unit in MODEL_CALL_COUNTER_METRICS)
-# Two readings (start and end) per model call, each one record per metric.
-RECORDS_PER_MODEL_CALL = 2 * len(MODEL_CALL_COUNTER_METRICS)
+# Every record one edge reading emits: the counters, then the read's duration.
+MODEL_CALL_METRICS = (*MODEL_CALL_COUNTER_METRICS, READ_SECONDS_METRIC)
+MODEL_CALL_METRIC_NAMES = tuple(metric for metric, _unit in MODEL_CALL_METRICS)
 # A read sits on the model call's path (its queue at the start, the next step's at the end),
 # so it is bounded tightly; the reader answers in about 0.5 ms on the WSL2 laptop.
 READ_TIMEOUT_SECONDS = 0.2
 MAX_REPLY_BYTES = 8192
 MAX_REASON_TEXT = 300
+# Declared 2026-12-05, before any reading was recorded (ADR 0022). A total is read somewhere
+# inside its read, so with midpoint ticks each edge is placed within half its read's duration.
+# A bracket whose two reads together exceed this share of its span is too uncertain: its stall
+# fraction could be off by more than half that share, so it is not used.
+MAX_READ_SHARE_OF_SPAN = 0.10
+# Above 1 + this, a stall fraction cannot come from read timing allowed by the share above.
+STALL_FRACTION_TOLERANCE = 0.05
+NANOSECONDS_PER_MICROSECOND = 1_000
 DEFAULT_CONTAINERS = {"ollama": "agentwatch-ollama-1", "vllm": "agentwatch-vllm-1"}
-CONTAINER_ID_LENGTH = 64
+CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
+# Hosts whose port is the Docker host's own: only then can a local container serve it.
+LOOPBACK_NAMES = frozenset({"localhost"})
 SCOPE = (
     "PSI of the model server container's own cgroup (every process in the container), read "
     "just before and just after each model call; it includes any competing request the "
@@ -74,15 +92,17 @@ SCOPE = (
 READER_ERRORS = {"not_found": "unavailable", "psi_unsupported": "unsupported"}
 
 Reading = tuple[float | None, str, str | None]
+NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 class ReadingUnavailable(Exception):
     """One reading could not be measured; `availability` says how, `reason` why."""
 
-    def __init__(self, availability: str, reason: str):
+    def __init__(self, availability: str, reason: str, *, timed_out: bool = False):
         super().__init__(reason)
         self.availability = availability
         self.reason = reason[:MAX_REASON_TEXT]
+        self.timed_out = timed_out
 
 
 @dataclass(frozen=True)
@@ -96,8 +116,7 @@ class ModelServerCgroupSettings:
         parts = urlsplit(self.reader_url)
         if parts.scheme != "http" or not parts.hostname or parts.path.strip("/"):
             raise ValueError("The cgroup reader URL must be http://host:port with no path")
-        if not self.container.strip():
-            raise ValueError("The model server container name must be nonblank")
+        container_name(self.container)
 
 
 @dataclass(frozen=True)
@@ -147,10 +166,18 @@ def parse_reply(body: bytes, container_id: str) -> PressureReading:
     return PressureReading(cgroup_id, some, _total(fields, "full"))
 
 
+def _timed_out(error: BaseException) -> bool:
+    return isinstance(error, TimeoutError) or isinstance(
+        getattr(error, "reason", None), TimeoutError
+    )
+
+
 def _reader_error(error: urllib.error.HTTPError) -> ReadingUnavailable:
     try:
         reply = json.loads(error.read(MAX_REPLY_BYTES))
-    except (OSError, ValueError):
+    # A truncated or broken error body (IncompleteRead is an HTTPException) only loses the
+    # reader's detail; the status still says the read failed.
+    except (OSError, ValueError, http.client.HTTPException):
         reply = None
     code = reply.get("error") if isinstance(reply, dict) else None
     detail = reply.get("detail") if isinstance(reply, dict) else None
@@ -172,9 +199,30 @@ def fetch_pressure(reader_url: str, container_id: str, timeout_seconds: float) -
     # URLError, timeouts and connection resets are OSErrors; a broken reply is HTTPException.
     except (OSError, http.client.HTTPException) as error:
         raise ReadingUnavailable(
-            "unavailable", f"cgroup reader did not answer ({type(error).__name__}: {error})"
+            "unavailable",
+            f"cgroup reader did not answer ({type(error).__name__}: {error})",
+            timed_out=_timed_out(error),
         ) from error
     return parse_reply(body, container_id)
+
+
+def endpoint_host(endpoint: str) -> str | None:
+    """The host a model endpoint URL names, lower case, or None when it names none."""
+    try:
+        return urlsplit(endpoint).hostname
+    except ValueError:
+        return None
+
+
+def is_loopback_host(host: str | None) -> bool:
+    if host is None:
+        return False
+    if host in LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def endpoint_port(endpoint: str) -> int | None:
@@ -194,10 +242,23 @@ def resolve_container(
 ) -> dict:
     """The container's identity for this run, or why its cgroup cannot be tied to the endpoint.
 
-    `status` is `resolved` only when `docker inspect` returned one running container with a full
-    ID that publishes the endpoint's port where loopback reaches it.
+    `status` is `resolved` only when the endpoint is on this host's loopback and `docker inspect`
+    returned one running container with a full ID that publishes the endpoint's port where
+    loopback reaches it. A remote endpoint is never resolved: a local container publishing the
+    same port number is not the server the run calls.
     """
-    base = {"container": settings.container, "endpoint_port": endpoint_port(endpoint)}
+    host = endpoint_host(endpoint)
+    base = {
+        "container": settings.container,
+        "endpoint_host": host,
+        "endpoint_port": endpoint_port(endpoint),
+    }
+    if not is_loopback_host(host):
+        reason = (
+            f"the model endpoint's host ({host}) is not loopback, so no local container's "
+            "cgroup can be tied to it"
+        )
+        return base | {"status": "unavailable", "reason": reason}
     inspected = inspect_container(settings.container, run)
     if inspected.executable is None:
         reason = "docker inspect failed: " + "; ".join(inspected.failures)
@@ -207,7 +268,7 @@ def resolve_container(
     state = document.get("State") if document is not None else None
     if (
         not isinstance(container_id, str)
-        or len(container_id) != CONTAINER_ID_LENGTH
+        or not CONTAINER_ID.fullmatch(container_id)
         or not isinstance(state, dict)
     ):
         reason = f"{inspected.executable}: docker inspect did not return one container's identity"
@@ -232,15 +293,44 @@ def resolve_container(
     return identity | {"status": "resolved", "reason": None}
 
 
+def stall_fraction(
+    start: float, end: float, span_ns: int, read_seconds: tuple[float, float]
+) -> tuple[float | None, float | None, str | None]:
+    """(fraction, increase in us, why the fraction is null) for one counter's edge readings.
+
+    The values are measured totals at two midpoint ticks `span_ns` apart; `read_seconds` are
+    the two reads' durations. The increase is kept whenever the counter did not decrease.
+    """
+    if end < start:
+        return None, None, "the counter decreased between the edges (a reset)"
+    increase = end - start
+    if span_ns <= 0:
+        return None, increase, "the edges have no span"
+    if sum(read_seconds) * NANOSECONDS_PER_SECOND > MAX_READ_SHARE_OF_SPAN * span_ns:
+        return (
+            None,
+            increase,
+            (f"the two reads took more than {MAX_READ_SHARE_OF_SPAN:.0%} of the span between them"),
+        )
+    fraction = increase * NANOSECONDS_PER_MICROSECOND / span_ns
+    if fraction > 1 + STALL_FRACTION_TOLERANCE:
+        return (
+            None,
+            increase,
+            f"the stall fraction {fraction:.3f} exceeds 1 + {STALL_FRACTION_TOLERANCE}",
+        )
+    return fraction, increase, None
+
+
 @dataclass(frozen=True)
 class EdgeReading:
     """What one edge reading recorded, for the model call's local evidence."""
 
-    tick_ns: int
+    tick_ns: int  # the midpoint of the read
     availability: str
     reason: str | None
     cgroup_id: int | None
-    read_wall_seconds: float
+    read_seconds: float | None  # None when no read was made (container not resolved)
 
     def as_dict(self) -> dict:
         return {
@@ -248,7 +338,7 @@ class EdgeReading:
             "availability": self.availability,
             "reason": self.reason,
             "cgroup_id": self.cgroup_id,
-            "read_wall_seconds": self.read_wall_seconds,
+            "read_seconds": self.read_seconds,
         }
 
 
@@ -280,28 +370,44 @@ class ModelServerCpuProbe:
         self.task_id = task_id
         self.clock = clock
         self.fetch = fetch
-        self._read_wall: list[float] = []
-        self._read_thread_cpu: list[float] = []
+        self._edge_wall: list[float] = []
+        self._edge_thread_cpu: list[float] = []
+        self._read_seconds: list[float] = []
+        self._timeouts = 0
         self._availability: dict[str, dict[str, int]] = {}
 
-    def _read(self) -> PressureReading:
+    def _read(self) -> tuple[PressureReading | ReadingUnavailable, int, int | None]:
+        """One read, between two ticks; the second tick is None when no read was made."""
+        before = self.clock.tick()
         if self.identity.get("status") != "resolved":
-            raise ReadingUnavailable(
-                "unavailable",
-                f"model server container not resolved: {self.identity.get('reason')}",
+            reason = f"model server container not resolved: {self.identity.get('reason')}"
+            return ReadingUnavailable("unavailable", reason), before, None
+        try:
+            result = self.fetch(
+                self.settings.reader_url, self.identity["container_id"], READ_TIMEOUT_SECONDS
             )
-        return self.fetch(
-            self.settings.reader_url, self.identity["container_id"], READ_TIMEOUT_SECONDS
-        )
+        except ReadingUnavailable as failure:
+            result = failure
+        return result, before, self.clock.tick()
 
     def _edge(self, start: EdgeReading | None) -> EdgeReading:
-        """Take one reading at a fresh tick and emit both metrics; `start` checks the cgroup."""
+        """Take one reading and emit its records at the read's midpoint tick.
+
+        `start` is the call's start reading, against which the end reading's cgroup is checked.
+        """
         wall_started, cpu_started = time.monotonic_ns(), time.thread_time_ns()
-        tick = self.clock.tick()
+        result, before, after = self._read()
         observed_at = self.clock.now()
+        tick = before if after is None else before + (after - before) // 2
+        read_seconds = None if after is None else (after - before) / NANOSECONDS_PER_SECOND
+        if read_seconds is not None:
+            self._read_seconds.append(read_seconds)
         cgroup_id = None
         try:
-            measured = self._read()
+            if isinstance(result, ReadingUnavailable):
+                self._timeouts += result.timed_out
+                raise result
+            measured = result
             cgroup_id = measured.cgroup_id
             if start is not None and start.cgroup_id is not None and cgroup_id != start.cgroup_id:
                 raise ReadingUnavailable(
@@ -317,8 +423,13 @@ class ModelServerCpuProbe:
             readings: list[Reading] = [(measured.some_total_usec, "measured", None), full]
         except ReadingUnavailable as failure:
             readings = [(None, failure.availability, failure.reason)] * 2
+        readings.append(
+            (None, "unavailable", "no read was made: the container was not resolved")
+            if read_seconds is None
+            else (read_seconds, "measured", None)
+        )
         for (metric, unit), (value, availability, reason) in zip(
-            MODEL_CALL_COUNTER_METRICS, readings, strict=True
+            MODEL_CALL_METRICS, readings, strict=True
         ):
             counts = self._availability.setdefault(metric, {})
             counts[availability] = counts.get(availability, 0) + 1
@@ -342,11 +453,10 @@ class ModelServerCpuProbe:
                     reason=reason,
                 )
             )
-        wall = (time.monotonic_ns() - wall_started) / 1e9
-        self._read_wall.append(wall)
-        self._read_thread_cpu.append((time.thread_time_ns() - cpu_started) / 1e9)
+        self._edge_wall.append((time.monotonic_ns() - wall_started) / NANOSECONDS_PER_SECOND)
+        self._edge_thread_cpu.append((time.thread_time_ns() - cpu_started) / NANOSECONDS_PER_SECOND)
         _value, availability, reason = readings[0]
-        return EdgeReading(tick, availability, reason, cgroup_id, wall)
+        return EdgeReading(tick, availability, reason, cgroup_id, read_seconds)
 
     def start(self) -> EdgeReading:
         """The reading just before a model call's step starts."""
@@ -357,22 +467,30 @@ class ModelServerCpuProbe:
         return self._edge(start)
 
     def summary(self) -> dict:
-        walls, cpu = self._read_wall, self._read_thread_cpu
+        walls, cpu, reads = self._edge_wall, self._edge_thread_cpu, self._read_seconds
         return {
             "status": "configured",
             "reader_url": self.settings.reader_url,
             "resource_id": self.resource.resource_id,
             "service_id": self.resource.service_id,
-            "metrics": list(MODEL_CALL_COUNTER_NAMES),
+            "metrics": list(MODEL_CALL_METRIC_NAMES),
             "scope": SCOPE,
             "read_timeout_seconds": READ_TIMEOUT_SECONDS,
             "identity": self.identity,
             "readings": len(walls),
             "availability_counts": self._availability,
+            # The reads alone, between their two ticks: what makes a bracket too wide to use.
+            "read_latency": {
+                "reads": len(reads),
+                "timeouts": self._timeouts,
+                "median_seconds": statistics.median(reads) if reads else None,
+                "p95_seconds": p95(reads),
+                "max_seconds": max(reads) if reads else None,
+            },
             "read_cost": {
                 "method": (
-                    "monotonic wall and runner-thread CPU per edge reading: the reader request, "
-                    "record validation and the journal write"
+                    "monotonic wall and runner-thread CPU per edge reading: the ticks, the "
+                    "reader request, record validation and the journal write"
                 ),
                 "wall_median_seconds": statistics.median(walls) if walls else None,
                 "wall_max_seconds": max(walls) if walls else None,

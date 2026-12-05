@@ -77,8 +77,8 @@ from agentwatch_agent.config import (
     DEFAULT_MODEL,
     DEFAULT_SAMPLING_INTERVAL_SECONDS,
     MODEL_BACKENDS,
-    READINGS_PER_MODEL_CALL,
     RunLimits,
+    model_call_records,
     validate_sample_budget,
 )
 from agentwatch_agent.coverage import CoverageError, coverage_report
@@ -87,6 +87,7 @@ from agentwatch_agent.delivery import (
     is_retryable,
     replay_journal,
 )
+from agentwatch_agent.docker_inspect import container_name
 from agentwatch_agent.errors import RunNotStarted
 from agentwatch_agent.experiment import (
     CONDITIONS,
@@ -104,7 +105,7 @@ from agentwatch_agent.host_identity import host_label
 from agentwatch_agent.model import ChatModel, OllamaChatModel, VllmChatModel
 from agentwatch_agent.model_server_cgroup import (
     DEFAULT_CONTAINERS,
-    MODEL_CALL_COUNTER_NAMES,
+    MODEL_CALL_METRIC_NAMES,
     ModelServerCgroupSettings,
 )
 from agentwatch_agent.optimization_experiment import ExperimentError, read_experiment
@@ -205,6 +206,14 @@ def cgroup_reader_url(value: str) -> str:
     if parsed.scheme != "http" or parsed.path.strip("/") or parsed.query or parsed.fragment:
         raise argparse.ArgumentTypeError(f"expected http://host:port with no path, got {value!r}")
     return checked
+
+
+def docker_container_name(value: str) -> str:
+    """A container name for `docker inspect`: nonblank and never read as an option."""
+    try:
+        return container_name(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def positive_seconds(value: str) -> float:
@@ -321,6 +330,7 @@ def add_model_server_cgroup_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         "--model-server-container",
+        type=docker_container_name,
         default=os.environ.get("AGENTWATCH_MODEL_SERVER_CONTAINER") or None,
         help="Container serving the model endpoint (default: agentwatch-ollama-1 or "
         "agentwatch-vllm-1, by backend)",
@@ -1370,9 +1380,10 @@ def capacity_sweep_command(args: argparse.Namespace) -> int:
                     gpm=args.gpm_file is not None,
                 )
             ),
-            limits.max_model_calls
-            * READINGS_PER_MODEL_CALL
-            * (len(MODEL_CALL_COUNTER_NAMES) if args.model_server_cgroup_reader else 0),
+            model_call_records(
+                limits.max_model_calls,
+                len(MODEL_CALL_METRIC_NAMES) if args.model_server_cgroup_reader else 0,
+            ),
         )
         sources = load_sweep_sources(args.source)
         for _task, plan in sources:

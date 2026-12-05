@@ -2,7 +2,8 @@
 
 Ticks are nanoseconds and counters microseconds, as the agent records them: a model server PSI
 gain of 500,000 us over a 2 s bracket is a stall fraction of 0.25. A model call is submitted at
-0.5 s, starts at 1 s and finishes at 3 s; the runner reads just before 1 s and just after 3 s.
+0.5 s, starts at 1 s and finishes at 3 s; the runner reads just before 1 s and just after 3 s,
+and records each read's duration (1 ms here unless a test says otherwise) at the same tick.
 """
 
 import pytest
@@ -16,7 +17,14 @@ from agentwatch_features import (
     compute_feature_rows_v2,
     compute_feature_rows_v3,
 )
-from agentwatch_features.live_v3 import MAX_EDGE_GAP_NS, SERVER_FEATURES, SERVER_METRICS
+from agentwatch_features.live_v3 import (
+    MAX_EDGE_GAP_NS,
+    MAX_READ_SHARE_OF_SPAN,
+    SERVER_FEATURES,
+    SERVER_METRICS,
+    SERVER_READ_SECONDS_METRIC,
+    STALL_FRACTION_TOLERANCE,
+)
 from pydantic import ValidationError
 from test_live_features_v2 import (
     FINISH_NS,
@@ -44,6 +52,20 @@ def reading(tick_ns, value, metric=SOME, availability="measured", **changes):
     )
 
 
+def read_at(tick_ns, seconds=0.001, availability="measured"):
+    """The duration of the read whose midpoint is `tick_ns`."""
+    return reading(tick_ns, seconds, SERVER_READ_SECONDS_METRIC, availability, unit="seconds")
+
+
+def with_reads(samples):
+    """`samples` plus a 1 ms read duration at each model server reading's tick lacking one."""
+    timed = {s.tick_ns for s in samples if s.metric == SERVER_READ_SECONDS_METRIC}
+    ticks = sorted(
+        {s.tick_ns for s in samples if s.metric in SERVER_METRICS and s.resource_id == SERVER[0]}
+    )
+    return list(samples) + [read_at(tick) for tick in ticks if tick not in timed]
+
+
 def call(step_id="model-call-1", **ticks):
     return completed(step_id, step_type="model_call", submitted=SUBMITTED_NS, **ticks)
 
@@ -58,8 +80,12 @@ def bracket(some=(1_000_000.0, 1_500_000.0), full=(400_000.0, 600_000.0)):
     ]
 
 
-def row_for(samples, events=None) -> FeatureRowV3:
-    return compute_feature_row_v3(events or call(), samples, 0.25)
+def row_for(samples, events=None, *, reads=True) -> FeatureRowV3:
+    return compute_feature_row_v3(events or call(), with_reads(samples) if reads else samples, 0.25)
+
+
+def rows_for(events, samples, **options):
+    return compute_feature_rows_v3(events, with_reads(samples), 0.25, **options)
 
 
 def server_values(row):
@@ -76,13 +102,13 @@ def test_v3_appends_two_model_server_features_to_v2_in_order():
 
 
 def test_a_model_call_is_bracketed_by_its_own_edge_readings():
-    samples = bracket()
+    samples = with_reads(bracket())
     row = row_for(samples)
     span_us = (AFTER_FINISH_NS - BEFORE_START_NS) / 1_000
     assert row.feature_version == "step-features-v3"
     assert server_values(row) == (500_000 / span_us, 200_000 / span_us)
-    # Per metric in SERVER_METRICS order: its start, then its end reading.
-    assert row.model_server_sample_ids == [samples[i].sample_id for i in (0, 2, 1, 3)]
+    # Per metric in SERVER_METRICS order its start and end reading, then the two reads.
+    assert row.model_server_sample_ids == [samples[i].sample_id for i in (0, 2, 1, 3, 4, 5)]
     # The readings are neither v1 window samples nor v2 counters.
     assert row.source_sample_ids == [] and row.counter_sample_ids == []
 
@@ -174,13 +200,13 @@ def test_a_start_reading_too_long_before_the_start_gives_null():
 @pytest.mark.parametrize("position", [0, 2])
 @pytest.mark.parametrize("availability", ["unavailable", "unsupported", "malformed"])
 def test_an_unmeasured_edge_reading_gives_null_not_zero(availability, position):
-    samples = bracket()
+    samples = with_reads(bracket())
     samples[position] = reading(samples[position].tick_ns, None, SOME, availability)
     row = row_for(samples)
     assert row.features.model_server_psi_stall_fraction is None
     # The other metric's own readings are unaffected.
     assert row.features.model_server_psi_full_stall_fraction is not None
-    assert row.model_server_sample_ids == [samples[1].sample_id, samples[3].sample_id]
+    assert row.model_server_sample_ids == [samples[i].sample_id for i in (1, 3, 4, 5)]
 
 
 def test_a_kernel_without_full_lines_leaves_only_full_missing():
@@ -232,17 +258,23 @@ def test_consecutive_calls_each_use_only_their_own_readings():
         started=second_start,
         finished=second_finish,
     )
-    samples = [
-        reading(BEFORE_START_NS, 0.0),
-        reading(AFTER_FINISH_NS, 1_000.0),
-        reading(second_start - 1_000, 1_000.0),
-        reading(second_finish + 1_000, 1_000_000.0),
+    samples = with_reads(
+        [
+            reading(BEFORE_START_NS, 0.0),
+            reading(AFTER_FINISH_NS, 1_000.0),
+            reading(second_start - 1_000, 1_000.0),
+            reading(second_finish + 1_000, 900_000.0),
+        ]
+    )
+    rows = {r.step_id: r for r in rows_for(first + second, samples).rows}
+    assert rows["model-call-1"].model_server_sample_ids == [
+        samples[i].sample_id for i in (0, 1, 4, 5)
     ]
-    rows = {r.step_id: r for r in compute_feature_rows_v3(first + second, samples, 0.25).rows}
-    assert rows["model-call-1"].model_server_sample_ids == [s.sample_id for s in samples[:2]]
-    assert rows["model-call-2"].model_server_sample_ids == [s.sample_id for s in samples[2:]]
+    assert rows["model-call-2"].model_server_sample_ids == [
+        samples[i].sample_id for i in (2, 3, 6, 7)
+    ]
     # A missing end reading of the second call never borrows a later reading.
-    lost_end = compute_feature_rows_v3(first + second, samples[:3], 0.25).rows
+    lost_end = rows_for(first + second, samples[:3]).rows
     assert {r.step_id: server_values(r)[0] is None for r in lost_end} == {
         "model-call-1": False,
         "model-call-2": True,
@@ -252,9 +284,15 @@ def test_consecutive_calls_each_use_only_their_own_readings():
 def test_model_calls_awaiting_their_end_reading_are_listed():
     events = completed("tool-1") + call()
     start_only = bracket()[:2]
-    result = compute_feature_rows_v3(events, start_only, 0.25)
+    result = rows_for(events, start_only)
     assert result.open_bracket_step_ids == ["model-call-1"]
-    assert compute_feature_rows_v3(events, bracket(), 0.25).open_bracket_step_ids == []
+    assert rows_for(events, bracket()).open_bracket_step_ids == []
+    # A model call that never started has no bracket to close.
+    unstarted = completed("tool-1") + [
+        event("model-call-1", 0, "queued", step_type="model_call"),
+        event("model-call-1", 1, "cancelled", step_type="model_call"),
+    ]
+    assert rows_for(unstarted, start_only).open_bracket_step_ids == []
     # Without model server readings nothing waits for one; v2's waiting steps still wait.
     v2_waiting = [counter(START_NS, 0.0, HOST)]
     result = compute_feature_rows_v3(events, v2_waiting, 0.25)
@@ -273,7 +311,9 @@ def test_v3_row_round_trips_and_rejects_inconsistent_model_server_features():
         {"features": payload["features"] | {"model_server_psi_stall_fraction": -0.1}},
         {"features": payload["features"] | {"model_server_psi_full_stall_fraction": float("nan")}},
         {"model_server_sample_ids": []},
-        {"model_server_sample_ids": payload["model_server_sample_ids"][:1] * 4},
+        {"model_server_sample_ids": payload["model_server_sample_ids"][:1] * 6},
+        {"model_server_sample_ids": payload["model_server_sample_ids"][:4]},
+        {"features": payload["features"] | {"model_server_psi_stall_fraction": 1.2}},
         {"step_type": "tool"},
         {"feature_version": "step-features-v2"},
     ]
@@ -282,12 +322,59 @@ def test_v3_row_round_trips_and_rejects_inconsistent_model_server_features():
             FeatureRowV3.model_validate(payload | change)
 
 
-def test_an_overflowing_model_server_rate_is_invalid_evidence_for_its_step_only():
+def test_an_overflowing_model_server_gain_is_null_not_invalid():
+    # A 1e308 us gain has no finite rate: far outside [0, 1 + tolerance], so it is not kept.
     events = call("model-call-1") + completed("tool-1")
     samples = [reading(BEFORE_START_NS, 0.0), reading(AFTER_FINISH_NS, 1e308)]
-    with pytest.raises(ValueError):
-        compute_feature_rows_v3(events, samples, 0.25)
-    result = compute_feature_rows_v3(events, samples, 0.25, isolate_invalid_steps=True)
-    assert [row.step_id for row in result.rows] == ["tool-1"]
-    assert result.invalid_step_ids == ["model-call-1"]
+    result = rows_for(events, samples)
+    assert result.invalid_step_ids == []
+    rows = {row.step_id: row for row in result.rows}
+    assert server_values(rows["model-call-1"]) == (None, None)
     assert compute_feature_rows_v3([], [], 0.25).rows == []
+
+
+SPAN_NS = AFTER_FINISH_NS - BEFORE_START_NS  # 2.002 s
+
+
+@pytest.mark.parametrize(
+    ("start_read", "end_read", "kept"),
+    [
+        (0.001, 0.001, True),
+        # Together just under MAX_READ_SHARE_OF_SPAN of the 2.002 s span: still used.
+        (0.1, 0.1, True),
+        (0.001, 0.19, True),
+        # Under contention the end read reaches the 0.2 s timeout: too uncertain here.
+        (0.001, 0.2, False),
+        (0.15, 0.15, False),
+    ],
+)
+def test_a_bracket_whose_reads_are_slow_against_its_span_is_null(start_read, end_read, kept):
+    assert MAX_READ_SHARE_OF_SPAN * SPAN_NS / 1e9 == pytest.approx(0.2002)
+    samples = bracket() + [read_at(BEFORE_START_NS, start_read), read_at(AFTER_FINISH_NS, end_read)]
+    some, full = server_values(row_for(samples))
+    assert (some is not None, full is not None) == (kept, kept)
+
+
+@pytest.mark.parametrize("missing", ["absent", "unavailable"])
+def test_a_bracket_without_measured_read_durations_is_null(missing):
+    reads = [] if missing == "absent" else [read_at(BEFORE_START_NS, None, "unavailable")]
+    row = row_for(bracket() + reads + [read_at(AFTER_FINISH_NS)], reads=False)
+    assert server_values(row) == (None, None) and row.model_server_sample_ids == []
+
+
+@pytest.mark.parametrize(
+    ("fraction", "kept"),
+    [
+        (1.0, True),
+        (1 + STALL_FRACTION_TOLERANCE - 1e-9, True),
+        (1 + STALL_FRACTION_TOLERANCE + 1e-6, False),
+        (1.3, False),
+    ],
+)
+def test_a_stall_fraction_above_one_plus_the_tolerance_is_null(fraction, kept):
+    gain = fraction * SPAN_NS / 1_000
+    row = row_for(bracket(some=(0.0, gain), full=(0.0, 0.0)))
+    value = row.features.model_server_psi_stall_fraction
+    assert (value is not None) == kept
+    if kept:
+        assert value == pytest.approx(fraction)
