@@ -20,7 +20,7 @@ import math
 import sys
 import tomllib
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -139,12 +139,12 @@ def outside_train_range(train: dict, present: list[float]) -> dict | None:
     }
 
 
-def gain_shares(booster) -> dict[str, float | None]:
-    """Each feature's share of the booster's total split gain, in FEATURES order; every share
-    is None when the booster recorded no gain."""
+def gain_shares(booster, inputs: Sequence[str] = FEATURES) -> dict[str, float | None]:
+    """Each input's share of the booster's total split gain, in `inputs` order (the pair's
+    inputs; FEATURES unless given); every share is None when the booster recorded no gain."""
     names = list(booster.feature_name())
-    if sorted(names) != sorted(FEATURES):
-        raise AvailabilityError(f"The classifier's features {names} are not {list(FEATURES)}")
+    if sorted(names) != sorted(inputs):
+        raise AvailabilityError(f"The classifier's features {names} are not {list(inputs)}")
     values = [float(value) for value in booster.feature_importance(importance_type=GAIN_IMPORTANCE)]
     gains = dict(zip(names, values, strict=True))
     for name, value in gains.items():
@@ -152,8 +152,8 @@ def gain_shares(booster) -> dict[str, float | None]:
             raise AvailabilityError(f"The classifier's gain for {name} is {value!r}, not >= 0")
     total = sum(gains.values())
     if total <= 0:
-        return dict.fromkeys(FEATURES)
-    return {name: float(gains[name]) / total for name in FEATURES}
+        return dict.fromkeys(inputs)
+    return {name: float(gains[name]) / total for name in inputs}
 
 
 def held_out_flags(train: dict, held_out: dict) -> list[str]:
@@ -196,13 +196,15 @@ def availability_report(
     gain: Mapping[str, float | None],
     *,
     train_not_classified: int = 0,
+    inputs: Sequence[str] = FEATURES,
 ) -> dict:
-    """The comparison body: row counts and one entry per feature, by gain share."""
-    if set(gain) != set(FEATURES):
+    """The comparison body: row counts and one entry per model input (`inputs`, the pair's
+    inputs; FEATURES unless given), by gain share."""
+    if set(gain) != set(inputs):
         raise AvailabilityError(f"The gain shares name {sorted(gain)}, not the model's features")
     groups = by_configuration(held_out)
     features = []
-    for name in FEATURES:
+    for name in inputs:
         described = describe_feature(train, name)
         features.append(
             {
@@ -339,9 +341,11 @@ def run(
     if overlap:
         raise AvailabilityError(f"held-out steps appear in the split: {', '.join(overlap)}")
     train = [row for row in splits["train"] if row.get("label_resource") in model.class_order]
-    gain = gain_shares(model.booster)
+    gain = gain_shares(model.booster, model.inputs)
     not_classified = len(splits["train"]) - len(train)
-    report = availability_report(train, rows, gain, train_not_classified=not_classified) | {
+    report = availability_report(
+        train, rows, gain, train_not_classified=not_classified, inputs=model.inputs
+    ) | {
         "model": {"frozen": model.identity},
         "split": split_identity(split),
         "truths": {

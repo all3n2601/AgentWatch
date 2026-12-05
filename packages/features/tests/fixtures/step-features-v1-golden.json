@@ -1,0 +1,202 @@
+[
+  {
+    "contract_version": "live-contracts-v1",
+    "record_type": "feature_row",
+    "run_id": "00000000-0000-4000-8000-000000000002",
+    "task_id": "fixture-task-v2",
+    "step_id": "cancelled-1",
+    "step_type": "tool",
+    "feature_version": "step-features-v1",
+    "source_event_ids": [
+      "056305c2-b4cd-5f72-9eb6-927599312156",
+      "44f7c5ae-56ff-540b-8960-c70abb082094"
+    ],
+    "source_sample_ids": [],
+    "window": {
+      "clock_id": "clock-1",
+      "started_tick_ns": null,
+      "finished_tick_ns": null
+    },
+    "timings": {
+      "queue_seconds": null,
+      "execution_seconds": null,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null
+    },
+    "telemetry": {
+      "status": "missing",
+      "sample_count": 0,
+      "coverage": null,
+      "declared_interval_seconds": 0.25,
+      "observed_interval_seconds": null
+    },
+    "features": {
+      "queue_seconds": null,
+      "execution_seconds": null,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null,
+      "queue_fraction": null,
+      "cpu_pressure_max_avg10": null,
+      "cpu_pressure_available": false,
+      "cgroup_throttled_usec_delta": null,
+      "cgroup_available": false,
+      "telemetry_sample_count": 0,
+      "telemetry_coverage": null
+    }
+  },
+  {
+    "contract_version": "live-contracts-v1",
+    "record_type": "feature_row",
+    "run_id": "00000000-0000-4000-8000-000000000002",
+    "task_id": "fixture-task-v2",
+    "step_id": "model-1",
+    "step_type": "model_call",
+    "feature_version": "step-features-v1",
+    "source_event_ids": [
+      "41e86228-38a5-5b19-af35-444086a6a0c4",
+      "3b432235-334d-5ccd-944e-6fed94c18106",
+      "05dc3121-0bb8-52a0-abd7-fcb725f1453a"
+    ],
+    "source_sample_ids": [],
+    "window": {
+      "clock_id": "clock-1",
+      "started_tick_ns": 1000000000,
+      "finished_tick_ns": 3000000000
+    },
+    "timings": {
+      "queue_seconds": 1.0,
+      "execution_seconds": 2.0,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null
+    },
+    "telemetry": {
+      "status": "empty",
+      "sample_count": 0,
+      "coverage": null,
+      "declared_interval_seconds": 0.25,
+      "observed_interval_seconds": null
+    },
+    "features": {
+      "queue_seconds": 1.0,
+      "execution_seconds": 2.0,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null,
+      "queue_fraction": 0.3333333333333333,
+      "cpu_pressure_max_avg10": null,
+      "cpu_pressure_available": false,
+      "cgroup_throttled_usec_delta": null,
+      "cgroup_available": false,
+      "telemetry_sample_count": 0,
+      "telemetry_coverage": null
+    }
+  },
+  {
+    "contract_version": "live-contracts-v1",
+    "record_type": "feature_row",
+    "run_id": "00000000-0000-4000-8000-000000000002",
+    "task_id": "fixture-task-v2",
+    "step_id": "tool-1",
+    "step_type": "tool",
+    "feature_version": "step-features-v1",
+    "source_event_ids": [
+      "066d99e7-dc3f-5df8-9b9e-a3ab56e9df4b",
+      "2872f17e-d7f7-5978-9644-6e797efb9a2a",
+      "4e61d1b6-ba46-5361-84f2-2701f9126c41"
+    ],
+    "source_sample_ids": [
+      "3ba1b16d-0db9-539f-966c-f41ac7e4102c",
+      "d2ca3eab-3df5-5bc2-a2ff-8d613c33f334",
+      "92282c84-e97a-5e22-8f0a-d02fb101c2e5",
+      "b2ce993f-104b-5f88-94b9-c359e19c3646",
+      "7c7e4301-0846-5e78-b826-c46eb8e93838",
+      "d2306f43-2313-58b4-80cb-560c54f6c336",
+      "b447cb1b-6dc7-567d-b0b1-3b0ce9182e76",
+      "3ca15d7c-8024-5060-8fc3-833e4fbdb879",
+      "9dd9a2f4-4bc7-5add-a4cc-573744a7472b",
+      "7aa645fa-ee26-56b5-84f3-7ce7501f5f38",
+      "4f1d5537-7817-5177-8bcd-74920b677b59",
+      "3764af98-f645-5542-ac95-8b454b75506b",
+      "0f1e5266-cfb8-5bfe-ac46-fa9f0bd041da",
+      "007c11cc-67f4-5f19-b5c1-7e59b133ba73",
+      "7ecdce43-d8e6-58e3-8036-e5d6f7804441",
+      "628d427d-b44a-55a0-8317-19a29c96d300"
+    ],
+    "window": {
+      "clock_id": "clock-1",
+      "started_tick_ns": 1000000000,
+      "finished_tick_ns": 3000000000
+    },
+    "timings": {
+      "queue_seconds": 1.0,
+      "execution_seconds": 2.0,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null
+    },
+    "telemetry": {
+      "status": "present",
+      "sample_count": 8,
+      "coverage": 1.0,
+      "declared_interval_seconds": 0.25,
+      "observed_interval_seconds": 0.25
+    },
+    "features": {
+      "queue_seconds": 1.0,
+      "execution_seconds": 2.0,
+      "duration_seconds": 3.0,
+      "cpu_seconds": null,
+      "queue_fraction": 0.3333333333333333,
+      "cpu_pressure_max_avg10": 90.0,
+      "cpu_pressure_available": true,
+      "cgroup_throttled_usec_delta": null,
+      "cgroup_available": false,
+      "telemetry_sample_count": 8,
+      "telemetry_coverage": 1.0
+    }
+  },
+  {
+    "contract_version": "live-contracts-v1",
+    "record_type": "feature_row",
+    "run_id": "00000000-0000-4000-8000-000000000002",
+    "task_id": "fixture-task-v2",
+    "step_id": "tool-short",
+    "step_type": "tool",
+    "feature_version": "step-features-v1",
+    "source_event_ids": [
+      "bbb19e49-5ca1-5e04-83d6-c3ae9eeeea40",
+      "59f673b9-8b87-5d1f-9959-28a84e8cf2ee",
+      "e835dbfd-a96d-5462-ba95-987c96857653"
+    ],
+    "source_sample_ids": [],
+    "window": {
+      "clock_id": "clock-1",
+      "started_tick_ns": 1100000000,
+      "finished_tick_ns": 1200000000
+    },
+    "timings": {
+      "queue_seconds": 1.1,
+      "execution_seconds": 0.1,
+      "duration_seconds": 1.2,
+      "cpu_seconds": null
+    },
+    "telemetry": {
+      "status": "no_overlap",
+      "sample_count": 0,
+      "coverage": null,
+      "declared_interval_seconds": 0.25,
+      "observed_interval_seconds": null
+    },
+    "features": {
+      "queue_seconds": 1.1,
+      "execution_seconds": 0.1,
+      "duration_seconds": 1.2,
+      "cpu_seconds": null,
+      "queue_fraction": 0.9166666666666667,
+      "cpu_pressure_max_avg10": null,
+      "cpu_pressure_available": false,
+      "cgroup_throttled_usec_delta": null,
+      "cgroup_available": false,
+      "telemetry_sample_count": 0,
+      "telemetry_coverage": null
+    }
+  }
+]

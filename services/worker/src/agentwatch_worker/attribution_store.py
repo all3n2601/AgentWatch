@@ -4,7 +4,8 @@ A row holds one terminal step's attribution record (`build_attribution`) for one
 and one serving key: the rules version plus the served model's state, reason and identity. A new
 rules file or model pair therefore appends rows beside the old ones instead of rewriting them.
 A stored record is never rewritten. When a later pass would compute a different feature row
-for the same step (a late sample inside its window), only `evidence_changed` is set. A row
+for the same step (a late sample inside its window, or a counter reading that bounds the step
+arriving after it was scored), only `evidence_changed` is set. A row
 written before its run closed is audited once after the close (`evidence_audited`): by the
 pass that follows the close or, if that pass failed, by the next read.
 
@@ -23,7 +24,7 @@ from uuid import UUID
 
 from agentwatch_attribution.hashing import canonical_sha256
 from agentwatch_attribution.rules import Rules
-from agentwatch_features import FEATURE_VERSION, FeatureRow
+from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2
 from agentwatch_sdk.live import TERMINAL_STATES
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -62,7 +63,15 @@ class StoredRow:
     """What a stored attribution row says about the evidence it was computed from."""
 
     sample_ids: frozenset[str]
+    # The step-features-v2 bracketing counter readings (empty in a row stored without them).
+    counter_sample_ids: frozenset[str]
     evidence_audited: bool
+
+    def same_evidence(self, row: FeatureRowV2) -> bool:
+        """Whether the row was computed from the same window samples and counter brackets."""
+        return {str(sample) for sample in row.source_sample_ids} == self.sample_ids and {
+            str(sample) for sample in row.counter_sample_ids
+        } == self.counter_sample_ids
 
 
 class AttributionStore:
@@ -109,7 +118,12 @@ class AttributionStore:
         the run is closed, those whose stored row is not yet audited, so a late sample inside a
         stored step's window is noticed. Every pass on a closed run audits what is left, so a
         failed pass is retried by the next one. While the run is open a pass costs only the
-        pending steps. The feature read takes no lock on the run row
+        pending steps. A step is also left pending, while the run is open, until every usable
+        counter stream on its clock has a reading at or after its finish, or that stream's own
+        source has a reading `CLOSING_READING_WAIT_INTERVALS` declared sampling intervals past
+        the finish (`open_bracket_step_ids`). A clock without usable counter streams never
+        waits; a run without a declared interval, or a source that stops entirely, waits until
+        the run closes. A step stored after the wait keeps whatever brackets closed. The feature read takes no lock on the run row
         (`live_feature_rows(lock=False)`), so neither a long pass nor a poll delays ingest.
 
         All pending rows are scored in one model call, outside any transaction. They are then
@@ -152,13 +166,19 @@ class AttributionStore:
                     len(features.invalid_step_ids),
                 )
             new_rows, changed, unchanged = [], [], []
+            # Until the run closes, a step whose counter brackets may still close stays pending:
+            # its counter inputs would be null only because the reading after its finish has not
+            # arrived, where the training rows, read from whole journals, had them. The wait is
+            # bounded in sampling intervals of the counter's own source when the run declares an
+            # interval and that source keeps reporting; otherwise only the run's close ends it.
+            waiting = set() if closed else set(features.open_bracket_step_ids)
             for row in features.rows:
                 known = stored.get(row.step_id)
                 if known is None:
-                    new_rows.append(row)
+                    if row.step_id not in waiting:
+                        new_rows.append(row)
                 elif row.step_id in unaudited:
-                    same = {str(sample) for sample in row.source_sample_ids} == known.sample_ids
-                    (unchanged if same else changed).append(row.step_id)
+                    (unchanged if known.same_evidence(row) else changed).append(row.step_id)
             if changed or unchanged:
                 with self.transaction(conn):
                     self.mark_audited(conn, run_id, changed, unchanged)
@@ -168,7 +188,7 @@ class AttributionStore:
         self,
         conn: Connection,
         run_id: UUID,
-        rows: list[FeatureRow],
+        rows: list[FeatureRowV2],
         steps: dict[str, StepState],
         *,
         audited: bool,
@@ -224,12 +244,12 @@ class AttributionStore:
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION,
+                    FEATURE_VERSION_V2,
                     self.serving_key,
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION,
+                    FEATURE_VERSION_V2,
                     self.serving_key,
                 ),
             ).fetchone()
@@ -321,12 +341,15 @@ class AttributionStore:
         """The stored rows of this serving key and feature version, by step."""
         rows = conn.execute(
             "SELECT step_id,evidence_audited,"
-            "record->'feature_row'->'source_sample_ids' AS samples "
+            "record->'feature_row'->'source_sample_ids' AS samples,"
+            "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters "
             "FROM live_step_attributions WHERE run_id=%s AND serving_key=%s AND feature_version=%s",
-            (run_id, self.serving_key, FEATURE_VERSION),
+            (run_id, self.serving_key, FEATURE_VERSION_V2),
         ).fetchall()
         return {
-            row["step_id"]: StoredRow(frozenset(row["samples"]), row["evidence_audited"])
+            row["step_id"]: StoredRow(
+                frozenset(row["samples"]), frozenset(row["counters"]), row["evidence_audited"]
+            )
             for row in rows
         }
 
@@ -341,14 +364,14 @@ class AttributionStore:
             "UPDATE live_step_attributions SET evidence_audited=true,"
             "evidence_changed=evidence_changed OR step_id=ANY(%s) WHERE run_id=%s "
             "AND step_id=ANY(%s) AND feature_version=%s AND serving_key=%s",
-            (changed, run_id, [*changed, *unchanged], FEATURE_VERSION, self.serving_key),
+            (changed, run_id, [*changed, *unchanged], FEATURE_VERSION_V2, self.serving_key),
         )
 
     def insert(
         self,
         conn: Connection,
         run_id: UUID,
-        row: FeatureRow,
+        row: FeatureRowV2,
         record: dict[str, object],
         step_terminal_received_at: datetime,
         audited: bool,

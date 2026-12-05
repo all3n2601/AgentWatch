@@ -269,6 +269,66 @@ def test_explore_writes_apart_from_evaluated_results_and_marks_the_run(tmp_path)
     assert statuses == ["evaluated", "exploratory"]
 
 
+def test_an_evaluated_report_carries_the_recorded_uses_of_its_test_tasks(tmp_path):
+    """No code enforces the contract's cap on evaluations per test split, so each evaluated
+    report says how often its test tasks were already evaluated; an exploratory one scores no
+    test rows and says nothing."""
+    output = tmp_path / "out"
+    run(tmp_path / "split.json", output, loader=loader_for([], SPLITS), **tracking(tmp_path))
+    uses = read(output / "report.json")["test_split_uses"]
+    assert uses["split"] == "split"
+    assert uses["test_task_groups"] == sorted({row["task_id"] for row in SPLITS["test"]})
+    assert uses["recorded_on_this_split"] == 0
+    assert uses["max_promotion_evaluations_per_test_split"] == 5
+    assert uses["cap_enforced"] is False
+    assert uses["evidence"] == "held_out"
+
+    run(
+        tmp_path / "split.json",
+        output,
+        explore=True,
+        loader=loader_for([], SPLITS),
+        **tracking(tmp_path),
+    )
+    assert "test_split_uses" not in read(output / "exploratory" / "report.json")
+
+
+def test_the_report_counts_missing_inputs_per_labelled_class_of_the_test_rows(tmp_path):
+    output = tmp_path / "out"
+    run(tmp_path / "split.json", output, loader=loader_for([], SPLITS), **tracking(tmp_path))
+    by_class = read(output / "report.json")["metrics"]["missing_features"]["by_class"]
+    test = SPLITS["test"]
+    assert {label: block["steps"] for label, block in by_class.items()} == {
+        label: sum(row["label_resource"] == label for row in test)
+        for label in {row["label_resource"] for row in test}
+    }
+    for label, block in by_class.items():
+        rows = [row for row in test if row["label_resource"] == label]
+        assert block["missing_each_feature"]["cpu_pressure_max_avg10"] == sum(
+            row["cpu_pressure_max_avg10"] is None for row in rows
+        )
+        assert block["missing_each_feature"]["queue_seconds"] == 0
+
+
+def test_a_malformed_test_split_ledger_is_a_configuration_error(tmp_path, capsys):
+    ledger = tmp_path / "test-split-uses.toml"
+    ledger.write_text('version = "v"\n')
+    arguments = ["--split", str(tmp_path / "split.json"), "--output", str(tmp_path / "out")]
+    assert main([*arguments, "--test-split-uses", str(ledger)]) == 2
+    assert "at least one" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    # An exploratory run scores no test rows, so it never reads the ledger.
+    outcome = run(
+        tmp_path / "split.json",
+        tmp_path / "out",
+        explore=True,
+        ledger_path=ledger,
+        loader=loader_for([], SPLITS),
+        **tracking(tmp_path),
+    )
+    assert outcome.status == "exploratory"
+
+
 def test_an_evaluated_run_logs_none_of_the_exploratory_files(tmp_path):
     output = tmp_path / "out"
     loader = loader_for([], SPLITS)

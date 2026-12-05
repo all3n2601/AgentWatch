@@ -1,9 +1,9 @@
-"""Frozen `split-v2`, `split-v3` and `split-v4` assignments and the independence checks.
+"""Frozen `split-v2` to `split-v5` assignments and the independence checks.
 
 splits.make_split and splits.load_split partition with partition_v2 when the evaluation
 contract selects `split-v2` (eval-contract-v2) and with partition_v3 for `split-v3`
-(eval-contract-v3) and `split-v4` (eval-contract-v4); eval-contract-v1 names no method, so its
-`split-v1` splits are unchanged.
+(eval-contract-v3), `split-v4` (eval-contract-v4) and `split-v5` (eval-contract-v5);
+eval-contract-v1 names no method, so its `split-v1` splits are unchanged.
 In both, the assignment file's declared test task groups and held-out injection methods go to
 test, and every other group keeps its `split-v1` hash position (split_positions), so new tasks
 never move frozen ones.
@@ -23,6 +23,11 @@ split-v4 (split-assignment-v4.toml) keeps every split-v3 rule and changes only t
 file: it declares more test task groups, so test holds more than one task. Its validation
 experiments keep their `split-v3:<experiment>` hash positions, so an experiment of a task that
 split-v3 trained on lands in the same split under both.
+
+split-v5 (split-assignment-v5.toml) is split-v4 with `feature_versions` naming
+`step-features-v2` instead of `step-features-v1` (ADR 0020): the same tasks, methods and sweeps
+are placed by the same rules, so a step-features-v2 row lands where its step-features-v1 row
+did under split-v4.
 """
 
 import hashlib
@@ -40,15 +45,16 @@ ASSIGNMENT_KEYS = {"version", "held_out_injection_methods", "test_task_groups"}
 VERSION = "split-v2"
 VERSION_V3 = "split-v3"
 VERSION_V4 = "split-v4"
+VERSION_V5 = "split-v5"
 # Assignment versions partitioned by partition_v3's rules.
-V3_RULES = (VERSION_V3, VERSION_V4)
+V3_RULES = (VERSION_V3, VERSION_V4, VERSION_V5)
 ASSIGNMENT_KEYS_V3 = ASSIGNMENT_KEYS | {"feature_versions", "held_out_protocol"}
 PROTOCOL_KEYS = {"version", "sha256"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 MIXED = "mixed"
 INDEPENDENCE_KEYS = ("task_group", "run_id", "plan_sha256")
-# split-v3 and split-v4 validation take experiments of training tasks, so those two may share
-# a task.
+# split-v3 and later validation take experiments of training tasks, so those two may share a
+# task.
 TRAINING_SPLITS = ("train", "validation")
 
 
@@ -62,7 +68,7 @@ class Assignment:
     held_out_injection_methods: tuple[str, ...]
     test_task_groups: tuple[str, ...]
     sha256: str  # first 8 hex digits of the canonical hash of the parsed file
-    # split-v3 and split-v4 only; empty under split-v2, which splits every row.
+    # split-v3 and later only; empty under split-v2, which splits every row.
     feature_versions: tuple[str, ...] = ()
     held_out_protocol_version: str | None = None
     held_out_protocol_sha256: tuple[str, ...] = ()
@@ -281,7 +287,8 @@ def validation_share(fractions: dict[str, float]) -> float:
 
 
 def experiment_position(experiment: str) -> float:
-    # Salted with split-v3 under split-v4 too, so the two place an experiment alike.
+    # Salted with split-v3 under split-v4 and split-v5 too, so all three place an experiment
+    # alike.
     digest = hashlib.sha256(f"{VERSION_V3}:{experiment}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
 
@@ -375,7 +382,7 @@ def require_held_out_methods_in_test(rows: list[dict], assignment: Assignment) -
 def partition_v3(
     rows: list[dict], assignment: Assignment, fractions: dict[str, float]
 ) -> tuple[dict[str, str], dict[str, list[dict]], dict]:
-    """Assign rows under split-v3 or split-v4; returns (groups, split -> rows, checks).
+    """Assign rows under split-v3, v4 or v5; returns (groups, split -> rows, checks).
 
     `groups` is task-level: a training task maps to train even though some of its experiments
     are in validation, which the checks list as `validation_experiments`. Natural-overload rows

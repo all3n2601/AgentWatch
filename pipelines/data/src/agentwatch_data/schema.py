@@ -13,6 +13,11 @@ telemetry_status. feature_version names the feature definition each row follows:
 the steps-v1.2 window and replay rows use step-features-v1, so the shared FEATURE columns are
 labeled by definition rather than presented as one.
 
+steps-v1.4 keeps every steps-v1.3 column name, type and role and appends four FEATURE columns
+of step-features-v2 (ADR 0020): CPU counter rates over the samples bracketing each replay step.
+Replay rows now follow step-features-v2, whose other features are step-features-v1's, unchanged;
+run rows leave the four columns null.
+
 REPLAY_LABEL_COLUMNS describes the rows of replay-experiment labels (replay_labels.py), before
 features are joined and they become release rows.
 """
@@ -23,14 +28,14 @@ from datetime import datetime
 from enum import StrEnum
 
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_features import FEATURE_VERSION, LEGACY_FEATURE_VERSION
+from agentwatch_features import FEATURE_VERSION_V2, LEGACY_FEATURE_VERSION
 
-SCHEMA_VERSION = "steps-v1.3"
+SCHEMA_VERSION = "steps-v1.4"
 
 SOURCES = ("measured", "simulated", "rcaeval")
 KINDS = ("cpu", "coding", "agent_replay")
 CONDITIONS = ("baseline", "clean", "contended")
-# unaligned comes from step-features-v1: replay samples with no clock mapping to the steps.
+# unaligned comes from step-features-v1 (kept by v2): replay samples with no clock mapping.
 TELEMETRY_STATUSES = ("present", "empty", "missing", "no_overlap", "unaligned")
 LABEL_BASES = (
     "baseline_reference",
@@ -58,8 +63,9 @@ REPLAY_LABEL_BASES = (
 )
 # A release mixes both rule sets, so label_basis allows either one's bases.
 RELEASE_LABEL_BASES = tuple(dict.fromkeys(LABEL_BASES + REPLAY_LABEL_BASES))
-# Run rows follow the steps-v1.2 window; replay rows follow step-features-v1.
-FEATURE_VERSIONS = (LEGACY_FEATURE_VERSION, FEATURE_VERSION)
+# Run rows follow the steps-v1.2 window; replay rows follow step-features-v2 (steps-v1.3 replay
+# rows followed step-features-v1, which steps-v1.4 does not hold).
+FEATURE_VERSIONS = (LEGACY_FEATURE_VERSION, FEATURE_VERSION_V2)
 INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
 FLOAT64_EXACT_INTEGER = 2**53
 
@@ -322,6 +328,40 @@ COLUMNS = (
         Role.LINEAGE,
         "Digest of the replay's registered configuration",
         True,
+    ),
+    # steps-v1.4: step-features-v2 counter features (docs/step-features.md); null on run rows
+    # and wherever a bracketing counter reading is missing, unmeasured or reset
+    Column(
+        "cpu_psi_stall_fraction",
+        "float64",
+        Role.FEATURE,
+        "Host CPU PSI some stall time / wall time over the readings bracketing the step",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "cgroup_psi_stall_fraction",
+        "float64",
+        Role.FEATURE,
+        "Runner cgroup CPU PSI some stall time / wall time over the bracketing readings",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "cgroup_cpu_usage_rate",
+        "float64",
+        Role.FEATURE,
+        "Runner cgroup CPU time / wall time over the bracketing readings (CPU cores used)",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "cpu_window_seconds",
+        "float64",
+        Role.FEATURE,
+        "Length of the host PSI bracket; null exactly when cpu_psi_stall_fraction is null",
+        True,
+        minimum=0,
     ),
 )
 

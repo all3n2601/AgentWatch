@@ -14,7 +14,13 @@ import pytest
 from agentwatch_data.build import Source, build
 from agentwatch_data.evidence import add, add_run
 from agentwatch_data.extract import canonical_sha256
-from agentwatch_data.integrity import main, verify
+from agentwatch_data.integrity import (
+    identity_problem,
+    main,
+    read_rows,
+    release_columns,
+    verify,
+)
 from agentwatch_data.schema import SCHEMA_VERSION
 from dataset_fixtures import make_result, write_run
 from replay_fixtures import write_experiment
@@ -541,15 +547,15 @@ def test_identity_is_recomputed_for_rows_with_saved_times(tmp_path, monkeypatch)
     """API runs carry a recorded_at timestamp, which round-trips through Parquet."""
     from agentwatch_data import build as build_module
     from agentwatch_data.extract import Extraction, validate
-    from agentwatch_data.integrity import identity_problem, read_rows, release_columns
 
     saved = datetime(2026, 10, 5, 12, 30, tzinfo=UTC)
     runs = [validate(make_result(), [], "cpu", saved, origin="api") for _ in range(2)]
     monkeypatch.setattr(build_module, "extract", lambda source: Extraction(runs=list(runs)))
     release = build([Source("api", "http://api")], tmp_path / "datasets", now=NOW).release
     manifest = json.loads((release / "manifest.json").read_text())
-    rows = read_rows(release, release_columns(release, manifest, True))
-    assert identity_problem(release, manifest, True, rows) is None
+    columns = release_columns(release, manifest, True)
+    rows = read_rows(release, columns)
+    assert identity_problem(release, manifest, True, rows, columns) is None
 
 
 # A release holds exactly its declared files (review of #28)
@@ -1285,3 +1291,16 @@ def test_incorrect_per_kind_missingness_is_refused(replay_stores):
     assert problems(evidence, datasets) == [
         f"datasets/{release.name}: manifest fields ['missing_by_kind'] do not match its rows"
     ]
+
+
+STORED_V1_3 = Path(__file__).parent / "releases" / "steps-v1.3+2c1d90bf4268"
+
+
+def test_a_steps_v1_3_release_is_checked_against_its_own_columns():
+    """Regression: the manifest's missing counts cover the release's columns, not the current
+    schema's, so a steps-v1.3 release still matches its manifest under steps-v1.4 code."""
+    manifest = json.loads((STORED_V1_3 / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == "steps-v1.3" != SCHEMA_VERSION
+    columns = release_columns(STORED_V1_3, manifest, current=True)
+    rows = read_rows(STORED_V1_3, columns)
+    assert identity_problem(STORED_V1_3, manifest, True, rows, columns) is None
