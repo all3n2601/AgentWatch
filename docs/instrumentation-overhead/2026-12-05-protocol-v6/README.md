@@ -74,7 +74,10 @@ An attempt started only after a check passed. Every passing check showed:
 - **Processes.** No browser, game launcher, overlay or file-sync client process named in the
   check. The check before vLLM attempt 2 listed the background service `OneDrive.Sync.Service`
   at 0.07% CPU among the busiest processes; the check names the OneDrive client (`OneDrive`),
-  not this service.
+  not this service. Checked afterwards: the service process had run since 2026-11-21, so it was
+  also present, idle, during every protocol v4 and v5 attempt, and the OneDrive client
+  (`OneDrive.exe`) was not running. The operator does not treat the idle helper service as a
+  running file-sync client, so no attempt is marked deviated; this is reported for review.
 
 One check failed and was retried before any attempt started. The first check before per-step
 attempt 1 (19:50 UTC) could not read the Windows GPU engine counter, so it gave no result; it
