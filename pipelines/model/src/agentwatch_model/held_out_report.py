@@ -28,7 +28,7 @@ NO_PLAN_REASON = (
 LIMITATIONS = (
     "one laptop, one sweep per configuration",
     "dataset v1's replays were recorded mostly on Ollama, A06 on vLLM",
-    "no `steps-v1.4` feature describes GPU or vLLM state",
+    "no `steps-v1.3` feature describes GPU or vLLM state",
     (
         "one of the two A06 tasks (`fix-mean-empty`) was seen in training, "
         "so only `fix-median-even` tests an unseen task"

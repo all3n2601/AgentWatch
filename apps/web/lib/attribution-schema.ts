@@ -46,17 +46,8 @@ export const TELEMETRY_STATUSES = [
 ] as const;
 export type TelemetryStatus = (typeof TELEMETRY_STATUSES)[number];
 
-/**
- * The feature definition the worker serves now (ADR 0020): rows it writes from steps-v1.4 on
- * are `step-features-v2`. Rows stored before then are `step-features-v1`; they stay readable
- * and are shown in their own feature-version group. Any other version is malformed.
- */
-export const FEATURE_VERSION = "step-features-v2";
-export const FEATURE_VERSION_V1 = "step-features-v1";
-export const READABLE_FEATURE_VERSIONS = [
-  FEATURE_VERSION_V1,
-  FEATURE_VERSION,
-] as const;
+/** The only feature definition this view reads; another version is shown as malformed. */
+export const FEATURE_VERSION = "step-features-v1";
 
 export const modelIdentitySchema = z.looseObject({
   training_version: z.string(),
@@ -99,28 +90,15 @@ const modelPredictionSchema = z.looseObject({
   excess_fraction_estimate: fraction.nullable(),
 }) satisfies z.ZodType<ModelPredictionView>;
 
-const tick = z.number().int().nonnegative();
-const v1Features = {
-  queue_seconds: seconds,
-  execution_seconds: seconds,
-  duration_seconds: seconds,
-  cpu_seconds: seconds,
-  queue_fraction: fraction.nullable(),
-  cpu_pressure_max_avg10: finite.min(0).max(100).nullable(),
-  cpu_pressure_available: z.boolean(),
-  cgroup_throttled_usec_delta: finite.min(0).nullable(),
-  cgroup_available: z.boolean(),
-  telemetry_sample_count: z.number().int().nonnegative(),
-  telemetry_coverage: fraction.nullable(),
-};
-const featureRowEnvelope = {
+/**
+ * The web app's copy of a `step-features-v1` FeatureRow (packages/features, `live.py`). The
+ * API leaves `feature_row` untyped; ranges follow the Python model so an out-of-range value is
+ * reported as malformed rather than displayed.
+ */
+export const featureRowSchema = z.looseObject({
   run_id: z.uuid(),
   step_id: z.string().min(1),
-  window: z.looseObject({
-    clock_id: z.string().min(1),
-    started_tick_ns: tick.nullable(),
-    finished_tick_ns: tick.nullable(),
-  }),
+  feature_version: z.literal(FEATURE_VERSION),
   timings: z.looseObject({
     queue_seconds: seconds,
     execution_seconds: seconds,
@@ -134,39 +112,21 @@ const featureRowEnvelope = {
     declared_interval_seconds: finite.positive().nullable(),
     observed_interval_seconds: finite.positive().nullable(),
   }),
-};
-
-/**
- * The web app's copy of a `step-features-v1` FeatureRow (packages/features, `live.py`), for
- * rows stored before step-features-v2. The API leaves `feature_row` untyped; ranges follow the
- * Python model so an out-of-range value is reported as malformed rather than displayed.
- */
-export const featureRowV1Schema = z.looseObject({
-  ...featureRowEnvelope,
-  feature_version: z.literal(FEATURE_VERSION_V1),
-  features: z.looseObject(v1Features),
-});
-
-/**
- * The web app's copy of a `step-features-v2` FeatureRow (packages/features, `live_v2.py`):
- * the v1 row plus the CPU counter features and their bracketing readings. The counter rates
- * have no upper bound: a CPU usage rate counts cores, and a stall fraction is kept as measured.
- */
-export const featureRowV2Schema = z.looseObject({
-  ...featureRowEnvelope,
-  feature_version: z.literal(FEATURE_VERSION),
   features: z.looseObject({
-    ...v1Features,
-    cpu_psi_stall_fraction: finite.min(0).nullable(),
-    cgroup_psi_stall_fraction: finite.min(0).nullable(),
-    cgroup_cpu_usage_rate: finite.min(0).nullable(),
-    cpu_window_seconds: finite.positive().nullable(),
+    queue_seconds: seconds,
+    execution_seconds: seconds,
+    duration_seconds: seconds,
+    cpu_seconds: seconds,
+    queue_fraction: fraction.nullable(),
+    cpu_pressure_max_avg10: finite.min(0).max(100).nullable(),
+    cpu_pressure_available: z.boolean(),
+    cgroup_throttled_usec_delta: finite.min(0).nullable(),
+    cgroup_available: z.boolean(),
+    telemetry_sample_count: z.number().int().nonnegative(),
+    telemetry_coverage: fraction.nullable(),
   }),
-  counter_sample_ids: z.array(z.uuid()),
 });
-export type FeatureRowV1 = z.infer<typeof featureRowV1Schema>;
-export type FeatureRowV2 = z.infer<typeof featureRowV2Schema>;
-export type FeatureRow = FeatureRowV1 | FeatureRowV2;
+export type FeatureRow = z.infer<typeof featureRowSchema>;
 
 export const attributionRecordSchema = z.looseObject({
   run_id: z.uuid(),

@@ -172,7 +172,6 @@ In addition to common fields:
 | `timings` | object | Nullable `queue_seconds`, `execution_seconds`, `duration_seconds`, `cpu_seconds` |
 | `telemetry` | object | `status`, `sample_count`, `coverage`, `declared_interval_seconds`, `observed_interval_seconds` |
 | `features` | object | Only the explicitly allowlisted numeric/bool/null inputs for `feature_version` |
-| `counter_sample_ids` | UUID array | `step-features-v2` only: the start and end reading of each bracketed CPU counter with a value ([step features](step-features.md#counter-brackets-step-features-v2)) |
 
 Window boundaries must both exist and be ordered, or both be null. Telemetry status is
 `present`, `empty`, `missing`, `no_overlap`, or `unaligned`; sample count is a nonnegative

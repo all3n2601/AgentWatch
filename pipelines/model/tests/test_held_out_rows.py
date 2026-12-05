@@ -137,23 +137,6 @@ def test_held_out_rows_join_truth_and_features(sweep):
     assert rows[0]["execution_seconds"] == pytest.approx(0.999)
 
 
-def test_held_out_rows_carry_the_step_features_v2_counter_features(sweep, tmp_path):
-    synthetic = write_experiment(tmp_path / "counters", live=True, counters=True)
-    shutil.rmtree(sweep["run_dir"])
-    shutil.copytree(synthetic / "replays" / "01", sweep["run_dir"])
-    rows, refused, _, _ = held_out_rows([sweep["truth"]], sweep["root"])
-    assert refused == {}
-    for row in rows:
-        assert row["cpu_psi_stall_fraction"] == pytest.approx(0.1)
-        assert row["cgroup_cpu_usage_rate"] == pytest.approx(0.5)
-        assert row["cpu_window_seconds"] >= row["execution_seconds"]
-
-
-def test_journals_without_counters_give_null_counter_features(sweep):
-    rows, _, _, _ = held_out_rows([sweep["truth"]], sweep["root"])
-    assert all(row[name] is None for row in rows for name in feature_columns()[14:])
-
-
 def test_a_timing_mismatch_refuses_only_that_step(sweep):
     records = sweep["records"]
     records[1] = records[1] | {"duration_seconds": 9.0}

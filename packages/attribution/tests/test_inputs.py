@@ -18,11 +18,6 @@ CONTRACT_ORDER = (
     "cgroup_available",
     "telemetry_sample_count",
     "telemetry_coverage",
-    # steps-v1.4, step-features-v2 (ADR 0020): appended, so the first 14 keep their positions
-    "cpu_psi_stall_fraction",
-    "cgroup_psi_stall_fraction",
-    "cgroup_cpu_usage_rate",
-    "cpu_window_seconds",
 )
 
 
@@ -62,10 +57,3 @@ def test_column_order_is_the_contract_order() -> None:
     assert MODEL_INPUTS == CONTRACT_ORDER
     [values] = feature_matrix([complete_row()]).tolist()
     assert values == [float(index + 1) for index in range(len(CONTRACT_ORDER))]
-
-
-def test_the_v2_inputs_follow_the_step_features_v1_inputs_unchanged() -> None:
-    assert len(MODEL_INPUTS) == 18
-    assert MODEL_INPUTS[:14] == CONTRACT_ORDER[:14]
-    [values] = feature_matrix([complete_row() | {"cpu_window_seconds": None}]).tolist()
-    assert math.isnan(values[MODEL_INPUTS.index("cpu_window_seconds")])

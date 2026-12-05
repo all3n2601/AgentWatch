@@ -1,4 +1,4 @@
-"""Model inputs: the 18 features, encoded identically for training and serving.
+"""Model inputs: the 14 features, encoded identically for training and serving.
 
 A missing reading is passed to LightGBM as NaN and never imputed, so it stays distinct from a
 measured zero. This module imports no training or dataset code, so a server reproduces exactly
@@ -13,9 +13,7 @@ import numpy as np
 from agentwatch_attribution.classes import is_number
 
 # Order of the "Inputs" table in docs/model-serving-contract.md. A drift test in the model
-# package asserts it equals the dataset schema's feature columns. Since steps-v1.4 the last four
-# are the step-features-v2 counter features (ADR 0020), so a served pair must have been trained
-# on these 18 inputs; a pair trained on the earlier 14 is refused at load.
+# package asserts it equals the dataset schema's feature columns.
 MODEL_INPUTS = (
     "queue_seconds",
     "execution_seconds",
@@ -31,10 +29,6 @@ MODEL_INPUTS = (
     "cgroup_available",
     "telemetry_sample_count",
     "telemetry_coverage",
-    "cpu_psi_stall_fraction",
-    "cgroup_psi_stall_fraction",
-    "cgroup_cpu_usage_rate",
-    "cpu_window_seconds",
 )
 
 

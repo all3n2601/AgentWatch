@@ -1,9 +1,9 @@
-"""Join one live run's stored step events and resource samples into step-features-v2 rows."""
+"""Join one live run's stored step events and resource samples into step-features-v1 rows."""
 
 from collections.abc import Collection
 from uuid import UUID
 
-from agentwatch_features import FeatureRowsV2, compute_feature_rows_v2
+from agentwatch_features import FeatureRows, compute_feature_rows
 from agentwatch_sdk.live import ResourceSampleSnapshot, StepEventSnapshot
 
 from agentwatch_worker.live_store import LiveStore, MissingRunError
@@ -18,7 +18,7 @@ def live_feature_rows(
     step_ids: Collection[str] | None = None,
     lock: bool = True,
     isolate_invalid_steps: bool = False,
-) -> FeatureRowsV2:
+) -> FeatureRows:
     """Feature rows for the selected run's terminal steps, from applied evidence only.
 
     Pending step revisions are not yet a validated lifecycle, so they never shape a window;
@@ -27,13 +27,13 @@ def live_feature_rows(
     coverage: a run registered without one has no coverage figure, never a guessed one.
 
     `step_ids` limits the rows to those steps; every resource sample is still read, since a
-    window or a counter bracket can reach any of them. With `lock` (the default) the read holds
-    the run row lock and first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
+    window can reach any of them. With `lock` (the default) the read holds the run row lock and
+    first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
     statement, so one consistent snapshot, without delaying ingest: expiry only turns pending
     records into expired ones, so it cannot change applied evidence.
 
     `isolate_invalid_steps` reports a step whose evidence fails validation in the result's
-    `invalid_step_ids` instead of failing every step (`compute_feature_rows_v2`).
+    `invalid_step_ids` instead of failing every step (`compute_feature_rows`).
     """
     live = LiveStore(store)
     with live.connect() as conn:
@@ -61,6 +61,6 @@ def live_feature_rows(
         for r in records
         if r["record_type"] == "resource_sample"
     ]
-    return compute_feature_rows_v2(
+    return compute_feature_rows(
         events, samples, declared_interval_seconds, isolate_invalid_steps=isolate_invalid_steps
     )

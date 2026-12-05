@@ -2,14 +2,10 @@ import type { MeasurementUnit } from "./measurement-format";
 import {
   attributionItemSchema,
   FEATURE_VERSION,
-  FEATURE_VERSION_V1,
-  featureRowV1Schema,
-  featureRowV2Schema,
-  READABLE_FEATURE_VERSIONS,
+  featureRowSchema,
   type AttributionItemData,
   type AttributionRecordData,
   type FeatureRow,
-  type FeatureRowV2,
   type ModelOutcome,
   type ModelState,
   type ModelStatus,
@@ -119,8 +115,6 @@ export type ValidRow = {
   stepId: string;
   stepState: AttributionRecordData["step_state"];
   featureVersion: string;
-  /** Computed with the feature definition the worker serves now (`FEATURE_VERSION`). */
-  currentFeatures: boolean;
   rules: AttributionRecordData["rules"];
   model: AttributionRecordData["model"];
   missingInputs: string[];
@@ -281,8 +275,6 @@ function featureContradictions(
     (features.cgroup_throttled_usec_delta !== null)
   )
     reasons.push("cgroup availability contradicts its value.");
-  if (feature.feature_version === FEATURE_VERSION)
-    reasons.push(...counterContradictions(feature));
   reasons.push(...telemetryContradictions(telemetry));
   const expectedFraction = expectedQueueFraction(
     features.queue_seconds,
@@ -299,38 +291,9 @@ function featureContradictions(
   return reasons;
 }
 
-const COUNTER_FEATURES = [
-  "cpu_psi_stall_fraction",
-  "cgroup_psi_stall_fraction",
-  "cgroup_cpu_usage_rate",
-] as const;
-
-/** `StepFeaturesV2` and `FeatureRowV2` checks in packages/features `live_v2.py`. */
-function counterContradictions(feature: FeatureRowV2): string[] {
-  const reasons: string[] = [];
-  const { features, counter_sample_ids: ids } = feature;
-  if (
-    (features.cpu_window_seconds === null) !==
-    (features.cpu_psi_stall_fraction === null)
-  )
-    reasons.push("The CPU counter window contradicts its stall fraction.");
-  const measured = COUNTER_FEATURES.filter(
-    (name) => features[name] !== null,
-  ).length;
-  if (ids.length !== 2 * measured)
-    reasons.push(
-      "Each counter feature needs exactly its two bracketing readings in counter_sample_ids.",
-    );
-  if (new Set(ids).size !== ids.length)
-    reasons.push("Counter lineage IDs repeat.");
-  if (feature.window.started_tick_ns === null && measured > 0)
-    reasons.push("A step that never started has counter features.");
-  return reasons;
-}
-
 /**
- * The share of the step spent queued, as `step-features-v1` (and so v2) defines it: null
- * when either timing is missing or the duration is zero.
+ * The share of the step spent queued, as `step-features-v1` defines it: null when either
+ * timing is missing or the duration is zero.
  */
 function expectedQueueFraction(
   queueSeconds: number | null,
@@ -438,32 +401,15 @@ function validatedRow(
   });
   if (record.run_id !== runId)
     return malformed(["The record belongs to another run."]);
-  if (record.feature_version === FEATURE_VERSION_V1) {
-    const v1 = featureRowV1Schema.safeParse(record.feature_row);
-    if (!v1.success)
-      return malformed(issueText("Feature row", v1.error.issues));
-    return checkedRow(item, record, v1.data, malformed, currentServingKey);
-  }
   if (record.feature_version !== FEATURE_VERSION)
     return malformed([
-      `Feature version ${record.feature_version} is not one this view reads ` +
-        `(${READABLE_FEATURE_VERSIONS.join(", ")}).`,
+      `Feature version ${record.feature_version} is not ${FEATURE_VERSION}, the only one this view reads.`,
     ]);
-  const feature = featureRowV2Schema.safeParse(record.feature_row);
+  const feature = featureRowSchema.safeParse(record.feature_row);
   if (!feature.success)
     return malformed(issueText("Feature row", feature.error.issues));
-  return checkedRow(item, record, feature.data, malformed, currentServingKey);
-}
-
-function checkedRow(
-  item: AttributionItemData,
-  record: AttributionRecordData,
-  feature: FeatureRow,
-  malformed: (reasons: string[]) => MalformedRow,
-  currentServingKey: string,
-): AttributionRow {
   const reasons = [
-    ...featureContradictions(record, feature),
+    ...featureContradictions(record, feature.data),
     ...predictionContradictions(record),
   ];
   if (reasons.length > 0) return malformed(reasons);
@@ -476,12 +422,11 @@ function checkedRow(
     stepId: record.step_id,
     stepState: record.step_state,
     featureVersion: record.feature_version,
-    currentFeatures: record.feature_version === FEATURE_VERSION,
     rules: record.rules,
     model: record.model,
     missingInputs: record.missing_inputs,
     telemetryStatus: record.telemetry_status,
-    feature,
+    feature: feature.data,
     comparison: compare(record),
   };
 }
@@ -495,10 +440,7 @@ export type ComparisonCounts = Record<Comparison, number>;
 export type ComparisonGroup = {
   servingKey: string;
   featureVersion: string;
-  /** Written under the serving key the worker uses now. */
   current: boolean;
-  /** Computed with the feature definition the worker serves now. */
-  currentFeatures: boolean;
   rulesVersions: string[];
   trainingVersions: (string | null)[];
   calibrationVersions: (string | null)[];
@@ -519,12 +461,7 @@ const pushUnique = <T>(values: T[], value: T) => {
   if (!values.includes(value)) values.push(value);
 };
 
-/**
- * Compatible groups, by serving key and feature version: the current serving key first and,
- * within a key, the current feature definition first. Rows of different groups are never
- * mixed, so a run with stored step-features-v1 rows and a later step-features-v2 pass under
- * one key shows two groups.
- */
+/** Compatible groups, the current serving key first; rows of different groups are never mixed. */
 export function comparisonGroups(
   rows: readonly AttributionRow[],
 ): ComparisonGroup[] {
@@ -538,7 +475,6 @@ export function comparisonGroups(
         servingKey: row.servingKey,
         featureVersion: row.featureVersion,
         current: row.current,
-        currentFeatures: row.currentFeatures,
         rulesVersions: [],
         trainingVersions: [],
         calibrationVersions: [],
@@ -556,9 +492,7 @@ export function comparisonGroups(
     pushUnique(group.calibrationVersions, row.model.calibration_version);
   }
   return [...groups.values()].sort(
-    (a, b) =>
-      Number(b.current) - Number(a.current) ||
-      Number(b.currentFeatures) - Number(a.currentFeatures),
+    (a, b) => Number(b.current) - Number(a.current),
   );
 }
 

@@ -34,18 +34,11 @@ PRESSURE_CPU_THRESHOLD = 50.0
 QUEUE_INFERENCE_THRESHOLD = 0.5
 FIXED = {"deterministic": True, "num_threads": 1, "seed": 0, "verbose": -1, "force_col_wise": True}
 SETTINGS = {"learning_rate": 0.3, "num_leaves": 7, "min_data_in_leaf": 5}
-# The step-features-v2 counter inputs (ADR 0020), the last four of MODEL_INPUTS.
-V2_INPUTS = MODEL_INPUTS[-4:]
 
 
 def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
-    """Generated step rows over MODEL_INPUTS; a quarter have no CPU-pressure reading.
-
-    The step-features-v2 counter inputs come from their own generator, so the draws of the
-    other inputs (and the labels made from them) are the ones they were before v2.
-    """
+    """Generated step rows over MODEL_INPUTS; a quarter have no CPU-pressure reading."""
     rng = np.random.default_rng(seed)
-    counters = np.random.default_rng(seed + 1)
     rows: list[dict[str, object]] = []
     for _ in range(count):
         queue = float(rng.uniform(0.0, 5.0))
@@ -72,21 +65,8 @@ def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
                 "telemetry_sample_count": int(rng.integers(0, 50)),
                 "telemetry_coverage": float(rng.uniform(0.0, 1.0)),
             }
-            | counter_inputs(counters)
         )
     return rows
-
-
-def counter_inputs(rng: np.random.Generator) -> dict[str, object]:
-    """step-features-v2 counter inputs; a fifth of the rows have no bracket."""
-    if rng.uniform() < 0.2:
-        return dict.fromkeys(V2_INPUTS)
-    return {
-        "cpu_psi_stall_fraction": float(rng.uniform(0.0, 1.0)),
-        "cgroup_psi_stall_fraction": float(rng.uniform(0.0, 1.0)),
-        "cgroup_cpu_usage_rate": float(rng.uniform(0.0, 4.0)),
-        "cpu_window_seconds": float(rng.uniform(0.25, 5.0)),
-    }
 
 
 def synthetic_label(row: dict[str, object]) -> str:
@@ -115,13 +95,11 @@ def write_json(path: Path, value: dict[str, object]) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n")
 
 
-def preprocessing_document(
-    model_files: dict[str, dict[str, str]], inputs: tuple[str, ...] = MODEL_INPUTS
-) -> dict[str, object]:
+def preprocessing_document(model_files: dict[str, dict[str, str]]) -> dict[str, object]:
     """train_candidates.serving_contract's layout, with synthetic lineage."""
     columns = list(RESOURCE_CLASSES)
     return {
-        "features": list(inputs),
+        "features": list(MODEL_INPUTS),
         "missing_values": "NaN passed to LightGBM, which routes it natively; never imputed",
         "booleans": "true is 1.0, false is 0.0",
         "class_order": columns,
@@ -176,23 +154,20 @@ def write_synthetic_pair(
     abstention_threshold: float = 0.6,
     blocks_promotion: bool = True,
     regressor_offset: float = 0.0,
-    inputs: tuple[str, ...] = MODEL_INPUTS,
 ) -> tuple[Path, Path]:
     """Write a matching candidates folder and calibration folder under root; return both.
 
     regressor_offset is added to every regressor target, so a positive offset makes the
-    regressor predict above the [0, 1] excess-fraction clip. `inputs` trains the boosters on,
-    and lists in preprocessing.json, a subset of MODEL_INPUTS, such as the 14 a pair trained
-    before step-features-v2 takes.
+    regressor predict above the [0, 1] excess-fraction clip.
     """
     candidates_dir, calibration_dir = root / "candidates", root / "calibration"
     candidates_dir.mkdir(parents=True)
     calibration_dir.mkdir(parents=True)
     rows = synthetic_rows(TRAINING_ROWS)
-    features = feature_matrix(rows)[:, [MODEL_INPUTS.index(name) for name in inputs]]
+    features = feature_matrix(rows)
     index = {name: position for position, name in enumerate(RESOURCE_CLASSES)}
     classes = np.array([index[synthetic_label(row)] for row in rows], dtype=np.float64)
-    queue_fraction = features[:, inputs.index("queue_fraction")]
+    queue_fraction = features[:, MODEL_INPUTS.index("queue_fraction")]
     boosters = {
         "classifier": train(
             features,
@@ -208,7 +183,7 @@ def write_synthetic_pair(
         path = candidates_dir / MODEL_FILES[key]
         booster.save_model(str(path), num_iteration=NUM_BOOST_ROUND)
         model_files[key] = {"file": MODEL_FILES[key], "sha256": sha256_of(path)}
-    write_json(candidates_dir / PREPROCESSING, preprocessing_document(model_files, inputs))
+    write_json(candidates_dir / PREPROCESSING, preprocessing_document(model_files))
     write_json(
         calibration_dir / CALIBRATION,
         calibration_document(model_files, abstention_threshold, blocks_promotion),
