@@ -8,7 +8,7 @@ does not establish a cause.
   passed as missing (NaN to the model, never 0) and listed in `missing_inputs`, as on the replay
   rows the pair was trained on. The row's feature version is the served pair's
   (`ServedModel.feature_version`: step-features-v2 for an 18-input pair, step-features-v3 for a
-  20-input one, ADR 0022), or the current one when no pair is served. A measured zero or a
+  20-input one, ADR 0022), or step-features-v2 when no pair is served. A measured zero or a
   `False` flag is a value, not a missing input.
 - The rules always give a verdict; they never abstain and carry no confidence.
 - The model scores only `completed` steps, the only kind it was trained on. `failed` and

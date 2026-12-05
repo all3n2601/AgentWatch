@@ -10,9 +10,11 @@ written before its run closed is audited once after the close (`evidence_audited
 pass that follows the close or, if that pass failed, by the next read.
 
 The feature version is the served pair's (step-features-v2 for an 18-input pair, step-features-v3
-for a 20-input one, ADR 0022), or step-features-v3 when no pair is served, so the rules verdict
-is stored beside the current definition. A pair change that changes the feature version appends
-rows under the new version; rows of the old one stay.
+for a 20-input one, ADR 0022), or step-features-v2 when no pair is served. The rules read no v3
+input, and the rules-only serving key does not name a feature version: v2 keeps the rows stored
+before v3 current, so they are not recomputed and duplicated, and a step whose only fault is
+invalid model server evidence still gets its rules verdict. A pair change that changes the
+feature version appends rows under the new version; rows of the old one stay.
 
 Both stored timestamps come from the database clock: `step_terminal_received_at` is when the
 step's terminal event was received, `committed_at` when the attribution row was written.
@@ -29,7 +31,7 @@ from uuid import UUID
 
 from agentwatch_attribution.hashing import canonical_sha256
 from agentwatch_attribution.rules import Rules
-from agentwatch_features import FEATURE_VERSION_V3, FeatureRowV2
+from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2
 from agentwatch_sdk.live import TERMINAL_STATES
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -91,9 +93,9 @@ class AttributionStore:
         self.live = LiveStore(store)
         self.rules = rules
         self.model = model
-        # The served pair's feature version; the current definition when none is served.
+        # The served pair's feature version; step-features-v2 when none is served (see above).
         self.feature_version = (
-            model.served.feature_version if model.served is not None else FEATURE_VERSION_V3
+            model.served.feature_version if model.served is not None else FEATURE_VERSION_V2
         )
         identity = model.status.identity
         # Through JSON so tuples (class_order) are lists, as they are when read back.

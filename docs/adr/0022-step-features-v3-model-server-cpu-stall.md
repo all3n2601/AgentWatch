@@ -139,8 +139,12 @@ the cgroup counters describe the runner.
   - Serving: `MODEL_INPUTS` has 20 inputs (`MODEL_INPUTS_V3`); `MODEL_INPUTS_V2` (18) stays
     served. A pair's `features` must equal one list exactly, which fixes the feature version the
     worker computes (with the open-bracket rule above) and reports as the model status's
-    `feature_version`; the worker writes `step-features-v3` rows when no pair is served. The web
-    view reads v3 rows. `AGENTWATCH_MODEL_FEATURE_VERSION` selects the inputs the model pipeline
+    `feature_version`; the worker writes `step-features-v2` rows when no pair is served, as
+    before v3: the rules read no v3 input and the rules-only serving key names no feature
+    version, so v3 rows there would recompute and duplicate every already-attributed run and
+    hold back the rules verdict of a step whose only fault is invalid model server evidence. A
+    model status without `feature_version` comes from an older worker and means
+    `step-features-v2`. The web view reads v3 rows. `AGENTWATCH_MODEL_FEATURE_VERSION` selects the inputs the model pipeline
     trains (default `step-features-v3`); `run_pipeline.sh` sets `step-features-v2` to reproduce
     the evaluated 18-input model.
 - **Still open:** measuring protocol v5, building dataset v6 (`steps-v1.5`) and its `split-v7`,

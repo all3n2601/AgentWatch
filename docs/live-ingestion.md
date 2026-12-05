@@ -222,7 +222,9 @@ Rows are append-only and never rewritten. Each carries the `serving_key` (rules 
 model state, reason and identity) that produced it. After the worker restarts with other
 rules or another model pair, the next read appends rows for the new key beside the old ones;
 a page can therefore hold rows of more than one key, and the current one is
-`model.serving_key`. `committed_at` (row written) and `step_terminal_received_at` (terminal
+`model.serving_key`. `model.feature_version` names the feature definition rows are written with
+now: the served pair's, or `step-features-v2` when no pair is served; it is optional, and a
+status without it (an older worker) means `step-features-v2`. `committed_at` (row written) and `step_terminal_received_at` (terminal
 event received) are both database-clock times. A step's feature row is computed once; when a
 later pass would compute a different one (a sample inside the step's window arriving late),
 the stored row keeps its record and `evidence_changed` becomes `true`. Background passes run
