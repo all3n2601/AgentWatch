@@ -12,11 +12,10 @@
 # value is eval-contract-v4's (and so eval-contract-v2's).
 version = "eval-contract-v5"
 # The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05. The
-# split change was decided by Benoy on 2026-12-04, with the step-features-v2 design fixed
+# split change was proposed by Benoy on 2026-12-04, with the step-features-v2 design fixed
 # before any model was trained or scored on step-features-v2 rows, and set to accepted in the
 # pull request that adds this file, so the identifier that results record does not move at
-# merge. The approvals of that pull request,
-# on this version, are the acceptance record. Values marked "proposed" below still have no
+# merge. The approvals of that pull request, on this version, are the acceptance record. Values marked "proposed" below still have no
 # supporting data.
 status = "accepted"
 

@@ -1,8 +1,9 @@
 # Instrumentation overhead acceptance protocol, version 5
 
 Status: declared 2026-12-05, before any measurement under it, on the local branch
-`feature/model-server-cpu-stall`. The operator's session declared it on Benoy's standing
-instruction to go ahead with `step-features-v3`; no measurement under it exists. Protocol version
+`feature/model-server-cpu-stall`. Proposed by Benoy Joseph (benoyj20) with `step-features-v3` and accepted only through approval
+of the pull request that adds it by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb); no measurement under it
+exists. Protocol version
 `instrumentation-overhead-acceptance-v5`. Version 4 is
 [`instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md). It is kept
 unchanged, and so are its results.

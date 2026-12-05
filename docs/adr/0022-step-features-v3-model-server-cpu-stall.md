@@ -131,10 +131,12 @@ the cgroup counters describe the runner.
     `cpu_sandbox_recall_by_model_server_reading` (`cpu_sandbox` test recall with and without a
     measured `model_server_psi_stall_fraction`). `evaluation-contract-v6.toml` is kept unchanged.
   - Promotion budget: `split-v7`'s test task groups are `split-v6`'s, and its test rows include
-    the rows `split-v5` and `split-v6` tested on, so evaluations on it share their budget: 2 used
-    (2026-12-04 on `split-v5`, 2026-12-05 on `split-v6`), 3 left, until a test split holds only
-    newly measured runs. Evaluation 3 ran on `split-v7+8f30a508bba3` on 2026-12-05: 3 used,
-    2 left.
+    the rows `split-v5` and `split-v6` tested on. A new split name does not restart the count:
+    `pipelines/model/test-split-uses.toml` records ten evaluations that scored one or more of
+    these test tasks, above the contract's cap of five (which no code enforces), so results on
+    `split-v7` are development evidence. The two newest tasks (`fix-duration-hours`,
+    `fix-page-offset`) have been scored by two of them, on `split-v6` and `split-v7`. A promotion
+    claim needs a test split of new test tasks.
   - `overhead-evidence-v10` requires the three measurements of protocol v6
     (`agent-overhead-v1`, `resource-sampling-overhead-v3` with the reader, and
     `resource-sampling-overhead-v4` with vLLM, DCGM, GPM and the reader) and accepts the three
@@ -155,7 +157,7 @@ the cgroup counters describe the runner.
     the evaluated 18-input model.
 - **Still open:** versioning dataset v6 (`steps-v1.5`) and its `split-v7`,
   and training and evaluating a
-  model on it (evaluation 3 of the shared budget).
+  model on it (a further evaluation on development evidence).
 - **Recording.** Only runs recorded with the reader running and configured carry the inputs.
   The ~79k existing rows keep them null; LightGBM treats them as missing. Missing readings may
   cluster on contended runs: a starved reader or runner answers slowly, so reads time out or
@@ -176,8 +178,8 @@ the cgroup counters describe the runner.
   Its measurement 1 ended inconclusive (a noisy per-step baseline; measurements 2 and 3 were
   within budget), so protocol v6
   ([`instrumentation-overhead-acceptance-v6`](../instrumentation-overhead-protocol-v6.md)),
-  approved by Benoy, re-measures all three under v5's rules. All three v6 verdicts were
-  `within_budget` on 2026-12-05 and Benoy accepted them (`overhead-evidence-v10`).
+  proposed by Benoy, re-measures all three under v5's rules. All three v6 verdicts were
+  `within_budget` on 2026-12-05 and Benoy proposed them for acceptance (`overhead-evidence-v10`).
   `model_server_cpu.read_cost` records each run's wall and thread CPU time of the reads.
 
 **Limitations.**

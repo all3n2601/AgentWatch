@@ -16,9 +16,9 @@ are being added on `feature/agent-tasks-second-set`: `fix-page-offset`, `fix-pri
 `fix-duration-hours` and `fix-limit-default`. None had a recorded run when this was decided.
 
 **Decision.** split-v6 keeps every split-v5 rule and changes only `test_task_groups`, adding
-`fix-duration-hours` and `fix-page-offset`. It was decided on 2026-12-05 by the operator's session,
-on Benoy's standing instruction to take the recommended option without asking, before any run of
-the new tasks was recorded.
+`fix-duration-hours` and `fix-page-offset`. It was proposed by Benoy on 2026-12-05, before any run of
+the new tasks was recorded, and is accepted only through approval of the pull request that adds
+it by the repository owner and the promotion-check owner.
 
 - **Which two, by a fixed rule.** No judgement was involved: the four names were sorted by
   `sha256("split-v6:" + name)` and the first two became test tasks.

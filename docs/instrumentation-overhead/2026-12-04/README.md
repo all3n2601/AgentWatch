@@ -84,7 +84,10 @@ measurement 2.
   the protocol it names for measurement 2 do not agree in the current code.
 - **Results.** All four were `within_budget`: −0.84% and +0.53% with DCGM, +1.11% and +0.57%
   with GPM only. Verdicts `4a4195fc2200…` and `6814835d4be7…`.
-- **Status.** They are reported here and not counted. None was replaced because of its result.
+- **Status.** They are reported here and were not counted when measurement 2 was put forward.
+  None was replaced because of its result. Protocol v2's 2026-12-05 clarification (#128) says
+  every launched attempt counts toward the limit, so by that rule measurement 2 had six
+  attempts against a limit of four, and the promotion-check owner did not accept it.
 - **Order.** As a result, measurement 2 ran after measurement 3, while the protocol lists it
   second. No host condition changed.
 - **Decision.** Benoy accepted measurement 2 with this order recorded.

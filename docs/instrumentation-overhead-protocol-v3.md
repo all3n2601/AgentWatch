@@ -1,7 +1,8 @@
 # Instrumentation overhead acceptance protocol, version 3
 
-Status: declared 2026-12-05, before any measurement under it. Benoy (repository owner) asked
-for this work on 2026-12-05 and left choices like this one to the recommended option. Protocol
+Status: declared 2026-12-05, before any measurement under it. Proposed by Benoy Joseph
+(benoyj20) on 2026-12-05. Accepted only through approval of the pull request that adds it by
+the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb); until both approve, it is a proposal. Protocol
 version `instrumentation-overhead-acceptance-v3`. Version 2 is
 [`instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md). It is kept
 unchanged, with its 2026-12-04 results in
@@ -50,7 +51,9 @@ clone of a commit that includes the final sample at run close:
 
 Before the first attempt of a measurement, the operator checks that its output names the protocol
 in the table. An attempt whose output names another protocol is not this measurement. It is
-reported and never counted.
+reported and never counted toward the verdict. Under the rule protocol v2 gained in its
+2026-12-05 clarifications (#128), a launched attempt still uses one of the attempt limit's slots,
+whatever it recorded.
 
 Every attempt must also show that it measured the final sample:
 - **Measurement 1:** the output names runner version `agent-runner-v5` or later.
@@ -58,7 +61,7 @@ Every attempt must also show that it measured the final sample:
   `sampling-overhead` output records no runner version, so this field is the only sign.
 
 An attempt that does not show the final sample measured the earlier instrumentation. It is
-reported and never counted.
+reported and never counted toward the verdict, and, as above, it still uses a slot.
 
 The order is measurement 1, then 2, then 3. Measurement 1 runs with no model server. Ollama and
 vLLM never run together. The DCGM exporter runs only for measurement 3.

@@ -104,9 +104,9 @@ Under `eval-contract-v7`, `make calibrate` also writes one reported metric that 
 `metrics.reported.cpu_sandbox_recall_by_model_server_reading`: `cpu_sandbox` recall on the
 single-class test steps labeled `cpu_sandbox` (abstentions are misses), separately for rows with
 and without a measured `model_server_psi_stall_fraction`, with each group's step count
-([evaluation contract](evaluation-contract.md)). Evaluations on `split-v7` share the promotion
-budget of `split-v5` and `split-v6`: 3 used (2026-12-04 on `split-v5`, 2026-12-05 on
-`split-v6` and on `split-v7`), 2 left.
+([evaluation contract](evaluation-contract.md)). Results on `split-v7` are development evidence:
+`test-split-uses.toml` records ten evaluations that scored its test tasks, so the count of five
+is already exceeded and a promotion claim needs a test split of new test tasks.
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
 [the rule baseline](rule-baseline.md) (`mixed-scoring-v1`). A mixed step has no single class to

@@ -4,9 +4,10 @@ Measured under [`instrumentation-overhead-acceptance-v4`](../../instrumentation-
 on the RTX 5070 Laptop (WSL2), host label `rtx5070-laptop-wsl2`. This is the first
 instrumentation with the final resource sample at run close (`agent-runner-v5`). The three
 verdict files in this folder are the evidence that `overhead-evidence-v7` accepts for
-`eval-contract-v6`. Benoy accepted them on 2026-12-05.
+`eval-contract-v6`. Benoy proposed them for acceptance on 2026-12-05; they count only once the repository owner and
+the promotion-check owner approve the pull request that adds them.
 
-The protocol document is on `feature/overhead-protocol-v3`, which merges before this branch.
+The protocol document is [`docs/instrumentation-overhead-protocol-v4.md`](../../instrumentation-overhead-protocol-v4.md).
 
 ## Why protocol v4
 
@@ -23,9 +24,10 @@ Protocol v3 was measured first, the same day.
 - **No v3 attempt was left.** The first two Ollama attempts were infrastructure failures: the
   attempt script had Windows line endings and stopped before measuring. So the two counted
   attempts were v3's last two slots.
-- **Why all three were re-measured.** Benoy approved a new declared measurement. The gate
+- **Why all three were re-measured.** Benoy proposed a new declared measurement, which restarts the attempt count and so needs the
+  repository owner's written acceptance. The gate
   accepts verdicts of one acceptance protocol only, so v4 re-measured all three.
-- **How v4 differs from v3.** It is v3 word for word, with the attempt count restarted.
+- **How v4 differs from v3.** It is v3 word for word, with the attempt count restarted and a line-ending check added.
 - **The v3 results.** They are kept in the operator's `.data/overhead-v3-20261205/`, are not
   accepted, and are not discarded.
 

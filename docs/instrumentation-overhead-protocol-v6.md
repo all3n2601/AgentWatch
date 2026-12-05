@@ -1,8 +1,10 @@
 # Instrumentation overhead acceptance protocol, version 6
 
-Status: declared 2026-12-05, before any measurement under it. Benoy (repository owner) approved
-a new declared measurement on 2026-12-05 after protocol v5's measurement 1 ended inconclusive.
-Protocol version `instrumentation-overhead-acceptance-v6`. Version 5 is
+Status: declared 2026-12-05, before any measurement under it. Proposed by Benoy Joseph
+(benoyj20) on 2026-12-05, after protocol v5's measurement 1 ended inconclusive with no attempt
+left. It restarts the attempt count after that result, so it is a new declared measurement that
+the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb), must accept in writing on the pull request that adds it;
+until both do, it is a proposal. Protocol version `instrumentation-overhead-acceptance-v6`. Version 5 is
 [`instrumentation-overhead-acceptance-v5`](instrumentation-overhead-protocol-v5.md). It is kept
 unchanged, and so are its results.
 

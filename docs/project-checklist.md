@@ -452,8 +452,8 @@ These can be completed before adding an agent.
   `step-features-v3` rows beside 18-input pairs on `step-features-v2` rows, the worker and web
   view handle v3 rows, and `AGENTWATCH_MODEL_FEATURE_VERSION` selects the pipeline's inputs
   (`run_pipeline.sh` pins `step-features-v2` to reproduce the evaluated model). Promotion budget:
-  `split-v7` shares `split-v5`'s and `split-v6`'s, now 2 used (2026-12-04 on `split-v5`,
-  2026-12-05 on `split-v6`) and 3 left. Full suite at `8941f3e`: 4,623 passed, 32 skipped.
+  results on `split-v7` are development evidence; `test-split-uses.toml` records ten evaluations
+  that scored its test tasks. Full suite at `8941f3e`: 4,623 passed, 32 skipped.
   2026-12-05: the first `steps-v1.5` release, `steps-v1.5+6e19097f890b` (94,990 rows, 7,020
   with model server readings), passed the TFDV gate under the hand-written schema and under
   `steps-v1.5.pbtxt` re-frozen from it (only the header comment changed), and
@@ -462,17 +462,17 @@ These can be completed before adding an agent.
   2026-12-05: protocol v5 was measured from a clean clone at `a3b554d` with a passing host check
   before every attempt: `agent-overhead-v1` inconclusive (attempt 1's baseline CV 0.168 above
   0.15; attempt 2 +0.31%), `resource-sampling-overhead-v3` within budget (+0.21%, -0.87%) and
-  `-v4` within budget (+1.62%, +1.42%). Benoy approved protocol v6, which re-measures all three
+  `-v4` within budget (+1.62%, +1.42%). Benoy proposed protocol v6, which re-measures all three
   under v5's rules (`docs/instrumentation-overhead-protocol-v6.md`).
   2026-12-05: protocol v6 was measured (19:52 to 19:58 UTC) from a clean clone at `a734b39`
   with a passing host check before every attempt and no deviated attempt: `agent-overhead-v1`
   within budget (-0.26%, -0.10%), `resource-sampling-overhead-v3` within budget (-0.67%,
   -1.17%) and `-v4` within budget (+1.35%, +1.28%), each sampling attempt with a resolved model
-  server identity and 60 reads. Benoy accepted the three verdicts; `overhead-evidence-v10`
-  accepts them by SHA-256 (`4e45dae2e744…`, `e9e383952154…`, `5cb294f24399…`;
+  server identity and 60 reads. Benoy proposed the three verdicts; `overhead-evidence-v10`
+  lists them by SHA-256 (`4e45dae2e744…`, `e9e383952154…`, `5cb294f24399…`;
   `docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md`,
   `pipelines/model/tests/test_evidence_gates.py`).
-  2026-12-05: evaluation 3 of the shared budget (now 3 used, 2 left) trained once on
+  2026-12-05: a development-evidence evaluation on `split-v7`, trained once on
   `split-v7+8f30a508bba3` at `a734b39` and calibrated at `9b3a1d0` with the accepted protocol v6
   verdicts and a real-pair latency report (vLLM, the cgroup reader on, 203 `step-features-v3`
   steps, client p95 2.51 s against the 15 s limit, SHA-256 `c1f23133e2d1…`): all 11 gates pass,
@@ -566,7 +566,7 @@ These can be completed before adding an agent.
   sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
   the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
   acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
-  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
+  and its results were committed, and proposed for acceptance by Benoy, on PR #132 (`01d4071`), not here.
   2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
@@ -589,8 +589,8 @@ These can be completed before adding an agent.
   conditions, and restarts the attempt count. It measures the instrumentation with the final sample
   at run close (`feature/final-sample-at-run-close`), and it states measurement 2's arguments
   exactly: GPU Ollama with no `--dcgm-url` and no `--gpm-file` (`resource-sampling-overhead-v1`).
-  v2's wording ("with GPU device arguments") contradicted its protocol and led to four uncounted
-  Ollama attempts on 2026-12-04. `overhead_verdict` accepts v3 and still re-judges v1 and v2.
+  v2's wording ("with GPU device arguments") contradicted its protocol and led to four Ollama
+  attempts on 2026-12-04 that v2's wording did not count (its 2026-12-05 clarification counts them). `overhead_verdict` accepts v3 and still re-judges v1 and v2.
   v3 was measured on 2026-12-05 on the RTX 5070 Laptop (`rtx5070-laptop-wsl2`), from a clean clone
   of the recording commit with the final sample (`agent-runner-v5`). Results:
   - Measurement 1, per-step: `within_budget` (-0.05% and +0.16%).
@@ -599,9 +599,10 @@ These can be completed before adding an agent.
     endings and measured nothing. So no v3 attempt is left.
   - Measurement 3, GPU vLLM with DCGM and GPM: `within_budget` (+1.12% and +1.10%).
 
-  None of these is accepted. After the inconclusive result, Benoy approved
-  [protocol `instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md). It
-  is v3 word for word with a fresh attempt count and re-measures all three measurements, because
+  None of these is accepted. After the inconclusive result, Benoy proposed
+  [protocol `instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md),
+  which needs the repository owner's written acceptance of the attempt-count restart. It
+  is v3 word for word, except for a line-ending check, with a fresh attempt count and re-measures all three measurements, because
   the gate accepts verdicts of one protocol only. `overhead_verdict` accepts v4 and still
   re-judges v1 to v3; the protocol is always named, with no default.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
@@ -1139,9 +1140,9 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   then: their train or test assignment would get `split-v4`, approved by Rohit and the owner,
   before any batch was recorded. That is not what happened: `replay-batch-20261115`,
   `replay-batch-20261117` and `prefill-batch-20261204` were recorded first, and `split-v4` was
-  decided by Benoy, the owner, on 2026-12-04, after them. Rohit's approval was not obtained.
+  proposed by Benoy on 2026-12-04, after them. Rohit's approval was not obtained.
   2026-12-04 (branch `feature/dataset-v2-split-v4`, local, not pushed): `split-v4` and
-  `eval-contract-v4`, decided by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
+  `eval-contract-v4`, proposed by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
   keep every `split-v3` rule and add `fix-config-precedence` as a second test task.
   `eval-contract-v3` is kept as `evaluation-contract-v3.toml` (`1cab0cbe`). Dataset v2
   (`steps-v1.3+ad7d56dd4344`) adds the 270 experiments of `replay-batch-20261115` and
@@ -1409,8 +1410,8 @@ frozen evaluation sets without tuning against them.
   (adds `fix-config-precedence`).
   2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for
   the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
-  `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on
-  that test split). Overhead: the three protocol v2 verdicts measured that day, all
+  `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
+  evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
   `within_budget` and accepted in `overhead-evidence-v5`
   ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
   under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
@@ -1422,8 +1423,8 @@ frozen evaluation sets without tuning against them.
   for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
-  `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), decided by the
-  operator's session on Benoy's standing instruction before any run of the four second-set tasks
+  `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
+  before any run of the four second-set tasks
   was recorded. The four were sorted by `sha256("split-v6:" + name)`; the first two,
   `fix-duration-hours` and `fix-page-offset`, join `split-v5`'s three test task groups, and
   `fix-price-rounding` and `fix-limit-default` train. Every other rule and threshold is unchanged;
@@ -1437,8 +1438,8 @@ frozen evaluation sets without tuning against them.
   fixtures: `pipelines/data/tests`, `pipelines/model/tests`, the worker latency tests and
   `services/agent/tests/test_experiment.py` 2,218 passed, none skipped; Ruff check and format
   clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists;
-  evaluations on `split-v6` share `split-v5`'s promotion budget (evaluation 1 used, 4 left) until a
-  test split holds only newly measured runs; overhead verdicts must be accepted for
+  evaluations on `split-v6` share `split-v5`'s test tasks, so their count is not restarted
+  (`test-split-uses.toml` says how many evaluations those tasks have had); overhead verdicts must be accepted for
   `eval-contract-v6` (protocol v3 when measured).
   2026-12-05 (same branch, review fixes, local): the budget is shared, not restarted; the latency
   tools take `--contract` (default the live contract), so a split-v5 pair is measured naming
@@ -1450,7 +1451,7 @@ frozen evaluation sets without tuning against them.
   `deploy/diagnostics/tests/test_real_pair_attribution_latency.py`, 2,245 passed, none skipped;
   Ruff check and format clean.
 
-  **2026-12-05, first `split-v6` model (evaluation 2 of the shared budget; 3 left).**
+  **2026-12-05, first `split-v6` model (development evidence; see `test-split-uses.toml`).**
 
   - **Recording.** `replay-batch-20261205` used the 8 second-set tasks, 4 rounds and 384
     experiments on GPU Ollama `qwen3:1.7b`, with `agent-runner-v5` (final sample at run close).

@@ -46,7 +46,7 @@ groups, `fix-duration-hours` and `fix-page-offset`, chosen by a fixed hash rule
 rows instead of `step-features-v1` rows
 ([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). The first
 `step-features-v2` model was trained, calibrated and evaluated under it on
-`split-v5+c98bdd1fd1b1` (evaluation 1 of 5 on that test split); `run_pipeline.sh` passes this file
+`split-v5+c98bdd1fd1b1` (development evidence: see [Test-split uses](#test-split-uses)); `run_pipeline.sh` passes this file
 and the kept `overhead-evidence-v5.toml`
 to reproduce it. Dataset v4 has no rows of the new tasks, so `split-v6` places its rows as
 `split-v5` does, and evaluations on `split-v6` share `split-v5`'s promotion budget
@@ -342,7 +342,7 @@ test split (**Proposed**), a new test split is frozen from newly measured runs.
 
 No code enforces that cap, and a split that keeps earlier test tasks on the same evidence would
 restart a count kept per split name. So every recorded evaluation that scored a test split is
-declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v1`), and `make
+declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v2`), and `make
 train-candidates` and `make calibrate` put `test_split_uses` in every evaluated report
 (`agentwatch_model.evaluation_ledger`): the recorded evaluations on that split and on other
 splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.

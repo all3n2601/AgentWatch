@@ -5,7 +5,8 @@ on the RTX 5070 Laptop (WSL2), host label `rtx5070-laptop-wsl2`. This is the fir
 instrumentation with the model server cgroup's edge readings around every model call
 (`agent-runner-v6`, [ADR 0022](../../adr/0022-step-features-v3-model-server-cpu-stall.md)). The
 three verdict files in this folder are the evidence that `overhead-evidence-v10` accepts for
-`eval-contract-v7`. Benoy accepted them on 2026-12-05.
+`eval-contract-v7`. Benoy proposed them for acceptance on 2026-12-05; they count only once the repository owner and
+the promotion-check owner approve the pull request that adds them.
 
 ## Why protocol v6
 
@@ -26,7 +27,8 @@ Protocol v5 was measured first, the same day, from 19:35 to 19:46 UTC, from a cl
 - **An infrastructure stop.** Before measurement 2's first attempt, the reader probe ran 3 s
   after the reader started, before the reader answered. Nothing was measured and no attempt was
   used. The run resumed at measurement 2.
-- **Why all three were re-measured.** Benoy approved a new declared measurement. The gate
+- **Why all three were re-measured.** Benoy proposed a new declared measurement, which restarts the attempt count and so needs the
+  repository owner's written acceptance. The gate
   accepts verdicts of one acceptance protocol only, so v6 re-measured all three.
 - **How v6 differs from v5.** It is v5 word for word, with the attempt count restarted. Its
   verdicts are put forward for acceptance whatever they are.

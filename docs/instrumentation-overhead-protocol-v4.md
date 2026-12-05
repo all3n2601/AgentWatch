@@ -1,8 +1,10 @@
 # Instrumentation overhead acceptance protocol, version 4
 
-Status: declared 2026-12-05, before any measurement under it. Benoy (repository owner) approved
-a new declared measurement on 2026-12-05 after protocol v3's measurement 2 ended inconclusive.
-Protocol version `instrumentation-overhead-acceptance-v4`. Version 3 is
+Status: declared 2026-12-05, before any measurement under it. Proposed by Benoy Joseph
+(benoyj20) on 2026-12-05, after protocol v3's measurement 2 ended inconclusive with no attempt
+left. It restarts the attempt count after that result, so it is a new declared measurement that
+the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb), must accept in writing on the pull request that adds it;
+until both do, it is a proposal. Protocol version `instrumentation-overhead-acceptance-v4`. Version 3 is
 [`instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md). It is kept
 unchanged, and so are its results.
 
@@ -34,7 +36,7 @@ and reported; they are not discarded because v4 exists.
 ## Unchanged from version 3
 
 Everything in v3 applies word for word, including the measurements, commands, protocols and
-order. That covers:
+order, except the line-ending check at the end of this section, which v4 adds. That covers:
 
 - v3's "show the final sample" rule;
 - its host conditions;

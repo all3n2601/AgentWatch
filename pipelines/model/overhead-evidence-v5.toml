@@ -1,8 +1,7 @@
 # Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts.
 # `make calibrate` reads this file (agentwatch_model.evidence_gates); meaning and change policy
 # are in docs/evaluation-contract.md#instrumentation-overhead-evidence.
-# Decision (Benoy, repository owner, 2026-12-04, before any model was scored for promotion):
-# strict. Only a verdict measured within its protocol, with no deviation (no attempt beyond the
+# Rule (proposed by Benoy, 2026-12-04, before any model was scored for promotion): strict. Only a verdict measured within its protocol, with no deviation (no attempt beyond the
 # protocol's limit, no new series after host conditions changed, and no other application on
 # the measured GPU), counts. None of the A07 verdicts recorded so far qualifies: the three
 # within_budget ones (GPU vLLM sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond
