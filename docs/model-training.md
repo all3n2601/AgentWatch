@@ -55,9 +55,9 @@ The defaults are the current contract (`eval-contract-v7`, which makes `split-v7
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).
 `AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs to reproduce a
 model trained on it (`step-features-v2`, 18 inputs); an unknown version stops the command, and a
-row without one of the named inputs fails the attempt. No `steps-v1.5` release exists yet
-(2026-12-05), and `steps-v1.5.pbtxt` is a hand-written placeholder to re-freeze from the first
-one. A split made under another contract is refused with the contract to pass. The evaluated
+row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
+`steps-v1.5+6e19097f890b`, was built on 2026-12-05 and is not yet versioned; `steps-v1.5.pbtxt`
+was re-frozen from it, and it passed the TFDV gate. A split made under another contract is refused with the contract to pass. The evaluated
 `step-features-v2` model is on `split-v5+c98bdd1fd1b1`, made under `eval-contract-v5`, so its
 commands pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v5.toml`,
 `VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.4.pbtxt` and

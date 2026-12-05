@@ -51,9 +51,9 @@ recorded before `agent-runner-v6` or without the reader leave the two null. `spl
 `AGENTWATCH_MODEL_FEATURE_VERSION` names `step-features-v2` (18 inputs). The worker computes and
 stores rows of the served pair's feature version, `step-features-v2` when no pair is served (the
 rules read no v3 input), and keeps serving 18-input pairs with `step-features-v2` rows
-([serving contract](model-serving-contract.md)). No `steps-v1.5` release has been built yet
-(2026-12-05), and its TFDV schema (`steps-v1.5.pbtxt`) is a hand-written placeholder to
-re-freeze from the first release.
+([serving contract](model-serving-contract.md)). The first `steps-v1.5` release,
+`steps-v1.5+6e19097f890b` (2026-12-05), passed the TFDV gate, and its schema
+(`steps-v1.5.pbtxt`) was re-frozen from that release.
 
 ## Using it
 

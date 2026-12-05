@@ -449,9 +449,13 @@ These can be completed before adding an agent.
   (`run_pipeline.sh` pins `step-features-v2` to reproduce the evaluated model). Promotion budget:
   `split-v7` shares `split-v5`'s and `split-v6`'s, now 2 used (2026-12-04 on `split-v5`,
   2026-12-05 on `split-v6`) and 3 left. Full suite at `8941f3e`: 4,623 passed, 32 skipped.
-  Open: the overhead protocol v5 measurement; building dataset v6 (`steps-v1.5`) and its
-  `split-v7`; model training and evaluation 3; and TFDV validation of `steps-v1.5.pbtxt`, a
-  hand-written placeholder to re-freeze from the first real release.
+  2026-12-05: the first `steps-v1.5` release, `steps-v1.5+6e19097f890b` (94,990 rows, 7,020
+  with model server readings), passed the TFDV gate under the hand-written schema and under
+  `steps-v1.5.pbtxt` re-frozen from it (only the header comment changed), and
+  `split-v7+8f30a508bba3` froze with leakage, class balance and independence passing. Both are in
+  a scratch store, not yet versioned. The CI `data-validation` tests passed in Docker (86).
+  Open: the overhead protocol v5 measurement; versioning dataset v6 and `split-v7`; and model
+  training and evaluation 3.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.

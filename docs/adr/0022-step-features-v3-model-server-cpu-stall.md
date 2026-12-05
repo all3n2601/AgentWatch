@@ -121,8 +121,9 @@ the cgroup counters describe the runner.
 - **Done on this branch (2026-12-05), so a model can use v3:**
   - Dataset schema `steps-v1.5`: two appended nullable FEATURE columns, 0 to 1.05, with every
     `steps-v1.4` column unchanged; replay rows are built with `compute_feature_rows_v3`. Its
-    TFDV schema `steps-v1.5.pbtxt` is a hand-written placeholder, to be re-frozen from the first
-    real release; no release has been built.
+    TFDV schema `steps-v1.5.pbtxt` was first written by hand, then re-frozen with
+    `freeze-schema` from the first release, `steps-v1.5+6e19097f890b` (2026-12-05). Only its
+    header comment changed, and that release passed the TFDV gate under both versions.
   - `split-v7` (`split-assignment-v7.toml`): `split-v6` with
     `feature_versions = ["step-features-v3"]`. `split-assignment-v6.toml` is unchanged.
   - `eval-contract-v7`: pins `steps-v1.5`, selects `split-v7`, keeps every `eval-contract-v6`
