@@ -113,7 +113,13 @@ Until both approve, this is a proposal.
   entirely, and every step of a run registered without a sampling interval, still waits until
   the run closes, as before. Steps stored after the bound have their counter inputs null even if
   the reading comes later, while the offline rows of the same journal would have them; that
-  difference is accepted to keep the wait bounded.
+  difference is accepted to keep the wait bounded. A read-only replay of the 4,736 recorded
+  replay journals behind dataset v4 (2026-12-05, records taken in tick order) found that neither
+  the earlier clock-wide limit nor this one would have ended a wait before the closing reading
+  on any of the 35,958 labelled `step-features-v2` steps (0 in every class, `cpu_sandbox`
+  included). The agent records each counter in the same probe and tick as its source's other
+  readings, so on these journals the bound never fires; it matters for a sampler that stops one
+  metric. Tick order does not model delivery delay between batches.
 - A step whose own evidence fails validation (for example a counter gain too large for a finite
   rate) is isolated like any other invalid step: the worker leaves it pending and a release
   rejects only that step (`feature_row_missing`).
