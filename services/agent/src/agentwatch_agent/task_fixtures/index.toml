@@ -50,3 +50,23 @@ content_sha256 = "ab71cfa8087446173a9732fe390a7dcc1a808826cf77a5180fa51e91038dc4
 name = "fix-limit-default"
 revision = 1
 content_sha256 = "40ebc7f883e6bb63ee50719213c5b3a15b07df10eefe3ea300debcf54b955cc1"
+
+[[task]]
+name = "fix-password-minimum"
+revision = 1
+content_sha256 = "58c91c08f57bd7a179cd827cb514c50a926e9a5e6e11f50fb08a63234efa954e"
+
+[[task]]
+name = "fix-export-separator"
+revision = 1
+content_sha256 = "14200eee3861dc746e7459a9a8ed564b7f7d4a2cfadeeef45a5f6776b7464a55"
+
+[[task]]
+name = "fix-rank-ties"
+revision = 1
+content_sha256 = "d51f898cea00667f6fad2a8b84922c0eb20b1d57fc01d410d18917053974a99d"
+
+[[task]]
+name = "fix-tag-spaces"
+revision = 1
+content_sha256 = "debdd51bb29d43b0e8d99e57414dc9e764453d96bb4163ec66d861a786cd298b"

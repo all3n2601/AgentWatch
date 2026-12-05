@@ -1,0 +1,41 @@
+name = "fix-rank-ties"
+revision = 1
+title = "Make rank_players() list players in the documented order"
+instructions = """
+The test suite of this small quiz-leaderboard project fails. Find out in which order players
+are listed, including players with the same score, fix it by applying exactly one of the listed
+patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "score-down-then-name-up"
+description = "Sort by score from highest to lowest, then by name from A to Z"
+file = "leaderboard.py"
+find = """
+    ordered = sorted(scores.items(), key=lambda item: (item[1], item[0]), reverse=True)
+"""
+replace = """
+    ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+"""
+
+[[patches]]
+id = "score-down-keep-given-order"
+description = "Sort by score from highest to lowest, keeping tied players in their given order"
+file = "leaderboard.py"
+find = """
+    ordered = sorted(scores.items(), key=lambda item: (item[1], item[0]), reverse=True)
+"""
+replace = """
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+"""
+
+[[patches]]
+id = "score-up-then-name-up"
+description = "Sort by score from lowest to highest, then by name from A to Z"
+file = "leaderboard.py"
+find = """
+    ordered = sorted(scores.items(), key=lambda item: (item[1], item[0]), reverse=True)
+"""
+replace = """
+    ordered = sorted(scores.items(), key=lambda item: (item[1], item[0]))
+"""
