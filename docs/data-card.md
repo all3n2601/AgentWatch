@@ -17,7 +17,11 @@ and bounds, and a golden test runs a real recorded run through every stage again
 adds `sampling_interval_seconds` and `measured_sampling_interval_seconds` and judges
 `telemetry_coverage` against the declared interval. No existing column changed meaning or type.
 `steps-v1.3` keeps every `steps-v1.2` column and adds agent replay rows (`kind = agent_replay`)
-and their columns; see [Column roles](#column-roles).
+and their columns; see [Column roles](#column-roles). `steps-v1.4` (2026-12-04) keeps every
+`steps-v1.3` column and appends four `step-features-v2` counter features
+([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)); its replay rows follow
+`step-features-v2` instead of `step-features-v1`. Its first release is
+[dataset v4](#dataset-v4-steps-v140281b301593d).
 
 ## Summary
 
@@ -31,7 +35,7 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v4`: `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2` and `split-v3` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Split | `split-v5` (eval-contract-v5): `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
 | Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)
@@ -381,6 +385,34 @@ it passed 15 of 15 vLLM runs in the O06 pilot, while the declared test tasks rar
   is from Ollama, so a held-out result cannot separate the injection method from the model server
   or the task.
 
+## Dataset v4 (`steps-v1.4+0281b301593d`)
+
+Built 2026-12-04 from the same 394-entry evidence store as dataset v3, with the replay rows
+computed as `step-features-v2` (build report `20261204T222912499828Z-ea896395.json`): 36,308 rows
+and 623 rejections, as for v3. `steps-v1.4.pbtxt` was re-frozen from it and the quality gate
+passed (`20261204T223209505148Z-dd24c209`). Versioned in `data/datasets.dvc` (`55855a46…`).
+
+- **`split-v5+c98bdd1fd1b1`:** train 19,045, validation 4,173, test 12,740 rows, in the same
+  task groups as `split-v4` on dataset v3. Leakage, class balance and independence passed; the
+  split's held-out check is `not_met` because no test row holds `worker_queue_blocker` (the
+  contract's one held-out method is met by the prefill-flood rows).
+- **Its test rows are not independent held-out evidence.** They are `split-v4`'s test tasks on
+  the same evidence, and the `step-features-v2` design followed the `cpu_sandbox` weakness first
+  seen on `split-v4`'s test rows. Results on them are development evidence; see
+  [test-split uses](evaluation-contract.md#test-split-uses).
+- **Counter features present** (any of the four; they are present or absent together on this
+  release), read from the release on 2026-12-05: 30,581 of 36,308 rows (84.2%). By step type:
+  model calls 90.9%, retrievals 100%, tool steps 74.0%. By label: `none` 83.4%, `cpu_sandbox`
+  70.2% (719 of 1,024), `inference` 91.3%, `retrieval` 90.9%, `mixed` 91.4%.
+- **The original gap is only partly closed.** `step-features-v2` was added because the
+  `step-features-v1` CPU features were missing on 80% to 99.6% of training rows, which left
+  `cpu_sandbox` weakly attributed. The counter features are present far more often, but least
+  often on `cpu_sandbox` rows (70.2% against 84.2% overall), the class they were meant to help,
+  and on tool steps. On the replay journals (ADR 0020's read-only check of 756 journals), 504
+  tool steps never started and 728 finished after the run's last sample, so no reading closes
+  their bracket. The calibration report counts missing inputs per class
+  (`missing_features.by_class`), so this gap is visible in every evaluation.
+
 ## Held-out A06 evidence (in no release)
 
 The A06 natural-overload sweeps of 2026-11-11 ([capacity record](capacity-record.md)) are
@@ -676,7 +708,8 @@ report, a rebuild whose accepted rows are unchanged still records evidence rejec
 
 **Replay rows** (`pipelines/data/src/agentwatch_data/replay_rows.py`). For each stored
 experiment the build labels it with `labels-v2` (see [Replay labels](#replay-labels-labels-v2)),
-then joins every labeled step, on `(run_id, step_id)`, to the `step-features-v1` row computed
+then joins every labeled step, on `(run_id, step_id)`, to the `step-features-v2` row (from
+`steps-v1.4`; `step-features-v1` in `steps-v1.3` releases) computed
 from that replay's own `live-journal.jsonl`, with the declared sampling interval from the same
 replay's `agent-evidence.json` (coverage stays null when it is missing). The join rejects a step
 with no terminal feature row (`feature_row_missing`) and a step whose feature timings differ
@@ -740,10 +773,17 @@ fails, so Airflow and scripts can stop on it.
   (pandas would turn it into a missing value), an empty or whitespace-only string, and a
   release with no rows (TFDV checks nothing on zero examples).
 - TFDV statistics are compared with a **frozen schema**,
-  `pipelines/validation/schema/steps-v1.3.pbtxt` (the default `VALIDATION_SCHEMA`; it was
+  `pipelines/validation/schema/steps-v1.4.pbtxt` (the default `VALIDATION_SCHEMA` since
+  2026-12-04; first frozen from the golden fixture release, then re-frozen on 2026-12-04 from
+  the first real release, `steps-v1.4+0281b301593d`, which added `value_count { min: 1 max: 1 }`
+  to the 25 columns with nulls, as was done for `steps-v1.3`).
+  `pipelines/validation/schema/steps-v1.3.pbtxt` stays for `steps-v1.3` releases (it was
   re-frozen from the first real `steps-v1.3` release, which added `value_count { min: 1 max: 1 }`
-  to the 21 columns with nulls: exactly one value in each row where the column is present). `pipelines/validation/schema/steps.pbtxt` stays for `steps-v1.2`
-  releases. A frozen schema is generated by `make freeze-dataset-schema` and changed only in a
+  to the 21 columns with nulls: exactly one value in each row where the column is present), and
+  `pipelines/validation/schema/steps.pbtxt` for `steps-v1.2` releases. A release checked against a frozen
+  schema whose header names another schema version is refused before TFDV runs, naming both
+  versions and the schema file to use (a `steps-v1.3` release against the `steps-v1.4` default
+  would otherwise fail as four missing columns); no attempt is committed. A frozen schema is generated by `make freeze-dataset-schema` and changed only in a
   reviewed PR. Its domains come from the contract, not from the values
   seen so far: all four resource classes and `mixed` are allowed whether or not a release holds them, and
   free-text columns such as `workload` and `task_id` have no domain, so new tasks are not
@@ -1036,6 +1076,18 @@ from `split-v3`'s only in `test_task_groups`, which adds `fix-config-precedence`
 `split-v3:<experiment>` hash positions. The split file records its checks under
 `split_v4_checks`. Changing the file requires `split-v5` and a new test split.
 
+## Frozen split assignment (`split-v5`)
+
+`split-v5` is used when the evaluation contract selects it: `eval-contract-v5` does
+(2026-12-04). It keeps every `split-v3` rule (`split_assignment.partition_v3`). The assignment
+file `split-assignment-v5.toml` differs from `split-v4`'s only in `version` and in
+`feature_versions = ["step-features-v2"]`
+([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)), so the same tasks,
+experiments, methods and sweeps are placed as under `split-v4`, now for `step-features-v2` rows.
+A `steps-v1.3` release has no `step-features-v2` row, so `split-v5` splits none of its rows;
+split it with `evaluation-contract-v4.toml`. The split file records its checks under
+`split_v5_checks`. Changing the file requires `split-v6` and a new test split.
+
 ## Versioning
 
 The evidence store and the dataset store (releases, build reports, quality-gate attempts, and
@@ -1182,6 +1234,12 @@ suffix, the replay columns from their labels, `source = measured`, `workload = a
 them). The same 14 feature column names carry both feature versions; `feature_version` says
 which definition each row follows.
 
+`steps-v1.4` keeps every `steps-v1.3` column name, type, role, nullability and bound, and
+appends four FEATURE columns (`cpu_psi_stall_fraction` through `cpu_window_seconds`). Only
+`feature_version`'s allowed values change: replay rows now follow `step-features-v2`, so the
+column allows `steps-v1.2` and `step-features-v2`. A replay row's other 14 feature values are
+the `step-features-v1` values, unchanged. Run rows leave the four new columns null.
+
 ### Identity
 
 | Column | Type | Description |
@@ -1216,6 +1274,10 @@ which definition each row follows.
 | `cgroup_available` | bool | Whether a throttling delta was measured: at least two samples in the window, every one with a readable counter, and no decrease between consecutive readings |
 | `telemetry_sample_count` | int | Resource samples inside the step window |
 | `telemetry_coverage` | float, nullable | Samples inside the window (from submission to finish, both inclusive; a sample exactly where touching steps meet counts in both, so each step's throttling delta starts or ends at the same counter reading) ÷ whole declared sampling intervals in the step (`floor(duration / sampling_interval_seconds)`, in integer nanoseconds), capped at 1. A declared interval must be at least 1 ns. Judged against the declared interval because a measured one cannot reveal uniform sample loss. Null when telemetry is not `present`, no interval is declared, or the step is shorter than one interval |
+| `cpu_psi_stall_fraction` | float, nullable | `steps-v1.4`, `step-features-v2`: gain of the host CPU PSI `some` total (`cpu.psi.some.total_usec.v1`, µs) between the readings bracketing the step (latest at or before its start, earliest at or after its finish, on the step's clock, from any resource) ÷ the bracket length in µs. At least 0; kept above 1 if the counter says so. Null on run rows and when a bracketing reading is absent or unmeasured, any reading between them is unmeasured, the counter decreased, or the bracket has zero length |
+| `cgroup_psi_stall_fraction` | float, nullable | As `cpu_psi_stall_fraction`, for the runner's cgroup CPU PSI `some` total (`cpu.cgroup.psi.some.total_usec.v1`) |
+| `cgroup_cpu_usage_rate` | float, nullable | As `cpu_psi_stall_fraction`, for the runner's cgroup CPU usage (`cpu.cgroup.usage_usec.v1`): CPU cores used on average across the bracket, so it can exceed 1 |
+| `cpu_window_seconds` | float, nullable | Length of the host PSI bracket in seconds; it covers the whole step and can be longer by up to about one sampling interval at each end. Null exactly when `cpu_psi_stall_fraction` is null |
 
 Missing readings stay null and are paired with an availability flag. They are never stored as
 zero, because a measured zero and an unavailable reading mean different things. On macOS, PSI and
@@ -1307,10 +1369,10 @@ The rules live in `pipelines/data/src/agentwatch_data/labels.toml` (`labels-v1.1
 | `noise_threshold_seconds` | float | Run-specific slowdown threshold derived from the frozen rules |
 | `label_basis` | string | Why the step received its label; see the table above and the `labels-v2` bases |
 | `label_version` | string | Labeling rules version plus fingerprint, for example `labels-v1.1+1a2b3c4d` |
-| `schema_version` | string | Dataset schema version the row was built with (`steps-v1.3`) |
+| `schema_version` | string | Dataset schema version the row was built with (`steps-v1.4`) |
 | `dataset_version` | string | Dataset release this row belongs to |
 | `source_sha256` | string | SHA-256 of the run's results and its samples as received, before contract normalization, serialized as canonical JSON (sorted keys, samples ordered by timestamp, then by content). Any change to a value produces a new hash; key order, sample order, and whitespace do not |
-| `feature_version` | string | Feature definition the row's feature values follow: `steps-v1.2` for run rows, `step-features-v1` for replay rows. The two use different windows and inputs |
+| `feature_version` | string | Feature definition the row's feature values follow: `steps-v1.2` for run rows, `step-features-v2` for replay rows (`step-features-v1` in `steps-v1.3`). They use different windows and inputs |
 | `replay_role` | string, nullable | Replay role: `baseline`, `contended`, or `clean_control`; null on run rows |
 | `replay_condition` | string, nullable | Injected replay condition: `clean`, `cpu`, `inference`, `retrieval`, or `mixed`; null on run rows |
 | `control_exceeded_noise` | bool, nullable | Whether the clean control exceeded noise on this step; null on run rows and when no usable control exists |

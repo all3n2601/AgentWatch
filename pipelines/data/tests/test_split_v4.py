@@ -22,7 +22,8 @@ from test_split_v3 import FEATURES, FRACTIONS, PROTOCOL, row, v3_text
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGED_V3 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v3.toml"
 PACKAGED_V4 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v4.toml"
-LIVE_CONTRACT = ROOT / "pipelines/model/evaluation-contract.toml"
+# eval-contract-v4 is kept beside the live eval-contract-v5 (ADR 0020).
+V4_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v4.toml"
 V3_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v3.toml"
 TRAINING_TASKS = ("fix-mean-empty", "fix-fahrenheit-offset", "fix-slug-case")
 
@@ -53,8 +54,8 @@ def test_the_packaged_v4_assignment_adds_one_test_task_and_nothing_else():
     assert v4.held_out_protocol_sha256 == v3.held_out_protocol_sha256
 
 
-def test_the_live_contract_selects_split_v4_and_keeps_v3_beside_it():
-    live, v3 = load_contract(LIVE_CONTRACT), load_contract(V3_CONTRACT)
+def test_the_v4_contract_selects_split_v4_and_keeps_v3_beside_it():
+    live, v3 = load_contract(V4_CONTRACT), load_contract(V3_CONTRACT)
     assert (live.version, live.method) == ("eval-contract-v4", "split-v4")
     assert (v3.version, v3.method) == ("eval-contract-v3", "split-v3")
     # The frozen v3 copy must keep the identifier every recorded v3 result names.
@@ -79,7 +80,7 @@ def test_split_v4_is_partitioned_with_split_v3_rules():
         v4_text(feature_versions="[]"),
         v4_text(extra="1"),
         v4_text().split("[held_out_protocol]")[0],
-        v4_text(version='"split-v5"'),
+        v4_text(version='"split-v6"'),
     ],
 )
 def test_an_invalid_v4_assignment_is_rejected(tmp_path, text):
@@ -188,7 +189,7 @@ def test_slices_refuse_a_split_file_with_both_checks(tmp_path):
 
 def test_v4_changes_only_the_split_selection():
     v3 = tomllib.loads(V3_CONTRACT.read_text(encoding="utf-8"))
-    v4 = tomllib.loads(LIVE_CONTRACT.read_text(encoding="utf-8"))
+    v4 = tomllib.loads(V4_CONTRACT.read_text(encoding="utf-8"))
     changed = {
         ("version",): ("eval-contract-v3", "eval-contract-v4"),
         ("splits", "method"): ("split-v3", "split-v4"),

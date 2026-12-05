@@ -18,12 +18,13 @@
 # History: v1 required and accepted nothing; v2 (2026-12-04, before any verdict was accepted)
 # names the acceptance protocol and the three measurements protocol v2 requires
 # (docs/instrumentation-overhead-protocol-v2.md); v3 (2026-12-05) rebinds the same declaration to
-# eval-contract-v4, the contract split-v4 made live, and changes nothing else: still no accepted
-# verdict, the same required measurements and the same acceptance protocol.
-version = "overhead-evidence-v3"
+# eval-contract-v4, the contract split-v4 made live; v4 (2026-12-05) rebinds it to
+# eval-contract-v5, the contract split-v5 makes live. Neither changes anything else: still no
+# accepted verdict, the same required measurements and the same acceptance protocol.
+version = "overhead-evidence-v4"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
-evaluation_contract = "eval-contract-v4"
+evaluation_contract = "eval-contract-v5"
 # The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
 acceptance_protocol = "instrumentation-overhead-acceptance-v2"
 # The gate passes only when each of these has an accepted verdict, given to `make calibrate`,

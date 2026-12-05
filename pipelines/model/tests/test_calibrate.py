@@ -11,8 +11,9 @@ from agentwatch_model.calibration import (
 )
 from agentwatch_model.calibration_report import GENERALIZATION_SOURCE, carried_gates
 from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
+from agentwatch_model.evaluation_ledger import LedgerError
 from agentwatch_model.evidence_gates import LatencyEvidence
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS
 from agentwatch_model.rule_baseline import RowError
 from calibration_fixtures import (
     COLUMNS,
@@ -244,6 +245,50 @@ def test_missing_features_are_reported_as_their_own_slice(tmp_path):
     assert missing["missing_any"]["steps"] == 30 and missing["complete"]["steps"] == 90
     assert missing["steps_missing_each_feature"]["queue_seconds"] == 30
     assert missing["missing_any"]["ece_calibrated"] is not None
+    # The same counts per labelled class add up to the overall ones.
+    by_class = missing["by_class"]
+    expected = {}
+    for row in test:
+        expected[row["label_resource"]] = expected.get(row["label_resource"], 0) + 1
+    assert {label: block["steps"] for label, block in by_class.items()} == expected
+    assert sum(block["missing_any"] for block in by_class.values()) == 30
+    for label, block in by_class.items():
+        rows = [row for row in test if row["label_resource"] == label]
+        assert block["missing_each_feature"]["queue_seconds"] == sum(
+            row["queue_seconds"] is None for row in rows
+        )
+        assert block["missing_each_feature"]["cpu_seconds"] == 0
+
+
+def test_the_calibration_report_carries_the_recorded_uses_of_its_test_tasks(tmp_path):
+    split, candidates = prepare(tmp_path)
+    calibrate(tmp_path, split, candidates)
+    uses = read(tmp_path / "out" / "report.json")["test_split_uses"]
+    assert uses["split"] == "split"
+    assert uses["test_task_groups"] == sorted(
+        {row.get("task_group") or row["task_id"] for row in TEST}
+    )
+    assert uses["cap_enforced"] is False and uses["evidence"] == "held_out"
+
+
+def test_a_malformed_ledger_does_not_stand_in_the_way_of_a_blocked_report(tmp_path):
+    ledger = tmp_path / "test-split-uses.toml"
+    ledger.write_text('version = "v"\n')
+    split, candidates = prepare(tmp_path, status="blocked")
+    outcome = calibrate(tmp_path, split, candidates, ledger_path=ledger)
+    assert outcome.status == "blocked"
+    split, candidates = prepare(tmp_path / "evaluated")
+    with pytest.raises(LedgerError, match="at least one"):
+        calibrate(tmp_path / "evaluated", split, candidates, ledger_path=ledger)
+
+
+def test_an_attempt_trained_on_other_inputs_is_refused_by_name(tmp_path):
+    """A 14-input step-features-v1 attempt cannot be calibrated by this code: its rows lack the
+    counter columns the report reads, so it is refused with what to do, not a KeyError."""
+    split, candidates = prepare(tmp_path, features=STEP_FEATURES_V1_INPUTS)
+    with pytest.raises(CalibrationError, match="not this code's 18 inputs.*Archival commands"):
+        calibrate(tmp_path, split, candidates)
+    assert not (tmp_path / "out" / "report.json").exists()
 
 
 def test_early_stopping_on_the_fit_split_is_recorded_as_a_limitation(tmp_path):

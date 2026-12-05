@@ -43,6 +43,13 @@ LIVE_CONFIGURATION = {"sampling_interval_seconds": 0.25}
 SAMPLING_INTERVAL_NS = 250_000_000
 QUEUE_NS = 1_000_000  # every live step waits 1 ms between submission and start
 CLOCK_ID = "synthetic-clock"
+# Invented counter growth per wall microsecond for counters=True journals: a 10% host stall,
+# a 5% cgroup stall and half a core of cgroup CPU time.
+COUNTER_RATES = {
+    "cpu.psi.some.total_usec.v1": 0.1,
+    "cpu.cgroup.psi.some.total_usec.v1": 0.05,
+    "cpu.cgroup.usage_usec.v1": 0.5,
+}
 OBSERVED_AT = "2026-11-05T00:00:00Z"
 LIVE_IDS = uuid.UUID("6d1c4b52-3f0e-4c47-9a39-0d4f6a0c2b7e")  # uuid5 namespace for record IDs
 
@@ -64,6 +71,7 @@ def write_experiment(
     passed: bool | None = True,
     run_namespace: int = 0,
     plan_sha256: str = "0" * 64,
+    counters: bool = False,
 ) -> Path:
     """Write one synthetic experiment under root/name and return its directory.
 
@@ -73,6 +81,8 @@ def write_experiment(
     journal's tick differences, so features computed from the journal reproduce them exactly.
     Experiments stored together need distinct run_namespace values (and, to be independent
     for split-v2, distinct plan_sha256 values), because replay run IDs repeat per index.
+    With `counters=True` (live only) the journals also hold the cumulative CPU counters that
+    step-features-v2 brackets (COUNTER_RATES).
     """
     baseline = baseline if baseline is not None else [dict(DEFAULT_STEPS) for _ in range(3)]
     contended = contended if contended is not None else {"cpu": DEFAULT_STEPS}
@@ -116,7 +126,7 @@ def write_experiment(
         if live:
             evidence["configuration"] = LIVE_CONFIGURATION
             evidence["configuration_digest"] = configuration_digest()
-            lines = live_journal(run_id, task_id, seconds, step_parents)
+            lines = live_journal(run_id, task_id, seconds, step_parents, counters=counters)
         else:
             lines = [
                 {
@@ -220,13 +230,20 @@ def live_id(*parts: object) -> str:
 
 
 def live_journal(
-    run_id: str, task_id: str, seconds: Mapping[str, float], parents: Mapping[str, str]
+    run_id: str,
+    task_id: str,
+    seconds: Mapping[str, float],
+    parents: Mapping[str, str],
+    *,
+    counters: bool = False,
 ) -> list[dict]:
     """Registration, run lifecycle, queued/running/completed events per step, then samples.
 
     Steps run one after another on one clock, each starting on a sampling tick so even a step
     shorter than the interval holds a sample. Pressure is sampled every interval on the tool
-    host from tick 0 until the last step finishes; the value is invented and constant.
+    host from tick 0 until the last step finishes; the value is invented and constant. With
+    `counters`, each COUNTER_RATES counter is sampled on the same ticks plus one more after the
+    last finish, growing at its invented constant rate, so every step has a bracket.
     """
     record = {
         "contract_version": "live-contracts-v1",
@@ -301,6 +318,23 @@ def live_journal(
             "reason": None,
         }
         lines.append({"kind": "record", "payload": sample})
+    counter_ticks = range(0, finished_ns + SAMPLING_INTERVAL_NS + 1, SAMPLING_INTERVAL_NS)
+    for metric, rate in COUNTER_RATES.items() if counters else ():
+        for tick_ns in counter_ticks:
+            sample = record | {
+                "record_type": "resource_sample",
+                "sample_id": live_id(run_id, metric, tick_ns),
+                "resource_id": tool_host[0],
+                "service_id": tool_host[1],
+                "resource_class": tool_host[2],
+                "tick_ns": tick_ns,
+                "metric": metric,
+                "unit": "microseconds",
+                "value": tick_ns // 1000 * rate,
+                "availability": "measured",
+                "reason": None,
+            }
+            lines.append({"kind": "record", "payload": sample})
     lines.append(run_change(run_id, 1, "completed"))
     return lines
 

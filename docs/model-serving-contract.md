@@ -17,6 +17,12 @@ gates ([evaluation contract](evaluation-contract.md#generalization-and-evidence-
 dataset v1 they still cannot all pass, so a recalibrated pair still blocks promotion.
 Promotion checks and rollback are M05.
 
+From `steps-v1.4` (2026-12-04, local, unmerged;
+[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)) the model takes 18 inputs, the
+last four the `step-features-v2` counter features, and the worker serves `step-features-v2` rows
+only. A pair trained on the earlier 14 inputs, such as the current pair above, is refused at load
+(`features_mismatch`); serving needs a pair trained on a `steps-v1.4` release.
+
 ## Artifacts
 
 `make train-candidates` writes the M03 folder and `make calibrate` the M04 folder (defaults
@@ -52,7 +58,8 @@ versions and statuses, `fitted`, and `probability_columns` against `class_order`
 
 ## Inputs
 
-One row per completed agent step. The 14 features, in `preprocessing.json`'s `features` order:
+One row per completed agent step. The 18 features, in `preprocessing.json`'s `features` order
+(`MODEL_INPUTS`, the dataset schema's FEATURE column order):
 
 | Feature | Unit or encoding | Source |
 |---|---|---|
@@ -70,6 +77,10 @@ One row per completed agent step. The 14 features, in `preprocessing.json`'s `fe
 | `cgroup_available` | boolean | Whether a throttling delta was measured |
 | `telemetry_sample_count` | count | Resource samples inside the window |
 | `telemetry_coverage` | 0–1, or missing | Samples received / samples expected at the measured interval |
+| `cpu_psi_stall_fraction` | ratio ≥ 0, or missing | Host CPU PSI `some` stall time ÷ wall time over the counter readings bracketing the step (`step-features-v2`) |
+| `cgroup_psi_stall_fraction` | ratio ≥ 0, or missing | The same for the runner cgroup's CPU PSI `some` total |
+| `cgroup_cpu_usage_rate` | CPU cores ≥ 0, or missing | Runner cgroup CPU time ÷ wall time over its bracket |
+| `cpu_window_seconds` | seconds, or missing | Length of the host PSI bracket; missing exactly when `cpu_psi_stall_fraction` is |
 
 Encoding (`packages/attribution/src/agentwatch_attribution/inputs.py`, `encode` and `feature_matrix`):
 
@@ -80,7 +91,15 @@ Encoding (`packages/attribution/src/agentwatch_attribution/inputs.py`, `encode` 
 - Columns follow `features` order exactly; a row without one of them is refused.
 - The definitions, units and clocks are those of the dataset schema
   (`pipelines/data/src/agentwatch_data/schema.py`); a server computing them from live spans
-  must use the same windows and clocks as `step-features-v1` ([data card](data-card.md)).
+  must use the same windows, brackets and clocks as `step-features-v2`
+  ([step features](step-features.md)); the worker computes them with the same function.
+- Live, the worker keeps a step pending until each usable counter stream on its clock has a
+  reading at or after its finish (normally up to one sampling interval later), so a served step
+  does not lack counter inputs that its training rows had only because the closing reading was
+  late. The wait ends when the counter's own source has a reading three declared sampling
+  intervals past the finish (`CLOSING_READING_WAIT_INTERVALS`), or when the run closes; a run
+  without a declared interval, or a source that stops entirely, waits until the run closes. A
+  step scored after the wait ends without its closing reading has those inputs missing.
 
 The current pair was trained only on `step-features-v1` rows (agent replays, mostly on Ollama).
 On the held-out A06 vLLM sweeps its timing inputs were present but shifted: median

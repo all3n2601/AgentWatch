@@ -1,4 +1,4 @@
-"""Model inputs: the 14 features, encoded identically for training and serving.
+"""Model inputs: the 18 features, encoded identically for training and serving.
 
 A missing reading is passed to LightGBM as NaN and never imputed, so it stays distinct from a
 measured zero. This module imports no training or dataset code, so a server reproduces exactly
@@ -13,7 +13,9 @@ import numpy as np
 from agentwatch_attribution.classes import is_number
 
 # Order of the "Inputs" table in docs/model-serving-contract.md. A drift test in the model
-# package asserts it equals the dataset schema's feature columns.
+# package asserts it equals the dataset schema's feature columns. Since steps-v1.4 the last four
+# are the step-features-v2 counter features (ADR 0020), so a served pair must have been trained
+# on these 18 inputs; a pair trained on the earlier 14 is refused at load.
 MODEL_INPUTS = (
     "queue_seconds",
     "execution_seconds",
@@ -29,6 +31,10 @@ MODEL_INPUTS = (
     "cgroup_available",
     "telemetry_sample_count",
     "telemetry_coverage",
+    "cpu_psi_stall_fraction",
+    "cgroup_psi_stall_fraction",
+    "cgroup_cpu_usage_rate",
+    "cpu_window_seconds",
 )
 
 
@@ -46,12 +52,18 @@ def encode(value: object, name: str, index: int) -> float:
     raise FeatureError(f"Row {index} feature {name} is not a finite number: {value!r}")
 
 
-def feature_matrix(rows: Sequence[Mapping[str, object]]) -> np.ndarray:
-    """One float64 row per step, columns in MODEL_INPUTS order."""
-    matrix = np.empty((len(rows), len(MODEL_INPUTS)), dtype=np.float64)
+def feature_matrix(
+    rows: Sequence[Mapping[str, object]], inputs: Sequence[str] = MODEL_INPUTS
+) -> np.ndarray:
+    """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given).
+
+    Training and serving always use MODEL_INPUTS. Only the model pipeline's scoring of a pair
+    frozen under an earlier feature definition passes that definition's inputs.
+    """
+    matrix = np.empty((len(rows), len(inputs)), dtype=np.float64)
     for index, row in enumerate(rows):
-        missing = [name for name in MODEL_INPUTS if name not in row]
+        missing = [name for name in inputs if name not in row]
         if missing:
             raise FeatureError(f"Row {index} is missing feature {', '.join(missing)}")
-        matrix[index] = [encode(row[name], name, index) for name in MODEL_INPUTS]
+        matrix[index] = [encode(row[name], name, index) for name in inputs]
     return matrix
