@@ -23,7 +23,7 @@ from agentwatch_model.calibration import (
 )
 from agentwatch_model.comparison import gain_gate, mixed_gain_gate
 from agentwatch_model.contract import Contract
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, missing_by_class
 from agentwatch_model.metrics import class_scores, confusion_matrix, macro_f1, macro_f1_all_classes
 from agentwatch_model.mixed import is_joint_only, is_mixed, mixed_summary
 from agentwatch_model.report import clean_gates, summary
@@ -160,26 +160,6 @@ def mixed_slice(contract: Contract, scored: Scored, scorable: Scored) -> dict:
         "ece_uncalibrated": calibration["ece_uncalibrated"],
         "ece_calibrated": calibration["ece_calibrated"],
         "joint_only": block["joint_only"] | {"abstained": joint_abstained},
-    }
-
-
-def missing_by_class(rows: list[dict]) -> dict:
-    """Per labelled class (`label_resource`, `mixed` included): its steps, how many miss any
-    feature, and how many miss each feature. A class's evidence can be missing more often than
-    the overall rate shows (dataset v4: the counter features were present on 70.2% of
-    `cpu_sandbox` rows against 84.2% of all rows), so the gap is reported per class."""
-    by_class: dict[str, list[dict]] = {}
-    for row in rows:
-        by_class.setdefault(row["label_resource"], []).append(row)
-    return {
-        label: {
-            "steps": len(members),
-            "missing_any": sum(any(row[name] is None for name in FEATURES) for row in members),
-            "missing_each_feature": {
-                name: sum(row[name] is None for row in members) for name in FEATURES
-            },
-        }
-        for label, members in sorted(by_class.items())
     }
 
 

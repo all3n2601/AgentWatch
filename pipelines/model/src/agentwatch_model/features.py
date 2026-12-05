@@ -44,6 +44,7 @@ __all__ = [
     "encode",
     "feature_matrix",
     "inputs_for_feature_versions",
+    "missing_by_class",
     "preprocessing_contract",
 ]
 
@@ -63,6 +64,31 @@ def inputs_for_feature_versions(feature_versions: object) -> tuple[str, ...]:
         f"feature_versions {feature_versions!r} is not exactly one of "
         f"{sorted(INPUTS_BY_FEATURE_VERSION)}"
     )
+
+
+def missing_by_class(rows: list[dict]) -> dict:
+    """Per labelled class (`label_resource`, `mixed` included) of the given rows: their count,
+    how many miss any input, and how many miss each input.
+
+    A class's evidence can be missing more often than the overall rate shows: across all of
+    dataset v4's 36,308 rows (not just the test rows these blocks count), the counter features
+    were present on 70.2% of `cpu_sandbox` rows against 84.2% overall. `missing_any` is close to
+    every step on replay rows, whose workload inputs (`workload_iterations`, `tests_per_step`,
+    `worker_capacity`) are never recorded, so the per-input counts are the useful part.
+    """
+    by_class: dict[str, list[dict]] = {}
+    for row in rows:
+        by_class.setdefault(row["label_resource"], []).append(row)
+    return {
+        label: {
+            "steps": len(members),
+            "missing_any": sum(any(row[name] is None for name in FEATURES) for row in members),
+            "missing_each_feature": {
+                name: sum(row[name] is None for row in members) for name in FEATURES
+            },
+        }
+        for label, members in sorted(by_class.items())
+    }
 
 
 def preprocessing_contract(

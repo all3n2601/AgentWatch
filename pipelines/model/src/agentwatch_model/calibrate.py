@@ -60,6 +60,7 @@ from agentwatch_model.evidence_gates import (
     load_overhead_selection,
     overhead_gate,
 )
+from agentwatch_model.features import FEATURES
 from agentwatch_model.metrics import CLASSES, is_number
 from agentwatch_model.mixed import is_joint_only, is_mixed
 from agentwatch_model.report import dataset_version, summary
@@ -168,6 +169,16 @@ def read_preprocessing(directory: Path, candidates: dict) -> dict:
         or {key: (value or {}).get("sha256") for key, value in files.items()} != recorded
     ):
         raise CalibrationError(f"{name} model files do not match the candidates report")
+    # The report's slices and missingness read every current input, so an attempt trained on
+    # other inputs (a 14-input step-features-v1 attempt) is refused here, by name, rather than
+    # failing on a missing column later.
+    features = preprocessing.get("features")
+    if features != list(FEATURES):
+        raise CalibrationError(
+            f"{name} records the inputs {features!r}, not this code's {len(FEATURES)} inputs "
+            f"{list(FEATURES)}; calibrate that attempt with the code that trained it "
+            "(docs/model-training.md, Archival commands)"
+        )
     return preprocessing
 
 
@@ -552,7 +563,6 @@ def run(
     carries `test_split_uses` from the ledger at `ledger_path` (`evaluation_ledger`).
     """
     contract, config = load_configuration(contract_path, calibration_path)
-    ledger = load_ledger(ledger_path)
     evidence = Evidence(load_overhead_selection(overhead_evidence), overhead_verdicts, latency)
     candidates = read_json(candidates_directory / REPORT, "candidates report")
     require(candidates, "status", "rules", "contract")
@@ -586,6 +596,9 @@ def run(
         report = blocked_report(contract, candidates, config, str(error), identity)
         replace_outputs(output, report)
         return finish(report, output, tracking_uri, artifact_root)
+    # Read only for a report that scores test rows, so a malformed ledger never stands in the
+    # way of a blocked report.
+    ledger = load_ledger(ledger_path)
     report, files = calibrated_attempt(
         contract, config, candidates, identity, candidates_directory, rows, evidence
     )

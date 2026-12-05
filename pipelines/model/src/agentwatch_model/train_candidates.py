@@ -42,7 +42,8 @@ from agentwatch_model.evaluation_ledger import (
     load_ledger,
     recorded_uses,
 )
-from agentwatch_model.features import FeatureError, preprocessing_contract
+from agentwatch_model.features import FeatureError, missing_by_class, preprocessing_contract
+from agentwatch_model.mixed import is_joint_only
 from agentwatch_model.report import blocked_report, identity
 from agentwatch_model.rule_baseline import (
     BOOTSTRAP_RESAMPLES,
@@ -265,6 +266,11 @@ def attempt(
         resamples=resamples,
         seed=seed,
     )
+    # The scored steps' missing inputs per labelled class, as the M04 report has (joint-only
+    # mixed steps are never scored, so they are left out here too).
+    report["metrics"]["missing_features"] = {
+        "by_class": missing_by_class([row for row in scored if not is_joint_only(row)])
+    }
     records = prediction_records(scored, predictions, rule_labels, scored_split, evaluation)
     hashes = save_models(candidate, directory)
     preprocessing = json_text(serving_contract(candidate, model, report, hashes))
@@ -353,7 +359,8 @@ def run(
     (`evaluation_ledger`).
     """
     contract, rules, config = load_configuration(contract_path, rules_path, training_path)
-    ledger = load_ledger(ledger_path)
+    # Only an evaluation scores test rows, so only an evaluation reads the ledger.
+    ledger = None if explore else load_ledger(ledger_path)
     # An environment that cannot train is a setup error, not a failed attempt.
     check_lightgbm()
     scored_split = "validation" if explore else "test"
@@ -388,7 +395,7 @@ def run(
             resamples=resamples,
             seed=seed,
         )
-        if not explore:
+        if ledger is not None:
             report["test_split_uses"] = recorded_uses(
                 ledger, split, splits["test"], contract.max_promotion_evaluations_per_test_split
             )

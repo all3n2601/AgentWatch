@@ -11,8 +11,9 @@ from agentwatch_model.calibration import (
 )
 from agentwatch_model.calibration_report import GENERALIZATION_SOURCE, carried_gates
 from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
+from agentwatch_model.evaluation_ledger import LedgerError
 from agentwatch_model.evidence_gates import LatencyEvidence
-from agentwatch_model.features import FEATURES
+from agentwatch_model.features import FEATURES, STEP_FEATURES_V1_INPUTS
 from agentwatch_model.rule_baseline import RowError
 from calibration_fixtures import (
     COLUMNS,
@@ -268,6 +269,26 @@ def test_the_calibration_report_carries_the_recorded_uses_of_its_test_tasks(tmp_
         {row.get("task_group") or row["task_id"] for row in TEST}
     )
     assert uses["cap_enforced"] is False and uses["evidence"] == "held_out"
+
+
+def test_a_malformed_ledger_does_not_stand_in_the_way_of_a_blocked_report(tmp_path):
+    ledger = tmp_path / "test-split-uses.toml"
+    ledger.write_text('version = "v"\n')
+    split, candidates = prepare(tmp_path, status="blocked")
+    outcome = calibrate(tmp_path, split, candidates, ledger_path=ledger)
+    assert outcome.status == "blocked"
+    split, candidates = prepare(tmp_path / "evaluated")
+    with pytest.raises(LedgerError, match="at least one"):
+        calibrate(tmp_path / "evaluated", split, candidates, ledger_path=ledger)
+
+
+def test_an_attempt_trained_on_other_inputs_is_refused_by_name(tmp_path):
+    """A 14-input step-features-v1 attempt cannot be calibrated by this code: its rows lack the
+    counter columns the report reads, so it is refused with what to do, not a KeyError."""
+    split, candidates = prepare(tmp_path, features=STEP_FEATURES_V1_INPUTS)
+    with pytest.raises(CalibrationError, match="not this code's 18 inputs.*Archival commands"):
+        calibrate(tmp_path, split, candidates)
+    assert not (tmp_path / "out" / "report.json").exists()
 
 
 def test_early_stopping_on_the_fit_split_is_recorded_as_a_limitation(tmp_path):
