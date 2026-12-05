@@ -87,10 +87,21 @@ was trained or scored on `step-features-v2` rows.
   the run is open, the worker keeps a step pending until every counter metric read on the
   step's clock has a reading at or after the step's finish (`open_bracket_step_ids`). A clock
   without counter readings never waits. Once the run closes, a still-waiting step is stored
-  with whatever brackets closed, so its counter inputs can be null. No row is stored with null
-  counter inputs only because the closing reading had not arrived yet. A waiting step is
-  scored by the next attribution read (poll) or the pass that follows the run's close, which
-  adds up to one sampling interval plus a poll interval to its attribution latency.
+  with whatever brackets closed, so its counter inputs can be null. A waiting step is scored by
+  the next attribution read (poll) or the pass that follows the run's close, which adds up to
+  one sampling interval plus a poll interval to its attribution latency.
+  **Changed in review of #133 (2026-12-05, Rohit's request):** the wait is bounded and covers
+  usable streams only. A stream dropped as ambiguous (two sources in one clock domain) is never
+  waited for, since no reading can close its bracket. A step stops waiting once the clock's
+  latest reading of any metric is `CLOSING_READING_WAIT_INTERVALS` = 3 declared sampling
+  intervals past its finish: the reading due at the next round plus two late or missed rounds in
+  a row. Recorded runs show late or missed rounds only singly and rarely (the 2026-11-11
+  preflight in the [capacity record](../capacity-record.md): 28 late and 4 missed of 1,453
+  service-sampler rounds). Without the bound, a sampler that stops one counter kept every later
+  step pending until the run closed. A run registered without a sampling interval has nothing
+  to bound the wait with, so it does not wait. Steps stored after the bound have their counter
+  inputs null even if the reading comes later, while the offline rows of the same journal would
+  have them; that difference is accepted to keep the wait bounded.
 - A step whose own evidence fails validation (for example a counter gain too large for a finite
   rate) is isolated like any other invalid step: the worker leaves it pending and a release
   rejects only that step (`feature_row_missing`).
@@ -104,4 +115,9 @@ was trained or scored on `step-features-v2` rows.
   gap (late or lost rounds) widens it, so the rate averages over time outside the step.
   `cpu_window_seconds` records the width, but no maximum is enforced and wide brackets are
   not refused.
+- **Limitation: a reset that climbs back is not detected.** A reset is seen only as a decrease
+  between two readings in the bracket. A counter that resets and climbs back above its previous
+  reading before the next reading shows no decrease, so the step gets a wrong (too small) gain
+  instead of null. This needs the counter to regain its whole earlier value between two
+  readings; nothing checks for it.
 - A change to the bracket rule, the metrics or the null rules needs `step-features-v3`.

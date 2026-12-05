@@ -140,6 +140,9 @@ The bracket covers the whole step and normally extends up to about one sampling 
 each end, so these are rates around the step, not step-exclusive load. Its width is not
 bounded: a sampler gap widens the bracket, and the rate then averages over time outside the
 step. `cpu_window_seconds` records the width; no maximum is enforced (ADR 0020, limitations).
+A reset is seen only as a decrease between two readings in the bracket: a counter that resets
+and climbs back above its previous reading before the next reading shows no decrease, so its
+gain is wrong (too small) and the value is not nulled (ADR 0020, limitations).
 A step whose counter features fail validation (such as a gain with no finite rate) is invalid
 evidence for that step only: `compute_feature_rows_v2(..., isolate_invalid_steps=True)` lists
 it in `invalid_step_ids`.
@@ -150,10 +153,21 @@ counter with a value, in the metric order above. It rejects a window without its
 a counter feature without its two readings, and counter features on a step that never started.
 
 Live serving sees a closing reading only after it arrives, up to one interval after the step
-finishes. `FeatureRowsV2.open_bracket_step_ids` lists the steps for which a counter metric read
-on their clock has no reading at or after their finish yet. The worker keeps those steps
-pending until the reading arrives or the run closes, so it never stores counter inputs that are
-null only because the closing reading was late; a clock without counter readings never waits.
+finishes. `FeatureRowsV2.open_bracket_step_ids` lists the steps for which a usable counter
+stream (one source in the clock domain) on their clock has no reading at or after their finish
+yet, while the clock's latest reading of any metric is less than
+`CLOSING_READING_WAIT_INTERVALS` (3) declared sampling intervals past the finish. The worker
+keeps those steps pending until the reading arrives, the clock moves past that limit, or the run
+closes, so it does not store counter inputs that are null only because a closing reading was a
+little late. Three intervals cover the round that is due plus two late or missed rounds in a
+row; recorded runs show such rounds only singly and rarely. A counter that is still silent then
+is taken as stopped, so one stopped stream cannot hold every later step until the run closes.
+A clock without usable counter streams never waits, an ambiguous stream (two sources) is never
+waited for, and a run registered without a sampling interval never waits, since nothing bounds
+the wait. If every reading on the clock stops, the clock does not advance and steps wait until
+a reading arrives or the run closes. A step stored after the limit keeps its counter inputs
+null even if the reading arrives later; offline, the whole journal would give it a bracket, so
+live and training rows can differ for such a step.
 
 ## Verification and limitations
 
@@ -166,7 +180,8 @@ null only because the closing reading was late; a clock without counter readings
   a model call bracketed by the tool host's counters and a late closing reading.
 - `packages/features/tests/test_live_features_v2.py`: synthetic cases for exact boundary
   readings, missing and unmeasured readings, resets, zero-length brackets, other resources,
-  several clocks, ambiguous sources, envelope validation, and v1 values equal to the v1 rows;
+  several clocks, ambiguous sources, envelope validation, v1 values equal to the v1 rows, and
+  the bounded wait for a closing reading (a stopped stream, an ambiguous stream, no interval);
   `fixtures/step-features-v1-golden.json` freezes v1 output written before v2 existed.
 - 2026-12-04, read-only on the recorded replay evidence (756 journals, 8,568 steps): every v1
   value of the v2 rows equals `step-features-v1`'s; the counter features are present on 3,547

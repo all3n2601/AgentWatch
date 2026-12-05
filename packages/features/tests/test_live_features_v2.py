@@ -20,7 +20,7 @@ from agentwatch_features import (
     compute_feature_rows,
     compute_feature_rows_v2,
 )
-from agentwatch_features.live_v2 import COUNTER_METRICS
+from agentwatch_features.live_v2 import CLOSING_READING_WAIT_INTERVALS, COUNTER_METRICS
 from agentwatch_sdk.live import ResourceSample, StepEvent
 from pydantic import ValidationError
 
@@ -403,6 +403,39 @@ def test_steps_whose_bracket_can_still_close_are_listed():
     ]
     closed = samples + [closing, counter(FINISH_NS, 9.0, USAGE)]
     assert compute_feature_rows_v2(events, closed, 0.25).open_bracket_step_ids == []
+
+
+def test_a_counter_that_stops_is_waited_for_only_three_intervals_past_the_finish():
+    """A sampler that stops one counter must not hold the step, and every later one, until the
+    run closes: once another reading on the clock is three declared intervals (0.75 s) past the
+    finish (3 s), the step is scored with that counter's features null."""
+    started = [counter(START_NS, 0.0)]  # the PSI total stops after the step starts
+    other = series(V1_PSI, (1.0, 2.0, 3.0), start_ns=FINISH_NS + QUARTER_NS)  # 3.25-3.75 s
+
+    def waiting(samples):
+        return compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids
+
+    assert waiting(started + other[:2]) == ["tool-1"]  # the clock has reached 3.5 s
+    assert CLOSING_READING_WAIT_INTERVALS == 3
+    result = compute_feature_rows_v2(completed(), started + other, 0.25)  # reached 3.75 s
+    assert result.open_bracket_step_ids == []
+    assert result.rows[0].features.cpu_psi_stall_fraction is None
+    assert result.rows[0].counter_sample_ids == []
+
+
+def test_an_ambiguous_counter_stream_is_never_waited_for():
+    """A stream with two sources on one clock never gives a bracket, so no reading can close
+    one: waiting on it would only delay the step."""
+    other = ("tool-host-2", "agentwatch-agent-runner")
+    samples = [counter(START_NS, 0.0), counter(START_NS, 0.0, target=other)]
+    assert compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids == []
+
+
+def test_without_a_declared_interval_no_step_waits():
+    """Nothing bounds the wait in sampling intervals, so the step is scored at once."""
+    samples = [counter(START_NS, 0.0)]
+    assert compute_feature_rows_v2(completed(), samples, 0.25).open_bracket_step_ids == ["tool-1"]
+    assert compute_feature_rows_v2(completed(), samples, None).open_bracket_step_ids == []
 
 
 def test_a_clock_without_counters_and_an_unstarted_step_never_wait():

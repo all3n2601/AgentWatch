@@ -291,10 +291,11 @@ PSI_TOTAL = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
 
 
 def test_a_step_waits_for_its_closing_counter_reading(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
     """Scored before the reading after its finish arrives, the step would have null counter
     inputs that its training rows had; it stays pending until that reading arrives."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)  # runs 10-20 ns
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     attribution = attribution_for(client, rules, unavailable)
@@ -315,8 +316,9 @@ def test_a_step_waits_for_its_closing_counter_reading(
 
 
 def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     assert change(client, live, "running", 0).status_code == 200
@@ -332,6 +334,42 @@ def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
     assert feature_row["counter_sample_ids"] == []
     assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
     assert row["evidence_audited"] is True
+
+
+def test_a_stopped_counter_is_waited_for_three_intervals_then_scored_with_null_counters(
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
+) -> None:
+    """A sampler that stops one counter must not hold the step pending until the run closes:
+    once another reading on the step's clock is three declared intervals (15 ns) past its
+    finish (20 ns), the open run's step is stored with that counter's inputs null."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+
+    assert post(client, live, sample(live, tick_ns=30, value=7)).status_code == 200  # PSI avg10
+    assert attribution.attribute_run(UUID(live)) == 0  # 10 ns past the finish: still waiting
+    assert post(client, live, sample(live, tick_ns=35, value=7)).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    feature_row = row["record"]["feature_row"]
+    assert feature_row["features"]["cpu_psi_stall_fraction"] is None
+    assert feature_row["counter_sample_ids"] == []
+    assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is False  # the run is still open
+
+
+def test_a_run_without_a_declared_interval_does_not_wait_for_counters(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    """No declared sampling interval bounds the wait, so the step is scored at once."""
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 1
+    [row] = stored(client, live)
+    assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
 
 
 def test_a_clock_without_counter_readings_is_scored_at_once(
