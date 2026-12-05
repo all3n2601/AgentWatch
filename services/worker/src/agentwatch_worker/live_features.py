@@ -1,9 +1,17 @@
-"""Join one live run's stored step events and resource samples into step-features-v2 rows."""
+"""Join one live run's stored step events and resource samples into step-features-v2 or -v3
+rows."""
 
 from collections.abc import Collection
 from uuid import UUID
 
-from agentwatch_features import FeatureRowsV2, compute_feature_rows_v2
+from agentwatch_features import (
+    FEATURE_VERSION_V2,
+    FEATURE_VERSION_V3,
+    FeatureRowsV2,
+    FeatureRowsV3,
+    compute_feature_rows_v2,
+    compute_feature_rows_v3,
+)
 from agentwatch_sdk.live import ResourceSampleSnapshot, StepEventSnapshot
 
 from agentwatch_worker.live_store import LiveStore, MissingRunError
@@ -18,7 +26,8 @@ def live_feature_rows(
     step_ids: Collection[str] | None = None,
     lock: bool = True,
     isolate_invalid_steps: bool = False,
-) -> FeatureRowsV2:
+    feature_version: str = FEATURE_VERSION_V2,
+) -> FeatureRowsV2 | FeatureRowsV3:
     """Feature rows for the selected run's terminal steps, from applied evidence only.
 
     Pending step revisions are not yet a validated lifecycle, so they never shape a window;
@@ -34,7 +43,13 @@ def live_feature_rows(
 
     `isolate_invalid_steps` reports a step whose evidence fails validation in the result's
     `invalid_step_ids` instead of failing every step (`compute_feature_rows_v2`).
+
+    `feature_version` selects the definition: `step-features-v2` (the default) or
+    `step-features-v3`, which a pair trained on steps-v1.5 scores (ADR 0022).
     """
+    compute = COMPUTE.get(feature_version)
+    if compute is None:
+        raise ValueError(f"no live feature definition {feature_version!r}; use one of {list(COMPUTE)}")
     live = LiveStore(store)
     with live.connect() as conn:
         if lock:
@@ -61,6 +76,12 @@ def live_feature_rows(
         for r in records
         if r["record_type"] == "resource_sample"
     ]
-    return compute_feature_rows_v2(
+    return compute(
         events, samples, declared_interval_seconds, isolate_invalid_steps=isolate_invalid_steps
     )
+
+
+COMPUTE = {
+    FEATURE_VERSION_V2: compute_feature_rows_v2,
+    FEATURE_VERSION_V3: compute_feature_rows_v3,
+}

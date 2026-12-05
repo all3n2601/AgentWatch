@@ -1,4 +1,5 @@
-"""Model inputs: the 18 features, encoded identically for training and serving.
+"""Model inputs: the features of each served feature version, encoded identically for training
+and serving.
 
 A missing reading is passed to LightGBM as NaN and never imputed, so it stays distinct from a
 measured zero. This module imports no training or dataset code, so a server reproduces exactly
@@ -12,11 +13,10 @@ import numpy as np
 
 from agentwatch_attribution.classes import is_number
 
-# Order of the "Inputs" table in docs/model-serving-contract.md. A drift test in the model
-# package asserts it equals the dataset schema's feature columns. Since steps-v1.4 the last four
-# are the step-features-v2 counter features (ADR 0020), so a served pair must have been trained
-# on these 18 inputs; a pair trained on the earlier 14 is refused at load.
-MODEL_INPUTS = (
+# Order of the "Inputs" table in docs/model-serving-contract.md. The 18 inputs of pairs trained
+# on steps-v1.4 (step-features-v2): since steps-v1.4 the last four are the step-features-v2
+# counter features (ADR 0020). A pair trained on the earlier 14 is refused at load.
+MODEL_INPUTS_V2 = (
     "queue_seconds",
     "execution_seconds",
     "duration_seconds",
@@ -36,6 +36,22 @@ MODEL_INPUTS = (
     "cgroup_cpu_usage_rate",
     "cpu_window_seconds",
 )
+# The 20 inputs of pairs trained on steps-v1.5 (step-features-v3, ADR 0022): the 18 above, then
+# the model server's cgroup CPU stall over each model call's edge readings.
+MODEL_INPUTS_V3 = (
+    *MODEL_INPUTS_V2,
+    "model_server_psi_stall_fraction",
+    "model_server_psi_full_stall_fraction",
+)
+# What the model pipeline trains on now. A drift test in the model package asserts it equals the
+# current dataset schema's feature columns.
+MODEL_INPUTS = MODEL_INPUTS_V3
+# The feature version whose live rows feed each served input list; a pair's preprocessing.json
+# `features` must equal one of these lists exactly, which fixes the rows the worker computes.
+INPUTS_BY_FEATURE_VERSION = {
+    "step-features-v2": MODEL_INPUTS_V2,
+    "step-features-v3": MODEL_INPUTS_V3,
+}
 
 
 class FeatureError(ValueError):
@@ -52,12 +68,22 @@ def encode(value: object, name: str, index: int) -> float:
     raise FeatureError(f"Row {index} feature {name} is not a finite number: {value!r}")
 
 
-def feature_matrix(rows: Sequence[Mapping[str, object]]) -> np.ndarray:
-    """One float64 row per step, columns in MODEL_INPUTS order."""
-    matrix = np.empty((len(rows), len(MODEL_INPUTS)), dtype=np.float64)
+def feature_version_of(inputs: Sequence[str]) -> str | None:
+    """The feature version whose input list `inputs` is exactly, or None."""
+    for version, names in INPUTS_BY_FEATURE_VERSION.items():
+        if list(inputs) == list(names):
+            return version
+    return None
+
+
+def feature_matrix(
+    rows: Sequence[Mapping[str, object]], inputs: Sequence[str] = MODEL_INPUTS
+) -> np.ndarray:
+    """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given)."""
+    matrix = np.empty((len(rows), len(inputs)), dtype=np.float64)
     for index, row in enumerate(rows):
-        missing = [name for name in MODEL_INPUTS if name not in row]
+        missing = [name for name in inputs if name not in row]
         if missing:
             raise FeatureError(f"Row {index} is missing feature {', '.join(missing)}")
-        matrix[index] = [encode(row[name], name, index) for name in MODEL_INPUTS]
+        matrix[index] = [encode(row[name], name, index) for name in inputs]
     return matrix

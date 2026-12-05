@@ -9,6 +9,11 @@ arriving after it was scored), only `evidence_changed` is set. A row
 written before its run closed is audited once after the close (`evidence_audited`): by the
 pass that follows the close or, if that pass failed, by the next read.
 
+The feature version is the served pair's (step-features-v2 for an 18-input pair, step-features-v3
+for a 20-input one, ADR 0022), or step-features-v3 when no pair is served, so the rules verdict
+is stored beside the current definition. A pair change that changes the feature version appends
+rows under the new version; rows of the old one stay.
+
 Both stored timestamps come from the database clock: `step_terminal_received_at` is when the
 step's terminal event was received, `committed_at` when the attribution row was written.
 """
@@ -24,7 +29,7 @@ from uuid import UUID
 
 from agentwatch_attribution.hashing import canonical_sha256
 from agentwatch_attribution.rules import Rules
-from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2
+from agentwatch_features import FEATURE_VERSION_V3, FeatureRowV2
 from agentwatch_sdk.live import TERMINAL_STATES
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -66,12 +71,18 @@ class StoredRow:
     # The step-features-v2 bracketing counter readings (empty in a row stored without them).
     counter_sample_ids: frozenset[str]
     evidence_audited: bool
+    # The step-features-v3 model server readings (empty in a v2 row or a row without them).
+    model_server_sample_ids: frozenset[str] = frozenset()
 
     def same_evidence(self, row: FeatureRowV2) -> bool:
-        """Whether the row was computed from the same window samples and counter brackets."""
-        return {str(sample) for sample in row.source_sample_ids} == self.sample_ids and {
-            str(sample) for sample in row.counter_sample_ids
-        } == self.counter_sample_ids
+        """Whether the row was computed from the same window samples, counter brackets and
+        model server readings."""
+        model_server = getattr(row, "model_server_sample_ids", [])
+        return (
+            {str(sample) for sample in row.source_sample_ids} == self.sample_ids
+            and {str(sample) for sample in row.counter_sample_ids} == self.counter_sample_ids
+            and {str(sample) for sample in model_server} == self.model_server_sample_ids
+        )
 
 
 class AttributionStore:
@@ -80,6 +91,10 @@ class AttributionStore:
         self.live = LiveStore(store)
         self.rules = rules
         self.model = model
+        # The served pair's feature version; the current definition when none is served.
+        self.feature_version = (
+            model.served.feature_version if model.served is not None else FEATURE_VERSION_V3
+        )
         identity = model.status.identity
         # Through JSON so tuples (class_order) are lists, as they are when read back.
         self.identity: dict[str, object] | None = (
@@ -157,6 +172,7 @@ class AttributionStore:
                 step_ids=wanted,
                 lock=False,
                 isolate_invalid_steps=True,
+                feature_version=self.feature_version,
             )
             if features.invalid_step_ids:
                 logger.warning(
@@ -240,12 +256,12 @@ class AttributionStore:
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION_V2,
+                    self.feature_version,
                     self.serving_key,
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION_V2,
+                    self.feature_version,
                     self.serving_key,
                 ),
             ).fetchone()
@@ -338,13 +354,17 @@ class AttributionStore:
         rows = conn.execute(
             "SELECT step_id,evidence_audited,"
             "record->'feature_row'->'source_sample_ids' AS samples,"
-            "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters "
+            "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters,"
+            "COALESCE(record->'feature_row'->'model_server_sample_ids','[]'::jsonb) AS servers "
             "FROM live_step_attributions WHERE run_id=%s AND serving_key=%s AND feature_version=%s",
-            (run_id, self.serving_key, FEATURE_VERSION_V2),
+            (run_id, self.serving_key, self.feature_version),
         ).fetchall()
         return {
             row["step_id"]: StoredRow(
-                frozenset(row["samples"]), frozenset(row["counters"]), row["evidence_audited"]
+                frozenset(row["samples"]),
+                frozenset(row["counters"]),
+                row["evidence_audited"],
+                frozenset(row["servers"]),
             )
             for row in rows
         }
@@ -360,7 +380,7 @@ class AttributionStore:
             "UPDATE live_step_attributions SET evidence_audited=true,"
             "evidence_changed=evidence_changed OR step_id=ANY(%s) WHERE run_id=%s "
             "AND step_id=ANY(%s) AND feature_version=%s AND serving_key=%s",
-            (changed, run_id, [*changed, *unchanged], FEATURE_VERSION_V2, self.serving_key),
+            (changed, run_id, [*changed, *unchanged], self.feature_version, self.serving_key),
         )
 
     def insert(

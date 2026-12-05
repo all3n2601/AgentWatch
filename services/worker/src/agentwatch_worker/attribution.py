@@ -4,10 +4,12 @@ No database, files or clock. The record follows docs/model-serving-contract.md (
 and "What the dashboard must show") and attributes the resource the step likely waited on; it
 does not establish a cause.
 
-- The model inputs are the row's `step-features-v2` features plus the three inputs that no live
-  feature measures, passed as missing (NaN to the model, never 0) and listed in
-  `missing_inputs`, as on the replay rows the pair was trained on. A measured zero or a `False`
-  flag is a value, not a missing input.
+- The model inputs are the row's features plus the three inputs that no live feature measures,
+  passed as missing (NaN to the model, never 0) and listed in `missing_inputs`, as on the replay
+  rows the pair was trained on. The row's feature version is the served pair's
+  (`ServedModel.feature_version`: step-features-v2 for an 18-input pair, step-features-v3 for a
+  20-input one, ADR 0022), or the current one when no pair is served. A measured zero or a
+  `False` flag is a value, not a missing input.
 - The rules always give a verdict; they never abstain and carry no confidence.
 - The model scores only `completed` steps, the only kind it was trained on. `failed` and
   `cancelled` steps get outcome `not_scored_step_state`.
@@ -28,7 +30,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 
-from agentwatch_attribution.inputs import MODEL_INPUTS
+from agentwatch_attribution.inputs import INPUTS_BY_FEATURE_VERSION
 from agentwatch_attribution.rules import Rules
 from agentwatch_attribution.served_model import ModelIdentity, ModelPrediction, ServedModel
 from agentwatch_features import FeatureRow, FeatureRowV2
@@ -59,18 +61,20 @@ PREDICTION_FIELDS = (
 
 
 def model_input_row(row: FeatureRow) -> dict[str, object]:
-    """The row's model inputs in MODEL_INPUTS order; inputs no live feature measures are None.
+    """The row's model inputs in its feature version's input order; inputs no live feature
+    measures are None.
 
-    Only a step-features-v2 row has every live input: a row of another feature version (such
-    as a step-features-v1 row, without the counter features) raises ValueError.
+    Only a step-features-v2 or -v3 row has every input of its version: a row of another feature
+    version (such as a step-features-v1 row, without the counter features) raises ValueError.
     """
+    inputs = INPUTS_BY_FEATURE_VERSION.get(row.feature_version)
     values: dict[str, object] = {**row.features.model_dump(), **dict.fromkeys(NOT_LIVE_INPUTS)}
-    if set(values) != set(MODEL_INPUTS) or len(values) != len(MODEL_INPUTS):
+    if inputs is None or set(values) != set(inputs) or len(values) != len(inputs):
         raise ValueError(
-            f"{row.feature_version} features plus {list(NOT_LIVE_INPUTS)} do not equal "
-            f"MODEL_INPUTS {list(MODEL_INPUTS)}"
+            f"{row.feature_version} features plus {list(NOT_LIVE_INPUTS)} are no served "
+            "feature version's inputs"
         )
-    return {name: values[name] for name in MODEL_INPUTS}
+    return {name: values[name] for name in inputs}
 
 
 def build_attribution(
@@ -97,7 +101,7 @@ def build_attribution(
         "step_state": step_state,
         "feature_version": row.feature_version,
         "feature_row": row.model_dump(mode="json"),
-        "missing_inputs": [name for name in MODEL_INPUTS if inputs[name] is None],
+        "missing_inputs": [name for name, value in inputs.items() if value is None],
         "telemetry_status": row.telemetry.status,
         "rules": {"version": rules.version, "verdict": rules.predict(row.features.model_dump())},
         "model": model_attribution(inputs, step_state, status, model, prediction),
