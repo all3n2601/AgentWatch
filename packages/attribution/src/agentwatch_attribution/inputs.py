@@ -52,12 +52,18 @@ def encode(value: object, name: str, index: int) -> float:
     raise FeatureError(f"Row {index} feature {name} is not a finite number: {value!r}")
 
 
-def feature_matrix(rows: Sequence[Mapping[str, object]]) -> np.ndarray:
-    """One float64 row per step, columns in MODEL_INPUTS order."""
-    matrix = np.empty((len(rows), len(MODEL_INPUTS)), dtype=np.float64)
+def feature_matrix(
+    rows: Sequence[Mapping[str, object]], inputs: Sequence[str] = MODEL_INPUTS
+) -> np.ndarray:
+    """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given).
+
+    Training and serving always use MODEL_INPUTS. Only the model pipeline's scoring of a pair
+    frozen under an earlier feature definition passes that definition's inputs.
+    """
+    matrix = np.empty((len(rows), len(inputs)), dtype=np.float64)
     for index, row in enumerate(rows):
-        missing = [name for name in MODEL_INPUTS if name not in row]
+        missing = [name for name in inputs if name not in row]
         if missing:
             raise FeatureError(f"Row {index} is missing feature {', '.join(missing)}")
-        matrix[index] = [encode(row[name], name, index) for name in MODEL_INPUTS]
+        matrix[index] = [encode(row[name], name, index) for name in inputs]
     return matrix
