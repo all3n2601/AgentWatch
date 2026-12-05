@@ -6,19 +6,28 @@ tested in services/injectors/tests.
 
 import json
 import math
+import tomllib
+from dataclasses import replace
+from pathlib import Path
 from uuid import UUID
 
 import pytest
 from agent_test_doubles import SOLVE_MEAN, ScriptedModel
 from agentwatch_agent import cli
 from agentwatch_agent.experiment import (
+    DEFAULT_PREFILL_CONCURRENCY,
+    DEFAULT_PREFILL_PROMPT_TOKENS,
     MANIFEST_FILE,
+    MIN_PREFILL_PROMPT_TOKENS,
+    PREFILL_TEST_TASK_GROUPS,
     ExperimentSettings,
     ReplayExperiment,
+    _prompt_size_reached,
     baseline_variability,
     build_injectors,
     compare_with_baseline,
     injection_active,
+    method_options,
     variability,
 )
 from agentwatch_agent.replay import ReplayRunner, load_replay_plan
@@ -315,6 +324,11 @@ def test_real_injectors_are_built_with_the_replays_settings(mean_task, plan):
         {"inference_concurrency": 5},
         {"retrieval_threads": 5},
         {"ramp_seconds": math.inf},
+        {"inference_method": "other"},
+        {"prefill_concurrency": 5},
+        {"prefill_prompt_tokens": 3073},
+        {"prefill_prompt_tokens": 0},
+        {"prefill_prompt_tokens": 511},
     ],
 )
 def test_invalid_settings_are_refused_before_anything_runs(settings):
@@ -618,3 +632,204 @@ def test_a_prefill_flood_without_a_numeric_completion_count_is_not_active(missin
     # A count that is absent or malformed is unknown, never a TypeError and never active.
     injection = prefill_injection(requests_completed=missing)
     assert injection_active({"injections": [injection]}) is False
+
+
+VLLM_URL = "http://127.0.0.1:8000"
+
+
+def test_a_prefill_flood_replaces_the_competing_injector_on_vllm(mean_task, plan):
+    from agentwatch_agent.clock import MonotonicClock
+    from agentwatch_injectors.prefill import PREFILL_METHOD, PrefillFloodInjector
+
+    clock = MonotonicClock()
+    settings = ExperimentSettings(
+        cpu_workers=1,
+        inference_method="prefill-flood",
+        prefill_concurrency=3,
+        prefill_prompt_tokens=1024,
+    )
+    cpu, inference = build_injectors(
+        ("cpu", "inference"),
+        clock,
+        90.0,
+        settings=settings,
+        plan=replace(plan, task_id="fix-median-even-r1"),
+        task=mean_task,
+        model_url=VLLM_URL,
+        model_backend="vllm",
+    )
+    assert isinstance(cpu, CpuSpinInjector)
+    assert isinstance(inference, PrefillFloodInjector)
+    assert inference.method == PREFILL_METHOD and inference.resource_class == "inference"
+    assert (inference.model, inference.concurrency, inference.prompt_tokens) == (
+        plan.model,
+        3,
+        1024,
+    )
+    assert inference.max_duration_seconds == 90.0 and inference.clock is clock
+
+
+def test_a_prefill_flood_is_refused_on_any_backend_but_vllm(mean_task, plan):
+    from agentwatch_agent.clock import MonotonicClock
+
+    settings = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood")
+    with pytest.raises(ValueError, match="needs the vllm model backend"):
+        settings.require_backend("ollama")
+    with pytest.raises(ValueError, match="needs the vllm model backend"):
+        build_injectors(
+            ("inference",),
+            MonotonicClock(),
+            90.0,
+            settings=settings,
+            plan=plan,
+            task=mean_task,
+            model_url="http://127.0.0.1:11435",
+            model_backend="ollama",
+        )
+    # Without an inference condition the method injects nothing, so any backend is accepted.
+    no_inference = ExperimentSettings(
+        cpu_workers=1,
+        inference_method="prefill-flood",
+        conditions=("cpu",),
+        mixed=("cpu", "retrieval"),
+    )
+    no_inference.require_backend("ollama")
+
+
+def test_the_competing_protocol_is_unchanged_and_prefill_is_recorded():
+    competing = ExperimentSettings(cpu_workers=1).protocol(300)["injectors"]["inference"]
+    # Recorded experiments keep this exact form; a new key would change their protocol.
+    assert competing == {"concurrency": 2, "num_predict": 128}
+    prefill = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood").protocol(300)
+    # The versioned method ID, as the injection logs and dataset rows name it.
+    assert prefill["injectors"]["inference"] == {
+        "method": "prefill-flood-openai-chat-v1",
+        "concurrency": 2,
+        "prompt_tokens": 2048,
+    }
+
+
+def test_experiment_cli_refuses_a_prefill_flood_on_ollama(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("AGENTWATCH_MODEL_BACKEND", raising=False)
+    base = ["experiment", "--task", "fix-median-even", "--output-dir", str(tmp_path)]
+    assert cli.main([*base, "--inference-method", "prefill-flood"]) == 2
+    assert "needs the vllm model backend" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main([*base, "--inference-method", "generate"])
+    assert exit_info.value.code == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+
+
+def live_test_task_groups() -> list[str]:
+    """The test task groups of the assignment the live evaluation contract selects."""
+    contract_path = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+    contract = tomllib.loads(contract_path.read_text(encoding="utf-8"))
+    assignment = (contract_path.parent / contract["splits"]["assignment"]).resolve()
+    return tomllib.loads(assignment.read_text(encoding="utf-8"))["test_task_groups"]
+
+
+def test_the_prefill_task_groups_are_the_live_split_test_task_groups():
+    assert list(PREFILL_TEST_TASK_GROUPS) == live_test_task_groups()
+
+
+@pytest.mark.parametrize("task_id", ["fix-median-even-r1", "fix-window-count-r2"])
+def test_a_prefill_flood_is_allowed_on_a_declared_test_task(task_id):
+    ExperimentSettings(cpu_workers=1, inference_method="prefill-flood").require_task(task_id)
+
+
+def test_a_prefill_flood_is_refused_on_a_training_task(mean_task, plan):
+    from agentwatch_agent.clock import MonotonicClock
+
+    settings = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood")
+    with pytest.raises(ValueError, match="test task groups .* not 'fix-mean-empty'"):
+        settings.require_task("fix-mean-empty-r1")
+    with pytest.raises(ValueError, match="not 'fix-mean-empty'"):
+        build_injectors(
+            ("inference",),
+            MonotonicClock(),
+            90.0,
+            settings=settings,
+            plan=plan,
+            task=mean_task,
+            model_url=VLLM_URL,
+            model_backend="vllm",
+        )
+    # The competing method, or a flood with no inference condition, may run on any task.
+    ExperimentSettings(cpu_workers=1).require_task("fix-mean-empty-r1")
+    ExperimentSettings(
+        cpu_workers=1,
+        inference_method="prefill-flood",
+        conditions=("cpu",),
+        mixed=("cpu", "retrieval"),
+    ).require_task("fix-mean-empty-r1")
+
+
+def test_experiment_cli_refuses_a_prefill_flood_on_a_training_task(tmp_path, capsys):
+    base = ["experiment", "--task", "fix-mean-empty", "--output-dir", str(tmp_path)]
+    assert cli.main([*base, "--inference-method", "prefill-flood"]) == 2
+    assert "not 'fix-mean-empty'" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("method", "option", "refused"),
+    [
+        ("competing", ["--prefill-concurrency", "3"], "--prefill-concurrency"),
+        ("competing", ["--prefill-prompt-tokens", "1024"], "--prefill-prompt-tokens"),
+        ("prefill-flood", ["--inference-concurrency", "3"], "--inference-concurrency"),
+        ("prefill-flood", ["--inference-num-predict", "64"], "--inference-num-predict"),
+    ],
+)
+def test_experiment_cli_refuses_the_other_methods_settings(
+    tmp_path, capsys, method, option, refused
+):
+    base = ["experiment", "--task", "fix-median-even", "--output-dir", str(tmp_path)]
+    assert cli.main([*base, "--inference-method", method, *option]) == 2
+    assert f"{refused} do not apply to --inference-method {method}" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_method_options_keep_only_the_given_settings_of_the_chosen_method():
+    given = {"prefill_concurrency": None, "prefill_prompt_tokens": 1024}
+    given |= {"inference_concurrency": None, "inference_num_predict": None}
+    assert method_options("prefill-flood", given) == {"prefill_prompt_tokens": 1024}
+    with pytest.raises(ValueError, match="--prefill-prompt-tokens"):
+        method_options("competing", given)
+
+
+def test_the_prefill_defaults_are_the_a06_sweep_settings():
+    from agentwatch_agent.sweep_protocol import INJECTOR_CONCURRENCY, INJECTOR_PROMPT_TOKENS
+
+    assert (DEFAULT_PREFILL_CONCURRENCY, DEFAULT_PREFILL_PROMPT_TOKENS) == (
+        INJECTOR_CONCURRENCY,
+        INJECTOR_PROMPT_TOKENS,
+    )
+
+
+def test_the_minimum_prefill_prompt_can_reach_its_size_check():
+    """At the minimum, the expected server-side prompt size is within the 15% the check allows.
+
+    Expected size: whole filler lines plus 30 tokens of chat template and nonce, the overhead
+    measured at 2,048 (median 2,082 against 108 lines of 19 tokens, ADR 0011). A much shorter
+    prompt would miss the check on that overhead alone.
+    """
+    from agentwatch_injectors.prefill import FILLER_TOKENS_PER_LINE
+
+    def expected_median(target: int) -> int:
+        return math.ceil(target / FILLER_TOKENS_PER_LINE) * FILLER_TOKENS_PER_LINE + 30
+
+    assert expected_median(2048) == 2082
+
+    def reached(target: int) -> bool:
+        activity = {
+            "prompt_tokens_target": target,
+            "prompt_tokens": {"median": expected_median(target)},
+        }
+        return _prompt_size_reached(activity)
+
+    assert MIN_PREFILL_PROMPT_TOKENS == 512 and reached(MIN_PREFILL_PROMPT_TOKENS)
+    assert not reached(128)
+    ExperimentSettings(cpu_workers=1, prefill_prompt_tokens=MIN_PREFILL_PROMPT_TOKENS)
