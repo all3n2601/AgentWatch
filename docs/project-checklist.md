@@ -1090,6 +1090,48 @@ frozen evaluation sets without tuning against them.
   mostly missing in train too. The held-out model calls are slower than the train steps (median
   `execution_seconds` 0.71 s against 0.15 s) but almost all lie inside the train range (0.8% above
   its maximum). The effect of either on the held-out misses was not tested.
+  2026-12-04, review fixes 2026-12-05 (PR #127, `feature/evaluate-promotion-gates`): the four
+  promotion gates that were always `not_evaluated` are now evaluated ([evaluation
+  contract](evaluation-contract.md#generalization-and-evidence-gates)); no contract value or
+  version changed. `make train-candidates` judges unseen tasks (a disjointness check, which its
+  `check` field states) and the contract's held-out-injection-method count on the split's rows,
+  read generically from `task_group`/`task_id` and `injection_method`, with per-test-group and
+  per-method metrics reported, not gated. `make calibrate` judges instrumentation overhead from
+  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v2`) accepts,
+  and attribution latency from one `attribution-latency-v1` report given with its SHA-256. The
+  declaration names the acceptance protocol verdicts must record
+  (`instrumentation-overhead-acceptance-v2`) and `required`, protocol v2's three measurements on
+  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
+  `within_budget` with no deviated attempt, fails on any `over_budget`, lists what is missing
+  otherwise, and never passes on a declaration that requires nothing. Each accepted entry's
+  `reason` must say the verdict holds every attempt for its protocol and host, or name the
+  attempts it leaves out (checked in review, not by the gate). It accepts nothing under the strict
+  rule (only a verdict within its protocol with no deviation counts; none recorded so far
+  qualifies), so overhead stays `not_evaluated`. The strict rule was proposed by Benoy Joseph
+  (benoyj20); it is accepted only through approval of PR #127 by the repository owner and sole
+  CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb), and until both
+  approve it is a proposal. The latency report counts only when it names this contract and limit,
+  measured the calibrated pair (identity values must be nonempty strings), has
+  `synthetic_workload: false` and records `status: completed`, with at least `MIN_LATENCY_STEPS` =
+  30 steps (declared 2026-12-04 before any real-pair measurement, reused from `bias-v1`'s minimum
+  slice size; a floor, not a confidence bound), and with `model_states_seen` exactly the final
+  ready state. The only report generator here is synthetic, so the latency gate cannot pass on
+  this PR's tools; the committed synthetic-pair reports count for no pair. Malformed `groups`,
+  `model_states_seen`, `serving_key_changed` or never-visible counts give `not_evaluated` with the
+  reason instead of a crash; `held_out_injection_methods` must be at least 1; a `not_evaluated`
+  generalization gate is carried without the metrics note; `LATENCY_SHA256` without
+  `LATENCY_REPORT` exits 2. On data shaped like dataset v1 (one training and one test task group,
+  no held-out-method row) unseen tasks is `inconclusive`, held-out method `fail`, and promotion
+  stays blocked (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun
+  on dataset v1 itself. History: the declaration was first committed as `overhead-evidence-v1`,
+  requiring and accepting nothing; v2 added the acceptance protocol and the required measurements
+  before any verdict was accepted. Verified in WSL Ubuntu with synthetic fixtures only:
+  `pipelines/model` 660 passed on 2026-12-05 (LightGBM tests included); Ruff check and format
+  clean. Open: the overhead verdicts themselves, measured under protocol v2; a latency report of
+  real agent runs on a real calibrated pair, and a committed record of which latency run counts
+  (deferred: no real-run report exists in PR #127 to declare, and which run counts belongs with
+  PR #132's real-pair measurement); more than one task group in test and in training;
+  held-out-method rows in a release; approval of the strict rule as above.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

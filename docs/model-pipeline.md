@@ -51,8 +51,9 @@ follows [`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)
   reason in `.data/registry/registration.json`. `make rollback-model` points `champion` back at
   the version it replaced.
 
-While every model blocks promotion (four contract gates are `not_evaluated`), no version is
-`champion`; `candidate` is the newest evaluated model. Serving must refuse versions tagged
+While every model blocks promotion (a contract gate does not pass: on dataset v1, unseen
+tasks and held-out injection method cannot pass, and no overhead or latency evidence is
+declared), no version is `champion`; `candidate` is the newest evaluated model. Serving must refuse versions tagged
 `blocks_promotion = true` ([serving contract](model-serving-contract.md)).
 
 A registered version's `source` is where its artifacts were logged: inside the image that is
