@@ -448,6 +448,31 @@ These can be completed before adding an agent.
   the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
   sustained sampling, and a protocol rule for when a change in host conditions allows a new
   series.
+  2026-12-04 (branch `feature/overhead-protocol-v2`, PR #128, open):
+  [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
+  declared before any measurement under it, proposed by Benoy and accepted only through
+  approval of PR #128 by all3n2601 and r7bb (not yet given). It keeps v1's budget, decision
+  rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
+  sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
+  the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
+  acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
+  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
+  2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
+  ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
+  them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
+  group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
+  passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
+  `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (same branch, PR #128 review fixes): the v2 doc names who proposed it and who
+  accepts it and its verdicts, lists every change since the declaration commit, and adds dated
+  clarifications that loosen nothing: measurement 2's ten-metric probe set with NVML opened,
+  every launched attempt counting whatever its probe set, infrastructure failure versus crash,
+  failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
+  same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
+  sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
+  the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
+  that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
