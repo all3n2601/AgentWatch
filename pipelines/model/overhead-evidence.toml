@@ -1,0 +1,52 @@
+# Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts.
+# `make calibrate` reads this file (agentwatch_model.evidence_gates); meaning and change policy
+# are in docs/evaluation-contract.md#instrumentation-overhead-evidence.
+# Rule (2026-12-04, before any model was scored for promotion): strict. Only a verdict measured
+# within its protocol, with no deviation (no attempt beyond the protocol's limit, no new series
+# after host conditions changed, and no other application on the measured GPU), counts.
+# Proposed by Benoy Joseph (benoyj20). Accepted only through approval of PR #127 by the
+# repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner,
+# Rohit (r7bb). Until both approve, this is a proposal.
+# None of the A07 verdicts recorded so far qualifies: the three within_budget ones (GPU vLLM
+# sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond the attempt limit, and
+# per-step series 2 on the M2 container beyond the attempt limit) each carry a deviation, and the
+# rest are inconclusive. So nothing is accepted, the gate reports not_evaluated, and no model can
+# be promoted until a clean measurement is declared and recorded.
+# Bump `version` with every change to a declared value, and record why each verdict counts.
+# Comments are not part of the declaration (its hash is of the parsed values), so rewording them
+# keeps the version.
+# History: v1 required and accepted nothing; v2 (2026-12-04, before any verdict was accepted)
+# names the acceptance protocol and the three measurements protocol v2 requires
+# (docs/instrumentation-overhead-protocol-v2.md).
+version = "overhead-evidence-v2"
+# The evaluation contract these verdicts are accepted for; another contract version needs its
+# own declaration.
+evaluation_contract = "eval-contract-v3"
+# The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
+acceptance_protocol = "instrumentation-overhead-acceptance-v2"
+# The gate passes only when each of these has an accepted verdict, given to `make calibrate`,
+# that is within_budget with no deviated attempt; any over_budget one fails it, and a missing
+# one keeps it not_evaluated. Each accepted verdict must be for one of these, at most one each.
+# A verdict holds only the attempts it was given, so the gate cannot see a rerun left out of it:
+# each accepted entry's `reason` must say that the verdict holds every attempt measured for its
+# protocol and host under the acceptance protocol, or name each attempt or rerun it leaves out
+# and why that one does not count.
+required = [
+  # 1. Per-step instrumentation, in WSL Ubuntu on the laptop.
+  { protocol = "agent-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
+  # 2. Sustained sampling against the pinned GPU Ollama.
+  { protocol = "resource-sampling-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
+  # 3. Sustained sampling against vLLM at its cfg-default settings.
+  { protocol = "resource-sampling-overhead-v2", host_label = "rtx5070-laptop-wsl2" },
+]
+accepted = []
+
+# Each accepted verdict group replaces `accepted = []` with one table like this:
+# [[accepted]]
+# sha256 = "<SHA-256 of the overhead-verdict.json file>"
+# host_label = "<the group's host_label, one of the required measurements'>"
+# protocol = "<the group's measurement protocol, one of the required measurements'>"
+# contract_version = "<the optimization contract the verdict was judged under>"
+# contract_sha256 = "<that contract's 8-digit identifier in the verdict>"
+# reason = "<why this verdict counts toward promotion, and that it holds every attempt for its
+#   protocol and host, or which attempts or reruns it leaves out and why>"
