@@ -200,7 +200,22 @@ URLs are excluded: the same configuration can run on different hosts.
 - **Resource IDs** are opaque and new for every runner process. `model-server-*` identifies
   the model endpoint as used by this run, not an Ollama process lifetime.
 - **Resource samples:** one thread reads every probe every 250 ms, each with its own tick in
-  the runner's clock domain. The tool host gets five CPU metrics: host PSI `some avg10`, the
+  the runner's clock domain, starting with an immediate round. When the run ends (completed,
+  failed or cancelled), the runner ends every unfinished step, then stops each sampler, which
+  takes one final round of every probe on the stopping thread, and only then delivers the
+  queued records and records the run's close (agent-runner-v5). Every step therefore has a
+  reading at or after its finish; before v5, steps finishing in the last interval had none
+  (in the recorded runs checked, about a quarter of executed tool steps, finishing up to
+  0.42 s after the run's last sample). The final round emits ordinary `resource_sample`
+  records, `measured` or `unavailable`/`unsupported` like any round, never a filled-in value.
+  It is off the cadence,
+  so `resource_sampling` (and `service_sampling`) keep it out of the interval statistics
+  (`sample_rounds`, gaps, late, early and missed rounds) and report it under `final_round`:
+  its `status` (`taken`, `not_taken` when the sampling thread had failed or did not stop
+  within 10 s, or `failed`, which fails the run like any sampler error), each probe's tick
+  and its gap after the last scheduled round. `rounds_read`, the availability counts and
+  `round_cost` include it. Stopping is idempotent: a second stop takes no second round and
+  closes no probe twice. The tool host gets five CPU metrics: host PSI `some avg10`, the
   runner cgroup's `throttled_usec`, and three cumulative counters whose increase across a step
   window measures that window: host PSI `some total`, the cgroup's `usage_usec` and the
   cgroup's own PSI `some total` ([ADR 0005](../../docs/adr/0005-cpu-counters-retrieval-timing-and-step-correlation.md)).
@@ -460,7 +475,7 @@ as a tokenizer's `pad_token`, is a finding.
 ## Sampling evidence
 
 `uv run --package agentwatch-agent python -m agentwatch_agent coverage <run dir>` prints a
-`coverage-v5` report from the run's journal and evidence. It refuses records of another run
+`coverage-v6` report from the run's journal and evidence. It refuses records of another run
 and conflicting records under one identity, and excludes (and counts) records in a clock
 domain the run never registered. Each step joins only its own registered resource and
 service (`own`); other sampled resources are labeled `context`. Statuses follow the
@@ -482,6 +497,16 @@ a reset). Steps shorter than one interval report `shorter_than_interval`, not 0 
 Journal lines that fail contract validation are counted, never used. This is producer-side
 evidence, not the service's window join (B02).
 
+Each sampler's final round (agent-runner-v5, below) is off the declared cadence: its gap after
+the last scheduled round is usually shorter than one interval and would count as an early
+round. A `sampling` entry therefore excludes the final round, identified by the ticks the
+evidence lists under `final_round`, from its interval statistics and reports it as
+`final_round` (`tick_ns` and `seconds_after_last_scheduled_round`). Its readings still join
+step windows like any other. `final_round_evidence` follows the configuration's runner
+version, not which keys the evidence holds: `expected` from agent-runner-v5 (a run that failed
+before its sampler was built has no final round even so), `not_expected` for earlier runners,
+which took none, and `unknown` without a recorded runner version.
+
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
 median gaps within ±10% of the declared interval, no gap above twice the interval, and missed
@@ -498,7 +523,12 @@ sample at all (listed in `unsampled_resources`).
 server, without the live API: after 3 discarded warm-ups, the runner's first model request
 for a task alternates 30 times without and 30 times with CPU and GPU sampling (records are
 journaled as in a run). It reports wall-time and Ollama-duration medians and p90s, generated
-token counts, and the sampler's per-round cost, in `.data/sampling-overhead/`. The command
+token counts, and the sampler's per-round cost, in `.data/sampling-overhead/`. Each sampled
+request's samplers also take their final round after the request; `sampling.rounds` and the
+per-round cost include it, `sampling.final_rounds` counts it, and `sampling_coverage` leaves it
+out of the intervals. The protocol string is unchanged, so the output records `runner_version`
+(agent-runner-v5 and later take the final round); earlier outputs have neither `runner_version`
+nor `final_rounds`. The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
 
@@ -510,7 +540,11 @@ per condition of a task's patched test suite, alternating uninstrumented and ins
 (60 measured), with the live API running. It reports
 wall-time medians and p90s and runner CPU per repetition in `.data/agent-overhead/`. The
 command applies no threshold; `make overhead-verdict` judges its saved output (below). The fixture suite takes about 55 ms, shorter than one sampling
-interval, so the result covers per-step instrumentation, not sustained sampling. Overhead
+interval, so the result covers per-step instrumentation, not sustained sampling. From
+agent-runner-v5 each instrumented repetition also includes its sampler's final round, taken
+after the step ends (a failed or cancelled repetition ends its step first, too), so its runner
+CPU covers that round and `sampling.final_rounds` counts them; results from earlier runners
+did not include it and are not combined with later ones (`runner_version` differs). Overhead
 runs keep the task's own `task_id` (dataset splits group by it) and must be excluded from
 training datasets. They are recognizable without runner internals: their single registered
 resource uses `service_id` `agentwatch-agent-overhead`, there is no `agent-run` root step, and
@@ -520,17 +554,22 @@ their steps are named `overhead-<n>`. Their configuration digest also covers the
 Both `overhead.json` and `sampling-overhead.json` list every measured repetition in run order
 under `measurements` (`index`, `condition`, `wall_seconds`; `overhead.json` files saved before
 2026-11-16 have only the summaries and are judged `not_evaluated`).
-`make overhead-verdict ATTEMPTS="<attempt>.json ..." HOST_LABEL=<host>` judges saved attempts
-from one host against the instrumentation overhead budget in
-`pipelines/model/optimization-contract.toml` (protocol `instrumentation-overhead-acceptance-v1`,
-`agentwatch_data.overhead_verdict`). It pairs each uninstrumented repetition with the
-instrumented one after it and bootstraps the relative median increase with a recorded seed. An
-attempt needs 30 pairs; attempts are combined only when their recorded settings, probe metrics
-and the host label match; the same file given twice is refused. Failed attempts and attempts
-without per-repetition walls are kept as `not_evaluated`. It writes
-`.data/reports/overhead/overhead-verdict.json` and exits 0 whatever the verdict, or 1 without
-writing when an attempt, the host label or the contract is invalid. `ATTEMPTS` is split on
-spaces, like `RUN` for `add-evidence`; for paths containing spaces, run
+`make overhead-verdict ATTEMPTS="<attempt>.json ..." HOST_LABEL=<host>
+ACCEPTANCE_PROTOCOL=<protocol>` judges saved attempts from one host against the instrumentation
+overhead budget in `pipelines/model/optimization-contract.toml`
+(`agentwatch_data.overhead_verdict`). `ACCEPTANCE_PROTOCOL` (`--acceptance-protocol`) is required
+and names the acceptance protocol the attempts were measured under,
+`instrumentation-overhead-acceptance-v2` for new measurements or `-v1` to re-judge v1 results; both
+apply the same rule, and the report records which. An attempt that broke the protocol's host
+conditions is marked with `--deviated <attempt number>=<reason>` (run the module directly): it is
+judged as usual, its entry records the reason, and its group is marked `deviated`, which protocol v2
+never accepts as evidence. It pairs each uninstrumented repetition with the instrumented one after
+it and bootstraps the relative median increase with a recorded seed. An attempt needs 30 pairs;
+attempts are combined only when their recorded settings, probe metrics and the host label match; the
+same file given twice is refused. Failed attempts and attempts without per-repetition walls are kept
+as `not_evaluated`. It writes `.data/reports/overhead/overhead-verdict.json` and exits 0 whatever
+the verdict, or 1 without writing when an attempt, the host label or the contract is invalid.
+`ATTEMPTS` is split on spaces, like `RUN` for `add-evidence`; for paths containing spaces, run
 `uv run --package agentwatch-data python -m agentwatch_data.overhead_verdict` with quoted paths.
 
 ## Replay experiments
@@ -556,6 +595,20 @@ verification passed.
   `--conditions`, `--mixed`, `--ramp-seconds`, `--cpu-workers` (default: every available CPU),
   `--inference-concurrency` (2), `--inference-num-predict` (128) and `--retrieval-threads`
   (2) adjust it; the [injectors](../injectors/README.md) refuse values beyond their bounds.
+- **Held-out inference method.** `--inference-method prefill-flood` replaces the competing
+  generation injector of the `inference` condition (and of `mixed`, when it includes
+  `inference`) with the prefill flood (`prefill-flood-openai-chat-v1`, ADR 0011):
+  `--prefill-concurrency` (2) long-prompt, one-token requests of about
+  `--prefill-prompt-tokens` (2048, at least 512 so the server's prompt size can fall within the
+  15% the activity check allows) tokens, the A06 sweeps' settings. Each method's settings are
+  refused with the other method. It needs `--model-backend vllm`, and it is refused before
+  anything runs on any other backend and on any task outside the live split assignment's test
+  task groups (`fix-window-count`, `fix-median-even` and `fix-config-precedence` under `split-v4`): `split-v3` and later
+  refuse to split a release with a held-out-method row on any other task, and the evidence store
+  cannot drop an experiment once added. The label class stays `inference`; the rows'
+  `injection_method` names the flood. `experiment.json` records the method,
+  `prefill-flood-openai-chat-v1`, under `protocol.injectors.inference`; the default protocol is
+  unchanged.
 - **Evidence** in `.data/agent-experiments/<task>-<UTC time>-<id>/`: `experiment.json` (the
   declared protocol, source, every replay's role, condition, run ID, state and step timings,
   baseline variability, per-step comparisons with the baseline, and checks, rewritten after
