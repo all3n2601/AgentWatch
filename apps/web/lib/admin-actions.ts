@@ -45,8 +45,15 @@ export async function setEnterpriseStatusAction(
 export async function setUserStatusAction(
   userId: string,
   status: UserStatus,
+  revokeKeys = false,
 ): Promise<AdminResult> {
-  return actions().setUserStatus(userId, status);
+  return actions().setUserStatus(userId, status, revokeKeys);
+}
+
+export async function revokeUserSessionsAction(
+  userId: string,
+): Promise<AdminResult> {
+  return actions().revokeUserSessions(userId);
 }
 
 export async function revokeKeyAsAdminAction(

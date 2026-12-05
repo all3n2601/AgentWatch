@@ -423,6 +423,128 @@
         }
       }
     },
+    "/v1/auth/change-password": {
+      "post": {
+        "tags": [
+          "sign-in"
+        ],
+        "summary": "Change Password",
+        "description": "Change the caller's own password; the caller's session stays, every other one ends.",
+        "operationId": "change_password_v1_auth_change_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordChangedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Current password is incorrect (counted toward the sign-in lockout), or the body is unparseable or has an invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts or hashing capacity busy; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/me": {
       "get": {
         "tags": [
@@ -1035,7 +1157,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminUserOut"
+                  "$ref": "#/components/schemas/UserStatusOut"
                 }
               }
             }
@@ -1132,6 +1254,130 @@
           },
           "409": {
             "description": "Conflicts with existing state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}/sessions/revoke": {
+      "post": {
+        "tags": [
+          "platform admin"
+        ],
+        "summary": "Revoke User Sessions",
+        "description": "Sign a user out everywhere now; their password and any pending reset link are kept.",
+        "operationId": "revoke_user_sessions_v1_admin_users__user_id__sessions_revoke_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSessionsRevokedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unparseable body or invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2510,6 +2756,29 @@
         ],
         "title": "BusyTaskOut"
       },
+      "ChangePasswordRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 12,
+            "title": "New Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "ChangePasswordRequest"
+      },
       "CustomerHealthOut": {
         "properties": {
           "as_of": {
@@ -3566,6 +3835,20 @@
         ],
         "title": "MeOut"
       },
+      "PasswordChangedOut": {
+        "properties": {
+          "other_sessions_revoked": {
+            "type": "integer",
+            "title": "Other Sessions Revoked",
+            "description": "Live sessions of this user, other than the caller's, that were ended"
+          }
+        },
+        "type": "object",
+        "required": [
+          "other_sessions_revoked"
+        ],
+        "title": "PasswordChangedOut"
+      },
       "PeopleOut": {
         "properties": {
           "active": {
@@ -3969,6 +4252,68 @@
         ],
         "title": "UserOut"
       },
+      "UserSessionsRevokedOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "platform_admin",
+              "enterprise_member"
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "title": "Status"
+          },
+          "enterprise_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enterprise Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "sessions_revoked": {
+            "type": "integer",
+            "title": "Sessions Revoked",
+            "description": "Live sessions of this user that were ended"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "email",
+          "role",
+          "status",
+          "enterprise_id",
+          "created_at",
+          "sessions_revoked"
+        ],
+        "title": "UserSessionsRevokedOut"
+      },
       "UserStatusChange": {
         "properties": {
           "status": {
@@ -3978,6 +4323,12 @@
               "deactivated"
             ],
             "title": "Status"
+          },
+          "revoke_keys": {
+            "type": "boolean",
+            "title": "Revoke Keys",
+            "description": "When deactivating, also revoke every active SDK key this user created. Keys belong to the enterprise; a key's creator is its only link to a user. Only allowed with status 'deactivated'.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3986,6 +4337,68 @@
           "status"
         ],
         "title": "UserStatusChange"
+      },
+      "UserStatusOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "platform_admin",
+              "enterprise_member"
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "title": "Status"
+          },
+          "enterprise_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enterprise Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "keys_revoked": {
+            "type": "integer",
+            "title": "Keys Revoked",
+            "description": "SDK keys created by this user that this change revoked (0 unless revoke_keys was set)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "email",
+          "role",
+          "status",
+          "enterprise_id",
+          "created_at",
+          "keys_revoked"
+        ],
+        "title": "UserStatusOut"
       },
       "ValidationIssue": {
         "properties": {

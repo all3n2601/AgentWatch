@@ -1,4 +1,5 @@
 import { inviteUrl, resetUrl, type LinkOrigin } from "./admin-links";
+import { characterCount } from "./character-count";
 import type { IdentityApi, IdentityFailure } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -8,7 +9,10 @@ import { WorkerUnavailableError, type Session } from "./session-core";
 // call when the session is not a platform admin. An invite or reset token is returned to the
 // caller once, inside a link, and is never logged, stored or put in a message.
 
-/** Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate). */
+/**
+ * Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate), in code points as the
+ * worker counts them (`characterCount`).
+ */
 export const ENTERPRISE_NAME_MAX_LENGTH = 80;
 export const ENTERPRISE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}$/;
 export const ENTERPRISE_SLUG_HINT =
@@ -67,6 +71,7 @@ type Identity = Pick<
   | "createEnterprise"
   | "setEnterpriseStatus"
   | "setUserStatus"
+  | "revokeUserSessions"
   | "createPasswordReset"
   | "createInvite"
   | "revokeAnyKey"
@@ -115,6 +120,8 @@ function failureText(failure: IdentityFailure): string {
 }
 
 const isUuid = (value: string) => UUID_PATTERN.test(value);
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
 const text = (form: FormData, name: string) => {
   const value = form.get(name);
   return typeof value === "string" ? value.trim() : "";
@@ -147,7 +154,7 @@ export function createAdminActions({
 
     const name = text(form, "name");
     const slug = text(form, "slug").toLowerCase();
-    if (!name || name.length > ENTERPRISE_NAME_MAX_LENGTH)
+    if (!name || characterCount(name) > ENTERPRISE_NAME_MAX_LENGTH)
       return {
         status: "error",
         field: "name",
@@ -205,25 +212,54 @@ export function createAdminActions({
     };
   }
 
+  /**
+   * `revokeKeys` applies to deactivation only: the worker then also revokes every active SDK
+   * key whose creator is this user. Keys belong to the enterprise, so keys other members
+   * created keep working.
+   */
   async function setUserStatus(
     userId: string,
     status: UserStatus,
+    revokeKeys = false,
   ): Promise<AdminResult> {
     const denied = await refusal();
     if (denied) return { status: "error", message: denied };
     if (!isUuid(userId)) return { status: "error", message: NOT_FOUND };
     if (status !== "active" && status !== "deactivated")
       return { status: "error", message: "Unknown user status." };
+    if (
+      typeof revokeKeys !== "boolean" ||
+      (revokeKeys && status !== "deactivated")
+    )
+      return {
+        status: "error",
+        message: "Keys can only be revoked while deactivating a user.",
+      };
 
-    const result = await identity.setUserStatus(userId, status);
+    const result = await identity.setUserStatus(userId, status, { revokeKeys });
     if (!result.ok) return { status: "error", message: failureText(result) };
     refresh();
+    if (status === "active")
+      return { status: "ok", message: `${result.data.email} is active again.` };
     return {
       status: "ok",
-      message:
-        status === "deactivated"
-          ? `${result.data.email} is deactivated and signed out.`
-          : `${result.data.email} is active again.`,
+      message: revokeKeys
+        ? `${result.data.email} is deactivated and signed out. ${plural(result.data.keys_revoked, "SDK key", "SDK keys")} they created ${result.data.keys_revoked === 1 ? "was" : "were"} revoked.`
+        : `${result.data.email} is deactivated and signed out. The SDK keys they created still work.`,
+    };
+  }
+
+  /** Ends every session of the user now; their password and any pending reset link stay. */
+  async function revokeUserSessions(userId: string): Promise<AdminResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(userId)) return { status: "error", message: NOT_FOUND };
+
+    const result = await identity.revokeUserSessions(userId);
+    if (!result.ok) return { status: "error", message: failureText(result) };
+    return {
+      status: "ok",
+      message: `${result.data.email} is signed out everywhere (${plural(result.data.sessions_revoked, "session", "sessions")} ended). Their current password still signs in until they use a reset link.`,
     };
   }
 
@@ -275,8 +311,8 @@ export function createAdminActions({
 
     const email = text(form, "email");
     if (
-      email.length < INVITE_EMAIL_MIN_LENGTH ||
-      email.length > INVITE_EMAIL_MAX_LENGTH ||
+      characterCount(email) < INVITE_EMAIL_MIN_LENGTH ||
+      characterCount(email) > INVITE_EMAIL_MAX_LENGTH ||
       !EMAIL_SHAPE.test(email)
     )
       return {
@@ -309,6 +345,7 @@ export function createAdminActions({
     createEnterprise,
     setEnterpriseStatus,
     setUserStatus,
+    revokeUserSessions,
     revokeKey,
     createPasswordReset,
     createInvite,

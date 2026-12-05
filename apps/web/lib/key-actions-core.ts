@@ -1,3 +1,4 @@
+import { characterCount } from "./character-count";
 import type { IdentityApi, IdentityFailure } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -6,7 +7,10 @@ import { WorkerUnavailableError, type Session } from "./session-core";
 // A new key's token is returned to the caller once and is never logged, stored or put in a
 // message; later loads of the key list carry the visible prefix only.
 
-/** The key name length the worker enforces (api/openapi/identity.json, KeyCreate). */
+/**
+ * The key name length the worker enforces (api/openapi/identity.json, KeyCreate), in code points
+ * as the worker counts them (`characterCount`).
+ */
 export const KEY_NAME_MAX_LENGTH = 80;
 
 /** The shape `useActionState` carries between submissions of the create form. */
@@ -66,6 +70,26 @@ function commonFailureText(failure: IdentityFailure): string {
   }
 }
 
+/**
+ * The worker's `409` details for key creation (identity_store.create_key). Key names need not be
+ * unique, so a conflict is always the account's state, never the name.
+ */
+export const KEY_REFUSAL_DETAILS = {
+  userDeactivated: "User is deactivated",
+  enterpriseSuspended: "Enterprise is suspended",
+} as const;
+
+function keyRefusalText(detail: string): string {
+  switch (detail) {
+    case KEY_REFUSAL_DETAILS.userDeactivated:
+      return "Your account has been deactivated, so it cannot create SDK keys. Contact your administrator.";
+    case KEY_REFUSAL_DETAILS.enterpriseSuspended:
+      return "Your enterprise is suspended, so no SDK keys can be created. Contact your administrator.";
+    default:
+      return "Your account cannot create SDK keys right now. Contact your administrator.";
+  }
+}
+
 export function createKeyActions({ identity, requireSession, refresh }: Deps) {
   /** The member session, or the error text for why this call cannot go ahead. */
   async function memberOrRefusal(): Promise<{ refusal: string | null }> {
@@ -98,7 +122,7 @@ export function createKeyActions({ identity, requireSession, refresh }: Deps) {
         message:
           "Enter a name for the key, such as the service that will use it.",
       };
-    if (name.length > KEY_NAME_MAX_LENGTH)
+    if (characterCount(name) > KEY_NAME_MAX_LENGTH)
       return {
         status: "error",
         field: "name",
@@ -117,14 +141,7 @@ export function createKeyActions({ identity, requireSession, refresh }: Deps) {
       };
     }
     if (result.kind === "conflict")
-      return {
-        status: "error",
-        field: "name",
-        name,
-        // The worker's only conflict here is a suspended enterprise (key names are not unique),
-        // so say what it said rather than blaming the name.
-        message: result.message || "That conflicts with current data.",
-      };
+      return { status: "error", name, message: keyRefusalText(result.message) };
     if (result.kind === "invalid_request")
       return {
         status: "error",

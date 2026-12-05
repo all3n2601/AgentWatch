@@ -5,6 +5,7 @@ import type {
   EnterpriseSummary,
   IdentityApi,
   IdentityFailure,
+  KeyOut,
   Role,
 } from "./identity-api";
 import type { LiveApi } from "./live-api";
@@ -114,28 +115,59 @@ export type UserRow = {
   role: Role;
   status: "active" | "deactivated";
   createdAt: string;
+  /**
+   * Active SDK keys this user created, which the Deactivate dialog's key option would revoke. Null when
+   * the enterprise's key list could not be read; not the same as zero.
+   */
+  activeKeysCreated: number | null;
 };
 
-function toUserRow(user: AdminUser): UserRow {
+function toUserRow(user: AdminUser, activeKeysCreated: number | null): UserRow {
   return {
     userId: user.user_id,
     email: user.email,
     role: user.role,
     status: user.status,
     createdAt: user.created_at,
+    activeKeysCreated,
   };
 }
 
+/**
+ * Active keys per creator in one enterprise's key list. A member creates keys only in their own
+ * enterprise, so for this enterprise's users the count is what the worker's deactivation with
+ * `revoke_keys` revokes (every active key whose `created_by` is the user).
+ */
+function activeKeysByCreator(
+  keys: readonly Pick<KeyOut, "created_by" | "revoked_at">[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of keys)
+    if (key.created_by !== null && key.revoked_at === null)
+      counts.set(key.created_by, (counts.get(key.created_by) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * The enterprise's users with how many active keys each created. The key list is read beside
+ * the users; when it cannot be read the users still load and each count is null (unknown).
+ */
 export async function loadEnterpriseUsersWith(
-  identity: Pick<IdentityApi, "listUsers">,
+  identity: Pick<IdentityApi, "listUsers" | "listEnterpriseKeys">,
   enterpriseId: string,
 ): Promise<Loaded<UserRow[]>> {
-  const result = await identity.listUsers(enterpriseId);
+  const [result, keys] = await Promise.all([
+    identity.listUsers(enterpriseId),
+    identity.listEnterpriseKeys(enterpriseId),
+  ]);
   if (!result.ok) return unavailable("Users", result);
+  const counts = keys.ok ? activeKeysByCreator(keys.data.keys) : null;
   return {
     status: "ok",
     data: result.data.users
-      .map(toUserRow)
+      .map((user) =>
+        toUserRow(user, counts ? (counts.get(user.user_id) ?? 0) : null),
+      )
       .sort((a, b) => byText(a.email, b.email)),
   };
 }

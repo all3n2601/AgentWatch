@@ -1,4 +1,5 @@
 import type { IdentityApi, IdentityFailure, SessionOut } from "./identity-api";
+import { characterCount } from "./character-count";
 import { safeNextPath, SESSION_COOKIE, sessionCookieOptions } from "./web-auth";
 
 // The logic behind the sign-in, invite, reset and sign-out Server Actions. The identity API,
@@ -6,7 +7,10 @@ import { safeNextPath, SESSION_COOKIE, sessionCookieOptions } from "./web-auth";
 // real ones. Passwords and tokens are only passed to the worker: never logged, returned or
 // put into an error message.
 
-/** The password length the worker enforces for new passwords (api/openapi/identity.json). */
+/**
+ * The password length the worker enforces for new passwords (api/openapi/identity.json), in code
+ * points as the worker counts them (`characterCount`).
+ */
 export const MIN_NEW_PASSWORD_LENGTH = 12;
 
 /** The shape `useActionState` carries between submissions. */
@@ -162,7 +166,7 @@ export function createAuthActions({
         return error(
           "This link is incomplete. Open the full link you were sent.",
         );
-      if (password.length < MIN_NEW_PASSWORD_LENGTH)
+      if (characterCount(password) < MIN_NEW_PASSWORD_LENGTH)
         return error(
           `Use at least ${MIN_NEW_PASSWORD_LENGTH} characters for your password.`,
           { field: "password" },

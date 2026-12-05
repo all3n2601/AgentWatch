@@ -19,6 +19,7 @@ import {
   parseAuditCursor,
 } from "../lib/admin-data";
 import type { LiveApi } from "../lib/live-api";
+import { revokeKeysChoice } from "../lib/revoke-keys-choice";
 
 const ENTERPRISE_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ID = "55555555-5555-4555-8555-555555555555";
@@ -100,29 +101,48 @@ test("one enterprise is found in the list, or reported missing, or unavailable",
   assert.equal(down.status, "unavailable");
 });
 
+const OTHER_USER_ID = "33333333-3333-4333-8333-333333333333";
+const adminUser = (email: string, userId = USER_ID) => ({
+  user_id: userId,
+  email,
+  role: "enterprise_member" as const,
+  status: "active" as const,
+  enterprise_id: ENTERPRISE_ID,
+  created_at: "2026-12-01T09:30:00Z",
+});
+const enterpriseKey = (createdBy: string | null, revokedAt: string | null) => ({
+  key_id: "22222222-2222-4222-8222-222222222222",
+  enterprise_id: ENTERPRISE_ID,
+  name: "ci",
+  visible_prefix: "awk_live_0123",
+  created_by: createdBy,
+  created_at: "2026-12-01T09:30:00Z",
+  last_used_at: null,
+  revoked_at: revokedAt,
+});
+const noKeys = async () => ({ ok: true as const, data: { keys: [] } });
+
 test("users are requested for this enterprise only and sorted by email", async () => {
   const requested: (string | undefined)[] = [];
-  const user = (email: string) => ({
-    user_id: USER_ID,
-    email,
-    role: "enterprise_member" as const,
-    status: "active" as const,
-    enterprise_id: ENTERPRISE_ID,
-    created_at: "2026-12-01T09:30:00Z",
-  });
+  const keysRequested: string[] = [];
   const result = await loadEnterpriseUsersWith(
     {
       listUsers: async (id?: string) => {
         requested.push(id);
         return {
           ok: true,
-          data: { users: [user("b@x.test"), user("a@x.test")] },
+          data: { users: [adminUser("b@x.test"), adminUser("a@x.test")] },
         };
+      },
+      listEnterpriseKeys: async (id: string) => {
+        keysRequested.push(id);
+        return { ok: true, data: { keys: [] } };
       },
     },
     ENTERPRISE_ID,
   );
   assert.deepEqual(requested, [ENTERPRISE_ID]);
+  assert.deepEqual(keysRequested, [ENTERPRISE_ID]);
   assert.equal(result.status, "ok");
   if (result.status === "ok")
     assert.deepEqual(
@@ -130,15 +150,93 @@ test("users are requested for this enterprise only and sorted by email", async (
       ["a@x.test", "b@x.test"],
     );
   const empty = await loadEnterpriseUsersWith(
-    { listUsers: async () => ({ ok: true, data: { users: [] } }) },
+    {
+      listUsers: async () => ({ ok: true, data: { users: [] } }),
+      listEnterpriseKeys: noKeys,
+    },
     ENTERPRISE_ID,
   );
   assert.deepEqual(empty, { status: "ok", data: [] });
   const down = await loadEnterpriseUsersWith(
-    { listUsers: async () => unavailable },
+    { listUsers: async () => unavailable, listEnterpriseKeys: noKeys },
     ENTERPRISE_ID,
   );
   assert.equal(down.status, "unavailable");
+});
+
+test("each user carries the active keys they created, and an unread key list is unknown, not zero", async () => {
+  const listUsers = async () => ({
+    ok: true as const,
+    data: {
+      users: [adminUser("a@x.test"), adminUser("b@x.test", OTHER_USER_ID)],
+    },
+  });
+  const counted = await loadEnterpriseUsersWith(
+    {
+      listUsers,
+      listEnterpriseKeys: async () => ({
+        ok: true,
+        data: {
+          keys: [
+            enterpriseKey(USER_ID, null),
+            enterpriseKey(USER_ID, null),
+            enterpriseKey(USER_ID, null),
+            // Revoked keys and keys without a recorded creator are not revoked again.
+            enterpriseKey(USER_ID, "2026-12-02T00:00:00Z"),
+            enterpriseKey(null, null),
+          ],
+        },
+      }),
+    },
+    ENTERPRISE_ID,
+  );
+  assert.equal(counted.status, "ok");
+  if (counted.status === "ok")
+    assert.deepEqual(
+      counted.data.map((row) => [row.email, row.activeKeysCreated]),
+      [
+        ["a@x.test", 3],
+        ["b@x.test", 0],
+      ],
+    );
+
+  // The users still load when the key list cannot be read; their counts are unknown.
+  const unread = await loadEnterpriseUsersWith(
+    { listUsers, listEnterpriseKeys: async () => unavailable },
+    ENTERPRISE_ID,
+  );
+  assert.equal(unread.status, "ok");
+  if (unread.status === "ok")
+    assert.deepEqual(
+      unread.data.map((row) => row.activeKeysCreated),
+      [null, null],
+    );
+});
+
+test("the deactivate dialog names how many keys it would revoke, and offers nothing to revoke at zero", () => {
+  assert.deepEqual(revokeKeysChoice(3), {
+    offered: true,
+    label: "Also revoke the 3 SDK keys they created",
+  });
+  assert.deepEqual(revokeKeysChoice(1), {
+    offered: true,
+    label: "Also revoke the 1 SDK key they created",
+  });
+  assert.deepEqual(revokeKeysChoice(1200), {
+    offered: true,
+    label: "Also revoke the 1,200 SDK keys they created",
+  });
+  assert.deepEqual(revokeKeysChoice(0), {
+    offered: false,
+    text: "They have created no active SDK keys, so no key is revoked.",
+  });
+  // An unknown count is never shown as zero.
+  const unknown = revokeKeysChoice(null);
+  assert.equal(unknown.offered, true);
+  if (unknown.offered) {
+    assert.match(unknown.label, /could not be read/);
+    assert.doesNotMatch(unknown.label, /\d/);
+  }
 });
 
 test("keys carry the prefix only, active first, and never a secret", async () => {
