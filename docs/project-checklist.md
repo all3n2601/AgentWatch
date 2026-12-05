@@ -15,8 +15,8 @@ of project completion is assigned because the remaining ML and infrastructure wo
 
 ## Current working flow
 
-Trusted CPU task or Python test tool → measured worker queue and execution timestamps →
-OpenTelemetry JSON spans and CPU samples → validated FastAPI ingestion → PostgreSQL history →
+Trusted CPU task or Python test tool â†’ measured worker queue and execution timestamps â†’
+OpenTelemetry JSON spans and CPU samples â†’ validated FastAPI ingestion â†’ PostgreSQL history â†’
 Next.js dashboard with saved-run selection and comparisons.
 
 Current attribution identifies CPU worker capacity contention using a timing threshold. It does
@@ -81,12 +81,12 @@ record what the demo verified; its saved runs remain viewable in the dashboard A
 - [ ] GPU inference, retrieval tools, agent failures, and longer multi-tool tasks validated.
   Only the fixed tool loop has run on a local laptop GPU; L4/GCP, vLLM, retrieval, failure,
   and multi-tool cases remain. The first request after creating the GPU container took
-  53–64 s, and two first requests of later runs took 2.05–2.27 s, for unexplained reasons.
+  53â€“64 s, and two first requests of later runs took 2.05â€“2.27 s, for unexplained reasons.
 - [x] GPU resource samples recorded by AgentWatch itself (A04). A01 used an `nvidia-smi`
   diagnostic that is not ingested or correlated with steps. 2026-10-24, branch
   `feature/gpu-inference-telemetry` (not yet merged): the runner samples five versioned
   whole-device NVML gauges as live `inference` samples on the run's clock domain. Three real
-  RTX 5070 Laptop runs (`a0709063…`, `2f8b2674…`, `3a4e8ce3…`) measured all metrics in every
+  RTX 5070 Laptop runs (`a0709063â€¦`, `2f8b2674â€¦`, `3a4e8ce3â€¦`) measured all metrics in every
   round, and the live API stored exactly the journaled samples
   ([A04 record](gpu-measurement-access.md#a04-gpu-and-inference-telemetry-recorded-by-agentwatch-october-24-2026)).
   Tests: `services/worker/tests/test_nvml.py`, `services/agent/tests/test_resources.py`.
@@ -204,7 +204,7 @@ These can be completed before adding an agent.
 
 ### Dashboard and contract coverage
 
-- [ ] Automated browser tests for overview → selected run → step evidence → export.
+- [ ] Automated browser tests for overview â†’ selected run â†’ step evidence â†’ export.
   F04 phase 1, November 23, 2026 (PR #110, branch `test/frontend-audit`, merged 2026-11-24):
   `apps/web/e2e/run-evidence.spec.ts` follows a selected saved run to its Evidence tab and checks
   that every download and export link names that UUID; a live run's export downloads only that
@@ -283,12 +283,12 @@ These can be completed before adding an agent.
   F04 phase 1, November 23, 2026 (PR #110, branch `test/frontend-audit`, merged 2026-11-24):
   `apps/web/e2e/responsive.spec.ts` finds no page-level horizontal overflow, no unlabelled
   sideways-scrolling content, and navigation plus each page's main actions reachable on 16 page
-  states at 360, 390, 768, 1280×720, 1280×800 and 1440 px and 200% zoom (640×400 CSS px);
+  states at 360, 390, 768, 1280Ã—720, 1280Ã—800 and 1440 px and 200% zoom (640Ã—400 CSS px);
   touch targets under 44 px are reported, not failed. Tooltip readability and reduced motion
   were not checked.
   F04 phase 2, November 25, 2026 (branch `test/frontend-audit-phase2`, in the phase 2 PR):
   the touch-target report now measures a labelled control by its label; at 360, 390 and 768 px
-  the only target under 44 px is the shared shell's skip link (144×42).
+  the only target under 44 px is the shared shell's skip link (144Ã—42).
 - [ ] Large-run performance, rendering limits, and table/waterfall virtualization if needed.
   F04 phase 1, November 23, 2026 (PR #110, branch `test/frontend-audit`, merged 2026-11-24):
   the live timeline searched every step once per row on every 2 s poll and named every step
@@ -299,11 +299,11 @@ These can be completed before adding an agent.
   live run with 2,000 steps, 10,000 records and 5,000 samples, 10% unavailable; a saved run
   with 1,000 steps and 500 agent messages) to budgets committed on the branch before the
   spec's first run: the first tab within 5 s, a tab switch within 1 s, no task over 500 ms while
-  polling. Before the fix, returning to Timeline on a large live run's page took 708–1,091 ms
+  polling. Before the fix, returning to Timeline on a large live run's page took 708â€“1,091 ms
   and missed in 3 of 6 runs: the run page rebuilt the 2,000-step chart on each return. It now
   keeps the Timeline mounted, as `/live` does (Attribution still mounts only while open), and
-  took 386–513 ms in 5 runs. Slowest first tab: 3.4–4.5 s on that page. Three runs stalled
-  for 90–150 s at random points (a large-run tab switch, `/live` polling, and an unrelated
+  took 386â€“513 ms in 5 runs. Slowest first tab: 3.4â€“4.5 s on that page. Three runs stalled
+  for 90â€“150 s at random points (a large-run tab switch, `/live` polling, and an unrelated
   Controls test, whose 30 s test timeout fired about 90 s late), with no main-thread task over
   220 ms; this points to the host pausing rather than the app, but it is not proven.
   Fixed: a queued step was labelled Running and drawn as work on the live
@@ -313,7 +313,7 @@ These can be completed before adding an agent.
   records read) 15,078 ms and switch to Resources 2,148 ms; `/live` first tab (all records read)
   5,329 ms, switch to Resources 1,770 ms and switch to Timeline 1,126 ms. On the development
   machine (one `pnpm test:budgets` run, 2026-11-26) the same five were 4,414, 583, 2,291, 498
-  and 416 ms; earlier development runs put the `/runs/{live}` first tab at 3.4–4.5 s.
+  and 416 ms; earlier development runs put the `/runs/{live}` first tab at 3.4â€“4.5 s.
   The `/live` misses are `main`'s existing performance on CI hardware, measured for the first
   time, not a regression from this branch (its `/live` changes are the queued label, the task-id
   wrap and the export link). The budgets are unchanged; the timed checks moved out of the
@@ -339,11 +339,11 @@ These can be completed before adding an agent.
   cgroup, all `measured`. The containers share the WSL2 kernel, so a separate Linux host
   remains open ([A04 CPU record](gpu-measurement-access.md#a04-cpu-stall-cgroup-and-retrieval-timing-october-24-2026)).
 - [ ] Establish a stable CPU baseline on the GPU laptop. 2026-10-13: 6 of 16 coding experiments
-  passed the unchanged 15% variability gate (CVs 10.9–42.2%); validation is inconclusive there.
+  passed the unchanged 15% variability gate (CVs 10.9â€“42.2%); validation is inconclusive there.
 - [ ] Exercise supported and unavailable cgroup configurations, permissions, and malformed counters.
   2026-10-24 (A04): three real configurations: the shared WSL2 cgroup without a limit, and a
   container cgroup with `cpu.max` 1 CPU and 0.25 CPU. Throttling measured 0 where the limit
-  did not bind, and 286–437 ms in test steps at 0.25 CPU. Missing PSI, cgroup or counters and
+  did not bind, and 286â€“437 ms in test steps at 0.25 CPU. Missing PSI, cgroup or counters and
   malformed, negative and non-finite values are covered by fixtures in
   `services/agent/tests/test_resources.py` only. Permission failures, cgroup v1 and systemd
   per-service cgroups are not exercised.
@@ -359,10 +359,10 @@ These can be completed before adding an agent.
   2026-11-16 (A07): coverage limits declared before measurement in
   [the instrumentation overhead protocol](instrumentation-overhead-protocol.md); not yet evaluated.
   2026-11-20 (A07, Benoy, RTX 5070 Laptop/WSL2 only): coverage `met` in all four
-  `sampling-overhead` attempts (GPU Ollama and GPU vLLM, two each): 30–60 measured gaps,
-  interval median 0.2502–0.2503 s, max at most 0.2519 s, no missed or late rounds. Every gap
-  comes from 0.28–0.37 s requests. With `--gpm-file`, each sampler's first GPM window is a
-  baseline, so GPM was measured in 27–28 of 60 samples; DCGM profiling fields were unavailable
+  `sampling-overhead` attempts (GPU Ollama and GPU vLLM, two each): 30â€“60 measured gaps,
+  interval median 0.2502â€“0.2503 s, max at most 0.2519 s, no missed or late rounds. Every gap
+  comes from 0.28â€“0.37 s requests. With `--gpm-file`, each sampler's first GPM window is a
+  baseline, so GPM was measured in 27â€“28 of 60 samples; DCGM profiling fields were unavailable
   throughout (WSL2). Open: CPU container (Akshayaa) and full-run coverage on other hosts.
   2026-11-29 (A07, Akshayaa, Apple M2 laptop, Docker Desktop, 1-CPU runner container; [A07
   report](instrumentation-overhead-report.md)): CPU Ollama `sampling-overhead` coverage `met` in
@@ -378,30 +378,30 @@ These can be completed before adding an agent.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
   2026-10-24 (A04): `resource-sampling-overhead-v1`, two attempts of 30+30 real GPU requests:
-  sampled minus unsampled median −0.5 ms and +3.1 ms, within a 54 ms shift between attempts,
-  so no effect was resolved; sampler thread 2.8–3.6 ms CPU per round. Open: live delivery
+  sampled minus unsampled median âˆ’0.5 ms and +3.1 ms, within a 54 ms shift between attempts,
+  so no effect was resolved; sampler thread 2.8â€“3.6 ms CPU per round. Open: live delivery
   under sustained sampling, other hosts, and a declared overhead budget (O01).
   2026-10-24 (A04 CPU/retrieval): agent-overhead-v1 with five CPU metrics, two attempts each in
-  WSL2 and a 1-CPU container: median wall −0.4% to +4.9% (sign varies, not resolved);
-  runner CPU +4.2 to +5.3 ms per repetition; sampler thread 1.0–2.4% of a core in runs.
+  WSL2 and a 1-CPU container: median wall âˆ’0.4% to +4.9% (sign varies, not resolved);
+  runner CPU +4.2 to +5.3 ms per repetition; sampler thread 1.0â€“2.4% of a core in runs.
   2026-11-16 (A07): decision rule (5% budget, paired bootstrap, two attempts per host) declared
   in [the instrumentation overhead protocol](instrumentation-overhead-protocol.md); not yet evaluated.
   2026-11-20 (A07, Benoy, RTX 5070 Laptop/WSL2, host label `benoy-rtx5070-wsl2`): four attempts,
   all completed, none rerun. GPU vLLM (`resource-sampling-overhead-v2`, DCGM + GPM probes):
-  `within_budget`, attempts +2.63% [+1.42%, +3.52%] and +0.68% [−0.95%, +3.58%]. GPU Ollama
+  `within_budget`, attempts +2.63% [+1.42%, +3.52%] and +0.68% [âˆ’0.95%, +3.58%]. GPU Ollama
   (`resource-sampling-overhead-v1`): `inconclusive`, attempt 1 `within_budget` +1.40%
-  [−0.29%, +2.84%], attempt 2 `inconclusive` (−0.72%, baseline CV 0.716, driven by two
-  uninstrumented requests of 1.2–1.4 s; cause not identified, and they ran under the
+  [âˆ’0.29%, +2.84%], attempt 2 `inconclusive` (âˆ’0.72%, baseline CV 0.716, driven by two
+  uninstrumented requests of 1.2â€“1.4 s; cause not identified, and they ran under the
   deviation below). Identical replies in both
   conditions (43 tokens Ollama, 22 vLLM). Attempts `ollama-attempt-{1,2}` and
   `vllm-attempt-{1,2}`, both verdict reports and the settings notes were shared as
   `a07-gpu-evidence-20261120.zip` (not in the repository). SHA-256 of the files the figures
   come from, so a copy can be checked against this entry:
   - `a07-gpu-evidence-20261120.zip`: `908b373de8fc1e12d4bb5983edd33bbcb738d564d498a2fffad058a43a2e4c2e`
-  - `attempts/ollama-attempt-1/…-10a110/sampling-overhead.json`: `433dc201fea08d6a824b2ba3ff5179cacbb201e856b3e99ba11b69b5216f4514`
-  - `attempts/ollama-attempt-2/…-1793a4/sampling-overhead.json`: `25c570552e61f8aebbe58d64f2aba42588b61e6f8ee69bf5857cf3ee209ba676`
-  - `attempts/vllm-attempt-1/…-02d037/sampling-overhead.json`: `8ba67f61b6bb4902d34c0cd22003dfdd77bfa0a704f3241596652ca5a9c54691`
-  - `attempts/vllm-attempt-2/…-e9c332/sampling-overhead.json`: `5b30175cff710ecb434a1b4a4340104c883220c8c89257aa77e2f3bdcb933b4d`
+  - `attempts/ollama-attempt-1/â€¦-10a110/sampling-overhead.json`: `433dc201fea08d6a824b2ba3ff5179cacbb201e856b3e99ba11b69b5216f4514`
+  - `attempts/ollama-attempt-2/â€¦-1793a4/sampling-overhead.json`: `25c570552e61f8aebbe58d64f2aba42588b61e6f8ee69bf5857cf3ee209ba676`
+  - `attempts/vllm-attempt-1/â€¦-02d037/sampling-overhead.json`: `8ba67f61b6bb4902d34c0cd22003dfdd77bfa0a704f3241596652ca5a9c54691`
+  - `attempts/vllm-attempt-2/â€¦-e9c332/sampling-overhead.json`: `5b30175cff710ecb434a1b4a4340104c883220c8c89257aa77e2f3bdcb933b4d`
   - `verdicts/ollama-gpu/overhead-verdict.json`: `19fdff69a2b6e070986fe097b81a13aa50602f9f3c8b6a28936b600bb9facbfc`
   - `verdicts/vllm-gpu/overhead-verdict.json`: `2897e46b2975630c9d00d55a3a78ee35004b84e4c63680aa2bde0b7c8a4fc046`
   - `attempts/redaction.json`: `60f751fa8dc14c9402d32445d6dfd42594d5aa8d0c81d6b932984d9a468a345f`
@@ -434,11 +434,11 @@ These can be completed before adding an agent.
   measured GPU in every GPU attempt, and the 2026-11-24 vLLM attempts beyond the first two on that
   host. The attempts within the limit (series 1) are reported beside the later ones, not replaced
   by them. Series 2 (mains power, other applications closed, label `m2-docker-cpu1-series2`):
-  `agent-overhead-v1` `within_budget`, −0.02% [−0.85%, +0.55%] and +0.31% [−0.09%, +2.62%], runner
+  `agent-overhead-v1` `within_budget`, âˆ’0.02% [âˆ’0.85%, +0.55%] and +0.31% [âˆ’0.09%, +2.62%], runner
   CPU about +1.5 ms per repetition in both attempts; CPU Ollama `resource-sampling-overhead-v1`
-  `inconclusive`, +2.38% [−4.64%, +12.24%] with CV 0.187 and +5.35% [−0.01%, +9.18%]. Series 1
-  (battery, more applications open, `m2-docker-cpu1`): both `inconclusive` (per-step −0.55% with
-  CV 0.350 and +13.34% [−3.07%, +15.21%]; sampling −5.27% with CV 0.934, a failed attempt kept as
+  `inconclusive`, +2.38% [âˆ’4.64%, +12.24%] with CV 0.187 and +5.35% [âˆ’0.01%, +9.18%]. Series 1
+  (battery, more applications open, `m2-docker-cpu1`): both `inconclusive` (per-step âˆ’0.55% with
+  CV 0.350 and +13.34% [âˆ’3.07%, +15.21%]; sampling âˆ’5.27% with CV 0.934, a failed attempt kept as
   `not_evaluated`, and +6.02% with CV 0.476). Identical replies throughout. No interval lies
   wholly above 5%, so nothing is `over_budget`, but point estimates above 5% (+13.34%, +6.02%,
   +5.35%) were not resolved. Passing sampling verdicts: GPU vLLM only; GPU Ollama and CPU Ollama
@@ -507,7 +507,7 @@ These can be completed before adding an agent.
   source and last load time on all viewports. The `/live` view shows feed freshness (receiving,
   stale, closed, no records) and last-record age from the browser's monotonic clock only, so
   server/browser clock offsets cannot distort it (`apps/web/tests/live-replay.test.ts` covers
-  ±60 s). Review follow-up, October 20, 2026: the age keeps advancing after a run closes, while
+  Â±60 s). Review follow-up, October 20, 2026: the age keeps advancing after a run closes, while
   freshness stays closed; the `no-records` replay demonstrates the no-records state with a null
   receipt; the freshness status is a polite live region so the stale transition is announced.
   Its only data source is a synthetic development replay; F02 must poll the B01 live read API
@@ -516,23 +516,23 @@ These can be completed before adding an agent.
   in review): `/live` polls the B01 live read API in the browser through validated web routes
   (`apps/web/app/api/live/runs/`) instead of `router.refresh()`. The selected run is read every
   2 s after the last record sequence received; a failed read keeps the last data and selection
-  and retries with backoff (1–30 s, ±20% jitter); polling stops once a closed run is drained
+  and retries with backoff (1â€“30 s, Â±20% jitter); polling stops once a closed run is drained
   (with a check for late evidence that shows it is checking, then when it checked and how many
   new records it found, or its error) and pauses while the tab is hidden. A connection status
   shows connected, reconnecting (attempt, delay, cause) and stopped states. Feed age is anchored
   on the browser's monotonic clock when new records arrive, never on `received_at`. The
   `?replay=` path is removed; its scenarios are labeled synthetic browser-test fixtures
   (`apps/web/e2e/fixtures/live-scenarios.ts`). Verification: 69 web unit tests
-  (`apps/web/tests/live-poll.test.ts` covers failure then recovery, backoff bounds and ±60 s
+  (`apps/web/tests/live-poll.test.ts` covers failure then recovery, backoff bounds and Â±60 s
   skew), 24 Playwright tests (`apps/web/e2e/live-feed.spec.ts`: active to terminal, reconnect,
-  failures, ±60 s skew, late-evidence checks; `live-scenarios.spec.ts`), lint, typecheck and build. Manual checks
+  failures, Â±60 s skew, late-evidence checks; `live-scenarios.spec.ts`), lint, typecheck and build. Manual checks
   against the real stack (`make infra-up`, `dev-worker`, `dev-web`, `agent-overhead`): run
   selection, active to Completed with final totals, reconnect after a worker restart, not-found
   and invalid UUIDs. Final manual check on the real stack, October 24, 2026: every check was
   done first in a normal desktop browser window on a MacBook, then the live view at iPhone SE
   and 768 px widths, 200% zoom and keyboard navigation; "Check for late evidence"
   shows that it is checking, then its result; `?replay=` no longer shows a replay.
-  PR #39 review fixes, October 24, 2026: jittered retry delays are clamped to the 1–30 s bounds,
+  PR #39 review fixes, October 24, 2026: jittered retry delays are clamped to the 1â€“30 s bounds,
   and cached record dispositions are reconciled with each snapshot's step state, so a pending
   completion applied later without redelivery ends its step on the timeline
   (`apps/web/tests/live-poll.test.ts`; browser regression in `apps/web/e2e/live-feed.spec.ts`).
@@ -558,7 +558,7 @@ These can be completed before adding an agent.
   F02, October 24, 2026 (PR #39, branch `feature/live-feed`): step state, timings and gaps now come from
   the service's validated snapshot (`apps/web/lib/live-snapshot.ts`), so pending and expired
   revisions are never applied and expired gaps are reported as evidence that will never be
-  applied (`apps/web/tests/live-snapshot.test.ts`: pending → expired → filled prefix). Totals
+  applied (`apps/web/tests/live-snapshot.test.ts`: pending â†’ expired â†’ filled prefix). Totals
   no longer add a parent step to the children it contains: the span is the wall time covered
   by any step within one clock domain, and queue/execution/CPU sums cover leaf steps
   (`apps/web/tests/live-totals.test.ts`; a 5.44 s nested run no longer shows ~10.9 s). Live
@@ -600,19 +600,19 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   context (`vllm-request-trace-v1`), and its `/metrics` are sampled as 16 server-wide
   `inference.vllm.*` metrics; streamed calls record the runner's time to first output. Under
   bounded inference contention (`competing-openai-chat-v1`) the runner's requests waited
-  842–1,096 ms in vLLM's queue against 0.02–0.08 ms clean, with prefill and decode unchanged.
+  842â€“1,096 ms in vLLM's queue against 0.02â€“0.08 ms clean, with prefill and decode unchanged.
   DCGM 4.5.2 runs too: device fields are measured, while its profiling fields read N/A on this
   GPU because WSL2 blocks GPM sampling, which works through the Windows driver, and are recorded
   `unavailable`. 2026-10-28 ([ADR 0008](adr/0008-windows-gpm-exporter-for-wsl2.md),
   [GPM record](gpu-measurement-access.md#m2-gpm-profiling-through-a-windows-side-exporter-october-28-2026)):
   a Windows-side NVML GPM exporter supplies that activity to WSL2 runs (`gpu.gpm.*.v1`); under
-  inference contention SM utilization rose from 65–77% to 88% and DRAM bandwidth from 42–46% to
+  inference contention SM utilization rose from 65â€“77% to 88% and DRAM bandwidth from 42â€“46% to
   64%. One of 1,809 exporter windows was dropped (a declared check failed). Sampling overhead was +0.6% and
   +1.7% in two attempts (no budget applied). Open until review and merge.
 - [ ] Add retrieval telemetry from Qdrant requests and queue/service latency where observable.
   No retrieval metric is registered; retrieval is in-process BM25. 2026-10-24 (A04): each
   search records `retrieval-timing-v1` (service time apart from dispatch, index queue
-  `unsupported`); 12 real searches took 46–117 µs of service time against 0.9–12.9 ms of
+  `unsupported`); 12 real searches took 46â€“117 Âµs of service time against 0.9â€“12.9 ms of
   dispatch ([A04 CPU record](gpu-measurement-access.md#a04-cpu-stall-cgroup-and-retrieval-timing-october-24-2026)). Qdrant and networked retrieval remain open.
 - [ ] Add Prometheus collection and resource/service identity correlation.
 - [ ] Extend rule attribution to CPU, inference, retrieval, none, and explicit uncertainty.
@@ -625,7 +625,7 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   backstop, terminate/kill escalation, and confirmed cleanup that raises when unconfirmed
   (57 tests with real processes and threads). A real GPU experiment had every injector active
   and cleaned up on request ([A05 record](gpu-measurement-access.md#a05-bounded-injectors-and-replay-experiment-october-25-2026)).
-  The retrieval flood also slows the runner's other threads, including its sampler (0.30–0.39 s
+  The retrieval flood also slows the runner's other threads, including its sampler (0.30â€“0.39 s
   median instead of 0.25 s), so it is not retrieval-exclusive. Open until review and merge.
   2026-10-27 (M2): the inference injector also loads a loopback vLLM server
   (`competing-openai-chat-v1`, same bounds); one real contended replay confirmed its cleanup.
@@ -665,12 +665,12 @@ tests 15, after a test race in dashboard cancellation was fixed. Remote CI is no
 the development Mac's Docker CPU, all kept: final-code run `30d40fd4-a062-4703-a690-aecc44390060`
 **completed the task**: search, one rejected read, `read_file`, the correct patch, `run_tests`,
 a final answer, and runner verification passing 5/5 tests. Its 13 steps closed with no gaps
-and all 1,726 records were delivered; model calls took 17–68 s. Two earlier runs, on code
+and all 1,726 records were delivered; model calls took 17â€“68 s. Two earlier runs, on code
 before the final edits, produced correlated live runs but did not finish:
 `97fb140d-be6f-42f9-b31c-0d1ab305aabf` failed when a model request hit its 300 s socket
 timeout, and `301307b7-b975-4e2a-ab9b-ce55f0b3ec32` (after lowering `num_ctx` to 4096) hit
-the 900 s run limit. Their model calls took 38–199 s for about 22 output tokens, versus
-17–68 s in the passing run with the same configuration; the cause of this variation is unknown.
+the 900 s run limit. Their model calls took 38â€“199 s for about 22 output tokens, versus
+17â€“68 s in the passing run with the same configuration; the cause of this variation is unknown.
 Both failed runs searched, had one invalid read rejected, read `stats.py` and applied the
 correct patch before stopping. All records were delivered and no step was left unfinished.
 Overhead protocol `agent-overhead-v1` (30 alternating repetitions of the 55 ms fixture
@@ -698,7 +698,7 @@ context 4,096). It completed with verification 5/5, 13 steps, no unfinished step
 records delivered. Placement was measured on all 6 model calls with 100% of the model in VRAM.
 This run predates the second and third review rounds below; their changes affect failure,
 outage and replay paths, not the success path it exercised.
-The first call took 4.89 s (4.29 s model load in a fresh container) and the others 0.19–0.54 s.
+The first call took 4.89 s (4.29 s model load in a fresh container) and the others 0.19â€“0.54 s.
 CPU PSI and the cgroup counter were measured in all 28 sampling rounds (median 0.250 s, max
 0.253 s). One run was made; it was not repeated. This is a laptop GPU, not L4/GCP evidence.
 
@@ -752,7 +752,7 @@ lint/typecheck/13 tests/build, Go, and both Compose configurations. Real Qwen3 C
   Task inputs are pinned by content hash and the configuration digest is registered. 2026-10-25
   (A05): `agent-replay-v1` replays a verified run's exact model inputs and tool calls, so the
   step path is fixed. Replays of one plan register one digest. On the GPU laptop, 5 clean
-  baselines had an `agent-run` CV of 2.9% on the final code (3.4–4.3% earlier; gate ≤ 15%).
+  baselines had an `agent-run` CV of 2.9% on the final code (3.4â€“4.3% earlier; gate â‰¤ 15%).
   Three of four source runs' first reply differed in every replay; the other replies matched. Only `fix-mean-empty` was
   replayed.
 - [ ] Add actual container isolation and resource limits for executed code.
@@ -774,7 +774,7 @@ lint/typecheck/13 tests/build, Go, and both Compose configurations. Real Qwen3 C
   until the agent runner switches to this executor (Benoy's integration); the agent still uses
   the trusted-fixture subprocess runner.
 - [x] Bound task duration and preserve failure/cancellation evidence.
-  Model-call, tool-call, test and run limits are enforced (real run `301307b7…` closed at the
+  Model-call, tool-call, test and run limits are enforced (real run `301307b7â€¦` closed at the
   900 s limit), and cancellation ends every step with recorded cleanup. Service-confirmed
   cleanup remains A03.
 
@@ -832,10 +832,10 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   on 2026-11-05 (told to the owner directly; his PR approval is the written confirmation), and
   `split-v2+febe942a2b59` reproduced byte for byte from a copy of the evidence. Still open: the
   `mixed` scoring rule (proposal item 2, M02) and the merge of D02/D03.
-- [ ] D03 — Allen: validated, versioned dataset v1 (`steps-v1.3`) for M02. 2026-11-05 to
+- [ ] D03 â€” Allen: validated, versioned dataset v1 (`steps-v1.3`) for M02. 2026-11-05 to
   2026-11-06, branch `feature/d03-dataset-v1` (not merged): 54 replay
-  experiments from Benoy's two deliveries (`d03-2026-11-04.zip` `5ee876a3…b5e0`,
-  `d03-2026-11-05.zip` `9e82c41b…94b5`) curated into `data/evidence/`; release
+  experiments from Benoy's two deliveries (`d03-2026-11-04.zip` `5ee876a3â€¦b5e0`,
+  `d03-2026-11-05.zip` `9e82c41bâ€¦94b5`) curated into `data/evidence/`; release
   `steps-v1.3+aafae73eb211` (5,953 rows: 5,603 agent replay with `labels-v2+d803a9c6`, 175 CPU
   and 175 coding with `labels-v1.1+2c495a72`; 411 rejections recorded in build report
   `20261106T063357064753Z-e8ff44a7`); TFDV gate passed against the re-frozen
@@ -909,13 +909,13 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   `task_group`) is wired into `make_split` and `load_split` with class balance, membership-based
   leakage, the D02 checks and a report-only design-encoding check (`test_dataset_splits.py`).
 - [x] Orchestrate the dataset stages with Airflow (2026-10-24): the `agentwatch_dataset` DAG in
-  `pipelines/orchestration` runs acquire → build → validate → split → version → push →
+  `pipelines/orchestration` runs acquire â†’ build â†’ validate â†’ split â†’ version â†’ push â†’
   summarize, each in its stage's own environment, with only the DVC push retried
   (`pipelines/orchestration/tests`). Run end to end with `make pipeline-run` on the shared
   `steps-v1.2+5954f97ef8b2` evidence and with a new recorded run added. Committing
   `data/*.dvc` from the DAG is open.
 - [x] Optimize the dataset DAG from its Gantt-chart timings (2026-10-26): `make pipeline-setup`
-  prepares the stage environments and warms TensorFlow (first run 35.1 s → 10.5 s on the shared
+  prepares the stage environments and warms TensorFlow (first run 35.1 s â†’ 10.5 s on the shared
   release), and the slice report runs beside versioning, confirmed overlapping under the
   scheduler. Timings in the data pipeline plan, "Pipeline flow optimization". Documentation audit
   2026-10-27: the linked 2026-10-24 Gantt capture predates these measurements; matching
@@ -967,6 +967,21 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Open: no
   replay batch is recorded on the new tasks, and their train or test assignment needs
   `split-v4`, approved by Rohit and the owner, before any batch is recorded.
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`; for the two one-document tasks this shows only that the
+  contract is found). 2026-12-05: a task-development pilot on Ollama `qwen3:1.7b` (5 runs per
+  task, not evidence) passed all eight 5 of 5. Four of them first needed revised wording, since
+  the model chose a wrong patch; `services/agent/README.md` lists each revision. Open: no run is
+  recorded on any of the eight, vLLM solvability is not measured, and the split is declared in
+  split-v6 (`feature/split-v6-new-test-tasks`), not on this branch.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -1062,8 +1077,8 @@ frozen evaluation sets without tuning against them.
   1,740 held-out A06 model calls, against the `sweep-truth-v2+c211f3e8` queue, slowdown and
   clean-batch truths, attempt `20261112T222540Z-d3316f` at `8d414c2`, rerun with the same scores
   as `20261113T011157Z-f2e0c7` at `52df567` ([capacity record](capacity-record.md#attribution-baseline)). `rules-v1` missed every queued
-  call (1.000); the classifier missed 0.288 (0.161–0.482), abstained on 0.130, and on the
-  unseen task `fix-median-even` missed 0.276 (0.150–0.480). It is a descriptive baseline
+  call (1.000); the classifier missed 0.288 (0.161â€“0.482), abstained on 0.130, and on the
+  unseen task `fix-median-even` missed 0.276 (0.150â€“0.480). It is a descriptive baseline
   with no gate, one sweep per configuration and one unseen task. Stays open for M2 PR 4's
   inference rule, which will be scored by the same command, and for an evaluable release.
   2026-11-12 (PR #78, branch `feature/held-out-feature-availability`, after A06 PR 3 #76 merged as
@@ -1083,11 +1098,11 @@ frozen evaluation sets without tuning against them.
   decides capacity by the declared rules and validates the contention label against vLLM's
   measured queue time. The GPU preflight on 2026-11-11 (evidence `data/held-out/a06-20261111/`) led to
   two protocol changes, approved by Benoy before any protocol evidence existed:
-  - **Run limit 900 s → 450 s.** With vLLM, DCGM and GPM sampled every 0.25 s, the per-run
+  - **Run limit 900 s â†’ 450 s.** With vLLM, DCGM and GPM sampled every 0.25 s, the per-run
     sample budget (80,000 records, under the live API's 100,000) fits only about 465 s. Every
     900 s run was refused before it started. The p90 criterion (half the run limit) is now
     225 s, which is stricter. The sweep now checks the budget before anything runs.
-  - **Second source `fix-window-count` → `fix-median-even`.** `fix-window-count` failed 4 of 4
+  - **Second source `fix-window-count` â†’ `fix-median-even`.** `fix-window-count` failed 4 of 4
     runs on vLLM `Qwen/Qwen3-1.7B` at temperature 0: it skipped the test file, applied
     `skip-first-window` and never applied `include-final-window`. It had passed 12 of 12 on
     Ollama `qwen3:1.7b`, a different model build. The task and the prompt were not changed to
@@ -1136,8 +1151,8 @@ frozen evaluation sets without tuning against them.
   truth still judged the N = 1 baseline steps, contrary to the design. 4,000 steps scored, none
   refused; the 9 and 24 live-confirmation
   runs have no truth records (no plan, so no baseline). `rules-v1` missed every queued model call
-  (miss rate 1.000). The classifier missed 0.285 (95% interval 0.162–0.475) of them, and 0.910
-  (0.770–1.000) of the `cfg-hardware` calls slower than their baseline, where the ramp did not
+  (miss rate 1.000). The classifier missed 0.285 (95% interval 0.162â€“0.475) of them, and 0.910
+  (0.770â€“1.000) of the `cfg-hardware` calls slower than their baseline, where the ramp did not
   queue. Dataset v1 gave it
   no usable validation steps, so calibration and abstention are `unavailable`. Results, intervals
   by batch and limitations are in the
@@ -1157,16 +1172,16 @@ frozen evaluation sets without tuning against them.
   none refused, the same files the reported attempt hashed.
 
   2026-11-12 (A06 PR 3, `feature/a06-held-out-scoring`, not yet merged; #74 merged as `5c63c27`):
-  closed by attempt `20261112T222540Z-d3316f` (run 2026-11-12 22:25–22:32 UTC at commit
+  closed by attempt `20261112T222540Z-d3316f` (run 2026-11-12 22:25â€“22:32 UTC at commit
   `8d414c2`, clean tree, CPU only in WSL; MLflow run `67d710877ec24eb3babea1c8080745cd` in the
   `a06-held-out-scoring` experiment). It follows the design's "Change after #70, #72 and #74":
   #74's recorder and `sweep-truth-v2+c211f3e8` rule on both frozen sweeps (step, step-summary and
   truth hashes equal #74's pins), `split-v3+932b2df410a7`, and #72's M03 and M04 rebuilt on it
-  (classifier `b35152b7…`, M04 `predictions.jsonl` `9f6b03fe…`, both equal to #72's), then
+  (classifier `b35152b7â€¦`, M04 `predictions.jsonl` `9f6b03feâ€¦`, both equal to #72's), then
   `score-held-out`. 1,740 model calls scored, none refused; root, tool and retrieval steps are
   counted as unscored by reason. `rules-v1` missed every queued call (1.000). The classifier
-  missed 0.288 (0.161–0.482) of them, raised an alarm on 0.125 (0.066–0.187) of the unqueued
-  calls, abstained on 0.130 of all scored calls, and missed 0.908 (0.770–0.998) of the
+  missed 0.288 (0.161â€“0.482) of them, raised an alarm on 0.125 (0.066â€“0.187) of the unqueued
+  calls, abstained on 0.130 of all scored calls, and missed 0.908 (0.770â€“0.998) of the
   `cfg-hardware` calls slower than their baseline. It supersedes attempt
   `20261112T025531Z-220363`, which used a different truth rule, model and set of scored steps;
   the two are not compared. Results, batch intervals and limitations (one laptop, one sweep per
@@ -1467,7 +1482,7 @@ are unimplemented/unverified; the planning update is not execution evidence. O l
 task titles on the Team Planner; its generated card IDs are separate. The board stages run
 from M3 through M6 and do not renumber the implementation milestones above.
 
-- [x] O01 — Rohit: accept policy/evaluation contracts and numerical gates after C01/A04/M01.
+- [x] O01 â€” Rohit: accept policy/evaluation contracts and numerical gates after C01/A04/M01.
   Proposed as `opt-contract-v1` (2026-10-26): [the optimization contract](optimization-contract.md)
   and `pipelines/model/optimization-contract.toml`. Open until all three teams accept it.
   2026-11-20 (Benoy, branch `docs/optimization-contract-v2`): proposed `opt-contract-v2` replaces
@@ -1497,7 +1512,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   Verified: `tests/contract/test_optimization_contract.py` with the table filled.
   O01 complete 2026-11-25: `opt-contract-v2` accepted here (#109) and `eval-contract-v3`
   accepted on 2026-11-12 ([evaluation contract](evaluation-contract.md)).
-- [ ] O02 — Allen: validated versioned manual controls and audit history after O01/B01/B02.
+- [ ] O02 â€” Allen: validated versioned manual controls and audit history after O01/B01/B02.
   Implemented 2026-11-03 on branch `feature/concurrency-policy` (not yet merged):
   [versioned manual concurrency policy](concurrency-policy.md), migration
   `0004_concurrency_policy.sql`, immutable audit versions, request-id idempotency, optimistic
@@ -1519,7 +1534,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   record the version *active while the run was open*, not enforcement. Still open: enforcement
   (O03), the finished controls UI (O05), real-hardware evaluation (O06) and the optimization
   contract's acceptance (O01; now `opt-contract-v2`).
-- [ ] O03 — Akshayaa: bounded runner admission and cleanup after O02/A02/A03.
+- [ ] O03 â€” Akshayaa: bounded runner admission and cleanup after O02/A02/A03.
   Implemented 2026-11-09 on branch `feature/runner-concurrency-limits` (not yet merged),
   [ADR 0010](adr/0010-runner-process-admission-limits.md): `run` and the new `batch` command read
   the active `coding-agent` policy and admit every model request and test job through one
@@ -1556,7 +1571,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   `test_runner_admission.py` and `test_coverage.py`, and each of the 13 fixes was removed once
   to confirm a test fails. The CPU batch above predates these fixes and was not rerun. Open:
   PR review and CI, Benoy's GPU validation, and O02's formal acceptance.
-- [x] O04 — Akshay: paired-run manifests and comparison validation after O01/D02.
+- [x] O04 â€” Akshay: paired-run manifests and comparison validation after O01/D02.
   Implemented 2026-11-05 in PR #58, merged to `main` as `346525e` on 2026-11-10:
   [optimization experiment evidence](optimization-evidence.md), preregistration manifests checked
   against `opt-contract-v1` (contract hash, frozen tasks, model/hardware/power/state identity,
@@ -1581,10 +1596,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
   the slot's limits, for baseline and candidates alike. Synthetic experiments only: 169 cases
   in the same three test files.
   2026-11-26 (Benoy, ticked with the O06 evaluation): the first real experiment in this format,
-  the O06 evaluation on the GPU laptop (manifest `67cde32f…`), validated all 82 batch records
+  the O06 evaluation on the GPU laptop (manifest `67cde32fâ€¦`), validated all 82 batch records
   and wrote a comparison with every pair `sufficient` (10 of 10 per condition and candidate;
   details and hashes under O06).
-- [ ] O05 — Meghana: manual controls and UUID-specific comparison UI after O02/F02.
+- [ ] O05 â€” Meghana: manual controls and UUID-specific comparison UI after O02/F02.
   Implemented 2026-11-11 on branch `feature/optimization-controls-compare`, rebuilt on the glass
   workspace (not yet pushed or reviewed; supersedes the unmerged `feature/optimization-view`).
   **Assumption, with Allen's decisions:** "selected saved UUIDs" means the saved `/v1/runs`
@@ -1616,9 +1631,9 @@ from M3 through M6 and do not renumber the implementation milestones above.
   selection link, unavailable history). Deliberately breaking delta suppression, the unknown
   policy, the contention check or the neutral colouring each made a test fail. Viewports
   (Playwright, production build): Controls, the live and run-page Live status tabs, and Compare
-  (unverified, blocked and empty) at 390, 768, 1280×800, 1440×900, 640 (1280 px at 200%) and 384
-  (768 px at 200%) CSS px: no horizontal page overflow; no page scroll at 1280×800 and
-  1440×900. Open: Allen's API gaps (applied admission limits, saved-run policy linkage, a `409`
+  (unverified, blocked and empty) at 390, 768, 1280Ã—800, 1440Ã—900, 640 (1280 px at 200%) and 384
+  (768 px at 200%) CSS px: no horizontal page overflow; no page scroll at 1280Ã—800 and
+  1440Ã—900. Open: Allen's API gaps (applied admission limits, saved-run policy linkage, a `409`
   error code, a consistent active-plus-history read); owner browser check, PR review and CI.
   Review follow-up 2026-11-12 (PR #73, reviews at `fb61185`; merged `origin/main` at `b3197f8`):
   a mismatch draws no paired bars on Compare (`pairedBarLengths` in `lib/compare-page.ts`;
@@ -1631,7 +1646,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   delta uncoloured; Controls notices are linked to their inputs, Retry states the change it
   resends and Read again keeps focus. Verified locally: web lint, typecheck, 261 unit tests,
   production build and 55 Playwright tests passed. Not yet pushed or re-reviewed.
-- [x] O06 — Benoy: real hardware evaluation and restore checks after O03/O04/O05/A05/A07.
+- [x] O06 â€” Benoy: real hardware evaluation and restore checks after O03/O04/O05/A05/A07.
   Done 2026-11-26: no promotion, both candidates fail (evaluation entry at the end of this item).
   2026-11-21 prerequisite (branch `feature/vllm-inference-admission`,
   [ADR 0015](adr/0015-policy-versions-name-their-inference-service.md)): a policy `set` may
@@ -1658,9 +1673,9 @@ from M3 through M6 and do not renumber the implementation milestones above.
   policy set (`inference_requests` 1 on vLLM, enforced, policy version 14 for both attempts),
   1 s poll. Two attempts of 3 warm-ups and 30 pairs, 22 tokens and one reply digest in every
   request:
-  - attempt 1: median −1.54% [−2.66%, −0.20%], baseline CV 0.027, 6 of 30 requests overlapped a
+  - attempt 1: median âˆ’1.54% [âˆ’2.66%, âˆ’0.20%], baseline CV 0.027, 6 of 30 requests overlapped a
     poll;
-  - attempt 2: median −1.58% [−4.88%, +1.19%], baseline CV 0.034, 11 of 30 overlapped a poll.
+  - attempt 2: median âˆ’1.58% [âˆ’4.88%, +1.19%], baseline CV 0.034, 11 of 30 overlapped a poll.
 
   Admission cannot make a request faster; the negative medians are most likely the recorded
   ABAB order (`admission_off` always runs first), so this shows no measurable overhead, not a
@@ -1671,8 +1686,8 @@ from M3 through M6 and do not renumber the implementation milestones above.
   directory creation), and the lost attempts' remaining files are kept with the evidence.
   Display apps (browsers) stayed open on the measured GPU, as in A07. Reports are not in the
   repository; SHA-256:
-  - `attempt-1/…-0117df/admission-overhead.json`: `3e638f3bd5dd9bceb98407fdbe825360cd10a2880e6ec748c79a82081839fada`
-  - `attempt-2/…-59606a/admission-overhead.json`: `7606f7e6e47a9a935430994d0139322444b1df4cec4b07b9b43da3257e566614`
+  - `attempt-1/â€¦-0117df/admission-overhead.json`: `3e638f3bd5dd9bceb98407fdbe825360cd10a2880e6ec748c79a82081839fada`
+  - `attempt-2/â€¦-59606a/admission-overhead.json`: `7606f7e6e47a9a935430994d0139322444b1df4cec4b07b9b43da3257e566614`
   - `verdict/overhead-verdict.json`: `bc8fc5c595c9abd3fd04ba6de5c6c3e601188337c072708b4a18ac7c16b53536`
   2026-11-24 clean re-measurement for O06 (Benoy, same host, label `rtx5070-laptop-wsl2`, main
   `f5f4fdd`): the attempts above had browsers open, which the contract's deviation rule
@@ -1681,11 +1696,11 @@ from M3 through M6 and do not renumber the implementation milestones above.
   Search, input, Widgets) and the operator's VS Code held contexts on the GPU, the same list
   before and after the attempts. Same settings as before; under `opt-contract-v2` (`8e9bba65`):
   - A07 GPU vLLM (`resource-sampling-overhead-v2`, DCGM and GPM probes, 0.25 s):
-    `within_budget`; attempt 1 +1.13% [−0.50%, +3.17%], CV 0.026; attempt 2 +0.80%
+    `within_budget`; attempt 1 +1.13% [âˆ’0.50%, +3.17%], CV 0.026; attempt 2 +0.80%
     [+0.63%, +1.15%], CV 0.016; 30 pairs each.
   - Admission (`inference_requests` 1 on vLLM, enforced, policy version 16, 1 s poll):
-    `within_budget`; attempt 1 −1.93% [−3.20%, +1.72%], CV 0.028, 4 of 30 requests
-    overlapped a poll; attempt 2 −0.33% [−3.34%, +4.00%], CV 0.029, 7 of 30; 22 tokens and
+    `within_budget`; attempt 1 âˆ’1.93% [âˆ’3.20%, +1.72%], CV 0.028, 4 of 30 requests
+    overlapped a poll; attempt 2 âˆ’0.33% [âˆ’3.34%, +4.00%], CV 0.029, 7 of 30; 22 tokens and
     one reply digest throughout. The policy was restored to no limits (version 17).
     **Superseded** (2026-11-26): these attempts are `admission-overhead-v1`, which paced the
     two conditions unevenly (#111), so this verdict cannot judge the admission gate and is
@@ -1693,10 +1708,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
     uneven pause, or both) is undetermined; they mean no measurable overhead, not a speed-up.
 
   Reports are not in the repository; SHA-256:
-  - `vllm-sampling-attempt-1/…-3b93ea/sampling-overhead.json`: `7aa92658bb65a3a513f8ca4d1998a534016577af7d904ef8a815be2230b7ef25`
-  - `vllm-sampling-attempt-2/…-dae3b6/sampling-overhead.json`: `46445a4bf388a1aab851fbe77c6efadfceefa977917b92366870fe03658d64f7`
-  - `admission-attempt-1/…-f22a73/admission-overhead.json`: `9e0a69fd3f58148fb18050c5c6e8728bc300c6a7d0938c00b3277bb5b4663c90`
-  - `admission-attempt-2/…-fb0554/admission-overhead.json`: `dea7197990c6d7fe07dadf269fd38f7c36ccdd36eaaa8d516bfaa93f1d49275e`
+  - `vllm-sampling-attempt-1/â€¦-3b93ea/sampling-overhead.json`: `7aa92658bb65a3a513f8ca4d1998a534016577af7d904ef8a815be2230b7ef25`
+  - `vllm-sampling-attempt-2/â€¦-dae3b6/sampling-overhead.json`: `46445a4bf388a1aab851fbe77c6efadfceefa977917b92366870fe03658d64f7`
+  - `admission-attempt-1/â€¦-f22a73/admission-overhead.json`: `9e0a69fd3f58148fb18050c5c6e8728bc300c6a7d0938c00b3277bb5b4663c90`
+  - `admission-attempt-2/â€¦-fb0554/admission-overhead.json`: `dea7197990c6d7fe07dadf269fd38f7c36ccdd36eaaa8d516bfaa93f1d49275e`
   - `verdict-sampling/overhead-verdict.json`: `0b3ccab4a3fdea69f665909e7b3cca04dca497476e9dfa5e91fcc2f139f88476`
   - `verdict-admission/overhead-verdict.json`: `002b8a8858b46c695db8bf7be316e6e9380ce7b3f0f496a701b932d783834806`
   2026-11-22 batch runner (branch `test/optimization-evaluation`,
@@ -1718,7 +1733,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   (`fix-mean-empty-r1`, `fix-median-even-r1`; candidates `inference-1`, `tests-1`; prefill flood
   at concurrency 2), each stopped after 7 records; 14 batches completed with every run passing,
   policies enforced and restored, no starvation or leaks. Contended baseline batches took
-  14.8–15.0 s and `inference-1` batches 22.3–22.4 s; clean batches 7.2–7.5 s for every
+  14.8â€“15.0 s and `inference-1` batches 22.3â€“22.4 s; clean batches 7.2â€“7.5 s for every
   configuration. Development evidence only, never compared. It also showed that
   `optimization-run` takes queue bounds from the manifest only, so the run's documented flags
   were corrected. The evaluation keeps this design and waits for contract acceptance.
@@ -1756,32 +1771,32 @@ from M3 through M6 and do not renumber the implementation milestones above.
   cannot pass and the evaluation can at most conclude "no promotion". vLLM
   `Qwen/Qwen3-1.7B@70d244cc86cc`, `inference_requests` 1 on vLLM (enforced), 1 s poll, 30
   pairs per attempt, 22 tokens and one reply digest in every request. Both runs are kept:
-  - Run 1 (policy version 18): attempt 1 +1.55% [−3.91%, +10.88%], CV 0.083; attempt 2 −0.99%
-    [−8.60%, +6.66%], CV 0.078. Deviation: Phone Link restarted itself 27 s before attempt 1
+  - Run 1 (policy version 18): attempt 1 +1.55% [âˆ’3.91%, +10.88%], CV 0.083; attempt 2 âˆ’0.99%
+    [âˆ’8.60%, +6.66%], CV 0.078. Deviation: Phone Link restarted itself 27 s before attempt 1
     and held a context on the GPU throughout, so under the contract's rule this run could
     never support a promotion; the per-process GPU utilization capture also failed (a path
     error in the operator's script), so none was recorded.
   - Run 2, repeated once because of that deviation (policy version 20): attempt 1 +5.91%
-    [−2.38%, +10.40%], CV 0.084, `inconclusive`; attempt 2 −0.04% [−0.34%, +0.19%], CV 0.058,
+    [âˆ’2.38%, +10.40%], CV 0.084, `inconclusive`; attempt 2 âˆ’0.04% [âˆ’0.34%, +0.19%], CV 0.058,
     `within_budget`. Clean: a watcher stopped Phone Link every 2 s and logged no restart, the
     GPU process list was the same before and after, and only Windows display processes and
     the operator's VS Code held contexts. Their GPU utilization before and after each attempt
-    (Windows per-process GPU Engine counters, NVIDIA adapter): `dwm` 0.06–0.34%, VS Code
-    0.08–0.19%, System 0.04–0.17%.
+    (Windows per-process GPU Engine counters, NVIDIA adapter): `dwm` 0.06â€“0.34%, VS Code
+    0.08â€“0.19%, System 0.04â€“0.17%.
 
   No further run was made: run 2 had no deviation, so repeating it would only be rerunning
-  until it passes. v2's attempts are noisier than v1's (baseline CV 0.06–0.08 against
+  until it passes. v2's attempts are noisier than v1's (baseline CV 0.06â€“0.08 against
   about 0.03), and run 2's baseline median moved from 0.28 s to 0.32 s between attempts a
   minute apart, more than the 5% budget. A likely but unverified cause is the GPU clocking
   down during the idle pauses v2 adds before every request. A protocol that keeps the GPU
   warm, uses more pairs and counterbalances the order would need declaring and reviewing
   before any new measurement. The policy was restored to no limits after each run (versions
   19 and 21). Reports are not in the repository; SHA-256:
-  - run 1 `attempt-1/…-2c9a2a/admission-overhead.json`: `62d692a63a29196486c7e86b9c406f1e184604cf217951271aca094344175535`
-  - run 1 `attempt-2/…-718c33/admission-overhead.json`: `e0fd4cfeb1c5eb72599003285511c7dc4b130865e6ca67287f54bf4441cad0ad`
+  - run 1 `attempt-1/â€¦-2c9a2a/admission-overhead.json`: `62d692a63a29196486c7e86b9c406f1e184604cf217951271aca094344175535`
+  - run 1 `attempt-2/â€¦-718c33/admission-overhead.json`: `e0fd4cfeb1c5eb72599003285511c7dc4b130865e6ca67287f54bf4441cad0ad`
   - run 1 `verdict/overhead-verdict.json`: `581268d4a0064c9a50bbd800b62993b4a6a40f6546560011e50b1d8855950219`
-  - run 2 `attempt-1/…-d7e2e4/admission-overhead.json`: `dc18b579760d6c3e0e0344cd3f9ef9a740acc1200cfe26ab956841e69322098e`
-  - run 2 `attempt-2/…-dc715d/admission-overhead.json`: `2d98618a64eb4498e99c13e494291f288ac08aad87dea3dd36d6808c8ad65c5b`
+  - run 2 `attempt-1/â€¦-d7e2e4/admission-overhead.json`: `dc18b579760d6c3e0e0344cd3f9ef9a740acc1200cfe26ab956841e69322098e`
+  - run 2 `attempt-2/â€¦-dc715d/admission-overhead.json`: `2d98618a64eb4498e99c13e494291f288ac08aad87dea3dd36d6808c8ad65c5b`
   - run 2 `verdict/overhead-verdict.json`: `f099280f38f4265b0f71ebdc1d1ac7ce16b785a9b6969a45d422d0736767cb97`
   2026-11-26 evaluation (Benoy, same host, label `rtx5070-laptop-wsl2`, runner at main
   `d84e0b6`, `opt-contract-v2` accepted `0981612d`): **no promotion**; both candidates fail.
@@ -1792,7 +1807,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   `inference-1` and `tests-1`, conditions clean then contended (`prefill-flood-openai-chat-v1`,
   concurrency 2, 2,048 prompt tokens), 10 pairs and 1 warm-up per condition, run timeout 450 s,
   seed 2559796868923549909. A first manifest file failed validation (no `development_tasks`)
-  and was deleted before any batch; nothing ran from it. All 82 slots completed (21:52–22:50
+  and was deleted before any batch; nothing ran from it. All 82 slots completed (21:52â€“22:50
   UTC), every comparison was `sufficient` (10 of 10 pairs), and the baseline was restored and
   read back at the end (policy version 89). Median batch time over 10 pairs:
 
@@ -1801,10 +1816,10 @@ from M3 through M6 and do not renumber the implementation milestones above.
   | clean | 17.0 s | 17.0 s | 17.0 s |
   | contended | 31.9 s | 82.0 s | 31.6 s |
 
-  - `inference-1` fails under contention: −157% improvement [−236%, −154%], throughput 0.32
+  - `inference-1` fails under contention: âˆ’157% improvement [âˆ’236%, âˆ’154%], throughput 0.32
     of baseline, p95 ratio 5.28. The flood reaches vLLM without admission, so a limit on the
     agent's own requests only queues them behind it, as in the pilot. Clean guardrails pass.
-  - `tests-1`: improvement +0.7% [−14.6%, +23.6%] (below 10%, interval includes zero), p95
+  - `tests-1`: improvement +0.7% [âˆ’14.6%, +23.6%] (below 10%, interval includes zero), p95
     ratio 1.17 under contention (fail), throughput 1.11. Clean guardrails pass.
   - Admission overhead `inconclusive` (v2 run 2 above); instrumentation overhead
     `within_budget` (the clean 2026-11-24 A07 GPU vLLM verdict, re-judged under `0981612d`).
@@ -1834,7 +1849,7 @@ from M3 through M6 and do not renumber the implementation milestones above.
   - `comparison.json`: `6394ad90897576df7e11df277abbfe6fcb72cf03bd491320724cae02d2576acc`
     (canonical `610a5898f4f3c46461bb13f190b5844e2f88da906fd9860b69abe322f3c1071f`)
   - `gates.json`: `383c0be3a4710562d057687e9a16860de31b0190018b9566c93b34aa674936d0`
-- [ ] O07 — Rohit, stretch: shadow-first bounded adaptive rules after O06; accepted gates
+- [ ] O07 â€” Rohit, stretch: shadow-first bounded adaptive rules after O06; accepted gates
   and operator opt-in required for actuation.
 - [ ] X01 includes evaluated manual controls and honest pass/fail/inconclusive results after O06.
 - [ ] X02 retains optimization contracts, manifests, runbooks and failed/inconclusive evidence.
@@ -1845,7 +1860,7 @@ Prove cancellation/permit cleanup, missing-evidence handling and disable/restore
 gates proposed until O01 accepts them, preserve the existing CPU noise gate, and do not claim
 improvement or enable adaptive control from an uncontrolled/inconclusive comparison.
 
-### Deeper diagnosis and investigation planning — 2026-11-11
+### Deeper diagnosis and investigation planning â€” 2026-11-11
 
 Planning only: [PR #67](https://github.com/all3n2601/AgentWatch/pull/67) adds the
 [diagnosis milestones](implementation-plan.md#7-deeper-inference-and-gpu-diagnosis) and
@@ -1854,20 +1869,20 @@ All remain open; this entry records scope, not implementation or hardware verifi
 Assign owners before implementation. Reuse the existing trace join, PR #65's baseline logic
 after acceptance, and O04's paired evidence; coordinate GPU sessions with O06.
 
-- [ ] G01 — Persist/expose backend-specific request phases; extend identity joins and record the shared-interface ADR.
-- [ ] G02 — Extend matched-baseline and threshold logic with compatible request-phase comparisons.
-- [ ] G03 — Explain likely causes with existing signals and evidence-gated new instrumentation.
-- [ ] G04 — Confirm hypotheses using O04 paired evidence and bounded injectors on coordinated test capacity.
-- [ ] G05 — Present selected-run diagnosis, alternatives, evidence quality and next experiments.
-- [ ] G06 — Optional targeted GPU profiling after support and overhead verification.
-- [ ] U01 — Expose comparison context and telemetry health.
-- [ ] U02 — Guide investigation of additional run latency without double-counting parallel/nested steps.
-- [ ] U03 — Suggest bounded experiments and verify repeated before/after results, including task success.
-- [ ] U04 — Detect regressions automatically after the manual investigation workflow is accepted.
-- [ ] U05 — Present measured capacity trade-offs from accepted sweep evidence.
-- [ ] U06 — Investigate failures, retries, timeouts and cancellation with correlated attempts.
-- [ ] U07 — Export shareable, redacted investigations with source lineage and reproduction settings.
-- [ ] U08 — Extend the existing SDK for instrumentation beyond the fixed agent workload.
+- [ ] G01 â€” Persist/expose backend-specific request phases; extend identity joins and record the shared-interface ADR.
+- [ ] G02 â€” Extend matched-baseline and threshold logic with compatible request-phase comparisons.
+- [ ] G03 â€” Explain likely causes with existing signals and evidence-gated new instrumentation.
+- [ ] G04 â€” Confirm hypotheses using O04 paired evidence and bounded injectors on coordinated test capacity.
+- [ ] G05 â€” Present selected-run diagnosis, alternatives, evidence quality and next experiments.
+- [ ] G06 â€” Optional targeted GPU profiling after support and overhead verification.
+- [ ] U01 â€” Expose comparison context and telemetry health.
+- [ ] U02 â€” Guide investigation of additional run latency without double-counting parallel/nested steps.
+- [ ] U03 â€” Suggest bounded experiments and verify repeated before/after results, including task success.
+- [ ] U04 â€” Detect regressions automatically after the manual investigation workflow is accepted.
+- [ ] U05 â€” Present measured capacity trade-offs from accepted sweep evidence.
+- [ ] U06 â€” Investigate failures, retries, timeouts and cancellation with correlated attempts.
+- [ ] U07 â€” Export shareable, redacted investigations with source lineage and reproduction settings.
+- [ ] U08 â€” Extend the existing SDK for instrumentation beyond the fixed agent workload.
 
 Acceptance gates and dependencies are in the implementation plan. Add dated test and real
 artifact references here as milestones are verified; keep failed/inconclusive work open.
@@ -1964,7 +1979,7 @@ missing identity), even after M02 defines mixed-label scoring. A future versione
 split/report design must evaluate compatible populations separately. Model and
 serving metadata retain the full label-version set beside the legacy singular field.
 
-### D03 review fixes — 2026-11-10
+### D03 review fixes â€” 2026-11-10
 
 - [x] Reject all replay experiments sharing run UUIDs across source folders; curation
   rejects overlapping stored replay UUIDs before publishing, with serialized publication.
@@ -1983,7 +1998,7 @@ serving metadata retain the full label-version set beside the legacy singular fi
   confirmation, remain required before merge. Non-blocking fingerprint/journal/legacy
   gate-fixture follow-ups are recorded in the data card, not marked implemented.
 
-### Dashboard information architecture — 2026-11-10
+### Dashboard information architecture â€” 2026-11-10
 
 - [x] Web app reorganized per `docs/ui-redesign-plan.md` (web only, no API or schema change):
   Investigate / Trust / Operate sidebar, one Runs list over live and saved runs, one Run page
@@ -1997,7 +2012,7 @@ serving metadata retain the full label-version set beside the legacy singular fi
   the database. Not verified: dark mode and 768 px layouts of the new pages, keyboard operation
   of the Run page tabs.
 
-### Optional AI summaries — 2026-11-10
+### Optional AI summaries â€” 2026-11-10
 
 - [x] Overview and the run Diagnosis tab can show a model-written summary through any
   OpenAI-compatible endpoint (`AGENTWATCH_INSIGHTS_*`, off by default). Facts are rebuilt on the
@@ -2009,7 +2024,7 @@ serving metadata retain the full label-version set beside the legacy singular fi
 - [ ] Not verified against a real 9router or model, and the model's wording quality is unmeasured.
   The summary can still be unhelpful even when every figure is grounded.
 
-### Glass design system base — 2026-11-11
+### Glass design system base â€” 2026-11-11
 
 - [x] Tokens, glass surface utilities, primitives, data widgets and the workspace shell for the
   approved glass design (`docs/design-system.md`), reviewed at `/design-system` (development
@@ -2066,9 +2081,9 @@ serving metadata retain the full label-version set beside the legacy singular fi
   no longer fills in a missing baseline with another run.
 - [x] One persistent workspace layout (`app/(workspace)/layout.tsx`) with a fixed, labelled sidebar
   listing every page; Controls and Live moved onto it (their inner components are unchanged and
-  still use the earlier styling). Every page fits one screen at ≥ 1280×760 with tabs
+  still use the earlier styling). Every page fits one screen at â‰¥ 1280Ã—760 with tabs
   (`TabbedView`, `?view=`). Checked 2026-11-11 in a browser: page and main overflow 0 on all nine
-  pages at 1440×900 and 1280×800, sidebar item positions identical on every page, no horizontal
+  pages at 1440Ã—900 and 1280Ã—800, sidebar item positions identical on every page, no horizontal
   overflow at 390 px, arrow keys switch tabs, no console errors.
 - [ ] Controls' inner components have no approved glass design yet.
 - [x] Live runs and the Run page's Timeline, Resources and Evidence tabs redesigned on the glass
@@ -2076,11 +2091,11 @@ serving metadata retain the full label-version set beside the legacy singular fi
   and live wall-clock steps, CPU pressure with the clean and contended windows marked
   (`lib/run-samples.ts`; missing readings stay gaps), evidence files with acceptance checks, and
   Live runs as a run list beside Status / Timeline / Resources / Evidence tabs sharing one poll.
-  `duration()` now picks its unit after rounding (no "1000 μs"). Regression evidence:
+  `duration()` now picks its unit after rounding (no "1000 Î¼s"). Regression evidence:
   `tests/run-timeline.test.ts`, `tests/dashboard-data.test.ts`, and the live browser tests
   (`apps/web/e2e/live-*.spec.ts`, 27 pass, updated to open the tab that holds each view; a
   failed step's reason is shown on the Status tab without selecting it). Checked in a browser: page
-  overflow 0 on every new tab at 1280×800 and 1440×900, no horizontal overflow at 390 px, no
+  overflow 0 on every new tab at 1280Ã—800 and 1440Ã—900, no horizontal overflow at 390 px, no
   console errors from the new views.
 - [ ] `components/dashboard.tsx` (the earlier layout) is no longer rendered by any route and can be
   removed once nothing else needs its helpers. Removed 2026-11-11 with its `matchingWorkload`
@@ -2091,7 +2106,7 @@ serving metadata retain the full label-version set beside the legacy singular fi
 - [x] Display density, sidebar and refresh preferences apply to every workspace page
   (`components/shell/workspace-preferences.tsx`, `nav-rail.tsx`).
 
-### Command-center Overview — 2026-11-10
+### Command-center Overview â€” 2026-11-10
 
 - [x] Overview rebuilt as small tiles and panels around time lost against each experiment's own
   clean replays, with a dot plot of all replay runs. Finding behind it: in the dataset's replay
