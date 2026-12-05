@@ -76,8 +76,8 @@ header. `AGENTWATCH_AUTH_MODE` selects what an absent header means:
 | `open` | The platform service principal | Local development only, on a database with no enterprise accounts; `make dev-worker` sets it for that command alone |
 
 A malformed value of `AGENTWATCH_AUTH_MODE` or `AGENTWATCH_ALLOW_OPEN_WITH_ENTERPRISES`, or an
-`AGENTWATCH_SERVICE_TOKEN` shorter than 16 characters or not valid UTF-8, stops the worker at
-startup before any migration runs. Use at least 32 random bytes for the service token; attempts
+`AGENTWATCH_SERVICE_TOKEN` shorter than 16 or longer than 512 characters, or not valid UTF-8,
+stops the worker at startup before any migration runs. Use at least 32 random bytes for the service token; attempts
 to guess it are not rate limited. In `open` mode the worker logs a warning at every startup and,
 after migrating, refuses to start (`RuntimeError`) when the `enterprises` table has any row,
 because every caller without a header could then read and change those enterprises' runs. To

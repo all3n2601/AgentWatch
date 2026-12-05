@@ -312,7 +312,9 @@ count is claimed.
   Suspending also expires every unused invite and password-reset link of that enterprise, so
   reactivating does not bring old links back; issue new ones.
 - **Deactivate a user** (Users table): revokes that user's sessions and expires their unused
-  password-reset link (reactivating does not bring it back; issue a new one). It does not revoke
+  password-reset link and every unused invite or reset link they issued (reactivating does not
+  bring any of them back; issue new ones). An invite whose creator is deactivated is also refused
+  when accepted. It does not revoke
   the SDK keys they created (ADR 0016, gap 14); revoke those yourself.
 - **Revoke a key** (enterprise page > SDK keys, or the member's own Settings): the worker refuses
   it on its next use. Revocation is permanent; the key stays listed as revoked.
@@ -431,7 +433,11 @@ Read these before exposing the app to an enterprise.
 ### Web limits
 
 - Sessions end after 12 hours idle or 7 days. A page that has been open longer notices on its
-  next navigation or refresh.
+  next navigation or refresh. A request refreshes the idle timer only when the user is active
+  and the enterprise is not suspended, so a token that keeps polling a suspended enterprise does
+  not stay alive to be revived by reactivation.
+- A member's run page shows the route error, not "not found", when the live API fails; only a
+  not-found answer is a 404.
 - Admin pages show the first 10 recent runs of an enterprise and say so; the run page is not
   filtered by `?enterprise=` (a run is read by its id); the enterprise list is read twice per
   admin page load.

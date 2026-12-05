@@ -173,6 +173,50 @@ def test_reset_for_a_user_of_a_suspended_enterprise_is_refused(identity, admin, 
         identity.create_password_reset(admin["user_id"], member["user_id"])
 
 
+def test_invites_and_resets_a_deactivated_admin_issued_stop_working(
+    client, identity, admin, enterprise, member
+):
+    second = identity.create_platform_admin("second@example.com", fresh_password())
+    takeover = identity.create_invite(second["user_id"], "new@example.com", "platform_admin", None)
+    enterprise_invite = identity.create_invite(
+        second["user_id"], "b@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    reset = identity.create_password_reset(second["user_id"], member["user_id"])
+    surviving = identity.create_invite(
+        admin["user_id"], "c@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+
+    identity.set_user_status(admin["user_id"], second["user_id"], "deactivated")
+
+    for invite in (takeover, enterprise_invite):
+        with pytest.raises(InviteInvalidError):
+            identity.accept_invite(invite["token"], fresh_password())
+    with pytest.raises(ResetInvalidError):
+        identity.reset_password(reset["token"], fresh_password())
+    # Reactivating the admin does not revive what they issued before.
+    identity.set_user_status(admin["user_id"], second["user_id"], "active")
+    with pytest.raises(InviteInvalidError):
+        identity.accept_invite(takeover["token"], fresh_password())
+    # An invite from another admin is untouched.
+    assert identity.accept_invite(surviving["token"], fresh_password())["user"]["email"] == (
+        "c@x.com"
+    )
+
+
+def test_an_invite_whose_creator_is_deactivated_is_refused_even_if_still_unexpired(
+    client, identity, admin, enterprise
+):
+    second = identity.create_platform_admin("second@example.com", fresh_password())
+    invite = identity.create_invite(
+        second["user_id"], "b@x.com", "enterprise_member", enterprise["enterprise_id"]
+    )
+    # Deactivate without going through set_user_status, so no expiry is applied to the invite.
+    run_sql(client, "UPDATE users SET status='deactivated' WHERE user_id=%s", (second["user_id"],))
+    with pytest.raises(InviteInvalidError):
+        identity.accept_invite(invite["token"], fresh_password())
+    assert run_sql(client, "SELECT count(*) AS n FROM users WHERE email='b@x.com'")[0]["n"] == 0
+
+
 def test_token_issued_before_deactivation_stops_working(
     client, identity, admin, member, member_password
 ):

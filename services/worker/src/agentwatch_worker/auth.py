@@ -118,6 +118,12 @@ class AuthConfig:
             raise ValueError(
                 f"{SERVICE_TOKEN_VARIABLE} must be at least {MIN_SERVICE_TOKEN_LENGTH} characters"
             )
+        if service_token is not None and len(service_token) > MAX_PRESENTED_TOKEN_LENGTH:
+            # `bearer_token` refuses anything longer on every request, so such a token would
+            # start the worker and then answer 401 to everything with nothing pointing at why.
+            raise ValueError(
+                f"{SERVICE_TOKEN_VARIABLE} must be at most {MAX_PRESENTED_TOKEN_LENGTH} characters"
+            )
         if service_token is not None:
             # os.environ turns undecodable bytes into lone surrogates; such a token can never
             # match a presented one, so it must stop startup rather than silently disable itself.
