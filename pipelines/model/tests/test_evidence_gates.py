@@ -78,7 +78,7 @@ PROTOCOL_V2_MEASUREMENTS = [
 
 def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accepts_none(contract):
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v2" and selection.accepted == ()
+    assert selection.version == "overhead-evidence-v3" and selection.accepted == ()
     assert selection.evaluation_contract == contract.version
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v2"
     required = [(need.protocol, need.host_label) for need in selection.required]
