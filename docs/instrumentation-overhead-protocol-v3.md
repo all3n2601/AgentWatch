@@ -52,6 +52,14 @@ Before the first attempt of a measurement, the operator checks that its output n
 in the table. An attempt whose output names another protocol is not this measurement. It is
 reported and never counted.
 
+Every attempt must also show that it measured the final sample:
+- **Measurement 1:** the output names runner version `agent-runner-v5` or later.
+- **Measurements 2 and 3:** the output reports `sampling.final_rounds` greater than zero. The
+  `sampling-overhead` output records no runner version, so this field is the only sign.
+
+An attempt that does not show the final sample measured the earlier instrumentation. It is
+reported and never counted.
+
 The order is measurement 1, then 2, then 3. Measurement 1 runs with no model server. Ollama and
 vLLM never run together. The DCGM exporter runs only for measurement 3.
 
