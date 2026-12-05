@@ -314,7 +314,7 @@ def test_p95_within_limit_true_and_false_cases() -> None:
 
 def test_declared_limit_matches_the_evaluation_contract() -> None:
     contract = tomllib.loads((ROOT / "pipelines/model/evaluation-contract.toml").read_text())
-    assert contract["version"] == "eval-contract-v5"
+    assert contract["version"] == attribution_latency.CONTRACT_VERSION == "eval-contract-v5"
     assert contract["overhead"]["max_attribution_latency_p95_seconds"] == LIMIT_P95_SECONDS
     # The latency gate counts a report only when its limit_source names the live contract.
     assert f"({contract['version']})" in LIMIT_SOURCE

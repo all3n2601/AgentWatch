@@ -1221,7 +1221,11 @@ frozen evaluation sets without tuning against them.
   is carried without the metrics note (`pipelines/model/tests`, 652 passed in WSL Ubuntu; Ruff
   clean). Open: the overhead verdicts themselves (and where those files live), measured under
   protocol v2.
-  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for `eval-contract-v5`.
+  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for
+  `eval-contract-v5`.
+  2026-12-05 (branch `feature/real-pair-attribution-latency`, PR #132): the first
+  `step-features-v2` pair is evaluated but **not promoted**; see that branch's entry under
+  "Serve live step attributions" below.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
@@ -1420,6 +1424,64 @@ frozen evaluation sets without tuning against them.
   permanent `prediction_failed` row. Tests in `test_attribution_store.py` (failed audit
   retried, invalid step isolated, deferred prediction) and `test_live_features.py`. Synthetic
   fixtures only; the audit still misses a sample that arrives after a row was audited.
+  2026-12-04 to 2026-12-05 (branch `feature/real-pair-attribution-latency`, PR #132, open; the
+  one entry for this branch). **Measured once; the pair is not promoted.**
+  - **Tool and declaration.** The workload, acceptance and stop rule were declared first in
+    [the real-pair declaration](attribution-latency/real-pair-declaration.md) (18 real vLLM
+    agent runs, six tasks in three rounds, 2.0 s fixed-rate poll, p95 client latency at most
+    15.0 s, server-side p95 reported, one session, failures kept).
+    `agentwatch_worker.agent_run_latency` times real agent runs through a recording proxy and
+    checks that the worker serves the given pair folders;
+    `deploy/diagnostics/real-pair-attribution-latency.sh`
+    starts the worker with the pair and records host checks. The latency gate counts only a
+    report with `synthetic_workload: false`, so the committed synthetic-pair reports count for
+    no pair, and `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml` (adds
+    `fix-config-precedence`). Latency is measured from just before the proxy first forwards
+    the request carrying a step's terminal event, not from step completion itself
+    ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)).
+  - **Session** (2026-12-04 23:28:04 to 23:29:35 UTC, code `2b7879d`, after the pair identity
+    was committed at 23:27:35 UTC): `completed`, 18 agent runs, 203 steps, nearest-rank p95 of
+    client latency 1.768 s against 15.0 s, none never visible, no unmatched row or unparsed
+    body. Both after checks list the Windows Settings app open, so the session is **deviated**
+    and does not stand as promotion evidence under the strict rule, although the gate computes
+    `pass` from the report (it has no deviation field). Redacted evidence with SHA-256 values:
+    [`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md)
+    (original report `43b32e1a4b63…`).
+  - **Overhead.** Only protocol v2's measurement 1 is proposed, in `overhead-evidence-v7`; its
+    host checks and notes show no deviation. Measurement 2 (GPU Ollama) is not accepted because
+    it ran last and, by the protocol's wording, had six attempts, four set aside after the fact.
+    Measurement 3 (GPU vLLM) is not accepted because `OneDrive.Sync.Service`, a file-sync
+    client, was running before its attempt 2. So the overhead gate is `not_evaluated`
+    ([evidence](instrumentation-overhead/2026-12-04/README.md)). Accepted only through approval
+    of PR #132 by Allen (all3n2601) and Rohit (r7bb).
+  - **Calibration and registry** ([record](model-evaluation/2026-12-04/README.md)). The
+    2026-12-04 `make calibrate` run read `overhead-evidence-v5`, which then proposed all three
+    overhead verdicts, and recorded 11 of 11 gates passing; with `overhead-evidence-v7` the
+    overhead gate is `not_evaluated`, so 10 pass and the pair blocks promotion. All of its
+    `split-v5` test results are **development evidence**, not independent held-out evidence:
+    those test tasks were seen before the `step-features-v2` design, and recorded evaluations
+    have scored them before (ledger on PR #133). A promotion claim needs a test split frozen
+    from newly measured runs. The bias check passed on test for the evaluated `training-v3`
+    (worst disparity 0.074 against 0.10; the unweighted `training-v2`'s is 0.081). The rule
+    baseline's macro F1 comparison is in the calibration report (0.894 against 0.202); its
+    clean-step `none` rate on `split-v5` is in no output. `register-model` made version 1 of
+    `agentwatch-attribution` the MLflow `champion`: a local registry entry only, not a deployed
+    promotion, with no rollback target, and not promotion evidence.
+  - **Review fixes (2026-12-05).** An unmatched attribution row or an unparsed proxy body makes
+    the result inconclusive in the tool and the gate; the script passes SIGTERM, SIGHUP and
+    SIGINT on to the tool and waits for its report, and the tool acts on the first stop signal
+    only; the database check refuses a non-loopback host (as libpq reads the URL, and as the
+    connection is actually made) and a database whose `runs` or `live_runs` table holds a row,
+    and the script unsets libpq's connection variables.
+  - **Verified** in WSL Ubuntu with synthetic fixtures and the PostgreSQL test database:
+    `services/worker/tests/test_{agent_run,attribution}_latency.py`,
+    `deploy/diagnostics/tests`, `pipelines/model/tests/test_{evidence_gates,calibrate}.py` and
+    `pipelines/data/tests/test_split_v5.py` (262 passed, none skipped, with
+    `AGENTWATCH_TEST_DATABASE_URL` set and LightGBM's `libgomp` on `LD_LIBRARY_PATH`); Ruff
+    passed; the three evidence folders pass `check-redaction`.
+  - **Open:** new measurements 2 and 3 under a newly declared protocol version; a new latency
+    session under a new declaration; a test split frozen from newly measured runs; the rule
+    baseline's clean-step `none` rate on that split; acceptance by Allen and Rohit.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)

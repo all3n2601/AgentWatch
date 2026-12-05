@@ -1,0 +1,28 @@
+{
+  "method": "trace-redaction-v2",
+  "extra_rules": [
+    "window titles under 'windows open:' replaced; process names kept",
+    "host paths containing a space replaced whole before redact_text",
+    "UTF-8 byte-order mark removed; line endings LF"
+  ],
+  "files": [
+    {
+      "file": "calibrate.log",
+      "source_sha256": "e3b26a7422cc7e4ebc71bf1d63148024dafcc4ae3d243759d0f21858b9a2ea1e",
+      "sha256": "e3b26a7422cc7e4ebc71bf1d63148024dafcc4ae3d243759d0f21858b9a2ea1e",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "register.log",
+      "source_sha256": "e94927a7f4740e9e4c655d75d1595a22adfb070cdfd5a97652a36bc7c1cde8bc",
+      "sha256": "7f482f3da9213f823a0001312e9aa339b6b506829a9ca5ba7836a73e76520d4b",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    }
+  ]
+}

@@ -11,9 +11,10 @@ absent evidence into a pass.
   requires (each a measurement protocol and host label), and the A07 overhead verdicts
   (`overhead-verdict-v1`) accepted for them, each named by file SHA-256, host label,
   measurement protocol and the optimization contract it was judged under. Which verdicts count
-  is the repository owner's decision. The gate passes only when every required measurement has
-  an accepted verdict, given, that is `within_budget` against a budget equal to the contract's
-  `max_median_wall_time_increase` and includes no deviated attempt. Any accepted verdict that is
+  is proposed in that file and accepted through review (docs/evaluation-contract.md). The
+  gate passes only when every required measurement has an accepted verdict, given, that is
+  `within_budget` against a budget equal to the contract's `max_median_wall_time_increase` and
+  includes no deviated attempt. Any accepted verdict that is
   `over_budget` fails it; a required measurement with no usable verdict keeps it
   `not_evaluated`, and a declaration that requires nothing never passes.
 - `attribution_latency` reads one `attribution-latency-v1` report, given with its SHA-256. The
@@ -457,6 +458,20 @@ def run_consistency(report: dict) -> tuple[list[str], bool, int]:
     return states, changed, unseen
 
 
+def delivery_coverage(report: dict) -> tuple[int, int]:
+    """How many attribution rows had no terminal event seen forwarded, and how many bodies the
+    real-run tool's proxy could not parse; either can hide a step from the p95."""
+    rows = report.get("rows_without_terminal_sent")
+    if not isinstance(rows, list) or not all(isinstance(row, str) for row in rows):
+        raise EvidenceUnusable("its rows_without_terminal_sent is not a list of steps")
+    proxy = report.get("proxy")
+    unparsed = proxy.get("unparsed_bodies") if isinstance(proxy, dict) else None
+    # type() rather than isinstance(): a JSON true or false is not a count.
+    if type(unparsed) is not int or unparsed < 0:
+        raise EvidenceUnusable(f"its proxy.unparsed_bodies {unparsed!r} is not a count")
+    return len(rows), unparsed
+
+
 def latency_gate(
     contract: Contract, evidence: LatencyEvidence | None, expected_model: dict[str, str]
 ) -> dict:
@@ -494,6 +509,13 @@ def latency_gate(
         check_latency_identity(report, contract, expected_model)
     except EvidenceUnusable as error:
         return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
+    # Only real agent runs measure the latency a served step sees; a synthetic workload never counts.
+    if report.get("synthetic_workload") is not False:
+        reason = (
+            f"{evidence.path.name}: synthetic_workload is "
+            f"{report.get('synthetic_workload')!r}; the gate needs a report of real agent runs"
+        )
+        return gate_outcome(gate, "not_evaluated", reason)
     # A report written before `status` existed is a completed run.
     if gate["report"]["status"] != "completed":
         reason = f"The measurement run is {gate['report']['status']}, not completed"
@@ -507,6 +529,19 @@ def latency_gate(
         return gate_outcome(gate, "inconclusive", "The served model changed during the run")
     if unseen != 0:
         reason = f"{unseen} step(s) never became visible; a p95 over the rest would flatter it"
+        return gate_outcome(gate, "inconclusive", reason)
+    try:
+        unmatched, unparsed = delivery_coverage(report)
+    except EvidenceUnusable as error:
+        return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
+    if unmatched:
+        reason = (
+            f"{unmatched} attribution row(s) belong to steps whose terminal event the tool never "
+            "saw forwarded, so those steps are missing from the p95"
+        )
+        return gate_outcome(gate, "inconclusive", reason)
+    if unparsed:
+        reason = f"the tool's proxy could not parse {unparsed} body(ies), so steps may be missing"
         return gate_outcome(gate, "inconclusive", reason)
     try:
         values = client_latencies(report)

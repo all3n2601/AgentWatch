@@ -161,29 +161,56 @@ See [Instrumentation-overhead evidence](#instrumentation-overhead-evidence).
 `limit_source` names this contract version and its `limit_p95_seconds` equals
 `max_attribution_latency_p95_seconds`, a model was serving, and the served identity's
 `training_version`, `calibration_version` and model file SHA-256 values equal the pair being
-calibrated. Otherwise the gate is `not_evaluated` with the reason, as it is when the report's
-`model_states_seen`, `serving_key_changed` or `steps_never_visible` count is malformed. A
+calibrated, and its `synthetic_workload` is `false`: only real agent runs
+(`agentwatch_worker.agent_run_latency`) count, a rule proposed on 2026-12-04 before any
+real-pair measurement. Otherwise the gate is `not_evaluated` with the reason, as it is when the
+report's `model_states_seen`, `serving_key_changed` or `steps_never_visible` count,
+`rows_without_terminal_sent` list or `proxy.unparsed_bodies` count is malformed or missing. A
 failed run, a run that saw any model state other than the final ready one
-(`model_states_seen` must be exactly that state) or a changed serving key, or any step that
-never became visible is `inconclusive`. The nearest-rank p95 of client latency is recomputed
-from the report's steps and must match the value it records. **Minimum steps:** a report with
+(`model_states_seen` must be exactly that state) or a changed serving key, any step that
+never became visible, any attribution row whose step's terminal event the tool never saw
+forwarded (`rows_without_terminal_sent` not empty), or any request or response body the tool's
+proxy could not parse (`proxy.unparsed_bodies` above 0) is `inconclusive`: each means a step
+may be missing from the p95. The last two conditions were added on 2026-12-05 at review, after
+the first real-pair session; that session's report has an empty list and 0. The nearest-rank
+p95 of client latency is recomputed from the report's steps and must match the value it
+records. **Minimum steps:** a report with
 fewer than `MIN_LATENCY_STEPS` = 30 measured steps is `inconclusive`, whatever its p95. This
 floor is part of the gate rule; it was decided on 2026-12-04, before any report of a real model
 pair was measured, and equals `bias-v1`'s minimum slice size (`min_slice_steps`). With at least
 30 steps, a p95 of at most 15.0 s passes and above it fails. Because the calibration version is
 fixed by `calibration.toml`, the report can be measured on the calibrated pair and `make
 calibrate` run again with it. The committed reports in `docs/attribution-latency/` measured the
-synthetic test pair, so they never count for a trained model.
+synthetic test pair on a synthetic workload, so they never count. The committed real-pair
+report and its evidence are in
+[`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md).
+That session is deviated (the Windows Settings app was opened during it), so under the strict
+rule it does not stand as promotion evidence, although the gate computes `pass` from the
+report: the report has no deviation field, and the gate judges only what the report records.
+
+**What the latency measures.** The contract's statistic is the time "from step completion to
+a visible attribution". The gate measures it from just before the tool's recording proxy first
+forwards the request carrying a step's terminal event to the live API, on the tool's monotonic
+clock, to the first poll response holding that step's attribution. The agent's own time
+between finishing a step and sending that request (its batching and periodic flush) is not
+included, and a delivery retry counts against the latency.
 
 ### Instrumentation-overhead evidence
 
-Which A07 verdicts count is the repository owner's decision, declared in
-`pipelines/model/overhead-evidence.toml`. Benoy decided on 2026-12-04 to be strict: only a
-verdict measured within its protocol, with no deviation, counts. No A07 verdict recorded so far
-qualifies, so the file accepts none and the gate is `not_evaluated`. The declaration
-(`overhead-evidence-v4`, for `eval-contract-v5`; v1 was for `eval-contract-v3`, v2 for
-`eval-contract-v4` and v3 for `eval-contract-v5` before it named the required measurements)
-names:
+Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule,
+proposed by Benoy Joseph (benoyj20) on 2026-12-04, is strict: only a verdict measured within
+its protocol, with no deviation, counts. No protocol v1 verdict qualifies. Of protocol v2's
+three required measurements, taken on 2026-12-04, the declaration (`overhead-evidence-v7`, for
+`eval-contract-v5`) proposes measurement 1 only. Measurement 2 (GPU Ollama) is unaccepted
+because it ran out of the protocol's order and, by the protocol's wording, beyond its attempt
+limit; measurement 3 (GPU vLLM) because a file-sync client was running before its attempt 2
+([evidence](instrumentation-overhead/2026-12-04/README.md)). So the gate is
+`not_evaluated` and no model can be promoted on it. Accepted only through approval of PR #132
+by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check
+owner, Rohit (r7bb). Until both approve, this is a proposal. Earlier versions: v1 was for
+`eval-contract-v3`, v2 for `eval-contract-v4`, v3 and v4 for `eval-contract-v5` before any
+verdict was proposed, v5 proposed all three 2026-12-04 verdicts, and v6 withdrew measurement 2.
+The declaration names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record

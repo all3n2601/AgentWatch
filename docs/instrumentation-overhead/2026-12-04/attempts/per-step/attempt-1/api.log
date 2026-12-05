@@ -1,0 +1,10 @@
+INFO:     Started server process [447]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8092 (Press CTRL+C to quit)
+INFO:     127.0.0.1:46574 - "GET /readyz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46576 - "GET /readyz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46592 - "POST /v1/live/runs HTTP/1.1" 201 Created
+INFO:     127.0.0.1:46598 - "POST /v1/live/runs/e12b107b-2173-42ce-a493-da86e53a53f7/state HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47430 - "POST /v1/live/runs/e12b107b-2173-42ce-a493-da86e53a53f7/records HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47436 - "POST /v1/live/runs/e12b107b-2173-42ce-a493-da86e53a53f7/state HTTP/1.1" 200 OK

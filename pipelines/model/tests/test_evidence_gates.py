@@ -76,17 +76,40 @@ PROTOCOL_V2_MEASUREMENTS = [
 ]
 
 
-def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accepts_none(contract):
+COMMITTED_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-04"
+
+
+MEASUREMENT_1 = ("agent-overhead-v1", LAPTOP)
+
+
+def test_the_committed_declaration_proposes_only_measurement_1_so_it_never_passes(contract):
+    """overhead-evidence-v7 proposes measurement 1 only: measurement 2 ran out of the protocol's
+    order and beyond its attempt limit, and measurement 3's attempt 2 is deviated (a file-sync
+    client was running), so the gate stays not_evaluated even with every verdict file given."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v4" and selection.accepted == ()
+    assert selection.version == "overhead-evidence-v7"
     assert selection.evaluation_contract == contract.version
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v2"
     required = [(need.protocol, need.host_label) for need in selection.required]
     assert required == PROTOCOL_V2_MEASUREMENTS
+    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == [MEASUREMENT_1]
+    missing = [f"{protocol} on {host}" for protocol, host in required[1:]]
+    # Declared but not given: nothing is counted.
     gate = overhead_gate(contract, selection, [])
-    assert gate["outcome"] == "not_evaluated"
-    assert gate["missing"] == [f"{protocol} on {host}" for protocol, host in required]
-    assert gate["reason"].startswith(f"no accepted verdict for agent-overhead-v1 on {LAPTOP}")
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == missing
+    # Every committed verdict file given: the proposed one passes, the other four are listed as
+    # undeclared and never counted, and measurements 2 and 3 are still missing.
+    files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
+    gate = overhead_gate(contract, selection, files)
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == missing
+    assert [verdict["outcome"] for verdict in gate["verdicts"]] == ["pass"]
+    assert gate["undeclared_files"] == [
+        "ollama-v1-overhead-verdict.json",
+        "ollama-with-dcgm-overhead-verdict.json",
+        "ollama-with-gpm-overhead-verdict.json",
+        "vllm-overhead-verdict.json",
+    ]
+    assert gate["reason"] == f"no accepted verdict for {', '.join(missing)}"
 
 
 def test_a_declaration_that_requires_nothing_never_passes(tmp_path, contract):
@@ -325,7 +348,16 @@ def test_a_latency_report_of_the_evaluated_pair_within_the_limit_passes(tmp_path
     gate = latency(tmp_path, contract, latency_report(IDENTITY, contract.version))
     assert gate["outcome"] == "pass"
     assert gate["value_seconds"] == pytest.approx(2.028) and gate["steps_measured"] == 30
-    assert gate["report"]["synthetic_workload"] is True
+    assert gate["report"]["synthetic_workload"] is False
+
+
+@pytest.mark.parametrize("synthetic", [True, None])
+def test_a_latency_report_of_a_synthetic_workload_is_not_evaluated(tmp_path, contract, synthetic):
+    report = latency_report(IDENTITY, contract.version, synthetic_workload=synthetic)
+    if synthetic is None:
+        del report["synthetic_workload"]
+    gate = latency(tmp_path, contract, report)
+    assert gate["outcome"] == "not_evaluated" and "real agent runs" in gate["reason"]
 
 
 @pytest.mark.parametrize(("steps", "outcome"), [(29, "inconclusive"), (30, "pass")])
@@ -350,6 +382,9 @@ def test_a_latency_report_above_the_limit_fails(tmp_path, contract):
         ({"never_visible": 1}, "never became visible"),
         ({"status": "failed"}, "is failed"),
         ({"serving_key_changed": True}, "changed during the run"),
+        # A row with no terminal event seen, or a body the proxy could not read, can hide a step.
+        ({"rows_without_terminal_sent": ["run/step"]}, "1 attribution row(s)"),
+        ({"unparsed_bodies": 2}, "could not parse 2 body(ies)"),
     ],
 )
 def test_an_incomplete_latency_run_is_inconclusive(tmp_path, contract, options, message):
@@ -377,6 +412,11 @@ def test_the_run_must_have_seen_only_the_final_ready_state(tmp_path, contract, s
         ({"steps_never_visible": {"count": "0"}}, "is not a count"),
         ({"steps_never_visible": {"count": -1}}, "is not a count"),
         ({"steps_never_visible": 0}, "is not a count"),
+        ({"rows_without_terminal_sent": None}, "rows_without_terminal_sent is not a list"),
+        ({"rows_without_terminal_sent": [1]}, "rows_without_terminal_sent is not a list"),
+        ({"proxy": None}, "unparsed_bodies None is not a count"),
+        ({"proxy": {"unparsed_bodies": True}}, "unparsed_bodies True is not a count"),
+        ({"proxy": {"unparsed_bodies": -1}}, "unparsed_bodies -1 is not a count"),
     ],
 )
 def test_a_malformed_latency_run_record_is_not_evaluated(tmp_path, contract, change, message):
@@ -470,15 +510,15 @@ def test_the_worker_report_format_matches_what_the_gate_reads(contract):
     assert worker.nearest_rank(sorted(values), 95) == nearest_rank(sorted(values), 95)
 
 
-def test_the_committed_synthetic_pair_latency_reports_count_only_for_that_pair(contract):
-    """docs/attribution-latency holds real tool output for the synthetic test pair (2026-11-18,
-    eval-contract-v3); it passes for that pair and never for any other."""
+def test_the_committed_synthetic_pair_latency_reports_never_count(contract):
+    """docs/attribution-latency holds real tool output for the synthetic test pair on a synthetic
+    workload (2026-11-18, eval-contract-v3); it counts for no pair, not even its own."""
     v3 = replace(contract, version="eval-contract-v3")
     path = REPOSITORY / "docs" / "attribution-latency" / "2026-11-18-run-A.json"
     served = json.loads(path.read_text())["model_status"]["identity"]
     pair = {key: served[key] for key in IDENTITY}
     gate = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), pair)
-    assert gate["outcome"] == "pass" and gate["value_seconds"] < 15.0
+    assert gate["outcome"] == "not_evaluated" and "real agent runs" in gate["reason"]
     other = latency_gate(v3, LatencyEvidence(path, sha256_of(path)), IDENTITY)
     assert other["outcome"] == "not_evaluated"
 

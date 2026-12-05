@@ -21,8 +21,9 @@ SPLIT=<split file>` writes the candidates folder and `make calibrate SPLIT=<the 
 calibration folder (defaults `.data/candidates/` and `.data/calibration/`; see
 [model training](model-training.md) and [model calibration](model-calibration.md)).
 
-The current M03/M04 pair is **not promoted**: its `calibration.json` records
-`blocks_promotion: true` because four `eval-contract-v3` gates are `not_evaluated`. The worker
+The M03/M04 pair is **not promoted**: its `calibration.json` records `blocks_promotion: true`
+because four gates of `eval-contract-v3`, under which it was calibrated, are `not_evaluated`. A
+pair calibrated under the current `eval-contract-v5` is judged on the same gates. The worker
 refuses it (`not_promoted_refused`) unless `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1`, and then labels
 every prediction not promoted. Promotion, rollback and registry loading are M05; the worker reads
 local folders only and never changes a pair's promotion state.
@@ -114,11 +115,11 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 
 - **Statistic and limit.** Nearest-rank p95 of client latency over every step of a run (poll
   interval included), against `max_attribution_latency_p95_seconds = 15.0` from
-  `pipelines/model/evaluation-contract.toml` (now `eval-contract-v4`; `eval-contract-v3` when
-  this was declared, with the same 15.0 s value; the "95th percentile time from step completion
-  to a visible attribution"). A run is within the limit only if p95 is at most
-  15.0 s and every step became visible within the timeout; a step never visible makes the run
-  inconclusive.
+  `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the contract in force on
+  2026-11-18, the "95th percentile time from step completion to a visible attribution"; the
+  current `eval-contract-v5` keeps the same limit, and new reports name it). A run is within
+  the limit only if p95 is at most 15.0 s and every step became visible within the timeout; a
+  step never visible makes the run inconclusive.
 - **Model pair.** The synthetic test pair (`write_synthetic_pair` from
   `packages/attribution/tests/pair_fixtures.py`, `blocks_promotion=True`, versions
   `training-v1+synthetic` and `calibration-v1+synthetic`), served with
@@ -216,6 +217,86 @@ prediction quality.
 - A step whose evidence fails validation is logged by count, left pending and retried by every
   pass; the other steps are attributed. Evidence shared by every step, such as a malformed
   sample window, fails the whole pass, so no step of that run gets a new row until it is fixed.
+
+### Measuring a real pair on real agent runs
+
+The synthetic reports above cannot count for a real pair. For a real pair,
+`agentwatch_worker.agent_run_latency` times real agent runs instead, under the workload,
+acceptance and stop rule declared in
+[the real-pair declaration](attribution-latency/real-pair-declaration.md), committed before any
+session. The tool runs on Linux (WSL Ubuntu on the GPU laptop):
+
+- It loads the pair folders with the worker's own loader and refuses to start unless the
+  worker serves exactly that pair (`GET /v1/live/attribution/model`). Refusals write no report
+  and exit `2`.
+- It starts the agent command given after `--` once per task and round, one run at a time,
+  appending `--task <task> --api-url <proxy>`. The agent reports to a loopback proxy in the tool,
+  which forwards every request unchanged and reads the tool's monotonic clock just before
+  forwarding the request that carries each step's first terminal event.
+- Its poller reads each run's attributions every poll interval on a fixed schedule, as the
+  dashboard does, and times each terminal step to the first poll response holding its row.
+- It writes one `attribution-latency-v1` report with `synthetic_workload: false`, the fields the
+  `attribution_latency` gate reads, `pair` and `agent_runs`. A failed session is written with
+  `status: "failed"` and exit `1`: an agent exit other than 0 or 1; an exit 0 or 1 without an
+  accepted close of the run and every terminal event acknowledged `applied`, as seen by the
+  proxy; a run with no registration or past its timeout; a malformed page; or SIGTERM or SIGHUP
+  to the tool, which stops the current agent first. A poll that fails on the network or with a
+  cut-off response is retried at the next tick and counted.
+
+`deploy/diagnostics/real-pair-attribution-latency.sh` wraps it with the declared settings
+(the model passed with `--model`, DCGM and GPM sampling unset for the agent): it checks the
+model server, starts the worker on `127.0.0.1:8091` with the pair and
+`AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` against a dedicated database, takes the host checks and
+writes everything to `.data/attribution-latency/real-pair-<mode>-<UTC time>/`
+(`session.txt`, `environment-before.txt`, `environment-after.txt`, `worker.log`,
+`model-status.json`, `agent-logs/`, `agent-runs/`, then `pair-identity.json` or `report.json`
+with `report.json.sha256`). `deploy/diagnostics/latency_database.py` parses the database URL
+and refuses a missing database name, a `dbname`, `service`, `host` or `hostaddr` parameter, a
+host that is not loopback (or more than one host), and the dev or test database (decoded, in
+any case); after `uv sync` it refuses a database whose `runs` or `live_runs` table holds any
+row, so each session needs a new, empty database. The script also refuses a busy port 8091,
+modified tracked files (in a session) and existing evidence. It runs the tool in the
+background and passes SIGTERM, SIGHUP and SIGINT (as SIGTERM) on to it, waits for its failed
+report, then takes the closing host check, stops the worker and records `stop_signal` in
+`session.txt`.
+
+**Before the session (Windows, repository root).** Start PostgreSQL and vLLM, and create the
+empty database once:
+
+```bash
+make infra-up
+docker compose -f deploy/compose/compose.yaml exec -T postgres createdb -U agentwatch agentwatch_latency
+make llm-down && make vllm-up
+```
+
+**In WSL Ubuntu**, from a clean clone on WSL's own disk at the commit to measure (a `/mnt/c`
+checkout works but is slow). LightGBM needs `libgomp.so.1` in both the worker and the tool
+(`sudo apt install libgomp1`, or `LD_LIBRARY_PATH` naming a local copy); without it the
+pre-flight refuses with `lightgbm_unavailable`. Copy the pair's candidates and calibration
+folders next to the clone, then:
+
+```bash
+export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/agentwatch-latency UV_PYTHON=3.13 UV_LINK_MODE=copy
+export AGENTWATCH_LATENCY_DATABASE_URL=postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency
+# The Compose collector writes vLLM spans into the Windows checkout's .data folder.
+export AGENTWATCH_VLLM_TRACES_FILE="/mnt/c/<Windows checkout>/.data/otel/vllm-traces.jsonl"
+deploy/diagnostics/real-pair-attribution-latency.sh <pair>/candidates <pair>/calibration vllm preflight
+```
+
+The pre-flight runs no agent. Commit the six values of its `pair-identity.json` to the
+declaration's pair table, read its `environment-before.txt`, and make the laptop idle (below).
+Then run the session once with the same command without `preflight`, and give its report to
+`make calibrate` as `LATENCY_REPORT=<folder>/report.json` with `LATENCY_SHA256` set to the hash
+in `<folder>/report.json.sha256`.
+
+**Idle** means: on AC power with the power mode unchanged and sleep disabled; only the Windows
+display compositor, one idle editor and one idle terminal open besides Docker Desktop (vLLM,
+collector, PostgreSQL) and the WSL processes of the measurement; no browser, video, calls,
+games or launchers, Phone Link, Jupyter kernels, file sync or other CPU, disk or GPU work. The
+host checks record WSL load and CPU pressure, the busiest WSL and Windows processes, the
+processes with a window (names only, never titles), per-process GPU engine use, GPU compute
+processes, power state and Windows CPU load. A session whose checks show other activity is kept
+and reported as a deviation, never rerun to replace it.
 
 ## Dashboard handoff (F03)
 
