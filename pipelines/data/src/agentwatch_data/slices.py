@@ -94,8 +94,14 @@ UNASSIGNED = "unassigned"  # rows whose task the split file does not place
 # feature definition or of the held-out natural-overload set.
 EXCLUDED = "excluded"
 SPLIT_V3_CHECKS = "split_v3_checks"
-# split-v4 to split-v6 keep split-v3's placement rules, so their checks are read the same way.
-SPLIT_V3_RULES_CHECKS = (SPLIT_V3_CHECKS, "split_v4_checks", "split_v5_checks", "split_v6_checks")
+# split-v4 to split-v7 keep split-v3's placement rules, so their checks are read the same way.
+SPLIT_V3_RULES_CHECKS = (
+    SPLIT_V3_CHECKS,
+    "split_v4_checks",
+    "split_v5_checks",
+    "split_v6_checks",
+    "split_v7_checks",
+)
 # Read when the release has them, so a split-v3 split places rows as make_split did.
 SPLIT_V3_COLUMNS = ("experiment", "feature_version", "protocol_sha256")
 
@@ -217,7 +223,7 @@ def load_assignment(split: Path, release: Path) -> Assignment:
 
 
 def v3_rules_checks(document: dict) -> object:
-    """The split-v3, v4, v5 or v6 checks of a split document; None for earlier methods."""
+    """The split-v3 to split-v7 checks of a split document; None for earlier methods."""
     present = [key for key in SPLIT_V3_RULES_CHECKS if key in document]
     if len(present) > 1:
         raise ValueError(f"split file has more than one of {present}")

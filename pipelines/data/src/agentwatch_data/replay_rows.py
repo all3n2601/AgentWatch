@@ -1,11 +1,13 @@
-"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v2.
+"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v3.
 
 Each labeled step is joined, on (run_id, step_id), to the feature row computed from its own
 replay's `live-journal.jsonl`. The join is refused, rejecting only the affected steps, when the
 journal belongs to another run or has no terminal row for the step (including a step whose own
 evidence fails validation, such as a counter gain with no finite rate), and when the feature row's
 timings differ from the `experiment.json` timings the label used: the label and the features
-would then describe different windows. Readings the journal lacks stay null.
+would then describe different windows. Readings the journal lacks stay null: a replay
+recorded before agent-runner-v6, or without a cgroup reader, has no model server readings, so
+its step-features-v3 model server features are null and its other values are step-features-v2's.
 
 A read defect is not tolerated per replay: when any labeled replay's journal or
 `agent-evidence.json` cannot be read (`feature_evidence_unreadable`) or its declared sampling
@@ -30,7 +32,7 @@ from itertools import groupby
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
-from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2, compute_feature_rows_v2
+from agentwatch_features import FEATURE_VERSION_V3, FeatureRowV3, compute_feature_rows_v3
 
 from agentwatch_data.extract import Rejection, canonical_sha256, parse_json
 from agentwatch_data.files import file_sha256
@@ -81,7 +83,7 @@ class ReplayFeatures:
 
     # Terminal feature rows by step_id. The journal's run is checked against the manifest's
     # before these are kept, so step_id alone is the (run_id, step_id) join key.
-    by_step: dict[str, FeatureRowV2]
+    by_step: dict[str, FeatureRowV3]
     declared_interval_seconds: float | None
     configuration_sha256: str | None
     recorded_at: datetime | None  # earliest observed_at of the replay's step events
@@ -186,7 +188,7 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
             f"{JOURNAL_FILE} records run_id {records[0].run_id}, the manifest names {run_id}",
         )
     try:
-        computed = compute_feature_rows_v2(
+        computed = compute_feature_rows_v3(
             journal.events, journal.samples, declared, isolate_invalid_steps=True
         )
     except ValueError as error:  # evidence every step shares, such as the run's samples
@@ -203,17 +205,17 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
     )
 
 
-def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV2:
+def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV3:
     """The step's feature row, refused when its timings differ from the label's."""
     if label["step_id"] in features.invalid_step_ids:
         raise FeatureJoinError(
             FEATURE_ROW_MISSING,
-            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V2} validation",
+            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V3} validation",
         )
     feature = features.by_step.get(label["step_id"])
     if feature is None:
         raise FeatureJoinError(
-            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION_V2} row"
+            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION_V3} row"
         )
     for name in JOINED_TIMINGS:
         labeled, measured = label[name], getattr(feature.timings, name)
@@ -236,11 +238,12 @@ def counter_delta(value: float | None) -> int | float | None:
     return int(value) if value is not None and value.is_integer() else value
 
 
-def feature_values(feature: FeatureRowV2) -> dict[str, object]:
+def feature_values(feature: FeatureRowV3) -> dict[str, object]:
     """The steps feature columns of a release row; replay evidence lacks the workload ones.
 
-    The step-features-v1 values keep their steps-v1.3 columns; the four step-features-v2
-    counter features fill the columns steps-v1.4 appended.
+    The step-features-v1 values keep their steps-v1.3 columns, the four step-features-v2
+    counter features fill the columns steps-v1.4 appended, and the two step-features-v3 model
+    server features fill the columns steps-v1.5 appended.
     """
     values = feature.features
     return {
@@ -262,11 +265,13 @@ def feature_values(feature: FeatureRowV2) -> dict[str, object]:
         "cgroup_psi_stall_fraction": values.cgroup_psi_stall_fraction,
         "cgroup_cpu_usage_rate": values.cgroup_cpu_usage_rate,
         "cpu_window_seconds": values.cpu_window_seconds,
+        "model_server_psi_stall_fraction": values.model_server_psi_stall_fraction,
+        "model_server_psi_full_stall_fraction": values.model_server_psi_full_stall_fraction,
     }
 
 
 def release_row(
-    experiment: Experiment, label: dict, feature: FeatureRowV2, features: ReplayFeatures
+    experiment: Experiment, label: dict, feature: FeatureRowV3, features: ReplayFeatures
 ) -> dict:
     return {
         "run_id": label["run_id"],
@@ -295,7 +300,7 @@ def release_row(
         "label_version": label["label_version"],
         "schema_version": SCHEMA_VERSION,
         "source_sha256": features.source_sha256,
-        "feature_version": FEATURE_VERSION_V2,
+        "feature_version": FEATURE_VERSION_V3,
         "task_group": label["task_group"],
         "experiment": label["experiment"],
         "plan_sha256": label["plan_sha256"],

@@ -92,7 +92,8 @@ DEFAULT_PREFILL_PROMPT_TOKENS = 2048
 # flood would never count as active.
 MIN_PREFILL_PROMPT_TOKENS = 512
 # The test task groups of the live split assignment
-# (pipelines/data/src/agentwatch_data/split-assignment-v6.toml, test_task_groups). split-v6
+# (pipelines/data/src/agentwatch_data/split-assignment-v7.toml, test_task_groups; split-v6 has the
+# same groups). split-v7
 # refuses a release with a held-out-method row on any other task, and an experiment added to the
 # immutable evidence store cannot be taken out, so the flood is refused on other tasks before
 # anything runs. Earlier splits declare fewer test tasks: split-v5 lacks fix-duration-hours and

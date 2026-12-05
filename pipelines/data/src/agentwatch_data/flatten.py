@@ -2,8 +2,9 @@
 
 Rows carry identity, feature, rule, and provenance columns. Labels and release metadata are
 added later by the labeling and build stages. The steps-v1.3 replay columns describe replay
-evidence only, and the steps-v1.4 step-features-v2 counter features are defined only for live
-journals, so run rows leave both null.
+evidence only, and the steps-v1.4 step-features-v2 counter features and the steps-v1.5
+step-features-v3 model server features are defined only for live journals, so run rows leave
+them null.
 """
 
 import logging
@@ -34,6 +35,9 @@ REPLAY_ONLY_COLUMNS = (
     "cgroup_psi_stall_fraction",
     "cgroup_cpu_usage_rate",
     "cpu_window_seconds",
+    # steps-v1.5: step-features-v3 model server features, defined only for live model calls
+    "model_server_psi_stall_fraction",
+    "model_server_psi_full_stall_fraction",
 )
 NO_OVERLAP = "no_overlap"  # the run has samples, but none inside any of its steps
 
