@@ -283,14 +283,17 @@ train-candidates` and `make calibrate` put `test_split_uses` in every evaluated 
 splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.
 `evidence` is `development` when the ledger declares the split not independent of the design,
 when another split's evaluation already scored one of its test task groups, or when the split's
-recorded evaluations reach the cap; otherwise `held_out`. It changes no gate. A new evaluation
-adds an entry (and a new ledger `version`) when it is recorded.
+recorded evaluations reach the cap; otherwise `held_out`. It changes no gate, but `make
+register-model` keeps a model out of `champion` when its report's `evidence` is not `held_out` or
+the report has no `test_split_uses`. A new evaluation adds an entry (and a new ledger `version`)
+when it is recorded.
 
 Its limits: entries are added by hand, so an evaluation nobody records is not counted, and the
 report can only be as complete as the ledger. Splits are matched by test task group name
 (`task_group`, or `task_id` for a row without one), not by the runs or evidence behind the rows:
-a task renamed between splits would not match, and new runs of an old task do match. A rerun of
-a recorded evaluation is already in the count.
+a task renamed between splits would not match, and new runs of an old task do match. So new
+runs of an already-evaluated task never count as held out: a promotion claim needs a test split
+of new test tasks. A rerun of a recorded evaluation is already in the count.
 
 Counted on 2026-12-05 from `docs/`, `docs/adr/`, `pipelines/model` and the git history of #133
 and #132, the test tasks of `split-v5` (`fix-window-count`, `fix-config-precedence`,

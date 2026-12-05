@@ -48,7 +48,8 @@ follows [`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)
   contract, calibration, reports), tagged with its identity, test macro F1, `blocks_promotion`,
   eligibility and bias outcome; `candidate` moves to it.
 - `champion` moves to it only when it is **eligible** (no failed contract or calibration gate,
-  no failed bias check on test, and not blocking promotion), was scored on the **same split and
+  no failed bias check on test, not blocking promotion, and a test split whose report is
+  `held_out` evidence in `test_split_uses`), was scored on the **same split and
   dataset** as the current champion, and its test macro F1 is at least the champion's
   (`max_macro_f1_drop = 0`). Otherwise the champion stays (the automatic rollback), with the
   reason in `.data/registry/registration.json`. `make rollback-model` points `champion` back at
