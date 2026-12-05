@@ -110,11 +110,21 @@ the documented behaviour (found through retrieval) makes the tests pass.
 | `fix-config-precedence` | 3 | 1 | 3 |
 | `fix-fahrenheit-offset` | 2 | 1 | 2 |
 | `fix-slug-case` | 2 | 2 | 3 |
+| `fix-page-offset` | 2 | 2 | 2 |
+| `fix-price-rounding` | 2 | 1 | 3 |
+| `fix-duration-hours` | 3 | 2 | 2 |
+| `fix-limit-default` | 3 | 1 | 2 |
+
+The last four (added 2026-12-04) widen the task variety for the next replay collection: an
+off-by-one page start, cent rounding, a missing duration unit, and a bad option default. In
+`fix-duration-hours` and `fix-limit-default` the patch changes a file other than the one that
+holds the function under test. They have no recorded runs, and their solvability on vLLM has not
+been measured. Their train or test assignment is declared separately from the tasks.
 
 The prompt and tools are the same for every task, so a task can vary the agent's plan only
 through its own files, and the agent still chooses its own calls. On Ollama `qwen3:1.7b` (GPU,
 2026-11-15, 5 runs per task, declared before running: usable when at least 4 of 5 pass) the
-three newest tasks each passed 5 of 5, with one plan per task in every run:
+three tasks then newest each passed 5 of 5, with one plan per task in every run:
 
 | Task | Steps | Tool calls the model made |
 |---|---|---|

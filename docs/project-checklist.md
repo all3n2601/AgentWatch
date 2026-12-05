@@ -967,6 +967,14 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   evidence is local (`.data/task-reliability-20261115*`) and is not dataset evidence. Open: no
   replay batch is recorded on the new tasks, and their train or test assignment needs
   `split-v4`, approved by Rohit and the owner, before any batch is recorded.
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50). Fixture tests fail unpatched and
+  pass only with the documented patch, and searching each task's title ranks its contract
+  document first (`services/agent/tests/test_tasks.py`). Open: no run is recorded on any of the
+  four, their solvability on vLLM with Qwen3-1.7B is not measured, and their train or test
+  assignment is not declared; no split or evaluation contract changed.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
