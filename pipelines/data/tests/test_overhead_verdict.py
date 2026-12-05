@@ -26,6 +26,7 @@ CONTRACT = load_optimization_contract(CONTRACT_PATH)
 HOST = "test-host"
 V1, V2 = "instrumentation-overhead-acceptance-v1", "instrumentation-overhead-acceptance-v2"
 V3 = "instrumentation-overhead-acceptance-v3"
+V4 = "instrumentation-overhead-acceptance-v4"
 # --acceptance-protocol has no default, so every command line here names one.
 ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
@@ -541,18 +542,18 @@ def stable_attempts(tmp_path):
     ]
 
 
-def test_evaluate_names_acceptance_protocol_v3_unless_told_otherwise(tmp_path):
+def test_evaluate_names_acceptance_protocol_v4_unless_told_otherwise(tmp_path):
     report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
-    assert report["protocol"] == V3
+    assert report["protocol"] == V4
 
 
-@pytest.mark.parametrize("earlier", [V1, V2])
+@pytest.mark.parametrize("earlier", [V1, V2, V3])
 def test_earlier_results_keep_their_protocol_under_the_same_rule(tmp_path, earlier):
     paths = stable_attempts(tmp_path)
     old = evaluate(paths, CONTRACT, HOST, protocol=earlier)
-    new = evaluate(paths, CONTRACT, HOST, protocol=V3)
+    new = evaluate(paths, CONTRACT, HOST, protocol=V4)
     assert old["protocol"] == earlier
-    # Only the protocol name differs: v3 keeps v2's (and so v1's) budget and decision rule.
+    # Only the protocol name differs: v4 keeps v3's (and so v2's and v1's) budget and decision rule.
     assert {**old, "protocol": None} == {**new, "protocol": None}
 
 
