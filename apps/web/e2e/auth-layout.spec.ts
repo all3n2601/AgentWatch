@@ -222,6 +222,9 @@ test("the enterprise Home fits in every state and passes the accessibility scan"
   page,
   request,
 }) => {
+  // One test seeds seven runs and checks every state of the page, which takes over the default
+  // 30 s on a CI runner, so it gets three times as long.
+  test.slow();
   const longLabel =
     "Mödel 模型 with spaces — a deliberately very long label that must wrap at every width";
   const unbrokenLabel = "ünbröken".repeat(16);
