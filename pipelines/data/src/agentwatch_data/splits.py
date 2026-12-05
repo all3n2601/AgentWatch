@@ -73,13 +73,14 @@ from agentwatch_data.split_assignment import (
 )
 from agentwatch_data.split_assignment import VERSION as SPLIT_V2
 from agentwatch_data.split_assignment import VERSION_V3 as SPLIT_V3
+from agentwatch_data.split_assignment import VERSION_V4 as SPLIT_V4
 from agentwatch_data.split_positions import HASH_METHOD, SPLITS, assign
 
 SPLIT_METHOD = HASH_METHOD  # split-v1: groups are assigned by their hash position alone
-# split-v2 and split-v3 partition by a frozen assignment file instead of hashing alone
-# (split_assignment).
-METHODS = (SPLIT_METHOD, SPLIT_V2, SPLIT_V3)
-PARTITIONS = {SPLIT_V2: partition_v2, SPLIT_V3: partition_v3}
+# split-v2, split-v3 and split-v4 partition by a frozen assignment file instead of hashing
+# alone (split_assignment); split-v4 keeps split-v3's rules with another assignment file.
+METHODS = (SPLIT_METHOD, SPLIT_V2, SPLIT_V3, SPLIT_V4)
+PARTITIONS = {SPLIT_V2: partition_v2, SPLIT_V3: partition_v3, SPLIT_V4: partition_v3}
 NO_RESOURCE = RESOURCE_CLASSES[0]  # "none": the class of a step no resource slowed
 # Replay roles the design-encoding report contrasts: injected load against its clean control.
 CONTENDED_ROLE, CONTROL_ROLE = "contended", "clean_control"
@@ -644,7 +645,7 @@ def design_encoding(train: list[dict]) -> dict:
 
 
 def checks_key(method: str) -> str:
-    """The split document key of an assignment's checks: split_v2_checks, split_v3_checks."""
+    """The split document key of an assignment's checks: split_v2_checks, split_v3_checks..."""
     return f"{method.replace('-', '_')}_checks"
 
 
