@@ -80,7 +80,7 @@ def test_split_v4_is_partitioned_with_split_v3_rules():
         v4_text(feature_versions="[]"),
         v4_text(extra="1"),
         v4_text().split("[held_out_protocol]")[0],
-        v4_text(version='"split-v7"'),
+        v4_text(version='"split-v8"'),
     ],
 )
 def test_an_invalid_v4_assignment_is_rejected(tmp_path, text):

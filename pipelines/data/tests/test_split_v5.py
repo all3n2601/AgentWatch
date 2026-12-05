@@ -102,7 +102,7 @@ def test_split_v5_is_partitioned_with_split_v3_rules():
         v5_text(feature_versions="[]"),
         v5_text(extra="1"),
         v5_text().split("[held_out_protocol]")[0],
-        v5_text(version='"split-v7"'),
+        v5_text(version='"split-v8"'),
     ],
 )
 def test_an_invalid_v5_assignment_is_rejected(tmp_path, text):

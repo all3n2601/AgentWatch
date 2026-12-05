@@ -30,9 +30,14 @@ from test_split_v5 import V2, as_v2, v5_text
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGED_V5 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v5.toml"
 PACKAGED_V6 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v6.toml"
-LIVE_CONTRACT = ROOT / "pipelines/model/evaluation-contract.toml"
+# eval-contract-v6 is kept beside the live eval-contract-v7 (ADR 0022).
+V6_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v6.toml"
 V5_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v5.toml"
-OVERHEAD_EVIDENCE = ROOT / "pipelines/model/overhead-evidence.toml"
+# overhead-evidence-v7, declared for eval-contract-v6, is kept beside the live v8.
+V7_OVERHEAD_EVIDENCE = ROOT / "pipelines/model/overhead-evidence-v7.toml"
+# The identifier of eval-contract-v6 (canonical hash of the parsed file); the kept file must
+# keep it, so split-v6 results stay attributable to it.
+V6_SHA256 = "1b9d38c1"
 # The four second-set tasks (feature/agent-tasks-second-set), none recorded when split-v6 was
 # decided, and the two the fixed rule sends to test.
 NEW_TASKS = ("fix-page-offset", "fix-price-rounding", "fix-duration-hours", "fix-limit-default")
@@ -108,20 +113,20 @@ def test_the_new_training_tasks_train_by_their_split_v1_hash_position():
     }
 
 
-def test_the_live_contract_selects_split_v6_and_keeps_v5_beside_it():
-    live, v5 = load_contract(LIVE_CONTRACT), load_contract(V5_CONTRACT)
-    assert (live.version, live.status, live.method) == ("eval-contract-v6", "accepted", "split-v6")
+def test_the_v6_contract_selects_split_v6_and_keeps_v5_beside_it():
+    v6, v5 = load_contract(V6_CONTRACT), load_contract(V5_CONTRACT)
+    assert (v6.version, v6.status, v6.method) == ("eval-contract-v6", "accepted", "split-v6")
     assert (v5.version, v5.method) == ("eval-contract-v5", "split-v5")
     # 53d7fd29 identifies eval-contract-v5, which split-v5+c98bdd1fd1b1 (dataset v4) records.
-    assert v5.sha256 == "53d7fd29"
-    assert live.schema_version == v5.schema_version == "steps-v1.4"
-    assert live.assignment == PACKAGED_V6.resolve()
+    assert (v5.sha256, v6.sha256) == ("53d7fd29", V6_SHA256)
+    assert v6.schema_version == v5.schema_version == "steps-v1.4"
+    assert v6.assignment == PACKAGED_V6.resolve()
     assert v5.assignment == PACKAGED_V5.resolve()
 
 
 def test_v6_changes_only_the_version_and_the_split_selection():
     v5 = tomllib.loads(V5_CONTRACT.read_text(encoding="utf-8"))
-    v6 = tomllib.loads(LIVE_CONTRACT.read_text(encoding="utf-8"))
+    v6 = tomllib.loads(V6_CONTRACT.read_text(encoding="utf-8"))
     changed = {
         ("version",): ("eval-contract-v5", "eval-contract-v6"),
         ("splits", "method"): ("split-v5", "split-v6"),
@@ -138,8 +143,8 @@ def test_v6_changes_only_the_version_and_the_split_selection():
     assert v6 == v5
 
 
-def test_the_overhead_evidence_is_declared_for_eval_contract_v6():
-    declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
+def test_the_kept_overhead_evidence_v7_is_declared_for_eval_contract_v6():
+    declaration = tomllib.loads(V7_OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
     assert declaration == {
         "version": "overhead-evidence-v7",
         "evaluation_contract": "eval-contract-v6",
@@ -175,7 +180,7 @@ def test_split_v6_is_partitioned_with_split_v3_rules():
         v6_text(test_task_groups='["fix-page-offset", "fix-page-offset"]'),
         v6_text(extra="1"),
         v6_text().split("[held_out_protocol]")[0],
-        v6_text(version='"split-v7"'),
+        v6_text(version='"split-v8"'),
     ],
 )
 def test_an_invalid_v6_assignment_is_rejected(tmp_path, text):
