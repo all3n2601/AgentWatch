@@ -254,6 +254,7 @@ def attempt(
         [p.label for p in predictions],
         [p.excess_fraction for p in predictions],
         rule_labels,
+        validation=validation,
         evaluation=evaluation,
         resamples=resamples,
         seed=seed,

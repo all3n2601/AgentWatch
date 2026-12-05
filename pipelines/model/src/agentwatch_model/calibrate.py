@@ -6,6 +6,11 @@ read again through load_split. The attempt's test predictions must match the has
 recorded, the split file must be the one it names, the contract must be unchanged, and every
 prediction record must belong to exactly one split row. Candidates that were not evaluated, or a
 split load_split refuses, give a blocked report. Every attempt with a report is tracked.
+
+The instrumentation-overhead and attribution-latency gates are judged here from evidence given
+on the command line: the A07 overhead verdicts that the declaration file
+(`overhead-evidence.toml`) accepts, and an attribution-latency report of this calibrated pair
+with its SHA-256. Without them both gates are not_evaluated and the calibration blocks promotion.
 """
 
 import argparse
@@ -15,6 +20,7 @@ import math
 import sys
 import tomllib
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +44,16 @@ from agentwatch_model.calibration_report import (
     contract_identity,
 )
 from agentwatch_model.contract import DEFAULT_CONTRACT, Contract, ContractError, load_contract
+from agentwatch_model.evidence_gates import (
+    DEFAULT_OVERHEAD_EVIDENCE,
+    SHA256,
+    EvidenceError,
+    LatencyEvidence,
+    OverheadSelection,
+    latency_gate,
+    load_overhead_selection,
+    overhead_gate,
+)
 from agentwatch_model.metrics import CLASSES, is_number
 from agentwatch_model.mixed import is_joint_only, is_mixed
 from agentwatch_model.report import dataset_version, summary
@@ -75,6 +91,15 @@ PROBABILITY_SUM_TOLERANCE = 1e-6
 BOUND_TOLERANCE = 1e-3  # relative; a fitted temperature this close to a bound is reported
 
 Loader = Callable[..., list[dict]]
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What the evidence gates read: the overhead declaration and the files given for them."""
+
+    overhead_selection: OverheadSelection
+    overhead_verdicts: tuple[Path, ...] = ()
+    latency: LatencyEvidence | None = None
 
 
 def read_json(path: Path, what: str) -> dict:
@@ -436,6 +461,48 @@ def load_rows(
     return rows
 
 
+def served_identity(
+    preprocessing: dict, candidates: dict, config: CalibrationConfig
+) -> dict[str, str]:
+    """The evaluated pair, keyed as the worker reports a loaded model's identity.
+
+    Every value must be a nonempty string: a pair that cannot name itself is a broken candidates
+    folder (a configuration error), not missing latency evidence.
+    """
+    files = {f"{key}_sha256": sha256 for key, sha256 in candidates["model_files"].items()}
+    identity = {
+        "training_version": preprocessing.get("training_version"),
+        "calibration_version": config.version,
+        **files,
+    }
+    unnamed = sorted(
+        key for key, value in identity.items() if not isinstance(value, str) or not value.strip()
+    )
+    if unnamed:
+        raise CalibrationError(
+            f"The candidates' preprocessing.json and report do not name the pair's "
+            f"{', '.join(unnamed)}; a latency report cannot be matched to it"
+        )
+    return identity
+
+
+def evidence_gates(
+    contract: Contract,
+    evidence: Evidence,
+    preprocessing: dict,
+    candidates: dict,
+    config: CalibrationConfig,
+) -> dict:
+    return {
+        "instrumentation_overhead": overhead_gate(
+            contract, evidence.overhead_selection, list(evidence.overhead_verdicts)
+        ),
+        "attribution_latency": latency_gate(
+            contract, evidence.latency, served_identity(preprocessing, candidates, config)
+        ),
+    }
+
+
 def calibrated_attempt(
     contract: Contract,
     config: CalibrationConfig,
@@ -443,6 +510,7 @@ def calibrated_attempt(
     identity: dict,
     directory: Path,
     rows: dict[str, list[dict]],
+    evidence: Evidence,
 ) -> tuple[dict, dict[str, str]]:
     """The report and the files to write beside it for one evaluated attempt."""
     preprocessing = read_preprocessing(directory, candidates)
@@ -460,7 +528,8 @@ def calibrated_attempt(
         rows["validation"], validation_records, columns, contract, config, early_stopping
     )
     scored = score_test(rows["test"], test_records, columns, fit)
-    report = build_calibration_report(contract, candidates, identity, fit, scored, config)
+    gates = evidence_gates(contract, evidence, preprocessing, candidates, config)
+    report = build_calibration_report(contract, candidates, identity, fit, scored, config, gates)
     lines = prediction_lines(scored, fit, config)
     report |= {
         "predictions": {"file": PREDICTIONS, "sha256": hashlib.sha256(lines.encode()).hexdigest()}
@@ -477,12 +546,20 @@ def run(
     contract_path: Path = DEFAULT_CONTRACT,
     frozen_schema: Path = DEFAULT_SCHEMA,
     calibration_path: Path = DEFAULT_CALIBRATION,
+    overhead_evidence: Path = DEFAULT_OVERHEAD_EVIDENCE,
+    overhead_verdicts: tuple[Path, ...] = (),
+    latency: LatencyEvidence | None = None,
     loader: Loader | None = None,
     tracking_uri: str = DEFAULT_TRACKING_URI,
     artifact_root: Path = DEFAULT_ARTIFACT_ROOT,
 ) -> Outcome:
-    """Calibrate one evaluated M03 attempt, write its outputs, and track the attempt."""
+    """Calibrate one evaluated M03 attempt, write its outputs, and track the attempt.
+
+    `overhead_verdicts` and `latency` are the evidence files of the overhead and latency gates;
+    only verdicts that the `overhead_evidence` declaration accepts count.
+    """
     contract, config = load_configuration(contract_path, calibration_path)
+    evidence = Evidence(load_overhead_selection(overhead_evidence), overhead_verdicts, latency)
     candidates = read_json(candidates_directory / REPORT, "candidates report")
     require(candidates, "status", "rules", "contract")
     identity = candidates_identity(candidates_directory, candidates)
@@ -516,7 +593,7 @@ def run(
         replace_outputs(output, report)
         return finish(report, output, tracking_uri, artifact_root)
     report, files = calibrated_attempt(
-        contract, config, candidates, identity, candidates_directory, rows
+        contract, config, candidates, identity, candidates_directory, rows, evidence
     )
     replace_outputs(output, report, files)
     return finish(report, output, tracking_uri, artifact_root)
@@ -532,15 +609,49 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     parser.add_argument("--frozen-schema", type=Path, default=DEFAULT_SCHEMA)
     parser.add_argument("--calibration", type=Path, default=DEFAULT_CALIBRATION)
+    parser.add_argument(
+        "--overhead-evidence",
+        type=Path,
+        default=DEFAULT_OVERHEAD_EVIDENCE,
+        help="Declaration of the overhead verdicts that count (overhead-evidence.toml)",
+    )
+    parser.add_argument(
+        "--overhead-verdict",
+        type=Path,
+        action="append",
+        default=[],
+        help="An A07 overhead-verdict.json; repeat for each declared verdict",
+    )
+    parser.add_argument(
+        "--attribution-latency-report",
+        type=Path,
+        help="An attribution-latency report that measured this calibrated pair",
+    )
+    parser.add_argument("--attribution-latency-sha256", help="The latency report's SHA-256")
     parser.add_argument("--tracking-uri", default=DEFAULT_TRACKING_URI)
     parser.add_argument("--artifact-root", type=Path, default=DEFAULT_ARTIFACT_ROOT)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if (args.attribution_latency_report is None) != (args.attribution_latency_sha256 is None):
+        parser.error("--attribution-latency-report and --attribution-latency-sha256 go together")
+    digest = args.attribution_latency_sha256
+    if digest is not None and not SHA256.fullmatch(digest):
+        parser.error("--attribution-latency-sha256 must be 64 lowercase hex digits")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # Input and configuration problems exit 2; an I/O failure writing results crashes loudly.
-    input_errors = (ContractError, CalibrationError, RowError, tomllib.TOMLDecodeError)
+    input_errors = (
+        ContractError,
+        CalibrationError,
+        EvidenceError,
+        RowError,
+        tomllib.TOMLDecodeError,
+    )
+    latency = None
+    if args.attribution_latency_report is not None:
+        latency = LatencyEvidence(args.attribution_latency_report, args.attribution_latency_sha256)
     try:
         outcome = run(
             args.split,
@@ -549,6 +660,9 @@ def main(argv: list[str] | None = None) -> int:
             contract_path=args.contract,
             frozen_schema=args.frozen_schema,
             calibration_path=args.calibration,
+            overhead_evidence=args.overhead_evidence,
+            overhead_verdicts=tuple(args.overhead_verdict),
+            latency=latency,
             tracking_uri=args.tracking_uri,
             artifact_root=args.artifact_root,
         )

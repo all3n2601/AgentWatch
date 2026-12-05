@@ -33,7 +33,7 @@ def registration(**model):
     return {"model_name": "agentwatch-attribution", "model": base | model}
 
 
-def blocked(reasons=("it blocks promotion (contract gates not evaluated)",), **model):
+def blocked(reasons=("it blocks promotion (a contract gate did not pass)",), **model):
     return registration(eligible=False, ineligible_because=list(reasons), **model)
 
 

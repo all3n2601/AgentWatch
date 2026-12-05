@@ -1,9 +1,11 @@
 """The M04 report: calibrated confidence and abstention scored once on the test split.
 
 The temperature and abstention threshold come from validation only (calibration.py). Gates
-calibration cannot change, such as the regression error, are carried from the M03 candidates
-report, so this report holds every contract gate for promotion checks. An abstention counts as
-a miss everywhere the contract scores predictions. Mixed steps follow mixed-scoring-v1: a
+calibration cannot change, such as the regression error and the split's unseen-tasks and
+held-out-method gates, are carried from the M03 candidates report, and the overhead and latency
+gates are judged here from declared evidence (evidence_gates), so this report holds every
+contract gate for promotion checks. An abstention counts as a miss everywhere the contract
+scores predictions. Mixed steps follow mixed-scoring-v1: a
 prediction is correct when it names any confirmed resource, the four-class metrics cover
 single-class steps only, and joint-only steps are reported apart and never scored.
 """
@@ -30,6 +32,16 @@ METHOD = "temperature_scaling"
 # Stands in for an abstained step's prediction in the clean gates, where it counts as a miss.
 ABSTAINED = "abstained"
 CARRIED_SOURCE = "M03 candidates report; calibration does not change this result"
+GENERALIZATION_SOURCE = (
+    "M03 candidates report: the outcome is decided by the split's rows, which calibration does "
+    "not change; the per-group and per-method metrics are predictions before abstention"
+)
+CARRIED_SOURCES = {
+    "regression_error": CARRIED_SOURCE,
+    "unseen_tasks": GENERALIZATION_SOURCE,
+    "held_out_injection_method": GENERALIZATION_SOURCE,
+}
+EVIDENCE_GATES = ("instrumentation_overhead", "attribution_latency")
 EARLY_STOPPING_LIMITATION = (
     "The validation split also chose the classifier's early-stopping iteration, so a "
     "calibration fitted on it is slightly optimistic; the test-split ECE gate is the check."
@@ -41,6 +53,7 @@ COMPUTED_GATES = (
     "baseline_and_clean_none_rate",
     "gain_over_rules",
     "mixed_contention_gain",
+    *EVIDENCE_GATES,
 )
 
 
@@ -257,10 +270,18 @@ def abstention_gate(rates: dict, contract: Contract, fit: Fit, below: list[str])
 
 def carried_gates(candidate_gates: dict) -> dict:
     return {
-        name: gate | {"source": CARRIED_SOURCE} if name == "regression_error" else gate
+        name: gate | {"source": CARRIED_SOURCES[name]} if judged_carry(name, gate) else gate
         for name, gate in candidate_gates.items()
         if name not in COMPUTED_GATES
     }
+
+
+def judged_carry(name: str, gate: dict) -> bool:
+    """Whether a carried gate gets its source note: the generalization note describes metrics
+    of a judged gate, so a not_evaluated generalization gate is carried without it."""
+    if name not in CARRIED_SOURCES:
+        return False
+    return CARRIED_SOURCES[name] != GENERALIZATION_SOURCE or gate.get("outcome") != "not_evaluated"
 
 
 def fit_summary(fit: Fit) -> dict:
@@ -308,11 +329,14 @@ def build_calibration_report(
     fit: Fit,
     scored: Scored,
     config: CalibrationConfig,
+    evidence_gates: dict,
 ) -> dict:
     """Calibration metrics on the test split, every contract gate, and the summary.
 
-    Joint-only mixed steps are never scored. The four-class metrics cover single-class steps;
-    mixed steps are scored by hit, and by the mixed-contention gate and slice.
+    `evidence_gates` holds the instrumentation-overhead and attribution-latency gates, judged
+    from evidence files by the caller. Joint-only mixed steps are never scored. The four-class
+    metrics cover single-class steps; mixed steps are scored by hit, and by the mixed-contention
+    gate and slice.
     """
     full, scorable = scored, scored.without_joint_only()
     kept = scorable.abstained_predictions()
@@ -342,6 +366,9 @@ def build_calibration_report(
             contract, scorable.rows, scored_kept, rule_predictions, absent
         ),
     }
+    if set(evidence_gates) != set(EVIDENCE_GATES):
+        raise ValueError(f"evidence_gates must hold exactly {list(EVIDENCE_GATES)}")
+    gates |= evidence_gates
     return {
         "rules": candidates["rules"],
         "contract": contract_identity(contract),
