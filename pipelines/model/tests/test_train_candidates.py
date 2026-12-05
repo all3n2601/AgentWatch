@@ -269,6 +269,39 @@ def test_explore_writes_apart_from_evaluated_results_and_marks_the_run(tmp_path)
     assert statuses == ["evaluated", "exploratory"]
 
 
+def test_an_evaluated_report_carries_the_recorded_uses_of_its_test_tasks(tmp_path):
+    """No code enforces the contract's cap on evaluations per test split, so each evaluated
+    report says how often its test tasks were already evaluated; an exploratory one scores no
+    test rows and says nothing."""
+    output = tmp_path / "out"
+    run(tmp_path / "split.json", output, loader=loader_for([], SPLITS), **tracking(tmp_path))
+    uses = read(output / "report.json")["test_split_uses"]
+    assert uses["split"] == "split"
+    assert uses["test_task_groups"] == sorted({row["task_id"] for row in SPLITS["test"]})
+    assert uses["recorded_on_this_split"] == 0
+    assert uses["max_promotion_evaluations_per_test_split"] == 5
+    assert uses["cap_enforced"] is False
+    assert uses["evidence"] == "held_out"
+
+    run(
+        tmp_path / "split.json",
+        output,
+        explore=True,
+        loader=loader_for([], SPLITS),
+        **tracking(tmp_path),
+    )
+    assert "test_split_uses" not in read(output / "exploratory" / "report.json")
+
+
+def test_a_malformed_test_split_ledger_is_a_configuration_error(tmp_path, capsys):
+    ledger = tmp_path / "test-split-uses.toml"
+    ledger.write_text('version = "v"\n')
+    arguments = ["--split", str(tmp_path / "split.json"), "--output", str(tmp_path / "out")]
+    assert main([*arguments, "--test-split-uses", str(ledger)]) == 2
+    assert "at least one" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
 def test_an_evaluated_run_logs_none_of_the_exploratory_files(tmp_path):
     output = tmp_path / "out"
     loader = loader_for([], SPLITS)

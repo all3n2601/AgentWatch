@@ -44,6 +44,12 @@ from agentwatch_model.calibration_report import (
     contract_identity,
 )
 from agentwatch_model.contract import DEFAULT_CONTRACT, Contract, ContractError, load_contract
+from agentwatch_model.evaluation_ledger import (
+    DEFAULT_LEDGER,
+    LedgerError,
+    load_ledger,
+    recorded_uses,
+)
 from agentwatch_model.evidence_gates import (
     DEFAULT_OVERHEAD_EVIDENCE,
     SHA256,
@@ -534,6 +540,7 @@ def run(
     overhead_evidence: Path = DEFAULT_OVERHEAD_EVIDENCE,
     overhead_verdicts: tuple[Path, ...] = (),
     latency: LatencyEvidence | None = None,
+    ledger_path: Path = DEFAULT_LEDGER,
     loader: Loader | None = None,
     tracking_uri: str = DEFAULT_TRACKING_URI,
     artifact_root: Path = DEFAULT_ARTIFACT_ROOT,
@@ -541,9 +548,11 @@ def run(
     """Calibrate one evaluated M03 attempt, write its outputs, and track the attempt.
 
     `overhead_verdicts` and `latency` are the evidence files of the overhead and latency gates;
-    only verdicts that the `overhead_evidence` declaration accepts count.
+    only verdicts that the `overhead_evidence` declaration accepts count. An evaluated report
+    carries `test_split_uses` from the ledger at `ledger_path` (`evaluation_ledger`).
     """
     contract, config = load_configuration(contract_path, calibration_path)
+    ledger = load_ledger(ledger_path)
     evidence = Evidence(load_overhead_selection(overhead_evidence), overhead_verdicts, latency)
     candidates = read_json(candidates_directory / REPORT, "candidates report")
     require(candidates, "status", "rules", "contract")
@@ -580,6 +589,9 @@ def run(
     report, files = calibrated_attempt(
         contract, config, candidates, identity, candidates_directory, rows, evidence
     )
+    report["test_split_uses"] = recorded_uses(
+        ledger, split, rows["test"], contract.max_promotion_evaluations_per_test_split
+    )
     replace_outputs(output, report, files)
     return finish(report, output, tracking_uri, artifact_root)
 
@@ -613,6 +625,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="An attribution-latency report that measured this calibrated pair",
     )
     parser.add_argument("--attribution-latency-sha256", help="The latency report's SHA-256")
+    parser.add_argument(
+        "--test-split-uses",
+        type=Path,
+        default=DEFAULT_LEDGER,
+        help="Ledger of recorded test-split evaluations (test-split-uses.toml)",
+    )
     parser.add_argument("--tracking-uri", default=DEFAULT_TRACKING_URI)
     parser.add_argument("--artifact-root", type=Path, default=DEFAULT_ARTIFACT_ROOT)
     args = parser.parse_args(argv)
@@ -631,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         ContractError,
         CalibrationError,
         EvidenceError,
+        LedgerError,
         RowError,
         tomllib.TOMLDecodeError,
     )
@@ -648,6 +667,7 @@ def main(argv: list[str] | None = None) -> int:
             overhead_evidence=args.overhead_evidence,
             overhead_verdicts=tuple(args.overhead_verdict),
             latency=latency,
+            ledger_path=args.test_split_uses,
             tracking_uri=args.tracking_uri,
             artifact_root=args.artifact_root,
         )

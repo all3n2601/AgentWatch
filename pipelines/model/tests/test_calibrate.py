@@ -259,6 +259,17 @@ def test_missing_features_are_reported_as_their_own_slice(tmp_path):
         assert block["missing_each_feature"]["cpu_seconds"] == 0
 
 
+def test_the_calibration_report_carries_the_recorded_uses_of_its_test_tasks(tmp_path):
+    split, candidates = prepare(tmp_path)
+    calibrate(tmp_path, split, candidates)
+    uses = read(tmp_path / "out" / "report.json")["test_split_uses"]
+    assert uses["split"] == "split"
+    assert uses["test_task_groups"] == sorted(
+        {row.get("task_group") or row["task_id"] for row in TEST}
+    )
+    assert uses["cap_enforced"] is False and uses["evidence"] == "held_out"
+
+
 def test_early_stopping_on_the_fit_split_is_recorded_as_a_limitation(tmp_path):
     split, candidates = prepare(tmp_path)
     calibrate(tmp_path, split, candidates)

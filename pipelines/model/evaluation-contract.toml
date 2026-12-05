@@ -122,7 +122,10 @@ max_macro_f1_drop = 0.01
 max_clean_none_rate_drop = 0.0
 max_mae_increase = 0.01
 # Proposed. After this many promotion evaluations, freeze a new test split from newly
-# measured runs so repeated comparisons cannot overfit one split.
+# measured runs so repeated comparisons cannot overfit one split. No code enforces it: every
+# recorded test-split evaluation is declared in test-split-uses.toml, and each evaluated report
+# carries the count for its test tasks (`test_split_uses`). split-v5's test rows are split-v4's
+# tasks on the same evidence, so its results are development evidence, not held-out evidence.
 max_promotion_evaluations_per_test_split = 5
 # With no registered model yet, the rule baseline is the incumbent for classification.
 first_incumbent = "rule_baseline"
