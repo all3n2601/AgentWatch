@@ -122,7 +122,9 @@ max_macro_f1_drop = 0.01
 max_clean_none_rate_drop = 0.0
 max_mae_increase = 0.01
 # Proposed. After this many promotion evaluations, freeze a new test split from newly
-# measured runs so repeated comparisons cannot overfit one split.
+# measured runs so repeated comparisons cannot overfit one split. A split whose test rows are an
+# earlier split's shares its count: split-v6 of dataset v4 tests on split-v5's rows, so one of the
+# five is used (ADR 0021) until a test split holds only newly measured runs.
 max_promotion_evaluations_per_test_split = 5
 # With no registered model yet, the rule baseline is the incumbent for classification.
 first_incumbent = "rule_baseline"

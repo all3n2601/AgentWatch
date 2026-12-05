@@ -13,6 +13,10 @@
 # BACKEND is vllm (VLLM_URL, default http://127.0.0.1:8000) or ollama (OLLAMA_URL, required).
 # `preflight` starts the worker, checks that it serves the pair, writes pair-identity.json and a
 # host check, and runs no agent. Evidence goes to .data/attribution-latency/real-pair-<mode>-<UTC>/.
+# AGENTWATCH_LATENCY_CONTRACT names the evaluation contract the report's limit_source names, a
+# repository-relative path (default pipelines/model/evaluation-contract.toml, the live one). The
+# promotion gate counts the report only under that contract, so pass the file the pair was
+# calibrated under, such as pipelines/model/evaluation-contract-v5.toml for a split-v5 pair.
 set -u
 
 usage() {
@@ -56,6 +60,14 @@ if ! database_name=$(python3 -c "$check_database_url" "$database_url"); then
   exit 2
 fi
 
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo" || exit 1
+contract="${AGENTWATCH_LATENCY_CONTRACT:-pipelines/model/evaluation-contract.toml}"
+if [ ! -f "$contract" ]; then
+  echo "AGENTWATCH_LATENCY_CONTRACT must name an evaluation contract file, got '$contract'" >&2
+  exit 2
+fi
+
 # Declared settings; changing any of them needs a new declaration commit first.
 tasks=(fix-mean-empty fix-window-count fix-median-even fix-config-precedence fix-fahrenheit-offset fix-slug-case)
 runs_per_task=3
@@ -87,8 +99,6 @@ if curl -fsS --max-time 2 "$api_url/readyz" >/dev/null 2>&1; then
   exit 2
 fi
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$repo" || exit 1
 if ! revision=$(git rev-parse HEAD 2>/dev/null); then
   echo "Run from a git checkout, so the report records its code revision" >&2
   exit 2
@@ -178,6 +188,7 @@ host_check() {
   echo "agent_vllm_traces_file=${AGENTWATCH_VLLM_TRACES_FILE:-.data/otel/vllm-traces.jsonl (default)}"
   echo "candidates_dir=$candidates"
   echo "calibration_dir=$calibration"
+  echo "evaluation_contract=$contract"
   echo "database=$database_name"
   echo "api_url=$api_url"
   echo "tasks=${tasks[*]}"
@@ -241,7 +252,7 @@ tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibrati
   "${task_arguments[@]}" --runs-per-task "$runs_per_task"
   --poll-interval-seconds "$poll_interval_seconds" --visible-timeout-seconds "$visible_timeout_seconds"
   --agent-timeout-seconds "$agent_timeout_seconds" --output "$out/report.json"
-  --agent-log-dir "$out/agent-logs")
+  --agent-log-dir "$out/agent-logs" --contract "$contract")
 
 # The tool passes its environment to each agent; DCGM and GPM sampling stay off.
 unset AGENTWATCH_DCGM_URL AGENTWATCH_GPM_FILE

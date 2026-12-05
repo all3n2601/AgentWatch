@@ -14,7 +14,13 @@ from pathlib import Path
 import pytest
 from agentwatch_data.slices import SliceError
 from agentwatch_data.slices import load_assignment as load_slice_assignment
-from agentwatch_data.split_assignment import AssignmentError, load_assignment, partition_v3
+from agentwatch_data.split_assignment import (
+    AssignmentError,
+    experiment_position,
+    load_assignment,
+    partition_v3,
+    validation_share,
+)
 from agentwatch_data.split_positions import assign
 from agentwatch_data.splits import METHODS, PARTITIONS, checks_key, load_contract
 from test_split_v3 import FRACTIONS, row
@@ -51,13 +57,19 @@ def loaded(tmp_path: Path, text: str | None = None, name: str = "assignment.toml
 
 
 def rows_of(tasks: tuple[str, ...]) -> list[dict]:
+    """Four runs per task, two in experiment exp-0 (validation) and two in exp-1 (train)."""
     return as_v2(
         [
-            row(task, f"{task}-{n}", f"exp-{n % 2}-{task}", plan=f"{task}-p{n}")
+            row(task, f"{task}-{n}", f"exp-{n % 2}", plan=f"{task}-p{n}")
             for task in tasks
             for n in range(4)
         ]
     )
+
+
+def test_the_experiment_names_sit_either_side_of_the_validation_share():
+    share = validation_share(FRACTIONS)
+    assert experiment_position("exp-0") < share < experiment_position("exp-1")
 
 
 def test_the_hash_rule_picks_fix_duration_hours_and_fix_page_offset():
@@ -176,7 +188,11 @@ def test_a_release_without_the_new_tasks_is_placed_as_split_v5_places_it(tmp_pat
     assert not set(NEW_TASKS) & set(v6_groups)
     assert v6_members == v5_members
     assert {r["task_group"] for r in v6_members["test"]} == set(RECORDED_TEST_TASKS)
-    assert v6_members["validation"], "validation experiments of training tasks are kept"
+    # Training tasks' exp-0 runs are in validation and their exp-1 runs in train.
+    assert {(r["task_group"], r["experiment"]) for r in v6_members["validation"]} == {
+        (task, "exp-0") for task in TRAINING_TASKS
+    }
+    assert {r["experiment"] for r in v6_members["train"]} == {"exp-1"}
     assert v6_checks == v5_checks
 
 
@@ -188,7 +204,10 @@ def test_the_new_test_tasks_go_to_test_whole_and_the_new_training_tasks_train(tm
         task: "test" for task in (*RECORDED_TEST_TASKS, *NEW_TEST_TASKS)
     }
     assert {r["task_group"] for r in members["test"]} == {*RECORDED_TEST_TASKS, *NEW_TEST_TASKS}
-    assert {r["task_group"] for r in members["train"] + members["validation"]} == set(training)
+    assert {(r["task_group"], r["experiment"]) for r in members["validation"]} == {
+        (task, "exp-0") for task in training
+    }
+    assert {r["task_group"] for r in members["train"]} == set(training)
     assert checks["independence"]["status"] == "passed"
 
 

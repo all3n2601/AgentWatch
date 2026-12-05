@@ -15,9 +15,10 @@
 # eval-contract-v5. v4 (2026-12-04, before any verdict was accepted) keeps it empty for
 # eval-contract-v5 and names the acceptance protocol and the three measurements protocol v2
 # requires (docs/instrumentation-overhead-protocol-v2.md). v5 (2026-12-04, Benoy) accepted the
-# three protocol v2 verdicts measured that day for eval-contract-v5; they are listed at the end of
-# this file. v6 (2026-12-05) is for eval-contract-v6, the live contract (ADR 0021): those
-# acceptances were for eval-contract-v5, so it accepts none yet and requires the same three
+# three protocol v2 verdicts measured that day for eval-contract-v5; it is kept unchanged as
+# overhead-evidence-v5.toml, so a calibration under evaluation-contract-v5.toml still counts them
+# (`--overhead-evidence`). v6 (2026-12-05) is for eval-contract-v6, the live contract (ADR 0021):
+# those acceptances were for eval-contract-v5, so it accepts none yet and requires the same three
 # measurements.
 version = "overhead-evidence-v6"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
@@ -40,20 +41,6 @@ required = [
   { protocol = "resource-sampling-overhead-v2", host_label = "rtx5070-laptop-wsl2" },
 ]
 accepted = []
-
-# overhead-evidence-v5 accepted these three verdicts for eval-contract-v5 (Benoy, 2026-12-04;
-# docs/instrumentation-overhead/2026-12-04/README.md). Each was measured under
-# instrumentation-overhead-acceptance-v2 on the RTX 5070 Laptop (WSL2) from a clean clone at
-# 88faaa5, judged under opt-contract-v2 (0981612d), with two planned attempts, both within_budget
-# and none deviated. They do not count for eval-contract-v6 unless a later version accepts them.
-# - agent-overhead-v1 (measurement 1, per-step instrumentation):
-#   9d23c12cf20476555426c26971f34775bc6d79fc65b87c82d60491c3dc34cb2f
-# - resource-sampling-overhead-v1 (measurement 2, GPU Ollama; run after measurement 3, and four
-#   earlier Ollama attempts given a DCGM URL or the GPM file were reported and not counted;
-#   accepted with that order recorded):
-#   deaa9837836a1db273a949c0d1db6bf8961f61d2ce34cfc09a7711b5303c271d
-# - resource-sampling-overhead-v2 (measurement 3, GPU vLLM at cfg-default with DCGM and GPM
-#   probes): 41ea23ee5bb147aad25eb520336a893ee9aafbec76eabcc99b67d860d0083b78
 
 # Each accepted verdict group replaces `accepted = []` with one table like this:
 # [[accepted]]

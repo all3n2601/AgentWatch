@@ -9,6 +9,7 @@ from agentwatch_model.contract import DEFAULT_CONTRACT, load_contract
 from agentwatch_model.evidence_gates import (
     DEFAULT_OVERHEAD_EVIDENCE,
     LATENCY_REPORT_VERSION,
+    LIMIT_SOURCE_CONTRACT,
     MIN_LATENCY_STEPS,
     EvidenceError,
     LatencyEvidence,
@@ -77,6 +78,24 @@ PROTOCOL_V2_MEASUREMENTS = [
 
 
 COMMITTED_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-04"
+# overhead-evidence-v5, kept beside the live declaration for eval-contract-v5 (ADR 0021), and the
+# SHA-256 of each verdict file it accepts.
+V5_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v5.toml"
+V5_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v5.toml"
+V5_ACCEPTED = {
+    "per-step-overhead-verdict.json": (
+        "agent-overhead-v1",
+        "9d23c12cf20476555426c26971f34775bc6d79fc65b87c82d60491c3dc34cb2f",
+    ),
+    "ollama-v1-overhead-verdict.json": (
+        "resource-sampling-overhead-v1",
+        "deaa9837836a1db273a949c0d1db6bf8961f61d2ce34cfc09a7711b5303c271d",
+    ),
+    "vllm-overhead-verdict.json": (
+        "resource-sampling-overhead-v2",
+        "41ea23ee5bb147aad25eb520336a893ee9aafbec76eabcc99b67d860d0083b78",
+    ),
+}
 
 
 def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accepts_none(contract):
@@ -97,6 +116,26 @@ def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accept
     given = overhead_gate(contract, selection, files)
     assert given["outcome"] == "not_evaluated" and given["verdicts"] == []
     assert given["undeclared_files"] == sorted(path.name for path in files)
+
+
+def test_the_kept_v5_declaration_passes_its_three_verdicts_under_eval_contract_v5(contract):
+    v5_contract = load_contract(V5_CONTRACT)
+    selection = load_overhead_selection(V5_DECLARATION)
+    # 8abcd9b6 identifies overhead-evidence-v5 as committed on 2026-12-04; the kept file keeps it.
+    assert (selection.version, selection.sha256) == ("overhead-evidence-v5", "8abcd9b6")
+    assert selection.evaluation_contract == v5_contract.version == "eval-contract-v5"
+    files = [COMMITTED_VERDICTS / name for name in V5_ACCEPTED]
+    assert {path.name: sha256_of(path) for path in files} == {
+        name: sha for name, (_, sha) in V5_ACCEPTED.items()
+    }
+    assert {(entry.protocol, entry.sha256) for entry in selection.accepted} == set(
+        V5_ACCEPTED.values()
+    )
+    passed = overhead_gate(v5_contract, selection, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    # Under the live contract the kept declaration is not the one that counts.
+    assert overhead_gate(contract, selection, files)["outcome"] == "not_evaluated"
 
 
 def test_a_declaration_that_requires_nothing_never_passes(tmp_path, contract):
@@ -484,7 +523,11 @@ def test_a_latency_report_with_nan_is_not_evaluated(tmp_path, contract):
 def test_the_worker_report_format_matches_what_the_gate_reads(contract):
     worker = pytest.importorskip("agentwatch_worker.attribution_latency")
     assert worker.REPORT_VERSION == LATENCY_REPORT_VERSION
-    assert worker.LIMIT_P95_SECONDS == contract.max_attribution_latency_p95_seconds
+    limit = worker.load_latency_limit()
+    assert limit.contract_version == contract.version
+    assert limit.p95_seconds == contract.max_attribution_latency_p95_seconds
+    named = LIMIT_SOURCE_CONTRACT.search(limit.source)
+    assert named is not None and named.group(1) == contract.version
     values = [0.5, 3.0, 1.0, 2.5, 9.0, 0.1, 4.0]
     assert worker.nearest_rank(sorted(values), 95) == nearest_rank(sorted(values), 95)
 

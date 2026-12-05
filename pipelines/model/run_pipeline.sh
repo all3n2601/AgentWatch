@@ -11,8 +11,9 @@ SPLIT=data/datasets/splits/steps-v1.4+0281b301593d/split-v5+c98bdd1fd1b1.json
 EXPECTED_SPLIT_SHA256=5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2
 # split-v5 and the evaluated model were made under eval-contract-v5, kept beside the live
 # eval-contract-v6 (ADR 0021); every step passes it, so the pipeline keeps reproducing that model
-# until a split-v6 dataset exists.
+# until a split-v6 dataset exists. Its overhead declaration is the kept v5 one.
 CONTRACT=pipelines/model/evaluation-contract-v5.toml
+OVERHEAD_EVIDENCE=pipelines/model/overhead-evidence-v5.toml
 SCHEMA=pipelines/validation/schema/steps-v1.4.pbtxt
 
 step() { printf '\n== %s\n' "$1"; }
@@ -28,7 +29,7 @@ step "Train and evaluate on test"
 make train-candidates SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
 step "Calibrate on validation, score on test"
-make calibrate SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
+make calibrate SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA" OVERHEAD_EVIDENCE="$OVERHEAD_EVIDENCE"
 
 step "Bias check"
 make bias-check SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
