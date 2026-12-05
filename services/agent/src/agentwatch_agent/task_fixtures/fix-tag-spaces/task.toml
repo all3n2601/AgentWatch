@@ -29,12 +29,12 @@ replace = """
 """
 
 [[patches]]
-id = "replace-double-spaces"
-description = "Lowercase the tag, drop spaces at the ends and replace each double space with one space"
+id = "trim-ends-only"
+description = "Lowercase the tag and remove spaces at either end only, leaving the spaces inside the tag as typed"
 file = "tags.py"
 find = """
     return text.strip().lower()
 """
 replace = """
-    return text.replace("  ", " ").strip().lower()
+    return text.lower().strip()
 """
