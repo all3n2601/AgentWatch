@@ -36,6 +36,8 @@ def test_overhead_alternates_conditions_and_delivers_instrumented_steps(
     run = server.only_run()
     assert sorted(run.steps) == ["overhead-1", "overhead-3"]
     assert report["sampling"]["rounds"] >= 2
+    # Each instrumented repetition's sampler took its final round when it stopped.
+    assert report["sampling"]["final_rounds"] == 2
     assert report["workspace_removed"]
     json.dumps(report)
 
@@ -115,7 +117,16 @@ def test_failed_workload_closes_the_overhead_run_as_failed(
     assert failure.value.closure == "closed"
     run = server.only_run()
     assert (run.state, run.reason) == ("failed", "Overhead measurement failed (RuntimeError)")
-    assert run.steps["overhead-1"].state == "failed"
+    failed = run.steps["overhead-1"]
+    assert failed.state == "failed"
+    # The step ended before its sampler stopped, so the final round follows its finish.
+    entries = [json.loads(line) for line in failure.value.journal.read_text().splitlines()]
+    sample_ticks = [
+        entry["payload"]["tick_ns"]
+        for entry in entries
+        if entry["kind"] == "record" and entry["payload"]["record_type"] == "resource_sample"
+    ]
+    assert max(sample_ticks) >= failed.finished_tick_ns
 
 
 def test_dead_flusher_ends_the_measurement_instead_of_understating_it(

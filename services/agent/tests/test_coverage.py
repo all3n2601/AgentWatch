@@ -521,8 +521,14 @@ def test_report_covers_a_test_double_runner_run(mean_task, server, tmp_path):
         open_gpu=FakeGpu,
     ).run()
     report = coverage_report(outcome.evidence_path.parent)
-    assert report["method"] == "coverage-v5"
+    assert report["method"] == "coverage-v6"
     assert report["run_id"] == str(outcome.run_id)
+    # Every sampled resource's final round comes at or after the last step's finish.
+    assert report["final_round_evidence"] == "recorded"
+    last_finish = max(
+        entry["window"]["finished_tick_ns"] for entry in report["steps"] if entry["window"]
+    )
+    assert all(entry["final_round"]["tick_ns"] >= last_finish for entry in report["sampling"])
     # Thread timing is not deterministic, so the run's length, and with it the number of
     # sampling gaps, varies by machine. Fewer gaps than the declared minimum is `not_evaluated`
     # by design (an unsampled resource is `not_met` regardless); otherwise the run is judged.
@@ -594,13 +600,58 @@ def test_sampling_is_judged_against_the_declared_coverage_limits(tmp_path):
         *on_cadence,
     ]
     report = coverage_report(write_run(tmp_path, records, interval=0.1))
-    assert report["method"] == "coverage-v5"
+    assert report["method"] == "coverage-v6"
     limits = report["sampling_limits"]
     assert limits["verdict"] == "met"
     assert limits["samplers"] == len(report["sampling"]) == 2
     assert limits["measured_gaps"] == 20 and limits["unsampled_resources"] == []
     assert limits["checks"]["interval_median"]["value"] == pytest.approx(0.1)
     assert report["short_steps"] == {"executed": 2, "shorter_than_interval": 1, "share": 0.5}
+    # Runners before agent-runner-v5 took no final round, and their evidence lists none.
+    assert report["final_round_evidence"] == "not_recorded"
+    assert [entry["final_round"] for entry in report["sampling"]] == [None, None]
+
+
+def final_tick(resource_id, tick):
+    return {"resource_id": resource_id, "service_id": "fixture", "clock_id": CLOCK, "tick_ns": tick}
+
+
+def test_a_final_round_is_reported_apart_from_the_sampling_cadence(tmp_path):
+    on_cadence = [sample(tick * 100 * MS, GPU_UTIL, 1) for tick in range(11)] + [
+        sample(tick * 100 * MS, THROTTLED, tick, resource="host-1") for tick in range(11)
+    ]
+    # Each sampler's final round, taken when it stopped after the last step finished.
+    final = [
+        sample(1030 * MS, GPU_UTIL, 1),
+        sample(1040 * MS, THROTTLED, 11, resource="host-1", availability="unavailable"),
+    ]
+    records = [*executed("long", 0, 0, 1020 * MS, resource_id="gpu-1"), *on_cadence, *final]
+    resources = [{"resource_id": rid, "scope": scope} for rid, scope in SAMPLED.items()]
+    sampling = {
+        "resources": resources,
+        "final_round": {
+            "status": "taken",
+            "ticks": [final_tick("host-1", 1040 * MS), final_tick("gpu-1", 1030 * MS)],
+        },
+    }
+    extra = {"resource_sampling": sampling}
+    report = coverage_report(write_run(tmp_path, records, interval=0.1, evidence_extra=extra))
+    assert report["final_round_evidence"] == "recorded"
+    gpu, host = only(report["sampling"], "gpu-1"), only(report["sampling"], "host-1")
+    # Counted on the cadence, the 30 and 40 ms gaps would be early rounds.
+    for entry in (gpu, host):
+        assert (entry["sample_rounds"], entry["early_rounds"], entry["missed_rounds"]) == (11, 0, 0)
+        assert entry["observed_interval_median_seconds"] == pytest.approx(0.1)
+    assert gpu["final_round"] == {
+        "tick_ns": 1030 * MS,
+        "seconds_after_last_scheduled_round": pytest.approx(0.03),
+    }
+    assert host["final_round"]["tick_ns"] == 1040 * MS
+    assert report["sampling_limits"]["verdict"] == "met"
+    assert report["sampling_limits"]["measured_gaps"] == 20
+    # The final reading is an ordinary reading: outside the step's [started, finished) window,
+    # it is the step's first reading at or after its finish.
+    assert steps_by_id(report)["long"]["own"]["rounds_in_window"] == 11
 
 
 def test_a_gap_in_sampling_is_reported_as_not_met(tmp_path):
