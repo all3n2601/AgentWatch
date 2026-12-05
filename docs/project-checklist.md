@@ -970,11 +970,15 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
   task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
   truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
-  `fix-limit-default` (option default of 0 rows instead of 50). Fixture tests fail unpatched and
-  pass only with the documented patch, and searching each task's title ranks its contract
-  document first (`services/agent/tests/test_tasks.py`). Open: no run is recorded on any of the
-  four, their solvability on vLLM with Qwen3-1.7B is not measured, and their train or test
-  assignment is not declared; no split or evaluation contract changed.
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`). Open: no run is recorded on any of the eight, their
+  solvability is not measured (neither an Ollama `qwen3:1.7b` pilot nor vLLM with Qwen3-1.7B),
+  and their train or test assignment is not declared; no split or evaluation contract changed.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.

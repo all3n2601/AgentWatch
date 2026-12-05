@@ -114,13 +114,20 @@ the documented behaviour (found through retrieval) makes the tests pass.
 | `fix-price-rounding` | 2 | 1 | 3 |
 | `fix-duration-hours` | 3 | 2 | 2 |
 | `fix-limit-default` | 3 | 1 | 2 |
+| `fix-password-minimum` | 2 | 1 | 3 |
+| `fix-export-separator` | 3 | 2 | 3 |
+| `fix-rank-ties` | 2 | 2 | 3 |
+| `fix-tag-spaces` | 2 | 1 | 3 |
 
-The last four (added 2026-12-04) widen the task variety for the next replay collection: an
-off-by-one page start, cent rounding, a missing duration unit, and a bad option default. In
-`fix-duration-hours` and `fix-limit-default` the patch changes a file other than the one that
-holds the function under test. They have no recorded runs, and their solvability on vLLM has not
-been measured. Their train or test assignment is not declared on this branch; split-v6
-declares it, and no batch may be recorded on them before that declaration.
+The last eight (added 2026-12-04) widen the task variety for the next replay collection: an
+off-by-one page start, cent rounding, a missing duration unit, a bad option default, an
+exclusive length bound where the documented minimum is inclusive, a wrong default separator,
+tied scores listed in the wrong name order, and inner spaces left uncollapsed. In
+`fix-duration-hours`, `fix-limit-default` and `fix-export-separator` the patch changes a file
+other than the one that holds the function under test. They have no recorded runs, and their
+solvability (on Ollama or vLLM) has not been measured. Their train or test assignment is not
+declared on this branch; split-v6 declares it, and no batch may be recorded on them before that
+declaration.
 
 The prompt and tools are the same for every task, so a task can vary the agent's plan only
 through its own files, and the agent still chooses its own calls. On Ollama `qwen3:1.7b` (GPU,
