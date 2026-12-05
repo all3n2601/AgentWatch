@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_attribution.inputs import MODEL_INPUTS
+from agentwatch_attribution.inputs import (
+    MODEL_INPUTS,
+    MODEL_INPUTS_V2,
+    MODEL_INPUTS_V3,
+    FeatureError,
+)
 from agentwatch_attribution.served_model import (
     CHECK_CODES,
     ServedModel,
@@ -320,6 +325,35 @@ def test_a_v1_booster_behind_a_v2_feature_list_is_model_load_failed(tmp_path: Pa
     error = refusal(pair)
     assert error.check == "model_load_failed"
     assert f"takes 14 features, expected {len(MODEL_INPUTS)}" in str(error)
+
+
+def test_a_20_input_pair_scores_step_features_v3_rows(pair: Pair) -> None:
+    served = load_served_model(*pair)
+    assert served.feature_version == "step-features-v3"
+    assert served.inputs == MODEL_INPUTS == MODEL_INPUTS_V3
+
+
+def test_an_18_input_pair_still_loads_and_scores_step_features_v2_rows(tmp_path: Path) -> None:
+    served = load_served_model(*write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V2))
+    assert served.feature_version == "step-features-v2"
+    assert served.inputs == MODEL_INPUTS_V2
+    # A step-features-v2 row has no model server inputs, and the 18-input pair needs none.
+    [prediction] = served.predict([dict.fromkeys(MODEL_INPUTS_V2, 0.5)])
+    assert set(prediction.calibrated_probabilities) == set(RESOURCE_CLASSES)
+
+
+def test_a_20_input_pair_refuses_a_row_without_the_model_server_inputs(pair: Pair) -> None:
+    served = load_served_model(*pair)
+    with pytest.raises(FeatureError, match="model_server_psi_stall_fraction"):
+        served.predict([dict.fromkeys(MODEL_INPUTS_V2, 0.5)])
+
+
+def test_a_v2_booster_behind_a_v3_feature_list_is_model_load_failed(tmp_path: Path) -> None:
+    pair = write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V2)
+    rewrite(pair[0] / PREPROCESSING, lambda document: document.update(features=list(MODEL_INPUTS)))
+    error = refusal(pair)
+    assert error.check == "model_load_failed"
+    assert f"takes 18 features, expected {len(MODEL_INPUTS_V3)}" in str(error)
 
 
 @pytest.mark.parametrize("key", ["classifier", "regressor"])

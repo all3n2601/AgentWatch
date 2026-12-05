@@ -1,4 +1,5 @@
-"""Synthetic live fixtures joined from isolated PostgreSQL history into step-features-v2 rows."""
+"""Synthetic live fixtures joined from isolated PostgreSQL history into step-features-v2 and
+-v3 rows."""
 
 from uuid import UUID, uuid4
 
@@ -150,3 +151,76 @@ def test_a_late_closing_reading_completes_the_bracket(client, live):
     [late] = late_rows.rows
     assert late.features.cpu_psi_stall_fraction == pytest.approx(0.2)
     assert late.features.cpu_window_seconds == pytest.approx(1.5e-8)
+
+
+SERVER_TARGET = {
+    "resource_id": "model-server",
+    "service_id": "ollama",
+    "resource_class": "inference",
+}
+SERVER_SOME = {"metric": "inference.server_cgroup.cpu.psi.some.total_usec.v1", **SERVER_TARGET}
+SERVER_FULL = {"metric": "inference.server_cgroup.cpu.psi.full.total_usec.v1", **SERVER_TARGET}
+SERVER_READ = {"metric": "inference.server_cgroup.read_seconds.v1", "unit": "seconds"}
+
+
+def model_call_with_server_readings(run: str) -> list[dict]:
+    """A 10-20 ns model call whose server cgroup was read at 8 and 22 ns, each read 0.5 ns long
+    (1 ns of reading in a 14 ns span, within the 10% read-share bound)."""
+    steps = [
+        event(run, **MODEL_CALL),
+        event(run, 1, "running", **MODEL_CALL),
+        event(run, 2, "completed", **MODEL_CALL),
+    ]
+    readings = [
+        sample(run, tick_ns=8, value=1000, unit="microseconds", **SERVER_SOME),
+        sample(run, tick_ns=22, value=1000.007, unit="microseconds", **SERVER_SOME),
+        sample(run, tick_ns=8, value=400, unit="microseconds", **SERVER_FULL),
+        sample(run, tick_ns=22, value=400.0014, unit="microseconds", **SERVER_FULL),
+        sample(run, tick_ns=8, value=5e-10, **SERVER_TARGET, **SERVER_READ),
+        sample(run, tick_ns=22, value=5e-10, **SERVER_TARGET, **SERVER_READ),
+    ]
+    return [*steps, *readings]
+
+
+def test_v3_rows_add_the_model_server_stall_from_the_calls_edge_readings(client, model_run):
+    records = model_call_with_server_readings(model_run)
+    assert post(client, model_run, *records).status_code == 200
+    store, run_id = client.app.state.store, UUID(model_run)
+
+    [v2] = live_feature_rows(store, run_id, INTERVAL_SECONDS).rows
+    [v3] = live_feature_rows(
+        store, run_id, INTERVAL_SECONDS, feature_version="step-features-v3"
+    ).rows
+
+    assert (v2.feature_version, v3.feature_version) == ("step-features-v2", "step-features-v3")
+    # Every v2 feature is unchanged; the server readings are v3's alone.
+    assert v3.features.model_dump(include=set(type(v2.features).model_fields)) == (
+        v2.features.model_dump()
+    )
+    assert v3.features.model_server_psi_stall_fraction == pytest.approx(0.5)  # 7 ns of 14
+    assert v3.features.model_server_psi_full_stall_fraction == pytest.approx(0.1)  # 1.4 of 14
+    readings = [r for r in records if r["record_type"] == "resource_sample"]
+    assert set(v3.model_server_sample_ids) == {UUID(r["sample_id"]) for r in readings}
+
+
+def test_v3_rows_without_server_readings_keep_them_null(client, model_run):
+    steps = model_call_with_server_readings(model_run)[:3]
+    assert post(client, model_run, *steps).status_code == 200
+
+    [row] = live_feature_rows(
+        client.app.state.store,
+        UUID(model_run),
+        INTERVAL_SECONDS,
+        feature_version="step-features-v3",
+    ).rows
+
+    assert row.features.model_server_psi_stall_fraction is None  # never read: null, not zero
+    assert row.features.model_server_psi_full_stall_fraction is None
+    assert row.model_server_sample_ids == []
+
+
+def test_an_unknown_feature_version_is_refused_before_reading_the_run(client, live):
+    with pytest.raises(ValueError, match="no live feature definition 'step-features-v9'"):
+        live_feature_rows(
+            client.app.state.store, UUID(live), INTERVAL_SECONDS, feature_version="step-features-v9"
+        )

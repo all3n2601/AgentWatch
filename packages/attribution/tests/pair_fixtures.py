@@ -16,7 +16,7 @@ from pathlib import Path
 import lightgbm
 import numpy as np
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_attribution.inputs import MODEL_INPUTS, feature_matrix
+from agentwatch_attribution.inputs import MODEL_INPUTS, MODEL_INPUTS_V2, feature_matrix
 
 PREPROCESSING = "preprocessing.json"
 CALIBRATION = "calibration.json"
@@ -34,18 +34,22 @@ PRESSURE_CPU_THRESHOLD = 50.0
 QUEUE_INFERENCE_THRESHOLD = 0.5
 FIXED = {"deterministic": True, "num_threads": 1, "seed": 0, "verbose": -1, "force_col_wise": True}
 SETTINGS = {"learning_rate": 0.3, "num_leaves": 7, "min_data_in_leaf": 5}
-# The step-features-v2 counter inputs (ADR 0020), the last four of MODEL_INPUTS.
-V2_INPUTS = MODEL_INPUTS[-4:]
+# The step-features-v2 counter inputs (ADR 0020), the last four of MODEL_INPUTS_V2.
+V2_INPUTS = MODEL_INPUTS_V2[-4:]
+# The step-features-v3 model server inputs (ADR 0022), the two MODEL_INPUTS adds to them.
+V3_INPUTS = MODEL_INPUTS[len(MODEL_INPUTS_V2) :]
 
 
 def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
     """Generated step rows over MODEL_INPUTS; a quarter have no CPU-pressure reading.
 
-    The step-features-v2 counter inputs come from their own generator, so the draws of the
-    other inputs (and the labels made from them) are the ones they were before v2.
+    The step-features-v2 counter inputs and the step-features-v3 model server inputs each come
+    from their own generator, so the draws of the other inputs (and the labels made from them)
+    are the ones they were before v2.
     """
     rng = np.random.default_rng(seed)
     counters = np.random.default_rng(seed + 1)
+    model_server = np.random.default_rng(seed + 2)
     rows: list[dict[str, object]] = []
     for _ in range(count):
         queue = float(rng.uniform(0.0, 5.0))
@@ -73,6 +77,7 @@ def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
                 "telemetry_coverage": float(rng.uniform(0.0, 1.0)),
             }
             | counter_inputs(counters)
+            | model_server_inputs(model_server)
         )
     return rows
 
@@ -86,6 +91,17 @@ def counter_inputs(rng: np.random.Generator) -> dict[str, object]:
         "cgroup_psi_stall_fraction": float(rng.uniform(0.0, 1.0)),
         "cgroup_cpu_usage_rate": float(rng.uniform(0.0, 4.0)),
         "cpu_window_seconds": float(rng.uniform(0.25, 5.0)),
+    }
+
+
+def model_server_inputs(rng: np.random.Generator) -> dict[str, object]:
+    """step-features-v3 model server inputs; a third of the rows have no reading."""
+    if rng.uniform() < 1 / 3:
+        return dict.fromkeys(V3_INPUTS)
+    some = float(rng.uniform(0.0, 1.0))
+    return {
+        "model_server_psi_stall_fraction": some,
+        "model_server_psi_full_stall_fraction": float(rng.uniform(0.0, some)),
     }
 
 

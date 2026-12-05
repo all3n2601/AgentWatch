@@ -79,6 +79,7 @@ def model_status(state: str = "ready_not_promoted", not_promoted: bool | None = 
         "identity": identity,
         "not_promoted": not_promoted,
         "serving_key": SERVING_KEY,
+        "feature_version": "step-features-v3",
     }
 
 
@@ -318,11 +319,11 @@ def test_the_default_limit_is_the_live_contract_s() -> None:
     contract = tomllib.loads((ROOT / "pipelines/model/evaluation-contract.toml").read_text())
     limit = load_latency_limit()
     assert DEFAULT_CONTRACT == ROOT / "pipelines/model/evaluation-contract.toml"
-    assert limit.contract_version == contract["version"] == "eval-contract-v6"
+    assert limit.contract_version == contract["version"] == "eval-contract-v7"
     assert limit.p95_seconds == contract["overhead"]["max_attribution_latency_p95_seconds"] == 15.0
     # The latency gate counts a report only when its limit_source names the contract.
     assert limit.source == (
-        f"pipelines/model/evaluation-contract.toml (eval-contract-v6) {LIMIT_SOURCE_SUFFIX}"
+        f"pipelines/model/evaluation-contract.toml (eval-contract-v7) {LIMIT_SOURCE_SUFFIX}"
     )
 
 
@@ -332,13 +333,18 @@ def test_a_kept_contract_is_named_when_given() -> None:
     assert limit.source == (
         f"pipelines/model/evaluation-contract-v5.toml (eval-contract-v5) {LIMIT_SOURCE_SUFFIX}"
     )
+    v6 = load_latency_limit(ROOT / "pipelines/model/evaluation-contract-v6.toml")
+    assert (v6.contract_version, v6.p95_seconds) == ("eval-contract-v6", 15.0)
+    assert v6.source == (
+        f"pipelines/model/evaluation-contract-v6.toml (eval-contract-v6) {LIMIT_SOURCE_SUFFIX}"
+    )
 
 
 def test_the_report_names_the_given_contract_and_defaults_to_the_live_one() -> None:
     stub = StubLiveApi(status=model_status("ready_not_promoted", not_promoted=True))
     live = run(stub, FakeClock(), steps=1)
-    assert "(eval-contract-v6)" in live["limit_source"]
-    assert "eval-contract-v6 attribution-latency gate" in live["note"]
+    assert "(eval-contract-v7)" in live["limit_source"]
+    assert "eval-contract-v7 attribution-latency gate" in live["note"]
     stub = StubLiveApi(status=model_status("ready_not_promoted", not_promoted=True))
     kept = run(stub, FakeClock(), steps=1, limit=load_latency_limit(V5_CONTRACT))
     assert kept["limit_source"] == load_latency_limit(V5_CONTRACT).source

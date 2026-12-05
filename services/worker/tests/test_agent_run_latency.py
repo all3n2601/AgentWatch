@@ -88,6 +88,8 @@ def model_status(identity: dict | None = IDENTITY, state: str = "ready_not_promo
         "identity": served,
         "not_promoted": True,
         "serving_key": SERVING_KEY,
+        # The evaluated pair takes the 18 step-features-v2 inputs.
+        "feature_version": "step-features-v2",
     }
 
 
@@ -432,7 +434,7 @@ def test_a_report_naming_the_kept_v5_contract_counts_for_a_v5_calibration_only(
     contract_module = pytest.importorskip("agentwatch_model.contract")
     v5 = contract_module.load_contract(V5_CONTRACT)
     live = contract_module.load_contract(contract_module.DEFAULT_CONTRACT)
-    assert (v5.version, live.version) == ("eval-contract-v5", "eval-contract-v6")
+    assert (v5.version, live.version) == ("eval-contract-v5", "eval-contract-v7")
     gated = {
         key: IDENTITY[key]
         for key in ("training_version", "calibration_version", "classifier_sha256")
@@ -453,7 +455,7 @@ def test_a_report_naming_the_kept_v5_contract_counts_for_a_v5_calibration_only(
     default = measure(StubLiveApi(), FakeLauncher(), runs_per_task=RUNS_FOR_GATE)
 
     assert "(eval-contract-v5)" in kept["limit_source"]
-    assert "(eval-contract-v6)" in default["limit_source"]
+    assert "(eval-contract-v7)" in default["limit_source"]
     passed = judged(kept, v5)
     assert passed["outcome"] == "pass", passed.get("reason")
     for report, contract in ((kept, live), (default, v5)):
@@ -898,17 +900,18 @@ def test_a_run_registered_while_the_agent_starts_belongs_to_that_agent() -> None
     assert report["steps"] == 2
 
 
-def test_the_preflight_takes_an_18_input_step_features_v2_pair_and_refuses_a_14_input_one(
+def test_the_preflight_takes_an_18_or_20_input_pair_and_refuses_a_14_input_one(
     tmp_path: Path,
 ) -> None:
     pair_fixtures = pytest.importorskip("pair_fixtures")
     inputs = pytest.importorskip("agentwatch_attribution.inputs")
-    assert len(inputs.MODEL_INPUTS) == 18
-    current = pair_fixtures.write_synthetic_pair(tmp_path / "v2")
-    preprocessing = json.loads((current[0] / "preprocessing.json").read_text())
-    assert preprocessing["features"] == list(inputs.MODEL_INPUTS)
-    assert set(pair_identity(*current)) == set(agent_run_latency.PAIR_IDENTITY_FIELDS)
+    assert (len(inputs.MODEL_INPUTS_V2), len(inputs.MODEL_INPUTS_V3)) == (18, 20)
+    for version, served in (("v2", inputs.MODEL_INPUTS_V2), ("v3", inputs.MODEL_INPUTS_V3)):
+        current = pair_fixtures.write_synthetic_pair(tmp_path / version, inputs=served)
+        preprocessing = json.loads((current[0] / "preprocessing.json").read_text())
+        assert preprocessing["features"] == list(served)
+        assert set(pair_identity(*current)) == set(agent_run_latency.PAIR_IDENTITY_FIELDS)
 
-    older = pair_fixtures.write_synthetic_pair(tmp_path / "v1", inputs=inputs.MODEL_INPUTS[:-4])
+    older = pair_fixtures.write_synthetic_pair(tmp_path / "v1", inputs=inputs.MODEL_INPUTS_V2[:-4])
     with pytest.raises(NotStarted, match="features_mismatch"):
         pair_identity(*older)

@@ -19,8 +19,9 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2
 from agentwatch_attribution.rules import Rules, load_rules
-from agentwatch_features import FEATURE_VERSION_V2, FeatureRow
+from agentwatch_features import FEATURE_VERSION_V2, FEATURE_VERSION_V3, FeatureRow
 from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
@@ -107,6 +108,23 @@ def ready(tmp_path: Path) -> ModelService:
     return service
 
 
+@pytest.fixture
+def ready_v2(tmp_path: Path) -> ModelService:
+    """An 18-input pair, trained on steps-v1.4 (step-features-v2) rows."""
+    candidates, calibration = write_synthetic_pair(
+        tmp_path / "v2", blocks_promotion=True, inputs=MODEL_INPUTS_V2
+    )
+    service = ModelService.from_environ(
+        {
+            "AGENTWATCH_MODEL_CANDIDATES_DIR": str(candidates),
+            "AGENTWATCH_MODEL_CALIBRATION_DIR": str(calibration),
+            "AGENTWATCH_ALLOW_UNPROMOTED_MODEL": "1",
+        }
+    )
+    assert service.status.state == "ready_not_promoted"
+    return service
+
+
 def store_of(client: TestClient) -> RunStore:
     store = client.app.state.store
     assert isinstance(store, RunStore)
@@ -174,7 +192,8 @@ def test_terminal_step_gets_one_row_with_rules_and_unavailable_model(
 
     [row] = stored(client, live)
     assert row["step_id"] == "tool-1"
-    assert row["feature_version"] == FEATURE_VERSION_V2
+    # No pair is served, so the rules verdict is stored beside the current definition.
+    assert row["feature_version"] == FEATURE_VERSION_V3
     assert row["serving_key"] == attribution.serving_key
     assert row["evidence_changed"] is False
     assert row["step_terminal_received_at"] == received_at(client, steps[-1]["event_id"])
@@ -391,6 +410,47 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
         assert [a["sequence"] for a in current] == [current_row["sequence"]]
 
 
+def test_the_feature_version_is_the_served_pairs_or_the_current_one_without_a_pair(
+    client: TestClient,
+    rules: Rules,
+    unavailable: ModelService,
+    ready: ModelService,
+    ready_v2: ModelService,
+) -> None:
+    by_model = {
+        "none": attribution_for(client, rules, unavailable),
+        "20 inputs": attribution_for(client, rules, ready),
+        "18 inputs": attribution_for(client, rules, ready_v2),
+    }
+    assert {name: store.feature_version for name, store in by_model.items()} == {
+        "none": FEATURE_VERSION_V3,
+        "20 inputs": FEATURE_VERSION_V3,
+        "18 inputs": FEATURE_VERSION_V2,
+    }
+    for store in by_model.values():
+        assert store.model_status()["feature_version"] == store.feature_version
+
+
+def test_an_18_input_pair_appends_step_features_v2_rows_beside_the_rules_only_rows(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready_v2: ModelService
+) -> None:
+    finish_step(client, live)
+    assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 1
+    served = attribution_for(client, rules, ready_v2)
+    assert served.attribute_run(UUID(live)) == 1
+
+    rules_only, scored = stored(client, live)
+    assert (rules_only["feature_version"], scored["feature_version"]) == (
+        FEATURE_VERSION_V3,
+        FEATURE_VERSION_V2,
+    )
+    assert scored["serving_key"] == served.serving_key != rules_only["serving_key"]
+    assert scored["record"]["feature_version"] == FEATURE_VERSION_V2
+    assert model_of(scored["record"])["outcome"] in {"predicted", "abstained"}
+    # A second pass under the same pair writes nothing new.
+    assert served.attribute_run(UUID(live)) == 0
+
+
 def test_page_cursor_and_limit(
     client: TestClient, live: str, rules: Rules, unavailable: ModelService
 ) -> None:
@@ -408,6 +468,7 @@ def test_page_cursor_and_limit(
         "identity": None,
         "not_promoted": None,
         "serving_key": attribution.serving_key,
+        "feature_version": FEATURE_VERSION_V3,
     }
     assert [a["sequence"] for a in first["attributions"]] == sequences[:2]
     assert all(set(a) == ATTRIBUTION_KEYS for a in first["attributions"])
@@ -923,7 +984,9 @@ def test_evidence_flag_takes_no_lock_on_the_run_row_but_an_insert_does(
     finish_step(client, live, "tool-2")
     attribution = attribution_for(client, rules, unavailable)
     store = store_of(client)
-    tool_1, tool_2 = live_feature_rows(store, UUID(live), None).rows
+    tool_1, tool_2 = live_feature_rows(
+        store, UUID(live), None, feature_version=attribution.feature_version
+    ).rows
     record = attribution_store.build_attribution(
         tool_1, "completed", rules, unavailable.status, unavailable.served
     )
