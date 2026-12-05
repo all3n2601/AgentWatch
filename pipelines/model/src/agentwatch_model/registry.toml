@@ -5,7 +5,7 @@
 # failed bias check on test, and not blocking promotion), was scored on the same split and dataset
 # as the champion, and its test macro F1 is at least the champion's minus max_macro_f1_drop.
 # Otherwise the champion is kept: that is the rollback. While every model blocks promotion
-# (contract gates not evaluated), no version is champion.
+# (a contract gate that does not pass), no version is champion.
 version = "registry-v2"
 model_name = "agentwatch-attribution"
 max_macro_f1_drop = 0.0

@@ -62,6 +62,15 @@ after the response; a read attributes any terminal step still lacking a row. Row
 append-only. Field meanings, cursors and the late-sample flag are in
 [live ingestion](live-ingestion.md#attribution).
 
+**Runs attributed before `step-features-v2`.** The worker now stores `step-features-v2` rows
+only, and a step's row is looked up by feature version and serving key. So a saved run that
+holds only `step-features-v1` rows gains one `step-features-v2` row per terminal step at its
+next attribution read (or the next ingest pass), as it would after any change of serving key.
+Its `step-features-v1` rows are never rewritten, re-audited or removed and keep their
+`sequence`, so a poller's cursor stays valid and the new rows come after them; later reads add
+nothing. The page returns both, each with its `feature_version`
+(`test_a_saved_run_with_only_step_features_v1_rows_gains_one_v2_row_per_step`, PostgreSQL).
+
 ## Measuring step completion to visible attribution
 
 `agentwatch_worker.attribution_latency` drives a synthetic workload through a running worker's
@@ -114,8 +123,9 @@ Declared on 2026-11-18 (UTC), committed before any measurement run.
 
 - **Statistic and limit.** Nearest-rank p95 of client latency over every step of a run (poll
   interval included), against `max_attribution_latency_p95_seconds = 15.0` from
-  `pipelines/model/evaluation-contract.toml` (`eval-contract-v3`, the "95th percentile time from
-  step completion to a visible attribution"). A run is within the limit only if p95 is at most
+  `pipelines/model/evaluation-contract.toml` (now `eval-contract-v4`; `eval-contract-v3` when
+  this was declared, with the same 15.0 s value; the "95th percentile time from step completion
+  to a visible attribution"). A run is within the limit only if p95 is at most
   15.0 s and every step became visible within the timeout; a step never visible makes the run
   inconclusive.
 - **Model pair.** The synthetic test pair (`write_synthetic_pair` from

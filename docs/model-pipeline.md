@@ -15,9 +15,12 @@ make model-pipeline-run     # outputs, figures and the MLflow database in .data/
 [`pipelines/model/run_pipeline.sh`](../pipelines/model/run_pipeline.sh), stopping at the first
 failure:
 
-1. `make pull-dataset TARGET=data/datasets`: dataset v1 from the public DVC remote (no login).
-2. Rebuild `split-v3` from the release and check its SHA-256 against the evaluated split
-   (`32488a94…`); a different file stops the run.
+1. `make pull-dataset TARGET=data/datasets`: dataset v4 (`steps-v1.4+0281b301593d`) from the
+   public DVC remote (no login).
+2. Rebuild `split-v5` from the release under `eval-contract-v5` and check its SHA-256 against
+   the evaluated split (`5d8287dc…`); a different file stops the run. The model's 18 inputs
+   include the `step-features-v2` counter features, which only `steps-v1.4` releases hold;
+   until this change the pipeline trained on dataset v1's `split-v3`.
 3. `make train-candidates`, `make calibrate`, `make bias-check`, `make model-analysis` on that
    split, with the packaged settings (`training.toml`, `calibration.toml`, `bias.toml`).
 4. `make register-model`: push the model to the registry.
@@ -51,8 +54,9 @@ follows [`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)
   reason in `.data/registry/registration.json`. `make rollback-model` points `champion` back at
   the version it replaced.
 
-While every model blocks promotion (four contract gates are `not_evaluated`), no version is
-`champion`; `candidate` is the newest evaluated model. Serving must refuse versions tagged
+While every model blocks promotion (a contract gate does not pass: the image gives
+`make calibrate` no overhead verdict or latency report, so those two gates stay
+`not_evaluated`), no version is `champion`; `candidate` is the newest evaluated model. Serving must refuse versions tagged
 `blocks_promotion = true` ([serving contract](model-serving-contract.md)).
 
 A registered version's `source` is where its artifacts were logged: inside the image that is
