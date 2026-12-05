@@ -79,25 +79,24 @@ PROTOCOL_V2_MEASUREMENTS = [
 COMMITTED_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-04"
 
 
-def test_the_committed_declaration_accepts_protocol_v2s_three_measurements(contract):
+def test_the_committed_declaration_requires_protocol_v2s_measurements_and_accepts_none(contract):
+    """overhead-evidence-v6 is for eval-contract-v6; the v5 acceptances do not carry over."""
     selection = load_overhead_selection(DEFAULT_OVERHEAD_EVIDENCE)
-    assert selection.version == "overhead-evidence-v5"
-    assert selection.evaluation_contract == contract.version
+    assert selection.version == "overhead-evidence-v6" and selection.accepted == ()
+    assert selection.evaluation_contract == contract.version == "eval-contract-v6"
     assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v2"
     required = [(need.protocol, need.host_label) for need in selection.required]
     assert required == PROTOCOL_V2_MEASUREMENTS
-    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
-    # Declared but not given: nothing is counted.
     gate = overhead_gate(contract, selection, [])
-    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
-    # The committed verdict files are the accepted ones, and together they pass.
+    assert gate["outcome"] == "not_evaluated"
+    assert gate["missing"] == [f"{protocol} on {host}" for protocol, host in required]
+    assert gate["reason"].startswith(f"no accepted verdict for agent-overhead-v1 on {LAPTOP}")
+    # The verdicts overhead-evidence-v5 accepted for eval-contract-v5 are given but not counted.
     files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
     assert len(files) == 3
-    assert gate_passes(overhead_gate(contract, selection, files))
-
-
-def gate_passes(gate: dict) -> bool:
-    return gate["outcome"] == "pass" and gate["missing"] == [] and gate["undeclared_files"] == []
+    given = overhead_gate(contract, selection, files)
+    assert given["outcome"] == "not_evaluated" and given["verdicts"] == []
+    assert given["undeclared_files"] == sorted(path.name for path in files)
 
 
 def test_a_declaration_that_requires_nothing_never_passes(tmp_path, contract):

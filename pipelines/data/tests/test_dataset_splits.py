@@ -25,6 +25,7 @@ from agentwatch_data.splits import (
     SplitError,
     assign,
     check_compatibility,
+    checks_key,
     class_balance,
     describe,
     design_encoding,
@@ -44,15 +45,18 @@ from dataset_fixtures import make_result, write_run
 from replay_fixtures import write_experiment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-# The live contract is eval-contract-v5 (split-v5). split-v4 and split-v3 behavior is tested with
-# the kept eval-contract-v4 and eval-contract-v3 files, split-v2 with eval-contract-v2, and
+# The live contract is eval-contract-v6 (split-v6). split-v5, split-v4 and split-v3 behavior is
+# tested with the kept eval-contract-v5, v4 and v3 files, split-v2 with eval-contract-v2, and
 # split-v1 with eval-contract-v1 and the steps.pbtxt frozen schema it was validated against.
 CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v2.toml"
 V1 = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v1.toml"
 V3_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v3.toml"
 V4_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v4.toml"
-# The live contract (eval-contract-v5, split-v5) splits the step-features-v2 rows of steps-v1.4.
+V5_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v5.toml"
+# The live contract (eval-contract-v6, split-v6) splits the step-features-v2 rows of steps-v1.4,
+# as the kept eval-contract-v5 (split-v5) does.
 LIVE_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+STEP_FEATURES_V2_CONTRACTS = [V5_CONTRACT, LIVE_CONTRACT]
 FROZEN = REPOSITORY / "pipelines" / "validation" / "schema" / "steps.pbtxt"
 FROZEN_V1_3 = REPOSITORY / "pipelines" / "validation" / "schema" / "steps-v1.3.pbtxt"
 GOLDEN = Path(__file__).parent / "fixtures"
@@ -1217,10 +1221,19 @@ def test_a_split_v2_file_read_with_the_v3_contract_names_the_contract_to_pass(v1
         load_split(result.path, "train", V3_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
-def test_a_split_v5_file_read_with_the_v2_contract_is_refused(v3_release):
-    result = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
-    with pytest.raises(SplitError, match="made with eval-contract-v5 .*pass the eval-contract-v5"):
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_a_split_v5_or_v6_file_read_with_the_v2_contract_is_refused(v3_release, contract):
+    version = load_contract(contract).version
+    result = make_split(v3_release, contract, FROZEN_V1_3)
+    with pytest.raises(SplitError, match=f"made with {version} .*pass the {version}"):
         load_split(result.path, "train", CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
+
+
+def test_a_split_v5_file_read_with_the_live_contract_names_eval_contract_v5(v3_release):
+    """The evaluated split-v5 is read with the kept v5 file, as run_pipeline.sh does."""
+    result = make_split(v3_release, V5_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(SplitError, match="made with eval-contract-v5 .*pass the eval-contract-v5"):
+        load_split(result.path, "train", LIVE_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
 
 
 def copied_contract(tmp_path: Path) -> Path:
@@ -1531,26 +1544,29 @@ def v3_release(tmp_path):
     return validated_release(store, tmp_path / "datasets")
 
 
-def test_split_v5_fills_validation_and_leaves_out_other_features(v3_release):
-    """split-v3's rules, as split-v5 applies them to the step-features-v2 rows of steps-v1.4."""
-    result = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_split_v5_and_v6_fill_validation_and_leave_out_other_features(v3_release, contract):
+    """split-v3's rules, as split-v5 and split-v6 apply them to steps-v1.4's v2 rows.
+
+    The release holds none of split-v6's new test tasks, so split-v6 places it as split-v5 does.
+    """
+    method = load_contract(contract).method
+    result = make_split(v3_release, contract, FROZEN_V1_3)
     split = result.split
-    assert split["split_id"].startswith("split-v5+") and split["split_method"] == "split-v5"
+    assert split["split_id"].startswith(f"{method}+") and split["split_method"] == method
     # The golden coding run has steps-v1.2 features, so it is in no split.
     assert split["groups"] == {"fix-mean-empty": "train", "fix-window-count": "test"}
-    checks = split["split_v5_checks"]
+    checks = split[checks_key(method)]
     assert set(checks["excluded_feature_versions"]) == {"steps-v1.2"}
     assert checks["excluded_feature_versions"]["steps-v1.2"]["rows"] > 0
     assert checks["held_out_evaluation"]["rows"] == 0
     assert checks["independence"]["status"] == "passed"
     # Neither held-out method has a step-features-v2 row, which the split records honestly.
     assert checks["held_out"]["status"] == "not_met"
-    assert split["assignment"]["version"] == "split-v5"
+    assert split["assignment"]["version"] == method
     assert "split_v2_checks" not in split and "split_v3_checks" not in split
     rows = {
-        name: load_split(
-            result.path, name, LIVE_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True
-        )
+        name: load_split(result.path, name, contract, FROZEN_V1_3, allow_unchecked_leakage=True)
         for name in ("train", "validation", "test")
     }
     assert {row["plan_sha256"] for row in rows["validation"]} == {VALIDATION_PLAN}
@@ -1571,30 +1587,37 @@ def test_split_v3_and_v4_refuse_a_release_without_step_features_v1_rows(v3_relea
     assert not (v3_release.parent / "splits").exists()
 
 
-def test_split_v5_refuses_a_steps_v1_3_release(tmp_path):
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_split_v5_and_v6_refuse_a_steps_v1_3_release(tmp_path, contract):
     """The stored steps-v1.3 release fails the contract's schema check before any split."""
+    version = load_contract(contract).version
     release = stored_release(tmp_path, V1_3_GOLDEN)
-    with pytest.raises(SplitError, match="Schema steps-v1.3 is not accepted by eval-contract-v5"):
-        make_split(release, LIVE_CONTRACT, FROZEN)
+    with pytest.raises(SplitError, match=f"Schema steps-v1.3 is not accepted by {version}"):
+        make_split(release, contract, FROZEN)
 
 
-def test_a_release_without_split_feature_rows_is_refused_by_name():
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_a_release_without_split_feature_rows_is_refused_by_name(contract):
+    method = load_contract(contract).method
     rows = [{"feature_version": "steps-v1.2", "task_group": "t", "run_id": "r"}]
-    with pytest.raises(SplitError, match=r"split-v5 splits only step-features-v2 rows"):
-        members_for(rows, load_contract(LIVE_CONTRACT))
+    with pytest.raises(SplitError, match=rf"{method} splits only step-features-v2 rows"):
+        members_for(rows, load_contract(contract))
 
 
-def test_split_v5_is_reused_and_verified_by_load_split(v3_release):
-    first = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
-    again = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_split_v5_and_v6_are_reused_and_verified_by_load_split(v3_release, contract):
+    first = make_split(v3_release, contract, FROZEN_V1_3)
+    again = make_split(v3_release, contract, FROZEN_V1_3)
     assert again.reused and again.path == first.path
     assert read_split_file(first.path)["split_id"] == first.split["split_id"]
 
 
-def test_the_cli_prints_the_split_v5_checks(v3_release, capsys):
-    arguments = ["--release", str(v3_release), "--contract", str(LIVE_CONTRACT)]
+@pytest.mark.parametrize("contract", STEP_FEATURES_V2_CONTRACTS)
+def test_the_cli_prints_the_split_v5_and_v6_checks(v3_release, capsys, contract):
+    method = load_contract(contract).method
+    arguments = ["--release", str(v3_release), "--contract", str(contract)]
     assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0
     output = capsys.readouterr().out
-    assert "held-out methods (split-v5): not_met" in output
+    assert f"held-out methods ({method}): not_met" in output
     assert "left out (other feature definitions): steps-v1.2" in output
     assert "held-out evaluation set: 0 rows" in output
