@@ -1394,6 +1394,40 @@ frozen evaluation sets without tuning against them.
   with synthetic fixtures: the same targeted tests plus the worker's agent-run latency tests and
   `deploy/diagnostics/tests/test_real_pair_attribution_latency.py`, 2,245 passed, none skipped;
   Ruff check and format clean.
+
+  **2026-12-05, first `split-v6` model (evaluation 2 of the shared budget; 3 left).**
+
+  - **Recording.** `replay-batch-20261205` used the 8 second-set tasks, 4 rounds and 384
+    experiments on GPU Ollama `qwen3:1.7b`, with `agent-runner-v5` (final sample at run close).
+    - It was declared before recording, with a count-only stop rule.
+    - All 384 ran their 14 replays. 363 passed every check.
+    - 21 failed only `stable_baseline` (16 of them with 16 CPU workers). They were kept and are
+      rejected by the build.
+  - **Dataset v5.** Release `steps-v1.4+5b53b93abed8` has 79,416 rows and 1,268 rejections, from
+    778 evidence entries (384 new).
+    - The TFDV gate passed, and a second build was identical.
+    - Every new source run recorded a final sampling round.
+    - The split is `split-v6+ae8fa086c3b4`: train 41,899 rows, validation 12,857, test 24,310 in
+      5 task groups. Leakage, class balance and independence passed.
+  - **Model.** `training-v3+71c4dd58` with `calibration-v1+08119e78`.
+    - Macro F1 0.908 on test, against 0.209 for the rules.
+    - F1 on unseen test tasks ranged from 0.881 to 0.984. The two new test tasks scored 0.930
+      (`fix-page-offset`) and 0.911 (`fix-duration-hours`).
+    - Recall on the held-out prefill flood was 0.96. No bias slice was flagged.
+    - Its weakest class is `cpu_sandbox`, with recall 0.74 to 0.86 per test task.
+  - **Evidence and promotion.**
+    - The real-pair latency report (vLLM `cfg-default`, `eval-contract-v6`, code `ca295d4`) has
+      p95 1.76 s over 203 steps, with no step never visible.
+    - The overhead gate uses the three protocol v4 verdicts accepted in `overhead-evidence-v7`.
+    - The final calibration passes all 11 gates, so promotion is not blocked.
+  - **Registration.** Registered as `agentwatch-attribution` version 1 in the local registry
+    that stands in for GCP, as champion. That registry is new, so the model was not compared
+    with the 2026-12-04 model, which was judged under `eval-contract-v5`.
+  - **Where the outputs are.** In the operator's
+    `.data/eval-2-split-v6-ae8fa086c3b4/`, not committed.
+  - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
+    entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
+    `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol
