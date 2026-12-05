@@ -374,6 +374,31 @@ These can be completed before adding an agent.
   1.05 to 9.79 s), which only the `interval_max` check flags. The series differ in several host
   conditions, so the cause is not isolated. `agent-overhead-v1` coverage `not_evaluated` (0 gaps),
   as the protocol expects. Open: full-run coverage on other hosts.
+- [ ] Give every step a resource sample at or after its finish. 2026-12-04 (branch
+  `feature/final-sample-at-run-close`, PR #135): the sampler thread
+  stopped at run close without another round, so a step finishing in the run's last interval
+  had no later reading. A read-only check of the recorded journals in the split-v4 evidence
+  store found 4,930 of 18,920 executed tool steps finishing after their run's last sample, by
+  up to 0.42 s (in one replay, `verify-tests` finished at tick 1.726 s and the last of 7 rounds
+  was at 1.654 s, with a 0.25 s interval). `agent-runner-v5`: stopping a sampler now takes one
+  final round of every probe after every step has ended and before the run's close is
+  recorded, in `run`, `experiment` replays, sweeps (through the runner), `overhead` (a failed
+  or cancelled repetition now ends its step before the sampler stops) and `sampling-overhead`.
+  The final round emits ordinary measured or unavailable records; evidence reports it under
+  `resource_sampling.final_round`, and `coverage-v6` and the interval summaries keep it out of
+  the cadence statistics. Regression tests: `services/agent/tests/test_resources.py` (final
+  round after the last finish, cadence exclusion, unavailable probe, idempotent stop, failed
+  thread or final round), `test_runner.py` (completed, failed and cancelled runs),
+  `test_overhead.py` and `test_coverage.py`; 1,371 agent tests passed in WSL. 2026-12-05
+  (recording): `replay-batch-20261205` recorded 384 experiments with this runner, and every
+  source run recorded a final sampling round (the recording is described in PR #138). This
+  changes instrumentation, so the instrumentation overhead had to be re-measured before any
+  model trained on data recorded with `agent-runner-v5` can be promoted; earlier overhead
+  results do not cover the final round. Protocol v3 was declared for that and ended
+  inconclusive for GPU Ollama; the re-measurement is judged under
+  `instrumentation-overhead-acceptance-v4` (declared in PR #137, accepted in PR #138), which
+  that PR reports as within budget. Open: those protocol PRs are not merged, so this is not yet
+  promotion evidence.
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -448,19 +473,31 @@ These can be completed before adding an agent.
   the GPU, coverage of the 2026-11-24 GPU vLLM attempts, other hosts, live delivery under
   sustained sampling, and a protocol rule for when a change in host conditions allows a new
   series.
-  2026-12-04 (branch `feature/overhead-protocol-v2`, local, not pushed):
+  2026-12-04 (branch `feature/overhead-protocol-v2`, PR #128, open):
   [protocol `instrumentation-overhead-acceptance-v2`](instrumentation-overhead-protocol-v2.md),
-  declared by Benoy before any measurement under it. It keeps v1's budget, decision rule and
-  coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM sampling
-  on the laptop to all be `within_budget`, restarts the attempt count, and declares the host
-  conditions; a deviated attempt cannot count. `overhead_verdict` now records the acceptance
-  protocol. No v2 measurement yet.
-  2026-12-04 (same branch, local, review fixes): `--acceptance-protocol` (`make overhead-verdict
+  declared before any measurement under it, proposed by Benoy and accepted only through
+  approval of PR #128 by all3n2601 and r7bb (not yet given). It keeps v1's budget, decision
+  rule and coverage limits. It requires per-step (`agent-overhead-v1`), GPU Ollama and GPU vLLM
+  sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
+  the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
+  acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
+  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
+  2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
   group `deviated: true` (`test_overhead_verdict.py`, 70 passed in WSL Ubuntu; the earlier "60
   passed" was wrong, the file then held 59 tests). The gate that reads these verdicts is on
   `feature/evaluate-promotion-gates`, which merges first.
+  2026-12-05 (same branch, PR #128 review fixes): the v2 doc names who proposed it and who
+  accepts it and its verdicts, lists every change since the declaration commit, and adds dated
+  clarifications that loosen nothing: measurement 2's ten-metric probe set with NVML opened,
+  every launched attempt counting whatever its probe set, infrastructure failure versus crash,
+  failed host checks and stopped attempts, measurement 3's DCGM/GPM choice recorded and kept the
+  same, and v2 neither confirming nor replacing v1. `overhead_verdict` does not enforce the probe
+  sets; acceptors check them. `evaluate()`'s `protocol` is now a required keyword argument
+  (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
+  the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
+  that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
@@ -664,8 +701,8 @@ API interruption, and cancellation preserve a coherent lifecycle and readable ev
   source of held-out-method rows. `agentwatch_agent experiment --inference-method prefill-flood`
   runs the flood as a replay experiment's inference injector, so its rows carry
   `prefill-flood-openai-chat-v1` with `step-features-v1` features. It needs the vLLM backend, a
-  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even`;
-  `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
+  task in the live split assignment's test task groups (`fix-window-count`, `fix-median-even` and,
+  from split-v4, `fix-config-precedence`; `PREFILL_TEST_TASK_GROUPS`, pinned to the assignment the live contract selects) and at least
   512 prompt tokens, and refuses the other method's injector settings; `experiment.json` records
   the versioned method ID (`services/agent/tests/test_experiment.py`; `services/agent/tests`
   1,375 passed, 5 skipped in WSL Ubuntu; Ruff clean). `prefill-batch-20261204` was recorded with this branch
@@ -1028,6 +1065,23 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   (`test_replay_store.py`; every line of the 220 stored files is one). The documented commands
   for the frozen M03/M04 pair now pass the `eval-contract-v3` file, since the default contract
   is v4 ([model training](model-training.md#running-it)).
+  2026-12-04 (local, `feature/agent-tasks-second-set`): four more tasks, revision 1, to widen
+  task variety: `fix-page-offset` (page start off by one), `fix-price-rounding` (cents
+  truncated instead of rounded half up), `fix-duration-hours` (hours unit missing) and
+  `fix-limit-default` (option default of 0 rows instead of 50); then four more, also revision 1:
+  `fix-password-minimum` (exclusive length bound where the documented minimum is inclusive),
+  `fix-export-separator` (default separator `;` instead of `,`, fixed in the settings file),
+  `fix-rank-ties` (tied scores listed by name Z to A instead of A to Z) and `fix-tag-spaces`
+  (inner runs of spaces not collapsed). Fixture tests fail unpatched and pass only with the
+  documented patch, and searching each task's title ranks its contract document first
+  (`services/agent/tests/test_tasks.py`; for the two one-document tasks this shows only that the
+  contract is found). 2026-12-05: a task-development pilot on Ollama `qwen3:1.7b` (5 runs per
+  task, not evidence) passed all eight 5 of 5. Four of them first needed revised wording, since
+  the model chose a wrong patch; `services/agent/README.md` lists each revision. 2026-12-05
+  (recording): `replay-batch-20261205` recorded all eight, 4 rounds and 384 experiments on GPU
+  Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
+  recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
+  vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -1136,29 +1190,48 @@ frozen evaluation sets without tuning against them.
   mostly missing in train too. The held-out model calls are slower than the train steps (median
   `execution_seconds` 0.71 s against 0.15 s) but almost all lie inside the train range (0.8% above
   its maximum). The effect of either on the held-out misses was not tested.
-  2026-12-04 (branch `feature/evaluate-promotion-gates`, local and unmerged, no PR): the four
-  promotion gates that were always `not_evaluated` are now evaluated
-  ([evaluation contract](evaluation-contract.md#generalization-and-evidence-gates)); no
-  contract value or version changed. `make train-candidates` judges unseen tasks and the
-  contract's held-out-injection-method count on the split's rows, read generically from
-  `task_group`/`task_id` and `injection_method`, with per-test-group and per-method metrics
-  reported, not gated. `make calibrate` judges instrumentation overhead from the A07 verdicts
-  that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v1`) accepts, checked by
-  SHA-256, host label, protocol, optimization contract and budget, and attribution latency from
-  one `attribution-latency-v1` report given with its SHA-256 that names this contract and
-  measured the calibrated pair. The declaration is committed empty: which verdicts count was
-  Benoy's open decision, and he decided it on 2026-12-04 (`b3c5055`): strict, so only a verdict
-  measured within its protocol with no deviation counts; none recorded so far qualifies, and
-  overhead stays `not_evaluated`. On data shaped like dataset v1 (one
-  training and one test task group, no held-out-method row) unseen tasks is `inconclusive`,
-  held-out method `fail`, and promotion stays blocked
-  (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun on dataset
-  v1 itself. Verified in WSL Ubuntu with synthetic fixtures only:
-  `pipelines/model/tests pipelines/data/tests` 1,939 passed (LightGBM tests included);
-  `tests/contract`, `packages/attribution/tests` and the worker latency tests 180 passed, 5
-  skipped (DVC data not pulled, no test database); Ruff check and format clean. Open: a latency
-  report of a real calibrated pair, more than one task group in test and in training, and
-  held-out-method rows in a release.
+  2026-12-04, review fixes 2026-12-05 (PR #127, `feature/evaluate-promotion-gates`): the four
+  promotion gates that were always `not_evaluated` are now evaluated ([evaluation
+  contract](evaluation-contract.md#generalization-and-evidence-gates)); no contract value or
+  version changed. `make train-candidates` judges unseen tasks (a disjointness check, which its
+  `check` field states) and the contract's held-out-injection-method count on the split's rows,
+  read generically from `task_group`/`task_id` and `injection_method`, with per-test-group and
+  per-method metrics reported, not gated. `make calibrate` judges instrumentation overhead from
+  the A07 verdicts that `pipelines/model/overhead-evidence.toml` (`overhead-evidence-v3`) accepts,
+  and attribution latency from one `attribution-latency-v1` report given with its SHA-256. The
+  declaration names the acceptance protocol verdicts must record
+  (`instrumentation-overhead-acceptance-v2`) and `required`, protocol v2's three measurements on
+  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
+  `within_budget` with no deviated attempt, fails on any `over_budget`, lists what is missing
+  otherwise, and never passes on a declaration that requires nothing. Each accepted entry's
+  `reason` must say the verdict holds every attempt for its protocol and host, or name the
+  attempts it leaves out (checked in review, not by the gate). It accepts nothing under the strict
+  rule (only a verdict within its protocol with no deviation counts; none recorded so far
+  qualifies), so overhead stays `not_evaluated`. The strict rule was proposed by Benoy Joseph
+  (benoyj20); it is accepted only through approval of PR #127 by the repository owner and sole
+  CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb), and until both
+  approve it is a proposal. The latency report counts only when it names this contract and limit,
+  measured the calibrated pair (identity values must be nonempty strings), has
+  `synthetic_workload: false` and records `status: completed`, with at least `MIN_LATENCY_STEPS` =
+  30 steps (declared 2026-12-04 before any real-pair measurement, reused from `bias-v1`'s minimum
+  slice size; a floor, not a confidence bound), and with `model_states_seen` exactly the final
+  ready state. The only report generator here is synthetic, so the latency gate cannot pass on
+  this PR's tools; the committed synthetic-pair reports count for no pair. Malformed `groups`,
+  `model_states_seen`, `serving_key_changed` or never-visible counts give `not_evaluated` with the
+  reason instead of a crash; `held_out_injection_methods` must be at least 1; a `not_evaluated`
+  generalization gate is carried without the metrics note; `LATENCY_SHA256` without
+  `LATENCY_REPORT` exits 2. On data shaped like dataset v1 (one training and one test task group,
+  no held-out-method row) unseen tasks is `inconclusive`, held-out method `fail`, and promotion
+  stays blocked (`test_dataset_v1_shaped_data_still_blocks_promotion`); the pipeline was not rerun
+  on dataset v1 itself. History: the declaration was first committed as `overhead-evidence-v1`,
+  requiring and accepting nothing; v2 added the acceptance protocol and the required measurements
+  before any verdict was accepted. Verified in WSL Ubuntu with synthetic fixtures only:
+  `pipelines/model` 660 passed on 2026-12-05 (LightGBM tests included); Ruff check and format
+  clean. Open: the overhead verdicts themselves, measured under protocol v2; a latency report of
+  real agent runs on a real calibrated pair, and a committed record of which latency run counts
+  (deferred: no real-run report exists in PR #127 to declare, and which run counts belongs with
+  PR #132's real-pair measurement); more than one task group in test and in training;
+  held-out-method rows in a release; approval of the strict rule as above.
   2026-12-04 (branch `feature/step-features-v2`, local and unmerged, no PR): evaluation 1 on
   dataset v3 (`steps-v1.3+9e9fc3e93ff8`, `split-v4+4191d0481638`) passed nine contract gates but
   failed the bias check. The `cpu_sandbox` weakness was first seen on test (test recall 0.27,
@@ -1171,7 +1244,7 @@ frozen evaluation sets without tuning against them.
   clock and metric only, computed from counters every journal since October 25 already
   records. Added `steps-v1.4` (four FEATURE columns, `contracts/steps-v1.4.json`,
   `steps-v1.4.pbtxt` frozen from the golden fixture release), `split-v5` and `eval-contract-v5`
-  (`eval-contract-v4` kept, `cea1ed2a`), `overhead-evidence-v3` (still empty), 18
+  (`eval-contract-v4` kept, `cea1ed2a`), `overhead-evidence-v4` (still empty; it names the acceptance protocol and the three required measurements), 18
   `MODEL_INPUTS`, and worker serving of `step-features-v2` rows only (a 14-input pair is
   refused). Verified in WSL Ubuntu with synthetic fixtures (targeted: features, attribution,
   `pipelines/data/tests`, the touched model and worker tests): 1,883 passed, none skipped,
@@ -1207,21 +1280,36 @@ frozen evaluation sets without tuning against them.
   `split-v5+c98bdd1fd1b1`: train 19,045, validation 4,173, test 12,740 rows; leakage, class
   balance and independence passed; held-out methods `not_met` because no test row holds
   `worker_queue_blocker` (the contract's one held-out method is met by prefill-flood rows).
-  2026-12-04 (branch `feature/evaluate-promotion-gates`, local, review fixes): the declaration is `overhead-evidence-v2`. It
-  names the acceptance protocol verdicts must record (`instrumentation-overhead-acceptance-v2`,
-  written by `feature/overhead-protocol-v2`) and `required`, protocol v2's three measurements on
-  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
-  `within_budget` with no deviated attempt, fails on any `over_budget`, and lists what is
-  missing otherwise; a declaration that requires nothing never passes. The latency gate is
-  `inconclusive` below `MIN_LATENCY_STEPS` = 30 measured steps (decided 2026-12-04 before any
-  real-pair measurement; `bias-v1`'s minimum slice size) and requires `model_states_seen` to be
-  exactly the final ready state. Malformed `groups`, `model_states_seen`, `serving_key_changed`
-  or never-visible counts (including `false`) give `not_evaluated` with the reason instead of a
-  crash; `held_out_injection_methods` must be at least 1; a `not_evaluated` generalization gate
-  is carried without the metrics note (`pipelines/model/tests`, 652 passed in WSL Ubuntu; Ruff
-  clean). Open: the overhead verdicts themselves (and where those files live), measured under
-  protocol v2.
-  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for `eval-contract-v5`.
+  2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
+  evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
+  evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
+  rows. Eight recorded evaluations have scored these test tasks (five on `split-v3`, one on
+  `split-v4`, two on `split-v5`); they are declared in `pipelines/model/test-split-uses.toml`,
+  and every evaluated M03 and M04 report now carries `test_split_uses` with the count, the
+  unenforced cap and `development` or `held_out`
+  ([evaluation contract](evaluation-contract.md#test-split-uses),
+  `test_evaluation_ledger.py`). The results table is committed as development evidence
+  ([model training](model-training.md#results-on-dataset-v4-development-evidence)). A promotion
+  claim needs a test split frozen from newly measured runs. Also:
+  - `score-held-out` and `held-out-feature-availability` score the frozen 14-input M03/M04 pair
+    with the `step-features-v1` inputs its preprocessing records and refuse an unknown feature
+    definition; `make calibrate` refuses an attempt trained on other inputs by name.
+  - The dataset v1 training commands are archival: they rebuild at `8267eb8` with its default
+    contract (`eval-contract-v3`). #127, #129 and #130 are now squash-merged on `main` (#130 as
+    `8ebf13d`).
+  - The worker waits for a closing counter reading on single-source streams only, at most three
+    declared sampling intervals of the counter's own source; a run without a declared interval,
+    or a source that stops entirely, waits until the run closes. A read-only replay of the 4,736
+    recorded replay journals of dataset v4 (tick order) found no step cut off before its closing
+    reading under this rule or the earlier clock-wide one (0 of 35,958 in every class).
+  - The M03 and M04 reports count missing inputs per labelled class.
+  - A run holding only `step-features-v1` rows gains one v2 row per step and keeps its v1 rows
+    (PostgreSQL test).
+
+  Verified in WSL Ubuntu, on a copy on WSL's disk: `ruff check .` clean; the full Python suite
+  4,384 passed, 32 skipped (Docker-container and DVC-data tests), PostgreSQL tests included.
+  Open: a test split frozen from newly measured runs; the `cpu_window_seconds` ablation and a
+  capped-bracket run on train and validation.
 - [x] Evaluate natural overload in addition to injector-driven experiments.
   2026-11-11 (A06, PR #65, merged to `main` as `50f393d` on 2026-11-12 UTC):
   `capacity-sweep` grows concurrent vLLM replays from 1 to 16 under the declared protocol

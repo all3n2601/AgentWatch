@@ -135,12 +135,17 @@ def latency_report(
     status: str | None = "completed",
     state: str = "ready_not_promoted",
     serving_key_changed: bool = False,
+    synthetic_workload: bool | None = False,
 ) -> dict:
-    """An attribution-latency-v1 report shaped like agentwatch_worker.attribution_latency's."""
+    """An attribution-latency-v1 report with the fields the latency gate reads.
+
+    Its default `synthetic_workload` is false, as a report of real agent runs records; the
+    synthetic-workload tool (agentwatch_worker.attribution_latency) always writes true.
+    """
     values = latencies or [2.0 + index * 0.001 for index in range(LATENCY_STEPS)]
     report = {
         "report_version": "attribution-latency-v1",
-        "synthetic_workload": True,
+        "synthetic_workload": synthetic_workload,
         "steps": len(values),
         "poll_interval_seconds": 2.0,
         "model_status": {"state": state, "identity": identity},

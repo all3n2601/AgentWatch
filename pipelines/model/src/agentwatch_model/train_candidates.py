@@ -36,7 +36,14 @@ from agentwatch_model.candidates import (
 )
 from agentwatch_model.comparison import build_model_report
 from agentwatch_model.contract import DEFAULT_CONTRACT, Contract, ContractError, load_contract
-from agentwatch_model.features import FeatureError, preprocessing_contract
+from agentwatch_model.evaluation_ledger import (
+    DEFAULT_LEDGER,
+    LedgerError,
+    load_ledger,
+    recorded_uses,
+)
+from agentwatch_model.features import FeatureError, missing_by_class, preprocessing_contract
+from agentwatch_model.mixed import is_joint_only
 from agentwatch_model.report import blocked_report, identity
 from agentwatch_model.rule_baseline import (
     BOOTSTRAP_RESAMPLES,
@@ -259,6 +266,11 @@ def attempt(
         resamples=resamples,
         seed=seed,
     )
+    # The scored steps' missing inputs per labelled class, as the M04 report has (joint-only
+    # mixed steps are never scored, so they are left out here too).
+    report["metrics"]["missing_features"] = {
+        "by_class": missing_by_class([row for row in scored if not is_joint_only(row)])
+    }
     records = prediction_records(scored, predictions, rule_labels, scored_split, evaluation)
     hashes = save_models(candidate, directory)
     preprocessing = json_text(serving_contract(candidate, model, report, hashes))
@@ -332,6 +344,7 @@ def run(
     frozen_schema: Path = DEFAULT_SCHEMA,
     rules_path: Path = DEFAULT_RULES,
     training_path: Path = DEFAULT_TRAINING,
+    ledger_path: Path = DEFAULT_LEDGER,
     explore: bool = False,
     loader: Loader | None = None,
     tracking_uri: str = DEFAULT_TRACKING_URI,
@@ -339,8 +352,15 @@ def run(
     resamples: int = BOOTSTRAP_RESAMPLES,
     seed: int = BOOTSTRAP_SEED,
 ) -> Outcome:
-    """Train, score and track one attempt."""
+    """Train, score and track one attempt.
+
+    An evaluated report carries `test_split_uses`: the evaluations the ledger at `ledger_path`
+    records on this split and on other splits sharing its test task groups
+    (`evaluation_ledger`).
+    """
     contract, rules, config = load_configuration(contract_path, rules_path, training_path)
+    # Only an evaluation scores test rows, so only an evaluation reads the ledger.
+    ledger = None if explore else load_ledger(ledger_path)
     # An environment that cannot train is a setup error, not a failed attempt.
     check_lightgbm()
     scored_split = "validation" if explore else "test"
@@ -375,6 +395,10 @@ def run(
             resamples=resamples,
             seed=seed,
         )
+        if ledger is not None:
+            report["test_split_uses"] = recorded_uses(
+                ledger, split, splits["test"], contract.max_promotion_evaluations_per_test_split
+            )
     except recorded_failures as error:
         clear_artifacts(directory)
         model = {"version": config.version}
@@ -393,6 +417,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--frozen-schema", type=Path, default=DEFAULT_SCHEMA)
     parser.add_argument("--rules", type=Path, default=DEFAULT_RULES)
     parser.add_argument("--training", type=Path, default=DEFAULT_TRAINING)
+    parser.add_argument(
+        "--test-split-uses",
+        type=Path,
+        default=DEFAULT_LEDGER,
+        help="Ledger of recorded test-split evaluations (test-split-uses.toml)",
+    )
     parser.add_argument("--tracking-uri", default=DEFAULT_TRACKING_URI)
     parser.add_argument("--artifact-root", type=Path, default=DEFAULT_ARTIFACT_ROOT)
     parser.add_argument(
@@ -406,7 +436,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # Only configuration problems exit 2; an I/O failure while writing results crashes loudly.
-    config_errors = (ContractError, RulesError, TrainingError, tomllib.TOMLDecodeError)
+    config_errors = (ContractError, LedgerError, RulesError, TrainingError, tomllib.TOMLDecodeError)
     try:
         outcome = run(
             args.split,
@@ -415,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
             frozen_schema=args.frozen_schema,
             rules_path=args.rules,
             training_path=args.training,
+            ledger_path=args.test_split_uses,
             explore=args.explore,
             tracking_uri=args.tracking_uri,
             artifact_root=args.artifact_root,

@@ -80,7 +80,7 @@ def test_relative_increase_is_the_ratio_of_condition_medians_minus_one():
 
 def test_small_increase_is_within_budget(tmp_path):
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, scaled(1.01)))
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["verdict"] == "within_budget"
     assert attempt["relative_increase"] == pytest.approx(0.01)
     # Every pair has the same ratio, so the interval collapses onto the estimate.
@@ -90,7 +90,7 @@ def test_small_increase_is_within_budget(tmp_path):
 
 def test_large_increase_is_over_budget(tmp_path):
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, scaled(1.2)))
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["verdict"] == "over_budget"
     assert attempt["interval"][0] > CONTRACT.max_median_instrumentation_overhead
 
@@ -100,7 +100,7 @@ def test_interval_spanning_the_budget_is_inconclusive(tmp_path):
     # sits near the 5% budget and resampling moves it to either side.
     treated = [wall * (1.0 if i % 2 else 1.1) for i, wall in enumerate(STABLE)]
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, treated))
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     low, high = attempt["interval"]
     assert low <= CONTRACT.max_median_instrumentation_overhead < high
     assert attempt["verdict"] == "inconclusive"
@@ -109,7 +109,7 @@ def test_interval_spanning_the_budget_is_inconclusive(tmp_path):
 def test_unstable_baseline_is_inconclusive_whatever_the_increase(tmp_path):
     unstable = [1.0 if i % 2 else 1.6 for i in range(30)]
     path = write(tmp_path / "a/overhead.json", attempt_document(unstable, unstable))
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["baseline_cv"] > CONTRACT.max_baseline_cv
     assert attempt["verdict"] == "inconclusive"
     assert "coefficient of variation" in attempt["reason"]
@@ -117,7 +117,7 @@ def test_unstable_baseline_is_inconclusive_whatever_the_increase(tmp_path):
 
 def test_a_faster_instrumented_condition_is_reported_as_measured(tmp_path):
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, scaled(0.97)))
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["relative_increase"] == pytest.approx(-0.03)
     assert attempt["verdict"] == "within_budget"
 
@@ -128,7 +128,7 @@ def test_budget_and_bootstrap_settings_come_from_the_contract(tmp_path):
     )
     loose = load_optimization_contract(write_text(tmp_path / "contract.toml", text))
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, scaled(1.2)))
-    report = evaluate([path], loose, HOST)
+    report = evaluate([path], loose, HOST, protocol=V2)
     assert only_attempt(report)["verdict"] == "within_budget"
     assert report["budget"]["max_median_instrumentation_overhead"] == 0.3
     assert report["contract"]["sha256"] == loose.sha256[:8]
@@ -144,8 +144,8 @@ def test_the_interval_is_reproducible_from_the_recorded_seed(tmp_path):
     treated = [wall * (1.0 if i % 3 else 1.08) for i, wall in enumerate(STABLE)]
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, treated))
     first, again = (
-        evaluate([path], CONTRACT, HOST, seed=7),
-        evaluate([path], CONTRACT, HOST, seed=7),
+        evaluate([path], CONTRACT, HOST, seed=7, protocol=V2),
+        evaluate([path], CONTRACT, HOST, seed=7, protocol=V2),
     )
     assert first["bootstrap"]["seed"] == 7
     assert only_attempt(first)["interval"] == only_attempt(again)["interval"]
@@ -157,7 +157,7 @@ def test_a_failed_attempt_is_kept_but_not_evaluated(tmp_path):
     )
     document |= {"status": "failed", "error": "TimeoutError: model server did not answer"}
     path = write(tmp_path / "a/sampling-overhead.json", document)
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["status"] == "failed"
     assert attempt["verdict"] == "not_evaluated"
     assert "TimeoutError" in attempt["reason"]
@@ -167,7 +167,7 @@ def test_an_attempt_without_per_repetition_walls_is_not_evaluated(tmp_path):
     document = attempt_document(STABLE, scaled(1.01))
     del document["measurements"]
     path = write(tmp_path / "a/overhead.json", document)
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["verdict"] == "not_evaluated"
     assert "per-repetition" in attempt["reason"].lower()
     assert attempt["relative_increase"] is None and attempt["interval"] is None
@@ -177,7 +177,7 @@ def test_an_unpaired_final_repetition_is_counted_but_not_compared(tmp_path):
     document = attempt_document(STABLE, scaled(1.01), protocol="resource-sampling-overhead-v1")
     document["measurements"].append({"index": 60, "condition": "unsampled", "wall_seconds": 9.0})
     path = write(tmp_path / "a/sampling-overhead.json", document)
-    attempt = only_attempt(evaluate([path], CONTRACT, HOST))
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["pairs"] == 30 and attempt["unpaired_repetitions"] == 1
     assert attempt["relative_increase"] == pytest.approx(0.01)
 
@@ -214,7 +214,7 @@ def test_attempts_with_the_same_settings_are_combined(tmp_path):
         write(tmp_path / f"{name}/overhead.json", attempt_document(STABLE, scaled(1.01)))
         for name in ("first", "second")
     ]
-    (group,) = evaluate(paths, CONTRACT, HOST)["groups"]
+    (group,) = evaluate(paths, CONTRACT, HOST, protocol=V2)["groups"]
     assert len(group["attempts"]) == 2
     assert group["verdict"] == "within_budget"
     assert group["settings"]["protocol"] == "agent-overhead-v1"
@@ -224,14 +224,14 @@ def test_attempts_with_different_settings_are_never_combined(tmp_path):
     first = write(tmp_path / "a/overhead.json", attempt_document(STABLE, scaled(1.01)))
     other = attempt_document(STABLE, scaled(1.01), sampling_interval_seconds=0.5)
     second = write(tmp_path / "b/overhead.json", other)
-    groups = evaluate([first, second], CONTRACT, HOST)["groups"]
+    groups = evaluate([first, second], CONTRACT, HOST, protocol=V2)["groups"]
     assert len(groups) == 2
     assert [group["verdict"] for group in groups] == ["inconclusive", "inconclusive"]
 
 
 def test_the_report_names_sources_without_host_paths(tmp_path):
     path = write(tmp_path / "attempt-1/overhead.json", attempt_document(STABLE, STABLE))
-    report = evaluate([path], CONTRACT, HOST)
+    report = evaluate([path], CONTRACT, HOST, protocol=V2)
     assert only_attempt(report)["source"] == "attempt-1/overhead.json"
     assert len(only_attempt(report)["source_sha256"]) == 64
     assert str(tmp_path) not in json.dumps(report)
@@ -322,7 +322,7 @@ def sampled(counts: dict, **changes) -> dict:
 def test_attempts_with_different_probe_sets_are_never_combined(tmp_path):
     gpu = write(tmp_path / "gpu/sampling-overhead.json", sampled(GPU_METRICS))
     cpu = write(tmp_path / "cpu/sampling-overhead.json", sampled(CPU_METRICS))
-    groups = evaluate([gpu, cpu], CONTRACT, HOST)["groups"]
+    groups = evaluate([gpu, cpu], CONTRACT, HOST, protocol=V2)["groups"]
     assert len(groups) == 2
     assert [len(g["settings"]["probe_metrics"]) for g in groups] == [2, 1]
     assert {g["verdict"] for g in groups} == {"inconclusive"}
@@ -330,11 +330,11 @@ def test_attempts_with_different_probe_sets_are_never_combined(tmp_path):
 
 def test_the_host_label_is_recorded_and_validated(tmp_path):
     path = write(tmp_path / "a/overhead.json", attempt_document(STABLE, STABLE))
-    (group,) = evaluate([path], CONTRACT, "benoy-rtx5070-wsl2")["groups"]
+    (group,) = evaluate([path], CONTRACT, "benoy-rtx5070-wsl2", protocol=V2)["groups"]
     assert group["settings"]["host_label"] == "benoy-rtx5070-wsl2"
     for bad in ("", "/Users/alice", "has space", "x" * 65):
         with pytest.raises(AttemptError, match="host label"):
-            evaluate([path], CONTRACT, bad)
+            evaluate([path], CONTRACT, bad, protocol=V2)
 
 
 def test_the_same_file_cannot_count_as_two_attempts(tmp_path):
@@ -342,15 +342,16 @@ def test_the_same_file_cannot_count_as_two_attempts(tmp_path):
     path = write(tmp_path / "a/overhead.json", document)
     copy = write(tmp_path / "b/overhead.json", document)
     with pytest.raises(AttemptError, match="same file as attempt 1"):
-        evaluate([path, path], CONTRACT, HOST)
+        evaluate([path, path], CONTRACT, HOST, protocol=V2)
     # Identical content under another name is the same evidence too.
     with pytest.raises(AttemptError, match="same file"):
-        evaluate([path, copy], CONTRACT, HOST)
+        evaluate([path, copy], CONTRACT, HOST, protocol=V2)
 
 
 def test_an_attempt_with_fewer_than_the_declared_pairs_is_inconclusive(tmp_path):
     trimmed = attempt_document(STABLE[:3], scaled(1.2)[:3])
-    attempt = only_attempt(evaluate([write(tmp_path / "a/overhead.json", trimmed)], CONTRACT, HOST))
+    path = write(tmp_path / "a/overhead.json", trimmed)
+    attempt = only_attempt(evaluate([path], CONTRACT, HOST, protocol=V2))
     assert attempt["pairs"] == 3
     assert attempt["verdict"] == "inconclusive"
     assert "fewer than the protocol's 30" in attempt["reason"]
@@ -362,7 +363,7 @@ def test_a_group_with_nothing_evaluated_is_not_evaluated(tmp_path):
     for name, document in zip(("a", "b"), documents, strict=True):
         del document["measurements"]
         paths.append(write(tmp_path / f"{name}/overhead.json", document))
-    (group,) = evaluate(paths, CONTRACT, HOST)["groups"]
+    (group,) = evaluate(paths, CONTRACT, HOST, protocol=V2)["groups"]
     assert group["verdict"] == "not_evaluated"
 
 
@@ -388,7 +389,7 @@ def test_main_exits_1_instead_of_crashing_on_a_non_finite_setting(tmp_path, caps
 
 def test_fields_an_attempt_does_not_record_are_left_out(tmp_path):
     path = write(tmp_path / "a/sampling-overhead.json", sampled(CPU_METRICS))
-    (group,) = evaluate([path], CONTRACT, HOST)["groups"]
+    (group,) = evaluate([path], CONTRACT, HOST, protocol=V2)["groups"]
     assert "runner_version" not in group["settings"]
     assert group["settings"]["model"] == "fixture-model"
 
@@ -396,7 +397,7 @@ def test_fields_an_attempt_does_not_record_are_left_out(tmp_path):
 def test_attempts_are_numbered_so_same_named_files_stay_distinct(tmp_path):
     first = write(tmp_path / "x/run/overhead.json", attempt_document(STABLE, scaled(1.01)))
     second = write(tmp_path / "y/run/overhead.json", attempt_document(STABLE, scaled(1.02)))
-    (group,) = evaluate([first, second], CONTRACT, HOST)["groups"]
+    (group,) = evaluate([first, second], CONTRACT, HOST, protocol=V2)["groups"]
     assert [(a["attempt"], a["source"]) for a in group["attempts"]] == [
         (1, "run/overhead.json"),
         (2, "run/overhead.json"),
@@ -439,7 +440,7 @@ def test_admission_measurements_are_judged_against_the_admission_budget(tmp_path
             )
             for n in (1, 2)
         ]
-        report = evaluate(paths, contract, HOST)
+        report = evaluate(paths, contract, HOST, protocol=V2)
         assert report["budget"]["max_median_admission_overhead"] == 0.2
         (group,) = report["groups"]
         assert group["settings"]["protocol"] == protocol
@@ -478,7 +479,7 @@ def test_admission_attempts_under_different_admission_settings_are_never_combine
         admission_attempt({"inference_requests": 2}, True),
     ]
     paths = [write(tmp_path / f"a{n}" / "admission.json", doc) for n, doc in enumerate(documents)]
-    groups = evaluate(paths, CONTRACT, HOST)["groups"]
+    groups = evaluate(paths, CONTRACT, HOST, protocol=V2)["groups"]
     assert sorted(len(group["attempts"]) for group in groups) == [1, 2]
     enforced = next(group for group in groups if len(group["attempts"]) == 2)
     assert {
@@ -505,7 +506,7 @@ def test_each_group_records_its_protocols_budget(tmp_path):
     ]
     budgets = {
         group["settings"]["protocol"]: group["budget"]
-        for group in evaluate(paths, CONTRACT, HOST)["groups"]
+        for group in evaluate(paths, CONTRACT, HOST, protocol=V2)["groups"]
     }
     assert budgets == {
         "resource-sampling-overhead-v1": CONTRACT.max_median_instrumentation_overhead,
@@ -540,15 +541,21 @@ def stable_attempts(tmp_path):
     ]
 
 
-def test_evaluate_names_acceptance_protocol_v2_unless_told_otherwise(tmp_path):
-    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
+def test_evaluate_records_the_acceptance_protocol_it_is_given(tmp_path):
+    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V2)
     assert report["protocol"] == V2
+
+
+def test_evaluate_requires_the_acceptance_protocol(tmp_path):
+    # No default, as on the command line: a library caller cannot label v1 results v2 by omission.
+    with pytest.raises(TypeError, match="protocol"):
+        evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
 
 
 def test_v1_results_are_rejudged_under_v1_by_the_same_rule(tmp_path):
     paths = stable_attempts(tmp_path)
-    v1 = evaluate(paths, CONTRACT, HOST, protocol="instrumentation-overhead-acceptance-v1")
-    v2 = evaluate(paths, CONTRACT, HOST)
+    v1 = evaluate(paths, CONTRACT, HOST, protocol=V1)
+    v2 = evaluate(paths, CONTRACT, HOST, protocol=V2)
     assert v1["protocol"] == "instrumentation-overhead-acceptance-v1"
     # Only the protocol name differs: v2 keeps v1's budget and decision rule.
     assert {**v1, "protocol": None} == {**v2, "protocol": None}
@@ -580,7 +587,7 @@ def test_main_requires_the_acceptance_protocol(tmp_path, capsys):
 
 
 def test_no_attempt_or_group_is_deviated_unless_marked(tmp_path):
-    (group,) = evaluate(stable_attempts(tmp_path), CONTRACT, HOST)["groups"]
+    (group,) = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V2)["groups"]
     assert group["deviated"] is False
     assert [entry["deviation"] for entry in group["attempts"]] == [None, None]
 
@@ -602,7 +609,8 @@ def test_a_deviated_attempt_is_recorded_and_marks_its_group(tmp_path, capsys):
 def test_only_the_group_holding_a_deviated_attempt_is_marked(tmp_path):
     gpu = write(tmp_path / "gpu/sampling-overhead.json", sampled(GPU_METRICS))
     cpu = write(tmp_path / "cpu/sampling-overhead.json", sampled(CPU_METRICS))
-    groups = evaluate([gpu, cpu], CONTRACT, HOST, deviations={1: "browser open"})["groups"]
+    deviations = {1: "browser open"}
+    groups = evaluate([gpu, cpu], CONTRACT, HOST, protocol=V2, deviations=deviations)["groups"]
     assert sorted(group["deviated"] for group in groups) == [False, True]
 
 

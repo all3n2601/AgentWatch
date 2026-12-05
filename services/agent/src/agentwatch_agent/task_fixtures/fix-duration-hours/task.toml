@@ -1,0 +1,30 @@
+name = "fix-duration-hours"
+revision = 1
+title = "Make parse_duration() accept the documented units"
+instructions = """
+The test suite of this small job-scheduler project fails. Find out which duration units must
+be accepted, fix it by applying exactly one of the listed patches, and confirm that the tests
+pass.
+"""
+
+[[patches]]
+id = "hour-is-3600-seconds"
+description = "Accept h as a unit of 3600 seconds, so 2h is 7200 seconds as documented"
+file = "units.py"
+find = """
+UNIT_SECONDS = {"s": 1, "m": 60}
+"""
+replace = """
+UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+"""
+
+[[patches]]
+id = "hour-is-60-seconds"
+description = "Accept h as a unit of 60 seconds, so 2h is 120 seconds"
+file = "units.py"
+find = """
+UNIT_SECONDS = {"s": 1, "m": 60}
+"""
+replace = """
+UNIT_SECONDS = {"s": 1, "m": 60, "h": 60}
+"""

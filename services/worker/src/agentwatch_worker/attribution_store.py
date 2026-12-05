@@ -118,10 +118,12 @@ class AttributionStore:
         the run is closed, those whose stored row is not yet audited, so a late sample inside a
         stored step's window is noticed. Every pass on a closed run audits what is left, so a
         failed pass is retried by the next one. While the run is open a pass costs only the
-        pending steps. A step is also left pending, while the run is open, until every counter
-        metric read on its clock has a reading at or after its finish (`open_bracket_step_ids`);
-        a clock without counter readings never waits, and once the run closes the step is
-        stored with whatever brackets closed. The feature read takes no lock on the run row
+        pending steps. A step is also left pending, while the run is open, until every usable
+        counter stream on its clock has a reading at or after its finish, or that stream's own
+        source has a reading `CLOSING_READING_WAIT_INTERVALS` declared sampling intervals past
+        the finish (`open_bracket_step_ids`). A clock without usable counter streams never
+        waits; a run without a declared interval, or a source that stops entirely, waits until
+        the run closes. A step stored after the wait keeps whatever brackets closed. The feature read takes no lock on the run row
         (`live_feature_rows(lock=False)`), so neither a long pass nor a poll delays ingest.
 
         All pending rows are scored in one model call, outside any transaction. They are then
@@ -166,7 +168,9 @@ class AttributionStore:
             new_rows, changed, unchanged = [], [], []
             # Until the run closes, a step whose counter brackets may still close stays pending:
             # its counter inputs would be null only because the reading after its finish has not
-            # arrived, where the training rows, read from whole journals, had them.
+            # arrived, where the training rows, read from whole journals, had them. The wait is
+            # bounded in sampling intervals of the counter's own source when the run declares an
+            # interval and that source keeps reporting; otherwise only the run's close ends it.
             waiting = set() if closed else set(features.open_bracket_step_ids)
             for row in features.rows:
                 known = stored.get(row.step_id)

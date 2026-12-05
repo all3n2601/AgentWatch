@@ -110,11 +110,48 @@ the documented behaviour (found through retrieval) makes the tests pass.
 | `fix-config-precedence` | 3 | 1 | 3 |
 | `fix-fahrenheit-offset` | 2 | 1 | 2 |
 | `fix-slug-case` | 2 | 2 | 3 |
+| `fix-page-offset` | 2 | 2 | 2 |
+| `fix-price-rounding` | 2 | 1 | 3 |
+| `fix-duration-hours` | 3 | 2 | 2 |
+| `fix-limit-default` | 3 | 1 | 2 |
+| `fix-password-minimum` | 2 | 1 | 3 |
+| `fix-export-separator` | 3 | 2 | 3 |
+| `fix-rank-ties` | 2 | 2 | 3 |
+| `fix-tag-spaces` | 2 | 1 | 3 |
+
+The last eight (added 2026-12-04) widen the task variety for the next replay collection: an
+off-by-one page start, cent rounding, a missing duration unit, a bad option default, an
+exclusive length bound where the documented minimum is inclusive, a wrong default separator,
+tied scores listed in the wrong name order, and inner spaces left uncollapsed. In
+`fix-duration-hours`, `fix-limit-default` and `fix-export-separator` the patch changes a file
+other than the one that holds the function under test. `replay-batch-20261205` recorded them
+(384 experiments on GPU Ollama `qwen3:1.7b`, every task passing its declared solvability
+preflight 5 of 5); that recording and its result are described in PR #138. Their train, test or
+validation assignment is not declared on this branch; split-v6 (`feature/split-v6-new-test-tasks`)
+declares it, and any later batch on them needs that declaration first.
+
+A task-development pilot on Ollama `qwen3:1.7b` (GPU, 2026-12-05, 5 runs per task, into a
+dedicated database, not evidence) used the same rule as the 2026-11-15 check: a task is usable
+when at least 4 of 5 pass. Four tasks passed 5 of 5 as written: `fix-page-offset`,
+`fix-price-rounding`, `fix-limit-default` and `fix-password-minimum`. The other four failed
+because the model chose a wrong patch, so their wording was revised before any recording:
+- `fix-export-separator` (0 of 5) and `fix-rank-ties` (1 of 5): the correct description now
+  repeats the document's rule, and `leaderboard.md` adds "never in their given order". Both
+  then passed 5 of 5.
+- `fix-duration-hours` and `fix-tag-spaces` (0 of 5 three times): the model kept choosing a
+  wrong patch that looked like a fuller version of the right one ("hours and days", "replace
+  each double space"). Their wrong patches now contradict the document plainly. Every patch id
+  names its rule (`hour-is-3600-seconds`, `lowercase-trim-and-single-inner-spaces`), and each
+  description gives the document's example. Both then passed 5 of 5.
+
+A recording batch still measures solvability again under its own declaration.
+`fix-password-minimum` and `fix-tag-spaces` have only one document. For them, the title-search
+test shows only that the contract can be found, not that it outranks other documents.
 
 The prompt and tools are the same for every task, so a task can vary the agent's plan only
 through its own files, and the agent still chooses its own calls. On Ollama `qwen3:1.7b` (GPU,
 2026-11-15, 5 runs per task, declared before running: usable when at least 4 of 5 pass) the
-three newest tasks each passed 5 of 5, with one plan per task in every run:
+three tasks then newest each passed 5 of 5, with one plan per task in every run:
 
 | Task | Steps | Tool calls the model made |
 |---|---|---|
@@ -163,7 +200,22 @@ URLs are excluded: the same configuration can run on different hosts.
 - **Resource IDs** are opaque and new for every runner process. `model-server-*` identifies
   the model endpoint as used by this run, not an Ollama process lifetime.
 - **Resource samples:** one thread reads every probe every 250 ms, each with its own tick in
-  the runner's clock domain. The tool host gets five CPU metrics: host PSI `some avg10`, the
+  the runner's clock domain, starting with an immediate round. When the run ends (completed,
+  failed or cancelled), the runner ends every unfinished step, then stops each sampler, which
+  takes one final round of every probe on the stopping thread, and only then delivers the
+  queued records and records the run's close (agent-runner-v5). Every step therefore has a
+  reading at or after its finish; before v5, steps finishing in the last interval had none
+  (in the recorded runs checked, about a quarter of executed tool steps, finishing up to
+  0.42 s after the run's last sample). The final round emits ordinary `resource_sample`
+  records, `measured` or `unavailable`/`unsupported` like any round, never a filled-in value.
+  It is off the cadence,
+  so `resource_sampling` (and `service_sampling`) keep it out of the interval statistics
+  (`sample_rounds`, gaps, late, early and missed rounds) and report it under `final_round`:
+  its `status` (`taken`, `not_taken` when the sampling thread had failed or did not stop
+  within 10 s, or `failed`, which fails the run like any sampler error), each probe's tick
+  and its gap after the last scheduled round. `rounds_read`, the availability counts and
+  `round_cost` include it. Stopping is idempotent: a second stop takes no second round and
+  closes no probe twice. The tool host gets five CPU metrics: host PSI `some avg10`, the
   runner cgroup's `throttled_usec`, and three cumulative counters whose increase across a step
   window measures that window: host PSI `some total`, the cgroup's `usage_usec` and the
   cgroup's own PSI `some total` ([ADR 0005](../../docs/adr/0005-cpu-counters-retrieval-timing-and-step-correlation.md)).
@@ -423,7 +475,7 @@ as a tokenizer's `pad_token`, is a finding.
 ## Sampling evidence
 
 `uv run --package agentwatch-agent python -m agentwatch_agent coverage <run dir>` prints a
-`coverage-v5` report from the run's journal and evidence. It refuses records of another run
+`coverage-v6` report from the run's journal and evidence. It refuses records of another run
 and conflicting records under one identity, and excludes (and counts) records in a clock
 domain the run never registered. Each step joins only its own registered resource and
 service (`own`); other sampled resources are labeled `context`. Statuses follow the
@@ -445,6 +497,16 @@ a reset). Steps shorter than one interval report `shorter_than_interval`, not 0 
 Journal lines that fail contract validation are counted, never used. This is producer-side
 evidence, not the service's window join (B02).
 
+Each sampler's final round (agent-runner-v5, below) is off the declared cadence: its gap after
+the last scheduled round is usually shorter than one interval and would count as an early
+round. A `sampling` entry therefore excludes the final round, identified by the ticks the
+evidence lists under `final_round`, from its interval statistics and reports it as
+`final_round` (`tick_ns` and `seconds_after_last_scheduled_round`). Its readings still join
+step windows like any other. `final_round_evidence` follows the configuration's runner
+version, not which keys the evidence holds: `expected` from agent-runner-v5 (a run that failed
+before its sampler was built has no final round even so), `not_expected` for earlier runners,
+which took none, and `unknown` without a recorded runner version.
+
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
 median gaps within ±10% of the declared interval, no gap above twice the interval, and missed
@@ -461,7 +523,12 @@ sample at all (listed in `unsampled_resources`).
 server, without the live API: after 3 discarded warm-ups, the runner's first model request
 for a task alternates 30 times without and 30 times with CPU and GPU sampling (records are
 journaled as in a run). It reports wall-time and Ollama-duration medians and p90s, generated
-token counts, and the sampler's per-round cost, in `.data/sampling-overhead/`. The command
+token counts, and the sampler's per-round cost, in `.data/sampling-overhead/`. Each sampled
+request's samplers also take their final round after the request; `sampling.rounds` and the
+per-round cost include it, `sampling.final_rounds` counts it, and `sampling_coverage` leaves it
+out of the intervals. The protocol string is unchanged, so the output records `runner_version`
+(agent-runner-v5 and later take the final round); earlier outputs have neither `runner_version`
+nor `final_rounds`. The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
 
@@ -473,7 +540,11 @@ per condition of a task's patched test suite, alternating uninstrumented and ins
 (60 measured), with the live API running. It reports
 wall-time medians and p90s and runner CPU per repetition in `.data/agent-overhead/`. The
 command applies no threshold; `make overhead-verdict` judges its saved output (below). The fixture suite takes about 55 ms, shorter than one sampling
-interval, so the result covers per-step instrumentation, not sustained sampling. Overhead
+interval, so the result covers per-step instrumentation, not sustained sampling. From
+agent-runner-v5 each instrumented repetition also includes its sampler's final round, taken
+after the step ends (a failed or cancelled repetition ends its step first, too), so its runner
+CPU covers that round and `sampling.final_rounds` counts them; results from earlier runners
+did not include it and are not combined with later ones (`runner_version` differs). Overhead
 runs keep the task's own `task_id` (dataset splits group by it) and must be excluded from
 training datasets. They are recognizable without runner internals: their single registered
 resource uses `service_id` `agentwatch-agent-overhead`, there is no `agent-run` root step, and
@@ -532,7 +603,7 @@ verification passed.
   15% the activity check allows) tokens, the A06 sweeps' settings. Each method's settings are
   refused with the other method. It needs `--model-backend vllm`, and it is refused before
   anything runs on any other backend and on any task outside the live split assignment's test
-  task groups (`fix-window-count` and `fix-median-even` under `split-v3`): `split-v3` and later
+  task groups (`fix-window-count`, `fix-median-even` and `fix-config-precedence` under `split-v4`): `split-v3` and later
   refuse to split a release with a held-out-method row on any other task, and the evidence store
   cannot drop an experiment once added. The label class stays `inference`; the rows'
   `injection_method` names the flood. `experiment.json` records the method,

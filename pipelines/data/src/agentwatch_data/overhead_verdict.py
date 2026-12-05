@@ -364,13 +364,15 @@ def evaluate(
     contract: OptimizationContract,
     host_label: str,
     seed: int = DEFAULT_SEED,
-    protocol: str = PROTOCOL,
+    *,
+    protocol: str,
     deviations: dict[int, str] | None = None,
 ) -> dict:
     """Judge attempts all measured on the host named `host_label`, under `protocol`.
 
-    `deviations` maps an attempt's 1-based position in `paths` to why it deviated from the
-    protocol's conditions.
+    `protocol` has no default, like `--acceptance-protocol`, so no caller can label v1 results
+    v2 by leaving it out. `deviations` maps an attempt's 1-based position in `paths` to why it
+    deviated from the protocol's conditions.
     """
     if protocol not in PROTOCOLS:
         raise AttemptError(f"acceptance protocol must be one of {PROTOCOLS}, got {protocol!r}")
@@ -494,8 +496,8 @@ def main(argv: list[str] | None = None) -> int:
             contract,
             args.host_label,
             args.seed,
-            args.acceptance_protocol,
-            deviations,
+            protocol=args.acceptance_protocol,
+            deviations=deviations,
         )
     except (ManifestError, AttemptError) as error:
         print(f"Overhead verdict failed: {error}", file=sys.stderr)

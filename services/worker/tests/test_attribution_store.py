@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 from agentwatch_attribution.rules import Rules, load_rules
-from agentwatch_features import FEATURE_VERSION_V2, FeatureRow
+from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FEATURE_VERSION_V2, FeatureRow
 from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 from pair_fixtures import CALIBRATION_VERSION, TRAINING_VERSION, write_synthetic_pair
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 from test_live_api import change, event, post, sample
 
 INTERVAL_SECONDS = 5e-9  # a 10 ns window holds two whole intervals
@@ -291,10 +292,11 @@ PSI_TOTAL = {"metric": "cpu.psi.some.total_usec.v1", "unit": "microseconds"}
 
 
 def test_a_step_waits_for_its_closing_counter_reading(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
     """Scored before the reading after its finish arrives, the step would have null counter
     inputs that its training rows had; it stays pending until that reading arrives."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)  # runs 10-20 ns
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     attribution = attribution_for(client, rules, unavailable)
@@ -315,8 +317,9 @@ def test_a_step_waits_for_its_closing_counter_reading(
 
 
 def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
 ) -> None:
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
     finish_step(client, live)
     assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
     assert change(client, live, "running", 0).status_code == 200
@@ -331,6 +334,49 @@ def test_a_run_that_closes_without_the_closing_reading_stores_null_counters(
     assert feature_row["features"]["cpu_psi_stall_fraction"] is None
     assert feature_row["counter_sample_ids"] == []
     assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is True
+
+
+def test_a_stopped_counter_is_waited_for_three_intervals_then_scored_with_null_counters(
+    client: TestClient, registration: dict, rules: Rules, unavailable: ModelService
+) -> None:
+    """A sampler that stops one counter must not hold the step pending until the run closes:
+    once another reading on the step's clock is three declared intervals (15 ns) past its
+    finish (20 ns), the open run's step is stored with that counter's inputs null."""
+    live = new_run(client, registration, sampling_interval_seconds=INTERVAL_SECONDS)
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+
+    assert post(client, live, sample(live, tick_ns=30, value=7)).status_code == 200  # PSI avg10
+    assert attribution.attribute_run(UUID(live)) == 0  # 10 ns past the finish: still waiting
+    assert post(client, live, sample(live, tick_ns=35, value=7)).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    feature_row = row["record"]["feature_row"]
+    assert feature_row["features"]["cpu_psi_stall_fraction"] is None
+    assert feature_row["counter_sample_ids"] == []
+    assert "cpu_psi_stall_fraction" in row["record"]["missing_inputs"]
+    assert row["evidence_audited"] is False  # the run is still open
+
+
+def test_a_run_without_a_declared_interval_waits_for_counters_until_it_closes(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    """No declared sampling interval bounds the wait, so the step waits for its closing reading
+    however far the run's other readings go, and is stored without it once the run closes."""
+    finish_step(client, live)  # runs 10-20 ns
+    assert post(client, live, sample(live, tick_ns=5, value=100, **PSI_TOTAL)).status_code == 200
+    assert post(client, live, sample(live, tick_ns=10_000, value=7)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    attribution = attribution_for(client, rules, unavailable)
+    assert attribution.attribute_run(UUID(live)) == 0
+
+    assert change(client, live, "completed", 1).status_code == 200
+    assert attribution.attribute_run(UUID(live)) == 1
+    [row] = stored(client, live)
+    assert row["record"]["feature_row"]["features"]["cpu_psi_stall_fraction"] is None
     assert row["evidence_audited"] is True
 
 
@@ -389,6 +435,86 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
         assert len(page["attributions"]) == 3
         current = [a for a in page["attributions"] if a["serving_key"] == store.serving_key]
         assert [a["sequence"] for a in current] == [current_row["sequence"]]
+
+
+def store_step_features_v1_row(
+    client: TestClient, run_id: str, attribution: AttributionStore, *, audited: bool
+) -> dict:
+    """Store the row the worker wrote for a step before step-features-v2: the same step's record
+    with the 14-input `step-features-v1` feature row, under the current serving key."""
+    store = store_of(client)
+    [row] = live_feature_rows(store, UUID(run_id), None).rows
+    record = attribution_store.build_attribution(
+        row, "completed", attribution.rules, attribution.model.status, attribution.model.served
+    )
+    v1_row = {
+        key: value for key, value in record["feature_row"].items() if key != "counter_sample_ids"
+    }
+    v1_row["feature_version"] = "step-features-v1"
+    v1_row["features"] = {
+        name: value
+        for name, value in v1_row["features"].items()
+        if name not in FEATURE_NAMES_V2[len(FEATURE_NAMES) :]
+    }
+    record |= {"feature_version": "step-features-v1", "feature_row": v1_row}
+    with store.connect() as conn:
+        received = attribution.terminal_steps(conn, UUID(run_id))[row.step_id].received_at
+        conn.execute(
+            "INSERT INTO live_step_attributions(run_id,step_id,feature_version,serving_key,"
+            "record,step_terminal_received_at,evidence_audited) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (
+                run_id,
+                row.step_id,
+                "step-features-v1",
+                attribution.serving_key,
+                Jsonb(record),
+                received,
+                audited,
+            ),
+        )
+    [stored_row] = stored(client, run_id)
+    return stored_row
+
+
+@pytest.mark.parametrize("audited", [True, False])
+def test_a_saved_run_with_only_step_features_v1_rows_gains_one_v2_row_per_step(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, audited: bool
+) -> None:
+    """A run attributed before step-features-v2 holds only v1 rows. Reading it again appends one
+    v2 row per step for the current serving key, as a new serving configuration does; the v1
+    rows are never rewritten, re-audited or removed, keep their sequence (so a poller's cursor
+    stays valid), and later reads add nothing."""
+    finish_step(client, live)
+    assert post(client, live, sample(live, tick_ns=12, value=7)).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    assert change(client, live, "completed", 1).status_code == 200  # a saved, closed run
+    attribution = attribution_for(client, rules, unavailable)
+    v1 = store_step_features_v1_row(client, live, attribution, audited=audited)
+
+    assert attribution.has_attribution_work(UUID(live))
+    assert attribution.attribute_run(UUID(live)) == 1
+
+    rows = stored(client, live)
+    assert rows[0] == v1  # record, sequence, committed_at and both evidence flags unchanged
+    assert [row["feature_version"] for row in rows] == ["step-features-v1", FEATURE_VERSION_V2]
+    assert rows[1]["sequence"] > v1["sequence"]
+    assert rows[1]["serving_key"] == v1["serving_key"] == attribution.serving_key
+    assert rows[1]["evidence_audited"] is True  # computed from the closed run's whole evidence
+    # Later reads find no work and add no row: one v1 and one v2 row per step, no duplicates.
+    assert not attribution.has_attribution_work(UUID(live))
+    assert attribution.attribute_run(UUID(live)) == 0
+    assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 0
+    assert stored(client, live) == rows
+    page = attribution.page(UUID(live), 0, 10)["attributions"]
+    assert [a["sequence"] for a in page] == [row["sequence"] for row in rows]
+    assert [a["record"]["feature_version"] for a in page] == [
+        "step-features-v1",
+        FEATURE_VERSION_V2,
+    ]
+    assert (
+        attribution.page(UUID(live), v1["sequence"], 10)["attributions"][0]["sequence"]
+        == (rows[1]["sequence"])
+    )
 
 
 def test_page_cursor_and_limit(

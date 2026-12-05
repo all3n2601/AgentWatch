@@ -55,6 +55,18 @@ NANOSECONDS_PER_MICROSECOND = 1_000
 Rate = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 # The features each counter metric produces, in COUNTER_METRICS order.
 COUNTER_FEATURES = ("cpu_psi_stall_fraction", "cgroup_psi_stall_fraction", "cgroup_cpu_usage_rate")
+# How long a live scorer waits for a step's closing counter reading, in the run's declared
+# sampling intervals past the step's finish. The limit advances only on readings from the
+# counter's own source (its resource and service) on the step's clock: the agent reads a
+# resource's counters and its other CPU metrics in one probe, at one tick, so a round that is
+# late (as rounds are under CPU contention) delays the counter and the readings that advance
+# the limit alike, and cannot cut a contended step off early. Three rounds of that source past
+# the finish without the counter means the source still reports but has stopped this metric.
+# Three, not one, because a round's records can be delivered in two batches and a third-party
+# sampler may read its metrics at different ticks. A source that stops entirely does not
+# advance the limit, so its steps wait until the run closes; so does every step of a run that
+# declares no sampling interval, since nothing bounds the wait in intervals.
+CLOSING_READING_WAIT_INTERVALS = 3
 
 
 class StepFeaturesV2(StepFeatures):
@@ -137,19 +149,39 @@ class CounterIndex:
             if len(sources[key]) == 1
         }
         self.ticks = {key: [s.tick_ns for s in stream] for key, stream in self.streams.items()}
-        # Latest reading of each counter metric on each clock, of any source and availability.
-        self.latest_tick: dict[str, dict[str, int]] = defaultdict(dict)
-        for (clock_id, metric), stream in streams.items():
-            self.latest_tick[clock_id][metric] = max(s.tick_ns for s in stream)
+        # Each usable (single-source) stream's source and latest reading, of any availability.
+        # A stream dropped as ambiguous never gives a bracket, so it is not here.
+        self.stream_source = {key: next(iter(sources[key])) for key in self.streams}
+        # How far each source's readings on each clock have reached, over every metric.
+        self.source_reached: dict[tuple[str, str, str], int] = {}
+        for sample in samples:
+            source = (sample.clock_id, sample.resource_id, sample.service_id)
+            reached = self.source_reached.get(source)
+            if reached is None or sample.tick_ns > reached:
+                self.source_reached[source] = sample.tick_ns
 
-    def awaits_closing_reading(self, clock_id: str, finished_tick_ns: int) -> bool:
-        """Whether a counter metric read on this clock has no reading at or after the finish yet.
+    def awaits_closing_reading(
+        self, clock_id: str, finished_tick_ns: int, wait_ns: int | None
+    ) -> bool:
+        """Whether a usable counter stream on this clock has no reading at or after the finish
+        yet, while its own source has not reported `wait_ns` past the finish.
 
         Such a step's bracket can still close: a reading taken after the finish may not have
-        arrived. A clock with no counter readings never waits.
+        arrived. A clock with no usable counter stream never waits. Once the stream's source
+        has a reading of any metric `wait_ns` past the finish, the counter is taken as stopped
+        and is no longer waited for. With `wait_ns` None (no declared sampling interval) the
+        stream is waited for until the run closes.
         """
-        latest = self.latest_tick.get(clock_id, {})
-        return any(tick < finished_tick_ns for tick in latest.values())
+        for key, ticks in self.ticks.items():
+            if key[0] != clock_id or ticks[-1] >= finished_tick_ns:
+                continue
+            if wait_ns is None:
+                return True
+            resource, service = self.stream_source[key]
+            reached = self.source_reached[(clock_id, resource, service)]
+            if reached < finished_tick_ns + wait_ns:
+                return True
+        return False
 
     def bracket(
         self, clock_id: str, metric: str, started_tick_ns: int, finished_tick_ns: int
@@ -223,11 +255,13 @@ def extend_row(row: FeatureRow, index: CounterIndex) -> FeatureRowV2:
 class FeatureRowsV2:
     """As `FeatureRows`, with step-features-v2 rows.
 
-    `open_bracket_step_ids` lists the rows whose counter brackets may still close: a counter
-    metric is read on the step's clock, but no reading at or after the step's finish has
-    arrived yet, so the row's counter features may be null only for now. A live scorer waits
-    for those steps until the run closes; an offline reader of a whole journal has every
-    reading there will ever be.
+    `open_bracket_step_ids` lists the rows whose counter brackets may still close: a usable
+    counter stream is read on the step's clock, but no reading at or after the step's finish has
+    arrived yet, and the stream's own source has not reported CLOSING_READING_WAIT_INTERVALS
+    declared sampling intervals past the finish, so the row's counter features may be null only
+    for now. A live scorer waits for those steps, at most until the run closes; an offline reader
+    of a whole journal has every reading there will ever be. With no declared interval, a step
+    waits for the reading until the run closes.
     """
 
     rows: list[FeatureRowV2]
@@ -268,6 +302,13 @@ def compute_feature_rows_v2(
     if not base.rows:
         return FeatureRowsV2([], base.incomplete_step_ids, base.invalid_step_ids)
     index = CounterIndex(distinct_samples(samples, base.rows[0].run_id))
+    wait_ns = (
+        None
+        if declared_interval_seconds is None
+        else round(
+            CLOSING_READING_WAIT_INTERVALS * declared_interval_seconds * NANOSECONDS_PER_SECOND
+        )
+    )
     rows, invalid, open_brackets = [], list(base.invalid_step_ids), []
     for row in base.rows:
         try:
@@ -278,6 +319,8 @@ def compute_feature_rows_v2(
             invalid.append(row.step_id)
             continue
         finished = row.window.finished_tick_ns
-        if finished is not None and index.awaits_closing_reading(row.window.clock_id, finished):
+        if finished is not None and index.awaits_closing_reading(
+            row.window.clock_id, finished, wait_ns
+        ):
             open_brackets.append(row.step_id)
     return FeatureRowsV2(rows, base.incomplete_step_ids, sorted(invalid), open_brackets)

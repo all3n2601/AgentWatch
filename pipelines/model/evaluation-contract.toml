@@ -12,12 +12,11 @@
 # value is eval-contract-v4's (and so eval-contract-v2's).
 version = "eval-contract-v5"
 # The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05. The
-# split change was decided by Benoy on 2026-12-04, with the step-features-v2 design fixed
-# before any model was trained or scored on step-features-v2 rows, and set to accepted in the
-# pull request that adds this file, so the identifier that results record does not move at
-# merge. The approvals of that pull request,
-# on this version, are the acceptance record. Values marked "proposed" below still have no
-# supporting data.
+# split change was proposed by Benoy Joseph (benoyj20) on 2026-12-04 and is accepted only
+# through approval of PR #133 by the repository owner and sole CODEOWNER, Allen (all3n2601), and
+# by the promotion-check owner, Rohit (r7bb); until both approve, it is a proposal. status is
+# set to accepted in that pull request so the identifier that results record does not move at
+# merge. Values marked "proposed" below still have no supporting data.
 status = "accepted"
 
 [dataset]
@@ -122,7 +121,10 @@ max_macro_f1_drop = 0.01
 max_clean_none_rate_drop = 0.0
 max_mae_increase = 0.01
 # Proposed. After this many promotion evaluations, freeze a new test split from newly
-# measured runs so repeated comparisons cannot overfit one split.
+# measured runs so repeated comparisons cannot overfit one split. No code enforces it: every
+# recorded test-split evaluation is declared in test-split-uses.toml, and each evaluated report
+# carries the count for its test tasks (`test_split_uses`). split-v5's test rows are split-v4's
+# tasks on the same evidence, so its results are development evidence, not held-out evidence.
 max_promotion_evaluations_per_test_split = 5
 # With no registered model yet, the rule baseline is the incumbent for classification.
 first_incumbent = "rule_baseline"
