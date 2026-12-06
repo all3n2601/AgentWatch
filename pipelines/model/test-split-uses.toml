@@ -11,10 +11,11 @@
 #
 # Counted on 2026-12-05 from docs/, docs/adr/, pipelines/model and the git history of this
 # branch and of #132 (feature/real-pair-attribution-latency); v2 adds the split-v6 and split-v7
-# evaluations recorded in the same history, and v3 the split-v9 evaluation of 2026-12-06. Splits
+# evaluations recorded in the same history, v3 the split-v9 evaluation of 2026-12-06 and v4 the
+# split-v10 evaluation of the same day. Splits
 # that produced no metrics are not entries: split-v1 on steps-v1.2+5954f97ef8b2 was blocked by the leakage check, and runs on
 # split-v2+febe942a2b59 failed because its test split mixed two feature definitions.
-version = "test-split-uses-v3"
+version = "test-split-uses-v4"
 
 [[evaluation]]
 date = "2026-11-12"
@@ -109,6 +110,15 @@ test_task_groups = ["fix-config-precedence", "fix-duration-hours", "fix-median-e
 scored = "the first step-features-v5 pair, training-v3+71c4dd58 (M03) with calibration-v1+08119e78 (M04) and the bias-v1 check, trained and calibrated at c486188"
 record = "docs/model-evaluation/2026-12-06-step-features-v5/README.md and docs/project-checklist.md"
 note = "The one test evaluation Benoy authorised for step-features-v5 (ADR 0025); later calibrations of the same M03 attempt with the overhead and latency evidence are noted here if their test predictions are byte-identical"
+
+[[evaluation]]
+date = "2026-12-06"
+split = "split-v10+1412566426e7"
+contract = "eval-contract-v10"
+test_task_groups = ["fix-basket-default", "fix-festival-days", "fix-phone-digits", "fix-timeout-units", "fix-title-sort"]
+scored = "the step-features-v5 pair, training-v3+71c4dd58 (M03) with calibration-v1+08119e78 (M04) and the bias-v1 check, trained and calibrated at 60de908 on release steps-v1.7+53429e1e159d"
+record = "docs/model-evaluation/2026-12-06-step-features-v5-split-v10/README.md and docs/project-checklist.md"
+note = "The first evaluation on split-v10, whose five test tasks were added and declared test before any was recorded (ADR 0026); held_out when scored. Later calibrations of the same M03 attempt with the overhead and latency evidence are noted here if their test predictions are byte-identical"
 
 # Splits whose test rows are not independent of the design being evaluated, whatever the count.
 [[not_independent]]
