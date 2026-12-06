@@ -55,7 +55,13 @@ export default defineConfig({
   retries: 0,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: webUrl, trace: "retain-on-failure" },
+  // Reduced motion keeps entrance animations out of the screenshots, accessibility scans and
+  // geometry checks, so a page is the same whenever the test looks at it.
+  use: {
+    baseURL: webUrl,
+    trace: "retain-on-failure",
+    reducedMotion: "reduce",
+  },
   projects: [
     {
       name: "chromium",

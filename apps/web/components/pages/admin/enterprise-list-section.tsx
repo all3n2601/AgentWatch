@@ -113,6 +113,7 @@ export async function EnterpriseListSection() {
         </ChartPanel>
         <ChartPanel
           id="enterprises-recency-chart"
+          delay={90}
           title="When enterprises last recorded a run"
           note="Every enterprise once, by how long ago its newest run was. An enterprise with no run is its own bar."
           summary={`Enterprises by when they last recorded a run: ${summaryOf(recency)}.`}

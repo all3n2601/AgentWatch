@@ -46,14 +46,19 @@ const FALLBACK = {
   series: ["#059669", "#0284c7", "#7c3aed", "#d97706", "#e11d48", "#64748b"],
 } as const;
 
-/** Builds the theme from `read(tokenName)`, which returns a token's value or "". */
+/**
+ * Builds the theme from `read(tokenName)`, which returns a token's value or "". `normalise` turns
+ * any CSS colour into `#rrggbb` or `rgba(...)`, which the chart can blend and animate; a token
+ * written as `oklch(...)` or `color-mix(...)` would otherwise break its gradients.
+ */
 export function readChartTheme(
   read: (token: string) => string,
   reducedMotion: boolean,
   fontFamily = "system-ui, sans-serif",
+  normalise: (colour: string) => string = (colour) => colour,
 ): ChartTheme {
   const pick = (token: string, fallback: string) =>
-    read(token).trim() || fallback;
+    normalise(read(token).trim() || fallback);
   return {
     ink: pick("--color-ink", FALLBACK.ink),
     inkMuted: pick("--color-ink-muted", FALLBACK.inkMuted),
@@ -80,5 +85,48 @@ export function pageChartTheme(): ChartTheme {
     (token) => style.getPropertyValue(token),
     window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     getComputedStyle(document.body).fontFamily || undefined,
+    browserColour,
   );
+}
+
+let colourProbe: CanvasRenderingContext2D | null | undefined;
+const PROBE_SENTINEL = "#fe01fe";
+
+/**
+ * The browser's own reading of a CSS colour, as `#rrggbb` or `rgba(...)`. A colour the browser
+ * cannot read is returned unchanged rather than turned into black.
+ */
+function browserColour(colour: string): string {
+  if (colourProbe === undefined)
+    colourProbe = document.createElement("canvas").getContext("2d");
+  if (!colourProbe) return colour;
+  colourProbe.fillStyle = PROBE_SENTINEL;
+  colourProbe.fillStyle = colour;
+  const read = colourProbe.fillStyle;
+  return read === PROBE_SENTINEL && colour.toLowerCase() !== PROBE_SENTINEL
+    ? colour
+    : read;
+}
+
+/** `colour` (`#rrggbb` or `rgb(a)(...)`) at `alpha` of its opacity; anything else is returned as is. */
+export function withAlpha(colour: string, alpha: number): string {
+  const hex = /^#([0-9a-f]{6})$/i.exec(colour);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  }
+  const rgb =
+    /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i.exec(
+      colour,
+    );
+  if (rgb) {
+    const own =
+      rgb[4] === undefined
+        ? 1
+        : rgb[4].endsWith("%")
+          ? parseFloat(rgb[4]) / 100
+          : parseFloat(rgb[4]);
+    return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${Math.round(own * alpha * 1000) / 1000})`;
+  }
+  return colour;
 }

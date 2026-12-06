@@ -14,7 +14,7 @@ import type {
   RunOutcomes,
   WeeklyRuns,
 } from "../lib/admin-overview-view";
-import { readChartTheme } from "../lib/chart-theme";
+import { readChartTheme, withAlpha } from "../lib/chart-theme";
 
 const theme = readChartTheme(() => "", false);
 const labels = [
@@ -26,6 +26,10 @@ const labels = [
 // An ECharts option is a deeply nested, open-ended object; these tests read a few fields of it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = Record<string, any>;
+
+/** The solid colour a fill starts from: the first stop of a gradient, or the colour itself. */
+const topColour = (fill: Loose | string): string =>
+  typeof fill === "string" ? fill : fill.colorStops[0].color;
 
 test("the theme falls back to fixed colours when no token can be read, and carries reduced motion", () => {
   assert.equal(theme.series.length, 6);
@@ -57,8 +61,8 @@ test("the weekly chart stacks one bar series per enterprise with Other in the ne
       ["Other", "runs", [1, 1, 1]],
     ],
   );
-  assert.equal(option.series[0].itemStyle.color, theme.series[0]);
-  assert.equal(option.series[1].itemStyle.color, theme.series[5]);
+  assert.equal(topColour(option.series[0].itemStyle.color), theme.series[0]);
+  assert.equal(topColour(option.series[1].itemStyle.color), theme.series[5]);
   assert.equal(option.animation, true);
 });
 
@@ -155,7 +159,7 @@ test("the outcomes chart stacks finished, failed and not finished in that order"
       ["Not finished", [0, 1, 0]],
     ],
   );
-  assert.equal(option.series[1].itemStyle.color, theme.danger);
+  assert.equal(topColour(option.series[1].itemStyle.color), theme.danger);
 });
 
 test("the heatmap tooltip escapes an enterprise name and a week label, so markup in a name is shown as text", () => {
@@ -194,12 +198,21 @@ test("bars print each value, point horizontal bars down the side and draw the la
   const vertical = barsOption({ items, neutralLast: true }, theme) as Loose;
   assert.deepEqual(vertical.xAxis.data, ["Today", "Never used"]);
   assert.equal(vertical.series[0].label.show, true);
-  assert.equal(vertical.series[0].data[0].itemStyle.color, theme.brand);
-  assert.equal(vertical.series[0].data[1].itemStyle.color, theme.series[5]);
+  assert.equal(
+    topColour(vertical.series[0].data[0].itemStyle.color),
+    theme.brand,
+  );
+  assert.equal(
+    topColour(vertical.series[0].data[1].itemStyle.color),
+    theme.series[5],
+  );
   const horizontal = barsOption({ items, horizontal: true }, theme) as Loose;
   assert.deepEqual(horizontal.yAxis.data, ["Today", "Never used"]);
   assert.equal(horizontal.yAxis.inverse, true);
-  assert.equal(horizontal.series[0].data[1].itemStyle.color, theme.brand);
+  assert.equal(
+    topColour(horizontal.series[0].data[1].itemStyle.color),
+    theme.brand,
+  );
 });
 
 test("the donut gives each slice its tone colour and writes the count beside its name", () => {
@@ -214,7 +227,7 @@ test("the donut gives each slice its tone colour and writes the count beside its
     option.series[0].data.map((d: Loose) => [
       d.name,
       d.value,
-      d.itemStyle.color,
+      topColour(d.itemStyle.color),
     ]),
     [
       ["Needs help now", 2, theme.danger],
@@ -239,4 +252,27 @@ test("the hourly line plots every hour, including hours with nothing, over a tim
   assert.equal(option.xAxis.type, "time");
   assert.deepEqual(option.series[0].data, volume.points);
   assert.equal(option.tooltip.valueFormatter(1234), "1,234 records");
+});
+
+test("withAlpha blends hex and rgb colours and leaves other forms alone", () => {
+  assert.equal(withAlpha("#15803d", 0.5), "rgba(21, 128, 61, 0.5)");
+  assert.equal(withAlpha("rgb(1, 2, 3)", 0.5), "rgba(1, 2, 3, 0.5)");
+  assert.equal(withAlpha("rgba(1, 2, 3, 0.5)", 0.5), "rgba(1, 2, 3, 0.25)");
+  assert.equal(withAlpha("oklch(0.5 0.1 140)", 0.5), "oklch(0.5 0.1 140)");
+});
+
+test("the theme passes every token through the colour normaliser", () => {
+  const seen: string[] = [];
+  const normalised = readChartTheme(
+    (token) => (token === "--color-ink" ? "oklch(0.2 0 0)" : ""),
+    false,
+    "Inter",
+    (colour) => {
+      seen.push(colour);
+      return colour === "oklch(0.2 0 0)" ? "#111111" : colour;
+    },
+  );
+  assert.equal(normalised.ink, "#111111");
+  assert.equal(normalised.fontFamily, "Inter");
+  assert.ok(seen.length >= 11);
 });

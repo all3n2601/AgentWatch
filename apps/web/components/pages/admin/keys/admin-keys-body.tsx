@@ -121,6 +121,7 @@ export async function AdminKeysBody() {
           </ChartPanel>
           <ChartPanel
             id="keys-usage-chart"
+            delay={90}
             title="When active keys were last used"
             note="Active keys only, by how long ago the worker last saw each used. A key never used is its own bar."
             summary={`Active keys by when they were last used: ${summaryOf(usage)}.`}

@@ -10,6 +10,7 @@ export function ChartPanel({
   title,
   note,
   summary,
+  delay = 0,
   children,
   className,
 }: {
@@ -17,6 +18,8 @@ export function ChartPanel({
   title: string;
   note?: React.ReactNode;
   summary: string;
+  /** Milliseconds before the card rises into place, so cards in a row arrive one by one. */
+  delay?: number;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -25,7 +28,8 @@ export function ChartPanel({
     <GlassPanel
       as="section"
       aria-labelledby={headingId}
-      className={cn("min-w-0", className)}
+      className={cn("aw-rise min-w-0", className)}
+      style={{ "--aw-rise-delay": `${delay}ms` } as React.CSSProperties}
     >
       <PanelHeader compact title={title} titleId={headingId} />
       {children}

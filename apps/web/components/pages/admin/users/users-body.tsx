@@ -118,6 +118,7 @@ export function UsersBody({
         </ChartPanel>
         <ChartPanel
           id="users-per-enterprise-chart"
+          delay={90}
           title="Users per enterprise"
           note={
             perEnterprise.length === 0

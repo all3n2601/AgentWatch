@@ -52,7 +52,7 @@ export function ActivityHeatmapPanel({
     <GlassPanel
       as="section"
       aria-labelledby="overview-heatmap-heading"
-      className="min-w-0"
+      className="aw-rise min-w-0"
     >
       <PanelHeader
         compact
@@ -139,7 +139,7 @@ export function RunOutcomesPanel({
     <GlassPanel
       as="section"
       aria-labelledby="overview-outcomes-heading"
-      className="min-w-0"
+      className="aw-rise min-w-0"
     >
       <PanelHeader
         compact

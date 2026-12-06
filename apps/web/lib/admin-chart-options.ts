@@ -1,8 +1,21 @@
 import type { EChartsCoreOption } from "echarts/core";
-import type { ActivityGrid, RunOutcomes } from "./admin-overview-view";
-import type { WeeklyRuns } from "./admin-overview-view";
 import type { HourlyVolume, LabelledValue } from "./admin-chart-data";
-import type { ChartTheme } from "./chart-theme";
+import type {
+  ActivityGrid,
+  RunOutcomes,
+  WeeklyRuns,
+} from "./admin-overview-view";
+import {
+  entrance,
+  fade,
+  fadeAcross,
+  glow,
+  pillLegend,
+  quietCategoryAxis,
+  quietValueAxis,
+  tooltipStyle,
+} from "./chart-style";
+import { withAlpha, type ChartTheme } from "./chart-theme";
 
 // The ECharts options for the platform-admin pages, one pure function per chart: data and theme
 // in, option out, so what a chart plots is tested without a browser. A chart never plots a value
@@ -25,38 +38,12 @@ const HTML_ESCAPES: Record<string, string> = {
 export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 
-/** Axis, grid and tooltip settings shared by every chart. */
+/** The settings every chart starts from. */
 function base(t: ChartTheme) {
-  const axis = {
-    axisLine: { lineStyle: { color: t.line } },
-    axisTick: { show: false },
-    axisLabel: { color: t.inkMuted, fontSize: 11 },
-  };
   return {
-    animation: !t.reducedMotion,
+    ...entrance(t),
     textStyle: { color: t.inkMuted, fontFamily: t.fontFamily },
-    axis,
-    valueAxis: {
-      type: "value" as const,
-      minInterval: 1,
-      axisLabel: { color: t.inkMuted, fontSize: 11 },
-      splitLine: { lineStyle: { color: t.line, opacity: 0.7 } },
-    },
-    tooltip: {
-      confine: true,
-      backgroundColor: t.surface,
-      borderColor: t.line,
-      textStyle: { color: t.ink, fontSize: 12 },
-    },
-    legend: {
-      top: 0,
-      left: 0,
-      itemGap: 16,
-      icon: "circle",
-      itemWidth: 8,
-      itemHeight: 8,
-      textStyle: { color: t.inkMuted, fontSize: 12 },
-    },
+    tooltip: tooltipStyle(t),
   };
 }
 
@@ -64,37 +51,72 @@ function base(t: ChartTheme) {
 const shortWeeks = (labels: readonly string[]) =>
   labels.map((label) => label.replace("Week ending ", ""));
 
+/** A bar segment: faded fill, glow on hover, rounded at the top only when it ends the stack. */
+function segment(
+  name: string,
+  data: readonly number[],
+  colour: string,
+  stack: string,
+  isTop: boolean,
+) {
+  return {
+    name,
+    type: "bar",
+    stack,
+    barMaxWidth: 46,
+    data,
+    itemStyle: {
+      color: fade(colour, 0.72),
+      borderRadius: isTop ? [7, 7, 0, 0] : 0,
+      borderColor: withAlpha(colour, 0),
+    },
+    emphasis: { focus: "series", itemStyle: glow(colour) },
+  };
+}
+
+/** Index of the last series that has any value in `week`, so that segment takes the rounded cap. */
+function capIndexes(columns: readonly (readonly number[])[]): Set<number> {
+  const weekCount = Math.max(0, ...columns.map((series) => series.length));
+  const caps = new Set<number>();
+  for (let week = 0; week < weekCount; week += 1)
+    for (let index = columns.length - 1; index >= 0; index -= 1)
+      if ((columns[index][week] ?? 0) > 0) {
+        caps.add(index);
+        break;
+      }
+  return caps;
+}
+
 /** Runs per week, one stacked bar segment per enterprise. */
 export function weeklyRunsOption(
   weekly: WeeklyRuns,
   t: ChartTheme,
 ): EChartsCoreOption {
   const b = base(t);
+  const caps = capIndexes(weekly.series.map((series) => series.weeks));
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
-    grid: { left: 4, right: 8, top: 34, bottom: 4, containLabel: true },
-    legend: b.legend,
-    tooltip: { ...b.tooltip, trigger: "axis", axisPointer: { type: "shadow" } },
-    xAxis: {
-      type: "category",
-      data: shortWeeks(weekly.weekLabels),
-      ...b.axis,
-    },
-    yAxis: b.valueAxis,
-    series: weekly.series.map((series, index) => ({
-      name: series.name,
-      type: "bar",
-      stack: "runs",
-      barMaxWidth: 48,
-      data: series.weeks,
-      itemStyle: {
-        color: series.id === OTHER_ID ? t.series[5] : t.series[index % 4],
-        borderColor: t.surface,
-        borderWidth: 1,
+    ...b,
+    grid: { left: 4, right: 8, top: 36, bottom: 4, containLabel: true },
+    legend: pillLegend(t),
+    tooltip: {
+      ...b.tooltip,
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+        shadowStyle: { color: withAlpha(t.line, 0.25) },
       },
-      emphasis: { focus: "series" },
-    })),
+    },
+    xAxis: quietCategoryAxis(t, shortWeeks(weekly.weekLabels)),
+    yAxis: quietValueAxis(t),
+    series: weekly.series.map((series, index) =>
+      segment(
+        series.name,
+        series.weeks,
+        series.id === OTHER_ID ? t.series[5] : t.series[index % 4],
+        "runs",
+        caps.has(index),
+      ),
+    ),
   };
 }
 
@@ -102,7 +124,7 @@ export function weeklyRunsOption(
 export const HEATMAP_ROW_PX = 30;
 export const HEATMAP_CHROME_PX = 44;
 
-/** Runs per enterprise per week as a grid of cells, darker for more runs. */
+/** Runs per enterprise per week as a grid of rounded cells, deeper green for more runs. */
 export function activityHeatmapOption(
   grid: ActivityGrid,
   t: ChartTheme,
@@ -121,8 +143,7 @@ export function activityHeatmapOption(
   );
   const weeks = shortWeeks(grid.weekLabels);
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
+    ...b,
     grid: { left: 4, right: 8, top: 4, bottom: 24, containLabel: true },
     tooltip: {
       ...b.tooltip,
@@ -140,11 +161,10 @@ export function activityHeatmapOption(
       },
     },
     xAxis: {
-      type: "category",
-      data: weeks,
+      ...quietCategoryAxis(t, weeks),
       position: "bottom",
+      axisLine: { show: false },
       splitArea: { show: false },
-      ...b.axis,
     },
     yAxis: {
       type: "category",
@@ -163,16 +183,23 @@ export function activityHeatmapOption(
       show: false,
       min: 0,
       max: busiest,
-      inRange: { color: [t.track, t.brand] },
+      inRange: {
+        color: [withAlpha(t.line, 0.35), withAlpha(t.brand, 0.55), t.brand],
+      },
     },
     series: [
       {
         type: "heatmap",
         data: cells,
-        itemStyle: { borderColor: t.surface, borderWidth: 3, borderRadius: 4 },
+        itemStyle: {
+          borderColor: "transparent",
+          borderWidth: 3,
+          borderRadius: 7,
+        },
         label: {
           show: true,
           fontSize: 11,
+          fontWeight: 600,
           // Dark cells (the busier half of the scale) take white text; light ones take ink.
           color: (params: unknown) =>
             (params as { data: { value: number[] } }).data.value[2] / busiest >
@@ -185,7 +212,9 @@ export function activityHeatmapOption(
             return runs > 0 ? String(runs) : "";
           },
         },
-        emphasis: { itemStyle: { borderColor: t.ink } },
+        emphasis: {
+          itemStyle: { ...glow(t.brand), borderColor: withAlpha(t.ink, 0.5) },
+        },
       },
     ],
   };
@@ -197,31 +226,32 @@ export function outcomesOption(
   t: ChartTheme,
 ): EChartsCoreOption {
   const b = base(t);
-  const stack = (name: string, data: number[], color: string) => ({
-    name,
-    type: "bar",
-    stack: "outcomes",
-    barMaxWidth: 40,
-    data,
-    itemStyle: { color, borderColor: t.surface, borderWidth: 1 },
-    emphasis: { focus: "series" },
-  });
+  const columns = [outcomes.finished, outcomes.failed, outcomes.notFinished];
+  const caps = capIndexes(columns);
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
-    grid: { left: 4, right: 8, top: 34, bottom: 4, containLabel: true },
-    legend: b.legend,
-    tooltip: { ...b.tooltip, trigger: "axis", axisPointer: { type: "shadow" } },
-    xAxis: {
-      type: "category",
-      data: shortWeeks(outcomes.weekLabels),
-      ...b.axis,
+    ...b,
+    grid: { left: 4, right: 8, top: 36, bottom: 4, containLabel: true },
+    legend: pillLegend(t),
+    tooltip: {
+      ...b.tooltip,
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+        shadowStyle: { color: withAlpha(t.line, 0.25) },
+      },
     },
-    yAxis: b.valueAxis,
+    xAxis: quietCategoryAxis(t, shortWeeks(outcomes.weekLabels)),
+    yAxis: quietValueAxis(t),
     series: [
-      stack("Finished", outcomes.finished, t.brand),
-      stack("Failed", outcomes.failed, t.danger),
-      stack("Not finished", outcomes.notFinished, t.series[5]),
+      segment("Finished", outcomes.finished, t.brand, "outcomes", caps.has(0)),
+      segment("Failed", outcomes.failed, t.danger, "outcomes", caps.has(1)),
+      segment(
+        "Not finished",
+        outcomes.notFinished,
+        t.series[5],
+        "outcomes",
+        caps.has(2),
+      ),
     ],
   };
 }
@@ -239,58 +269,72 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
   const b = base(t);
   const { items, horizontal = false, neutralLast = false } = input;
   const category = {
-    type: "category" as const,
-    data: items.map((item) => item.label),
+    ...quietCategoryAxis(
+      t,
+      items.map((item) => item.label),
+    ),
     inverse: horizontal,
-    axisLine: horizontal ? { show: false } : b.axis.axisLine,
-    axisTick: { show: false },
+    axisLine: horizontal ? { show: false } : quietCategoryAxis(t, []).axisLine,
     axisLabel: {
       color: horizontal ? t.ink : t.inkMuted,
       fontSize: 11,
+      margin: 10,
       width: horizontal ? 120 : undefined,
       overflow: "truncate" as const,
       interval: 0,
     },
   };
   const value = {
-    ...b.valueAxis,
+    ...quietValueAxis(t),
     show: false,
     splitLine: { show: false },
   };
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
+    ...b,
     grid: {
       left: 4,
-      right: horizontal ? 28 : 8,
-      top: 18,
+      right: horizontal ? 30 : 8,
+      top: 20,
       bottom: 4,
       containLabel: true,
     },
     tooltip: {
       ...b.tooltip,
       trigger: "axis",
-      axisPointer: { type: "shadow" },
+      axisPointer: {
+        type: "shadow",
+        shadowStyle: { color: withAlpha(t.line, 0.2) },
+      },
     },
     xAxis: horizontal ? value : category,
     yAxis: horizontal ? category : value,
     series: [
       {
         type: "bar",
-        barMaxWidth: horizontal ? 16 : 36,
-        data: items.map((item, index) => ({
-          value: item.value,
-          itemStyle: {
-            color:
-              neutralLast && index === items.length - 1 ? t.series[5] : t.brand,
-            borderRadius: horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0],
-          },
-        })),
+        barMaxWidth: horizontal ? 16 : 34,
+        showBackground: true,
+        backgroundStyle: {
+          color: withAlpha(t.line, 0.28),
+          borderRadius: horizontal ? [0, 8, 8, 0] : [8, 8, 0, 0],
+        },
+        data: items.map((item, index) => {
+          const colour =
+            neutralLast && index === items.length - 1 ? t.series[5] : t.brand;
+          return {
+            value: item.value,
+            itemStyle: {
+              color: horizontal ? fadeAcross(colour, 0.6) : fade(colour, 0.6),
+              borderRadius: horizontal ? [0, 8, 8, 0] : [8, 8, 0, 0],
+            },
+            emphasis: { itemStyle: glow(colour) },
+          };
+        }),
         label: {
           show: true,
           position: horizontal ? "right" : "top",
           color: t.ink,
           fontSize: 11,
+          fontWeight: 600,
         },
       },
     ],
@@ -303,7 +347,7 @@ export type DonutSlice = {
   tone: "danger" | "warning" | "success" | "neutral";
 };
 
-/** A ring of parts of a whole, with the count beside each name in the legend. */
+/** A ring of parts of a whole with rounded ends, the total in its middle and counts in the legend. */
 export function donutOption(
   slices: readonly DonutSlice[],
   t: ChartTheme,
@@ -316,70 +360,114 @@ export function donutOption(
     neutral: t.series[5],
   } as const;
   const counts = new Map(slices.map((slice) => [slice.label, slice.value]));
+  const total = slices.reduce((sum, slice) => sum + slice.value, 0);
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
+    ...b,
     tooltip: { ...b.tooltip, trigger: "item" },
+    title: {
+      text: String(total),
+      subtext: "in total",
+      left: "26%",
+      top: "center",
+      textAlign: "center",
+      itemGap: 2,
+      textStyle: {
+        color: t.ink,
+        fontSize: 26,
+        fontWeight: 700,
+        fontFamily: t.fontFamily,
+      },
+      subtextStyle: {
+        color: t.inkMuted,
+        fontSize: 12,
+        fontFamily: t.fontFamily,
+      },
+    },
     legend: {
-      ...b.legend,
+      ...pillLegend(t),
       orient: "vertical",
       top: "middle",
       left: "56%",
-      itemGap: 10,
+      itemGap: 12,
       formatter: (name: string) => `${name}   ${counts.get(name) ?? 0}`,
     },
     series: [
       {
         type: "pie",
-        radius: ["52%", "80%"],
+        radius: ["58%", "82%"],
         center: ["26%", "50%"],
+        padAngle: 3,
         avoidLabelOverlap: true,
         label: { show: false },
-        itemStyle: { borderColor: t.surface, borderWidth: 2 },
+        itemStyle: {
+          borderRadius: 10,
+          borderColor: "transparent",
+          borderWidth: 2,
+        },
+        emphasis: { scale: true, scaleSize: 6 },
+        animationType: "expansion",
         data: slices.map((slice) => ({
           name: slice.label,
           value: slice.value,
-          itemStyle: { color: colour[slice.tone] },
+          itemStyle: { color: fade(colour[slice.tone], 0.75) },
+          emphasis: { itemStyle: glow(colour[slice.tone]) },
         })),
       },
     ],
   };
 }
 
-/** Records stored per hour as a filled line over time. */
+/** Records stored per hour as a smooth line with a soft fill under it. */
 export function hourlyAreaOption(
   volume: HourlyVolume,
   t: ChartTheme,
 ): EChartsCoreOption {
   const b = base(t);
   return {
-    animation: b.animation,
-    textStyle: b.textStyle,
+    ...b,
+    animationDuration: t.reducedMotion ? 0 : 1300,
     grid: { left: 4, right: 12, top: 16, bottom: 4, containLabel: true },
     tooltip: {
       ...b.tooltip,
       trigger: "axis",
+      axisPointer: {
+        type: "line",
+        lineStyle: { color: withAlpha(t.brand, 0.5), type: "dashed" },
+      },
       valueFormatter: (value: unknown) =>
         `${Number(value).toLocaleString("en-US")} records`,
     },
     xAxis: {
       type: "time",
-      axisLine: b.axis.axisLine,
+      axisLine: { lineStyle: { color: withAlpha(t.line, 0.8) } },
       axisTick: { show: false },
       axisLabel: { color: t.inkMuted, fontSize: 11, hideOverlap: true },
       splitLine: { show: false },
     },
-    yAxis: { ...b.valueAxis, minInterval: undefined },
+    yAxis: { ...quietValueAxis(t), minInterval: undefined },
     series: [
       {
         name: "Records stored",
         type: "line",
         showSymbol: false,
-        smooth: false,
+        smooth: 0.25,
+        sampling: "lttb",
         data: volume.points,
-        lineStyle: { color: t.brand, width: 1.5 },
+        lineStyle: { color: t.brand, width: 2, ...glow(t.brand) },
         itemStyle: { color: t.brand },
-        areaStyle: { color: t.brand, opacity: 0.18 },
+        areaStyle: {
+          color: {
+            type: "linear",
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: withAlpha(t.brand, 0.32) },
+              { offset: 1, color: withAlpha(t.brand, 0) },
+            ],
+          },
+        },
         emphasis: { disabled: true },
       },
     ],

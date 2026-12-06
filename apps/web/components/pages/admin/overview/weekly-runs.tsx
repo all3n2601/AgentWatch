@@ -109,7 +109,7 @@ export function WeeklyRunsChart({
     <GlassPanel
       as="section"
       aria-labelledby="overview-weekly-heading"
-      className="min-w-0"
+      className="aw-rise min-w-0"
     >
       <PanelHeader
         compact
@@ -158,7 +158,7 @@ export function ShareOfRuns({
     <GlassPanel
       as="section"
       aria-labelledby="overview-share-heading"
-      className="min-w-0"
+      className="aw-rise min-w-0"
     >
       <PanelHeader
         compact

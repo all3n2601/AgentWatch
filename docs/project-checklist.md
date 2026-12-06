@@ -3678,6 +3678,15 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   never recorded are their own bars, never zero-length waits. Verified by `tests/admin-chart-data.test.ts`,
   `tests/admin-chart-options.test.ts` and chart steps in the four admin Playwright specs. Not verified:
   with a screen reader, and in dark mode on these pages.
+- [x] The admin charts were restyled (2026-12-06): gradient fills, rounded caps, faint dashed grid lines,
+  a frosted tooltip, a donut with rounded ends and the total in its middle, a smooth glowing line with a
+  soft fill, and a short staggered entrance (cards rise in one after another). The reference repo
+  (oncosys-cohort-studio) draws its own SVG and canvas and animates with GSAP; this keeps ECharts and
+  uses its animation and CSS, so no dependency was added. Colour tokens are read through the browser so
+  a token written as `oklch(...)` still blends. The Playwright config now sets `reducedMotion: "reduce"`
+  so screenshots, scans and geometry checks never meet a half-played entrance. Verified by
+  `tests/admin-chart-options.test.ts` (871 unit tests in all) and the chart, admin and layout Playwright
+  specs, 150 of 150. Not verified: animation timing on a slow device, and dark mode on every chart.
 - [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
   (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
   that gives every request the scripted worker's synthetic admin session and redirects `/login` to the
