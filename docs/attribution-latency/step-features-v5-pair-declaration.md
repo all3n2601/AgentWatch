@@ -35,12 +35,12 @@ pair.
 
   | Field | Value |
   | --- | --- |
-  | `training_version` | (added before the session) |
-  | `calibration_version` | (added before the session) |
-  | `classifier_sha256` | (added before the session) |
-  | `regressor_sha256` | (added before the session) |
-  | `preprocessing_sha256` | (added before the session) |
-  | `calibration_sha256` | (added before the session) |
+  | `training_version` | `training-v3+71c4dd58` |
+  | `calibration_version` | `calibration-v1+08119e78` |
+  | `classifier_sha256` | `3ce27601ec3be516f444aad1f508322cd75f52d048edceeda092a2453c652091` |
+  | `regressor_sha256` | `1f5984dcba80af5d57f1862d3499124a7f385712cba31171f19077856268a31f` |
+  | `preprocessing_sha256` | `6fc5edf3f252bf775a882ee50bee12b224e5083c4ad681fab1cff2d624d2cf7e` |
+  | `calibration_sha256` | `74c48c9d1fc5394f33615292c2e651d24421c31d3b3d343ee13b6d0401a67544` |
 
 - **Served as.** `AGENTWATCH_MODEL_CANDIDATES_DIR` and `AGENTWATCH_MODEL_CALIBRATION_DIR` name the
   pair's folders and `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` is set, because the served calibration
