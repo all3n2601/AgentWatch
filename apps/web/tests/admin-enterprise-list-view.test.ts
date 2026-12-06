@@ -28,6 +28,8 @@ function row(overrides: Partial<EnterpriseRow> = {}): EnterpriseRow {
     lastRunAt: daysBefore(1),
     userCount: 2,
     activeKeyCount: 1,
+    declaredGpuCount: null,
+    declaredNodeCount: null,
     ...overrides,
   };
 }

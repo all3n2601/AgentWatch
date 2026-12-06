@@ -25,6 +25,8 @@ const enterprise = (n: number, name: string) => ({
   last_run_at: null,
   user_count: 0,
   active_key_count: 0,
+  declared_gpu_count: null,
+  declared_node_count: null,
 });
 const key = (
   n: number,

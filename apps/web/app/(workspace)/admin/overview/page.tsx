@@ -37,7 +37,7 @@ export default async function PlatformOverviewPage() {
           info="Every figure is read from the worker. A section it cannot answer says so instead of showing zero."
           actions={
             <Button asChild>
-              <Link href={`${ADMIN_PATHS.admin}#create-enterprise`}>
+              <Link href={ADMIN_PATHS.newEnterprise}>
                 <Plus aria-hidden />
                 New enterprise
               </Link>

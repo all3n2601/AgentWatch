@@ -3,6 +3,11 @@ import {
   customerHealthSchema,
   serverLoadSchema,
 } from "./admin-analysis-schema";
+import {
+  enterpriseProfileSchema,
+  profileTotalsSchema,
+  type EnterpriseProfile,
+} from "./enterprise-profile";
 import { LIVE_API_TIMEOUT_MS } from "./live-api";
 
 // A client for the worker's identity API (api/openapi/identity.json). The base URL and fetch
@@ -69,6 +74,30 @@ const enterpriseSummarySchema = enterpriseSchema.extend({
   last_run_at: timestamp.nullable(),
   user_count: z.number().int(),
   active_key_count: z.number().int(),
+  /** Declared by an admin in the enterprise profile, never measured; null when none declared. */
+  declared_gpu_count: z.number().int().nullable(),
+  declared_node_count: z.number().int().nullable(),
+});
+/**
+ * The worker answers a profile with every unset field as `null`; this schema reads "not provided"
+ * as absent, so a field is either given or missing, never a null to be mistaken for zero.
+ */
+const withoutNulls = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(withoutNulls)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .filter(([, entry]) => entry !== null)
+            .map(([key, entry]) => [key, withoutNulls(entry)]),
+        )
+      : value;
+const enterpriseProfileOutSchema = z.object({
+  enterprise_id: z.uuid(),
+  schema_version: z.number().int().nullable(),
+  profile: z.preprocess(withoutNulls, enterpriseProfileSchema.nullable()),
+  totals: profileTotalsSchema.nullable(),
+  updated_at: timestamp.nullable(),
 });
 const adminUserSchema = userSchema.extend({
   enterprise_id: z.uuid().nullable(),
@@ -218,7 +247,7 @@ export function createIdentityApi(
   const root = baseUrl.replace(/\/+$/, "");
 
   async function call<T>(
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "PUT",
     path: string,
     schema: z.ZodType<T> | null,
     { body, token }: { body?: unknown; token?: string } = {},
@@ -295,8 +324,28 @@ export function createIdentityApi(
         "/v1/admin/enterprises",
         z.object({ enterprises: z.array(enterpriseSummarySchema) }),
       ),
-    createEnterprise: (body: { name: string; slug: string }) =>
-      call("POST", "/v1/admin/enterprises", enterpriseSchema, { body }),
+    createEnterprise: (body: {
+      name: string;
+      slug: string;
+      profile?: EnterpriseProfile;
+    }) => call("POST", "/v1/admin/enterprises", enterpriseSchema, { body }),
+    getEnterpriseProfile: (enterpriseId: string) =>
+      call(
+        "GET",
+        `/v1/admin/enterprises/${id(enterpriseId)}/profile`,
+        enterpriseProfileOutSchema,
+      ),
+    putEnterpriseProfile: (
+      enterpriseId: string,
+      profile: EnterpriseProfile,
+      expectedUpdatedAt: string | null,
+    ) =>
+      call(
+        "PUT",
+        `/v1/admin/enterprises/${id(enterpriseId)}/profile`,
+        enterpriseProfileOutSchema,
+        { body: { profile, expected_updated_at: expectedUpdatedAt } },
+      ),
     setEnterpriseStatus: (
       enterpriseId: string,
       status: z.infer<typeof enterpriseStatus>,

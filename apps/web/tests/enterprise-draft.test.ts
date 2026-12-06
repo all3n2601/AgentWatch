@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  chapterSummary,
+  checkedProfile,
+  draftToProfile,
+  emptyDraft,
+  liveTotals,
+  newCluster,
+  parseInvitees,
+  slugFrom,
+  splitList,
+  validateChapter,
+  type Draft,
+} from "../lib/enterprise-draft";
+import { profileTotals } from "../lib/enterprise-profile";
+
+function filled(): Draft {
+  const draft = emptyDraft();
+  draft.name = "Acme Research";
+  draft.slug = "acme-research";
+  draft.company.tier = "pilot";
+  draft.company.country = "us";
+  draft.people.primaryAdmin = { name: "Ada Admin", email: "ada@acme.test" };
+  const train = newCluster();
+  Object.assign(train, {
+    name: "train-a",
+    nodeCount: "4",
+    gpusPerNode: "8",
+    gpuModel: "H100",
+    vramGb: "80",
+  });
+  const infer = newCluster();
+  Object.assign(infer, { name: "infer-b", nodeCount: "2", gpusPerNode: "4" });
+  draft.infrastructure.clusters = [train, infer];
+  draft.workloads.kinds = ["training", "inference"];
+  draft.limits.dataRetentionDays = "90";
+  return draft;
+}
+
+test("a slug is suggested from a name, within the slug rules", () => {
+  assert.equal(slugFrom("Acme Research, Inc."), "acme-research-inc");
+  assert.equal(slugFrom("  Société Générale  "), "societe-generale");
+  assert.equal(slugFrom("***"), "");
+  assert.ok(slugFrom("x".repeat(80)).length <= 39);
+});
+
+test("a typed list is split on commas, semicolons and lines, trimmed and without repeats", () => {
+  assert.deepEqual(splitList("PyTorch, jax;\n vLLM ,pytorch,, "), [
+    "PyTorch",
+    "jax",
+    "vLLM",
+  ]);
+  assert.deepEqual(splitList(""), []);
+});
+
+test("blank fields are left out of the profile, never sent as zero or empty text", () => {
+  const profile = draftToProfile(emptyDraft()) as Record<string, unknown>;
+  assert.deepEqual(profile.company, {});
+  assert.deepEqual(profile.people, {});
+  assert.deepEqual(profile.limits, {});
+  assert.deepEqual(profile.infrastructure, {
+    providers: [],
+    regions: [],
+    clusters: [],
+  });
+});
+
+test("a filled draft becomes a valid profile with the country in upper case", () => {
+  const result = checkedProfile(filled());
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.profile.company.country, "US");
+  assert.equal(result.profile.infrastructure.clusters.length, 2);
+  assert.equal(result.profile.limits.data_retention_days, 90);
+  assert.equal(result.profile.limits.sso_required, undefined);
+});
+
+test("the live totals match the worker's: nodes times GPUs, memory unknown unless every GPU cluster gives it", () => {
+  const draft = filled();
+  const totals = liveTotals(draft);
+  assert.deepEqual([totals.clusters, totals.nodes, totals.gpus], [2, 6, 40]);
+  // infer-b has GPUs but no memory per GPU, so the memory total is not known.
+  assert.equal(totals.vram_gb, null);
+  draft.infrastructure.clusters[1].vramGb = "48";
+  assert.equal(liveTotals(draft).vram_gb, 4 * 8 * 80 + 2 * 4 * 48);
+  assert.deepEqual(
+    profileTotals([{ name: "cpu", node_count: 3, gpus_per_node: 0 }]),
+    { clusters: 1, nodes: 3, gpus: 0, vram_gb: 0 },
+  );
+});
+
+test("a cluster row that is not yet whole is left out of the live totals", () => {
+  const draft = emptyDraft();
+  const row = newCluster();
+  row.name = "half";
+  row.nodeCount = "4";
+  draft.infrastructure.clusters = [row];
+  assert.equal(liveTotals(draft).clusters, 0);
+});
+
+test("each chapter reports only its own problems", () => {
+  const draft = filled();
+  draft.company.website = "ftp://example.test";
+  draft.infrastructure.clusters[0].nodeCount = "-1";
+  draft.limits.dataRetentionDays = "0";
+  assert.deepEqual(Object.keys(validateChapter(draft, "company")), [
+    "company.website",
+  ]);
+  assert.deepEqual(Object.keys(validateChapter(draft, "infrastructure")), [
+    "infrastructure.clusters.0.node_count",
+  ]);
+  assert.deepEqual(Object.keys(validateChapter(draft, "limits")), [
+    "limits.data_retention_days",
+  ]);
+  assert.deepEqual(validateChapter(draft, "workloads"), {});
+  assert.equal(Object.keys(validateChapter(draft, "review")).length, 3);
+  assert.equal(checkedProfile(draft).ok, false);
+});
+
+test("the name and slug are required in the first chapter and nowhere else", () => {
+  const draft = emptyDraft();
+  assert.deepEqual(Object.keys(validateChapter(draft, "company")).sort(), [
+    "name",
+    "slug",
+  ]);
+  assert.deepEqual(validateChapter(draft, "infrastructure"), {});
+  draft.name = "x".repeat(81);
+  draft.slug = "Not A Slug";
+  assert.match(validateChapter(draft, "company").name, /at most 80/);
+  assert.match(validateChapter(draft, "company").slug, /lowercase/);
+});
+
+test("half a contact is refused, and a number typed as text is checked as a number", () => {
+  const draft = emptyDraft();
+  draft.name = "A";
+  draft.slug = "ab";
+  draft.people.technicalOwner = { name: "Tess", email: "" };
+  assert.ok("people.technical_owner.email" in validateChapter(draft, "people"));
+  const row = newCluster();
+  Object.assign(row, { name: "c", nodeCount: "two", gpusPerNode: "1.5" });
+  draft.infrastructure.clusters = [row];
+  const errors = validateChapter(draft, "infrastructure");
+  assert.ok("infrastructure.clusters.0.node_count" in errors);
+  assert.ok("infrastructure.clusters.0.gpus_per_node" in errors);
+});
+
+test("invitees are parsed from one box, checked and capped", () => {
+  assert.deepEqual(parseInvitees("a@x.test, b@x.test\nc@x.test").emails, [
+    "a@x.test",
+    "b@x.test",
+    "c@x.test",
+  ]);
+  assert.match(parseInvitees("a@x.test nope").error ?? "", /“nope”/);
+  const many = Array.from({ length: 26 }, (_, i) => `p${i}@x.test`).join(",");
+  assert.match(parseInvitees(many).error ?? "", /at most 25/);
+  assert.equal(parseInvitees("").error, undefined);
+});
+
+test("the storyboard summaries say what was entered and are null when nothing was", () => {
+  const draft = filled();
+  draft.invitees = "a@x.test, b@x.test";
+  assert.equal(chapterSummary(draft, "company"), "Acme Research · pilot");
+  assert.equal(chapterSummary(draft, "people"), "1 contact · 2 to invite");
+  assert.equal(chapterSummary(draft, "infrastructure"), "2 clusters · 40 GPUs");
+  assert.equal(chapterSummary(draft, "workloads"), "2 kinds");
+  assert.equal(chapterSummary(draft, "limits"), "1 limit set");
+  const empty = emptyDraft();
+  for (const id of [
+    "company",
+    "people",
+    "infrastructure",
+    "workloads",
+    "limits",
+  ] as const)
+    assert.equal(chapterSummary(empty, id), null, id);
+});

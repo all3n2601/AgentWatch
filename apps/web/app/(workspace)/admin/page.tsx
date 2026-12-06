@@ -2,11 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Suspense } from "react";
-import {
-  AdminSection,
-  SectionLoading,
-} from "@/components/pages/admin/admin-section";
-import { CreateEnterpriseForm } from "@/components/pages/admin/create-enterprise-form";
+import { SectionLoading } from "@/components/pages/admin/admin-section";
 import { EnterpriseListSection } from "@/components/pages/admin/enterprise-list-section";
 import { Button } from "@/components/ui/button";
 import { WorkspacePage } from "@/components/shell/app-shell";
@@ -33,7 +29,7 @@ export default async function AdminPage() {
           info="Counts are read from the worker when the page loads."
           actions={
             <Button asChild>
-              <Link href={`${ADMIN_PATHS.admin}#create-enterprise`}>
+              <Link href={ADMIN_PATHS.newEnterprise}>
                 <Plus aria-hidden />
                 New enterprise
               </Link>
@@ -43,13 +39,6 @@ export default async function AdminPage() {
         <Suspense fallback={<SectionLoading label="Loading enterprises" />}>
           <EnterpriseListSection />
         </Suspense>
-        <AdminSection
-          id="create-enterprise"
-          title="Create an enterprise"
-          description="Then open it to invite its first member."
-        >
-          <CreateEnterpriseForm />
-        </AdminSection>
       </div>
     </WorkspacePage>
   );

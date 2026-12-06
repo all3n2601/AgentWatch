@@ -1,5 +1,12 @@
 import { inviteUrl, resetUrl, type LinkOrigin } from "./admin-links";
 import { characterCount } from "./character-count";
+import {
+  ENTERPRISE_NAME_MAX_LENGTH,
+  ENTERPRISE_SLUG_HINT,
+  ENTERPRISE_SLUG_PATTERN,
+  MAX_INVITEES,
+  enterpriseProfileSchema,
+} from "./enterprise-profile";
 import type { IdentityApi, IdentityFailure } from "./identity-api";
 import { WorkerUnavailableError, type Session } from "./session-core";
 
@@ -13,10 +20,11 @@ import { WorkerUnavailableError, type Session } from "./session-core";
  * Limits from api/openapi/identity.json (EnterpriseCreate, InviteCreate), in code points as the
  * worker counts them (`characterCount`).
  */
-export const ENTERPRISE_NAME_MAX_LENGTH = 80;
-export const ENTERPRISE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}$/;
-export const ENTERPRISE_SLUG_HINT =
-  "2 to 39 characters: lowercase letters, digits and hyphens, starting with a letter or digit.";
+export {
+  ENTERPRISE_NAME_MAX_LENGTH,
+  ENTERPRISE_SLUG_HINT,
+  ENTERPRISE_SLUG_PATTERN,
+} from "./enterprise-profile";
 export const INVITE_EMAIL_MIN_LENGTH = 3;
 export const INVITE_EMAIL_MAX_LENGTH = 254;
 
@@ -44,16 +52,25 @@ export type LinkResult =
     }
   | { status: "error"; message: string };
 
-export type CreateEnterpriseState =
-  | { status: "idle" }
-  | { status: "ok"; enterpriseId: string; name: string; message: string }
+/** What happened to one invitee after the enterprise was created. A link is shown once. */
+export type InviteOutcome =
+  | { status: "ok"; email: string; link: string; expiresAt: string }
+  | { status: "error"; email: string; message: string };
+
+/** The result of creating an enterprise with its declared profile and first invitations. */
+export type NewEnterpriseResult =
+  | {
+      status: "ok";
+      enterpriseId: string;
+      name: string;
+      message: string;
+      invites: InviteOutcome[];
+    }
   | {
       status: "error";
       message: string;
-      field?: "name" | "slug";
-      /** What was typed, so the form can refill it. */
-      name?: string;
-      slug?: string;
+      /** The part of the flow the problem belongs to, so the page can open it. */
+      field?: "name" | "slug" | "profile" | "invitees";
     };
 
 export type InviteState =
@@ -145,21 +162,26 @@ export function createAdminActions({
     return session.user.role === "platform_admin" ? null : NOT_ADMIN;
   }
 
-  async function createEnterprise(
-    _previous: CreateEnterpriseState,
-    form: FormData,
-  ): Promise<CreateEnterpriseState> {
+  /**
+   * Creates the enterprise with its declared profile in one worker call (so a profile that
+   * cannot be stored creates nothing), then invites each person one by one. A failed invitation
+   * is reported beside the others and never undoes the enterprise.
+   */
+  async function createEnterpriseWithProfile(input: {
+    name: string;
+    slug: string;
+    profile: unknown;
+    invitees: readonly string[];
+  }): Promise<NewEnterpriseResult> {
     const denied = await refusal();
     if (denied) return { status: "error", message: denied };
 
-    const name = text(form, "name");
-    const slug = text(form, "slug").toLowerCase();
+    const name = input.name.trim();
+    const slug = input.slug.trim().toLowerCase();
     if (!name || characterCount(name) > ENTERPRISE_NAME_MAX_LENGTH)
       return {
         status: "error",
         field: "name",
-        name,
-        slug,
         message: name
           ? `Use at most ${ENTERPRISE_NAME_MAX_LENGTH} characters for the name.`
           : "Enter the enterprise's name.",
@@ -168,25 +190,76 @@ export function createAdminActions({
       return {
         status: "error",
         field: "slug",
-        name,
-        slug,
         message: `The slug must be ${ENTERPRISE_SLUG_HINT}`,
       };
-
-    const result = await identity.createEnterprise({ name, slug });
-    if (!result.ok)
+    const profile = enterpriseProfileSchema.safeParse(input.profile);
+    if (!profile.success)
       return {
         status: "error",
-        name,
-        slug,
-        message: failureText(result),
+        field: "profile",
+        message:
+          "Some details are not valid. Go back to the chapter that is marked and fix it.",
       };
+    const invitees = [...new Set(input.invitees.map((email) => email.trim()))];
+    if (
+      invitees.length > MAX_INVITEES ||
+      invitees.some(
+        (email) =>
+          characterCount(email) < INVITE_EMAIL_MIN_LENGTH ||
+          characterCount(email) > INVITE_EMAIL_MAX_LENGTH ||
+          !EMAIL_SHAPE.test(email),
+      )
+    )
+      return {
+        status: "error",
+        field: "invitees",
+        message: `Invite at most ${MAX_INVITEES} people, each by a valid email address.`,
+      };
+    // Links need the page's trusted origin; learn it before anything is created.
+    let linkBase = "";
+    if (invitees.length > 0) {
+      const origin = await linkOrigin();
+      if (!origin.ok) return { status: "error", message: origin.message };
+      linkBase = origin.origin;
+    }
+
+    const created = await identity.createEnterprise({
+      name,
+      slug,
+      profile: profile.data,
+    });
+    if (!created.ok)
+      return {
+        status: "error",
+        field: created.kind === "conflict" ? "slug" : undefined,
+        message: failureText(created),
+      };
+
+    const invites: InviteOutcome[] = [];
+    for (const email of invitees) {
+      const invite = await identity.createInvite({
+        email,
+        role: "enterprise_member",
+        enterprise_id: created.data.enterprise_id,
+      });
+      invites.push(
+        invite.ok
+          ? {
+              status: "ok",
+              email: invite.data.email,
+              link: inviteUrl(linkBase, invite.data.token),
+              expiresAt: invite.data.expires_at,
+            }
+          : { status: "error", email, message: failureText(invite) },
+      );
+    }
     refresh();
     return {
       status: "ok",
-      enterpriseId: result.data.enterprise_id,
-      name: result.data.name,
-      message: `Enterprise “${result.data.name}” was created.`,
+      enterpriseId: created.data.enterprise_id,
+      name: created.data.name,
+      message: `Enterprise “${created.data.name}” was created.`,
+      invites,
     };
   }
 
@@ -342,7 +415,7 @@ export function createAdminActions({
   }
 
   return {
-    createEnterprise,
+    createEnterpriseWithProfile,
     setEnterpriseStatus,
     setUserStatus,
     revokeUserSessions,

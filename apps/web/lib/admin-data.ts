@@ -58,6 +58,9 @@ export type EnterpriseRow = {
   lastRunAt: string | null;
   userCount: number;
   activeKeyCount: number;
+  /** Declared in the enterprise profile, never measured; null when no cluster is declared. */
+  declaredGpuCount: number | null;
+  declaredNodeCount: number | null;
 };
 
 function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
@@ -71,6 +74,8 @@ function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
     lastRunAt: summary.last_run_at,
     userCount: summary.user_count,
     activeKeyCount: summary.active_key_count,
+    declaredGpuCount: summary.declared_gpu_count,
+    declaredNodeCount: summary.declared_node_count,
   };
 }
 

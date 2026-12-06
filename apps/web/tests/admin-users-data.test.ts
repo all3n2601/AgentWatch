@@ -28,6 +28,8 @@ const enterprise = {
   last_run_at: null,
   user_count: 1,
   active_key_count: 0,
+  declared_gpu_count: null,
+  declared_node_count: null,
 };
 
 const client = (
