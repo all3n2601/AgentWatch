@@ -30,12 +30,12 @@ replace = """
 """
 
 [[patches]]
-id = "sort-z-to-a"
-description = "Sort the titles from Z to A"
+id = "shortest-title-first"
+description = "Sort the titles from shortest to longest"
 file = "shelf.py"
 find = """
     return sorted(titles)
 """
 replace = """
-    return sorted(titles, reverse=True)
+    return sorted(titles, key=len)
 """
