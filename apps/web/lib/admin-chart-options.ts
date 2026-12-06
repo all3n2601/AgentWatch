@@ -347,10 +347,10 @@ export type DonutSlice = {
   tone: "danger" | "warning" | "success" | "neutral";
 };
 
-/** A ring of parts of a whole with rounded ends, the total in its middle and counts in the legend. */
-export function donutOption(
+function donut(
   slices: readonly DonutSlice[],
   t: ChartTheme,
+  stacked: boolean,
 ): EChartsCoreOption {
   const b = base(t);
   const colour = {
@@ -361,14 +361,18 @@ export function donutOption(
   } as const;
   const counts = new Map(slices.map((slice) => [slice.label, slice.value]));
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
+  // Side by side the ring is on the left and the legend beside it; stacked, the legend sits
+  // under the ring, for a narrow tall box.
+  const ringX = stacked ? "50%" : "26%";
+  const ringY = stacked ? "36%" : "50%";
   return {
     ...b,
     tooltip: { ...b.tooltip, trigger: "item" },
     title: {
       text: String(total),
       subtext: "in total",
-      left: "26%",
-      top: "center",
+      left: ringX,
+      top: stacked ? "28%" : "center",
       textAlign: "center",
       itemGap: 2,
       textStyle: {
@@ -386,16 +390,17 @@ export function donutOption(
     legend: {
       ...pillLegend(t),
       orient: "vertical",
-      top: "middle",
-      left: "56%",
+      ...(stacked
+        ? { top: undefined, bottom: 8, left: "center" }
+        : { top: "middle", left: "56%" }),
       itemGap: 12,
       formatter: (name: string) => `${name}   ${counts.get(name) ?? 0}`,
     },
     series: [
       {
         type: "pie",
-        radius: ["58%", "82%"],
-        center: ["26%", "50%"],
+        radius: stacked ? ["46%", "64%"] : ["58%", "82%"],
+        center: [ringX, ringY],
         padAngle: 3,
         avoidLabelOverlap: true,
         label: { show: false },
@@ -415,6 +420,22 @@ export function donutOption(
       },
     ],
   };
+}
+
+/** A ring of parts of a whole with rounded ends, the total in its middle and counts in the legend. */
+export function donutOption(
+  slices: readonly DonutSlice[],
+  t: ChartTheme,
+): EChartsCoreOption {
+  return donut(slices, t, false);
+}
+
+/** The same ring with its legend underneath, for a narrow, tall box. */
+export function stackedDonutOption(
+  slices: readonly DonutSlice[],
+  t: ChartTheme,
+): EChartsCoreOption {
+  return donut(slices, t, true);
 }
 
 /** Records stored per hour as a smooth line with a soft fill under it. */

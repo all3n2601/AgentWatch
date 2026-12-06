@@ -9,6 +9,8 @@ export interface TabbedViewTab {
   label: string;
   /** Optional count or short status after the label ("13", "4 differ"). */
   badge?: React.ReactNode;
+  /** A small icon before the label; the label stays, so the icon is decoration. */
+  icon?: React.ReactNode;
   content: React.ReactNode;
   /**
    * Mount only while active. For content that measures itself (charts) or has no state
@@ -34,6 +36,7 @@ export function TabbedView({
   param = "view",
   label,
   compact = false,
+  fill = false,
   className,
 }: {
   tabs: readonly TabbedViewTab[];
@@ -46,6 +49,12 @@ export function TabbedView({
   label: string;
   /** Plain underlined tabs, for the dense platform-admin pages. */
   compact?: boolean;
+  /**
+   * On a screen that fits the page to the window, the tab's content does not scroll as a whole:
+   * it fills the space and its panels scroll inside themselves. Each tab's first element must
+   * size itself to the height it is given (`fit:h-full fit:min-h-0`).
+   */
+  fill?: boolean;
   className?: string;
 }) {
   const fallback = tabs[0]?.id ?? "";
@@ -82,6 +91,7 @@ export function TabbedView({
         >
           {tabs.map((tab) => (
             <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
+              {tab.icon}
               {tab.label}
               {tab.badge !== undefined && (
                 <span className="rounded-full bg-bar-track px-1.5 text-xs font-medium text-ink-muted tabular-nums">
@@ -96,7 +106,12 @@ export function TabbedView({
             key={tab.id}
             value={tab.id}
             forceMount={tab.lazy ? undefined : true}
-            className="min-w-0 data-[state=inactive]:hidden fit:min-h-0 fit:flex-1 fit:overflow-y-auto fit:pr-1"
+            className={cn(
+              "min-w-0 data-[state=inactive]:hidden fit:min-h-0 fit:flex-1",
+              fill
+                ? "fit:overflow-hidden fit:[&>*]:h-full"
+                : "fit:overflow-y-auto fit:pr-1",
+            )}
           >
             {tab.content}
           </TabsContent>

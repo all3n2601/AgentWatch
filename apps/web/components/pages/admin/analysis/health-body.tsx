@@ -1,9 +1,11 @@
+import { Activity, CircleHelp, HeartPulse, Route } from "lucide-react";
 import { TabbedView } from "@/components/shell/tabbed-view";
 import { EmptyState } from "@/components/widgets/state-views";
 import type { CustomerHealth } from "@/lib/admin-analysis-schema";
 import { formatCount } from "@/lib/analysis-format";
 import { healthView } from "@/lib/customer-health-view";
 import { Answer } from "./analysis-parts";
+import { FillColumns, FillStack } from "./fill-layout";
 import {
   RecordingPerWeekPanel,
   StatusMixPanel,
@@ -35,6 +37,7 @@ export function HealthBody({
   return (
     <TabbedView
       compact
+      fill
       label="Customer health views"
       initialTab={initialTab}
       header={<Answer>{view.answer}</Answer>}
@@ -42,38 +45,39 @@ export function HealthBody({
         {
           id: "status",
           label: "Who needs help",
+          icon: <HeartPulse aria-hidden />,
           badge: formatCount(view.counts.help),
           content: (
-            <div className="space-y-4">
-              <StatusMixPanel counts={view.counts} />
-              <StatusTable view={view} />
-            </div>
+            <FillColumns sidebar={<StatusMixPanel counts={view.counts} fill />}>
+              <StatusTable view={view} fill />
+            </FillColumns>
           ),
         },
         {
           id: "journey",
           label: "Journeys",
+          icon: <Route aria-hidden />,
           content: (
-            <div className="space-y-4">
-              <TimeToFirstRunPanel health={health} />
-              <JourneyViews view={view} />
-            </div>
+            <FillStack top={<TimeToFirstRunPanel health={health} />}>
+              <JourneyViews view={view} fill />
+            </FillStack>
           ),
         },
         {
           id: "activity",
           label: "Activity",
+          icon: <Activity aria-hidden />,
           content: (
-            <div className="space-y-4">
-              <RecordingPerWeekPanel health={health} />
-              <ActivityTable view={view} />
-            </div>
+            <FillStack top={<RecordingPerWeekPanel health={health} />}>
+              <ActivityTable view={view} fill />
+            </FillStack>
           ),
         },
         {
           id: "rules",
           label: "Why this status?",
-          content: <RulesList view={view} />,
+          icon: <CircleHelp aria-hidden />,
+          content: <RulesList view={view} fill />,
         },
       ]}
     />

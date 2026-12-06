@@ -337,3 +337,47 @@ test("Health draws a chart on each Enterprises tab and one for the last seven da
     /records were stored in the last 168 hours/,
   );
 });
+
+test("on a large screen no Health tab scrolls the page: its panels scroll inside themselves", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAsAdmin(page);
+  const views: [string, string[]][] = [
+    [
+      "/admin/health",
+      ["Who needs help", "Journeys", "Activity", "Why this status?"],
+    ],
+    [
+      "/admin/load",
+      ["Over time", "Time of day", "Senders and bursts", "Storage"],
+    ],
+  ];
+  for (const [path, tabs] of views)
+    for (const tab of tabs) {
+      await page.goto(path);
+      await page
+        .getByRole("tab", { name: new RegExp(`^${tab.replace("?", "\\?")}`) })
+        .click();
+      await expect(page.getByRole("tab", { selected: true })).toContainText(
+        tab.replace("?", ""),
+      );
+      const overflow = await page.evaluate(() => {
+        const main = document.querySelector("main");
+        return {
+          page:
+            document.documentElement.scrollHeight -
+            document.documentElement.clientHeight,
+          main: main ? main.scrollHeight - main.clientHeight : 0,
+        };
+      });
+      expect(
+        overflow.page,
+        `${path} ${tab}: the page scrolls`,
+      ).toBeLessThanOrEqual(0);
+      expect(
+        overflow.main,
+        `${path} ${tab}: the content area scrolls`,
+      ).toBeLessThanOrEqual(1);
+    }
+});

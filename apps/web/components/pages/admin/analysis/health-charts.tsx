@@ -21,8 +21,11 @@ const SLICES: Record<HealthTone, Pick<DonutSlice, "label" | "tone">> = {
 /** How many companies are in each status. */
 export function StatusMixPanel({
   counts,
+  fill = false,
 }: {
   counts: Record<HealthTone, number>;
+  /** Fill a tall, narrow cell: the ring takes the height and the legend goes under it. */
+  fill?: boolean;
 }) {
   const slices: DonutSlice[] = (Object.keys(SLICES) as HealthTone[]).map(
     (tone) => ({ ...SLICES[tone], value: counts[tone] }),
@@ -30,13 +33,19 @@ export function StatusMixPanel({
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
   return (
     <ChartPanel
-      className="lg:max-w-xl"
+      fill={fill}
+      className={fill ? undefined : "lg:max-w-xl"}
       id="health-status-chart"
       title="Companies by status"
-      note={`${plural(total, "company", "companies")}, each in the one status the worker judged it to be.`}
+      note={`${plural(total, "company", "companies")}, each in the one status the worker judged.`}
       summary={`Companies by status: ${summaryOf(slices)}.`}
     >
-      <DonutChart label="Companies by status" slices={slices} height={150} />
+      <DonutChart
+        label="Companies by status"
+        slices={slices}
+        height={fill ? "fill" : 112}
+        stacked={fill}
+      />
     </ChartPanel>
   );
 }
@@ -48,14 +57,14 @@ export function TimeToFirstRunPanel({ health }: { health: CustomerHealth }) {
     <ChartPanel
       id="health-first-run-chart"
       title="Time from creation to first run"
-      note="Each company once. A company with no run yet is its own bar, not a long wait: its clock is still running."
+      note="Each company once. No run yet is its own bar, not a long wait."
       summary={`Companies by time from creation to first run: ${summaryOf(items)}.`}
     >
       <BarsChart
         label="Companies by time from creation to first run"
         items={items}
         neutralLast
-        height={150}
+        height={84}
       />
     </ChartPanel>
   );
@@ -68,7 +77,7 @@ export function RecordingPerWeekPanel({ health }: { health: CustomerHealth }) {
     <ChartPanel
       id="health-recording-chart"
       title="Companies recording each week"
-      note={`Companies with at least one run in each week, out of ${plural(health.enterprises.length, "company", "companies")}. A week is ${plural(health.thresholds.week_days, "day")} ending at the analysis.`}
+      note={`Companies with a run in each week, of ${plural(health.enterprises.length, "company", "companies")}. A week is ${plural(health.thresholds.week_days, "day")} ending now.`}
       summary={`Companies with a run, by week, oldest first: ${summaryOf(items)}.`}
     >
       <BarsChart
@@ -77,7 +86,7 @@ export function RecordingPerWeekPanel({ health }: { health: CustomerHealth }) {
           ...item,
           label: item.label.replace("Week ending ", ""),
         }))}
-        height={150}
+        height={84}
       />
     </ChartPanel>
   );

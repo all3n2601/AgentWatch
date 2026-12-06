@@ -29,6 +29,9 @@ test("everything answering says so and gives the last report's age", () => {
   assert.equal(byId(result, "api").tone, "ok");
   assert.equal(byId(result, "api").status, "Answering");
   assert.match(byId(result, "api").detail, /12 ms/);
+  assert.equal(byId(result, "api").metric, "12 ms");
+  assert.equal(byId(result, "database").metric, "30 ms");
+  assert.equal(byId(result, "reports").metric, "2026-12-06 11:57 UTC");
   assert.equal(byId(result, "database").status, "Reachable");
   assert.equal(byId(result, "reports").status, "3 minutes ago");
   assert.equal(
@@ -44,6 +47,7 @@ test("an unreachable API is bad and leaves the database unknown rather than heal
   });
   assert.equal(byId(result, "api").tone, "bad");
   assert.equal(byId(result, "database").tone, "unknown");
+  assert.equal(byId(result, "database").metric, null);
   assert.match(byId(result, "database").detail, /could not be checked/);
   assert.match(result.answer, /not answering normally/);
 });

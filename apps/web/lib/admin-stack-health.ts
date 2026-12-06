@@ -16,6 +16,8 @@ export type StackCheck = {
   tone: StackTone;
   /** One or two words: "Answering", "Not answering", "Unknown". */
   status: string;
+  /** The measured figure to show beside the status ("4 ms"), or null when there is none. */
+  metric: string | null;
   detail: string;
 };
 
@@ -34,13 +36,13 @@ const NOT_CONNECTED: NotConnected[] = [
     id: "cloud-run",
     name: "Cloud Run services",
     detail:
-      "CPU, memory, request latency and 5xx rate are read from Google Cloud Monitoring, which this page does not have access to yet.",
+      "CPU, memory, request latency and 5xx rate need Google Cloud Monitoring access, which this page does not have yet.",
   },
   {
     id: "cloud-sql",
     name: "Cloud SQL database",
     detail:
-      "CPU, connections and disk use are read from Google Cloud Monitoring, which this page does not have access to yet.",
+      "CPU, connections and disk use need Google Cloud Monitoring access, which this page does not have yet.",
   },
 ];
 
@@ -52,6 +54,7 @@ function apiCheck(liveness: ProbeResult): StackCheck {
         ...base,
         tone: "ok",
         status: "Answering",
+        metric: `${liveness.elapsedMs} ms`,
         detail: `/healthz answered in ${liveness.elapsedMs} ms, measured from the web server.`,
       };
     case "unreachable":
@@ -59,6 +62,7 @@ function apiCheck(liveness: ProbeResult): StackCheck {
         ...base,
         tone: "bad",
         status: "Not answering",
+        metric: null,
         detail: "/healthz gave no answer within 3 seconds.",
       };
     case "unavailable":
@@ -67,6 +71,7 @@ function apiCheck(liveness: ProbeResult): StackCheck {
         ...base,
         tone: "bad",
         status: "Answering with an error",
+        metric: null,
         detail:
           liveness.state === "unavailable"
             ? "/healthz answered 503."
@@ -85,6 +90,7 @@ function databaseCheck(
       ...base,
       tone: "unknown",
       status: "Unknown",
+      metric: null,
       detail:
         "The ingestion API did not answer, so its database could not be checked.",
     };
@@ -94,6 +100,7 @@ function databaseCheck(
         ...base,
         tone: "ok",
         status: "Reachable",
+        metric: `${readiness.elapsedMs} ms`,
         detail: `/readyz reported PostgreSQL ready in ${readiness.elapsedMs} ms, measured from the web server.`,
       };
     case "unavailable":
@@ -101,6 +108,7 @@ function databaseCheck(
         ...base,
         tone: "bad",
         status: "Not reachable",
+        metric: `${readiness.elapsedMs} ms`,
         detail:
           "/readyz answered 503: the ingestion API is up but cannot reach PostgreSQL.",
       };
@@ -109,6 +117,7 @@ function databaseCheck(
         ...base,
         tone: "unknown",
         status: "Unknown",
+        metric: null,
         detail: "/readyz gave no answer within 3 seconds.",
       };
     case "unexpected":
@@ -116,6 +125,7 @@ function databaseCheck(
         ...base,
         tone: "unknown",
         status: "Unknown",
+        metric: null,
         detail: `/readyz answered HTTP ${readiness.httpStatus}, or with a body that is not the worker's.`,
       };
   }
@@ -128,6 +138,7 @@ function reportsCheck(load: Loaded<ServerLoad>, asOfMs: number): StackCheck {
       ...base,
       tone: "unknown",
       status: "Unknown",
+      metric: null,
       detail:
         "The server-load read failed, so when the last report arrived is not known. That is not the same as no reports.",
     };
@@ -138,6 +149,7 @@ function reportsCheck(load: Loaded<ServerLoad>, asOfMs: number): StackCheck {
       ...base,
       tone: "info",
       status: "None yet",
+      metric: null,
       detail: `No report was stored in the last ${days} days.`,
     };
   const ageMs = asOfMs - Date.parse(last);
@@ -148,7 +160,8 @@ function reportsCheck(load: Loaded<ServerLoad>, asOfMs: number): StackCheck {
     ...base,
     tone: "info",
     status: ago,
-    detail: `The newest stored report is from ${last.slice(0, 16).replace("T", " ")} UTC, by the time the server received it. Shown, not judged: no limit is set for how long a quiet spell may last.`,
+    metric: `${last.slice(0, 16).replace("T", " ")} UTC`,
+    detail: `Newest: ${last.slice(0, 16).replace("T", " ")} UTC, as the server received it. Shown, not judged: no limit is set.`,
   };
 }
 

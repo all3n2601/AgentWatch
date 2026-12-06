@@ -114,7 +114,7 @@ export function UsersBody({
           note="Accounts created in each of the last 12 weeks, the newest on the right."
           summary={`New users per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
         >
-          <BarsChart label="New users per week" items={perWeek} height={150} />
+          <BarsChart label="New users per week" items={perWeek} height={86} />
         </ChartPanel>
         <ChartPanel
           id="users-per-enterprise-chart"
@@ -131,7 +131,7 @@ export function UsersBody({
             label="Users per enterprise"
             items={perEnterprise}
             horizontal
-            height={150}
+            height={Math.min(150, Math.max(86, perEnterprise.length * 22 + 14))}
           />
         </ChartPanel>
       </div>

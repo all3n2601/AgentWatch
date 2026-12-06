@@ -16,14 +16,17 @@ export function HourlyPanel({ load }: { load: ServerLoad }) {
   const sentence = `${formatCount(volume.total)} records were stored in the last ${volume.hours} hours. ${peak}`;
   return (
     <ChartPanel
+      fill
+      visibleNote
       id="load-hourly-chart"
       title="Last 7 days, hour by hour"
-      note={`${sentence} Hours are UTC, by the time the server received each batch; an hour with nothing is drawn at zero.`}
+      note={`${sentence} Hours are UTC.`}
       summary={sentence}
     >
       <HourlyChart
         label="Records stored per hour over the last seven days"
         volume={volume}
+        height="fill"
       />
     </ChartPanel>
   );

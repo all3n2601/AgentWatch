@@ -3699,10 +3699,19 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   enterprise page and a Declared GPUs column and chart on the list. The profile is declared by an admin,
   labelled so, and never mixed with measured data; a field left out is "not provided", never zero.
   Verified: worker `pytest` against a disposable PostgreSQL (`services/worker/tests/test_enterprise_profile.py`,
-  the migration list, the contract export and body caps; 1,167 passed), `ruff check`, web unit tests
+  the migration list, the contract export and body caps; 1,169 passed, 2 skipped), `ruff check`, web unit tests
   (`enterprise-draft`, `enterprise-profile-view`, the create action) and the new `e2e/admin-onboarding.spec.ts`.
 - [ ] Not built: editing a saved profile from the enterprise page (the route exists), enforcing any limit
   in the worker, and reading GPU inventory from customer systems.
+- [x] The two Health halves fit the window and the admin pages are smaller (2026-12-06). On a screen that
+  fits the page to the window, no Health tab scrolls the page: panels scroll inside themselves (each scroller
+  is a keyboard tab stop). The Server load views gained a "Time of day" tab. Platform-admin pages now read at
+  one step smaller, set once in `app/globals.css` from a marker the admin layout renders (spacing, type scale
+  and radii; the sidebar and top bar shrink with them). Words moved behind an "i" and icons added: tab and
+  section icons, service-check and Google Cloud icons with the measured figure beside them, funnel step icons,
+  figure icons, chart notes and panel explanations (also written for screen readers, not removed), and
+  slimmer chart cards on Enterprises, Users and SDK keys. Verified by the no-page-scroll Playwright test at
+  1440 by 900 and by measuring all eight tabs at 1280 by 800, 1440 by 900 and 1920 by 1080 (no overflow).
 - [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
   (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
   that gives every request the scripted worker's synthetic admin session and redirects `/login` to the

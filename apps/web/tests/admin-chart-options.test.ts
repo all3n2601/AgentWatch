@@ -7,6 +7,7 @@ import {
   escapeHtml,
   hourlyAreaOption,
   outcomesOption,
+  stackedDonutOption,
   weeklyRunsOption,
 } from "../lib/admin-chart-options";
 import type {
@@ -275,4 +276,22 @@ test("the theme passes every token through the colour normaliser", () => {
   assert.equal(normalised.ink, "#111111");
   assert.equal(normalised.fontFamily, "Inter");
   assert.ok(seen.length >= 11);
+});
+
+test("the stacked donut keeps the same slices and counts but puts the ring above the legend", () => {
+  const slices = [
+    { label: "Needs help now", value: 2, tone: "danger" as const },
+    { label: "Healthy", value: 5, tone: "success" as const },
+  ];
+  const side = donutOption(slices, theme) as Loose;
+  const stacked = stackedDonutOption(slices, theme) as Loose;
+  assert.deepEqual(
+    stacked.series[0].data.map((d: Loose) => [d.name, d.value]),
+    side.series[0].data.map((d: Loose) => [d.name, d.value]),
+  );
+  assert.equal(stacked.legend.formatter("Healthy"), "Healthy   5");
+  assert.equal(side.series[0].center[0], "26%");
+  assert.equal(stacked.series[0].center[0], "50%");
+  assert.equal(stacked.legend.left, "center");
+  assert.equal(stacked.title.text, "7");
 });

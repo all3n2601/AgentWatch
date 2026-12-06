@@ -116,7 +116,7 @@ export async function EnterpriseListSection() {
           <BarsChart
             label="New enterprises per week"
             items={perWeek}
-            height={150}
+            height={86}
           />
         </ChartPanel>
         <ChartPanel
@@ -130,7 +130,7 @@ export async function EnterpriseListSection() {
             label="Enterprises by time since their last run"
             items={recency}
             neutralLast
-            height={150}
+            height={86}
           />
         </ChartPanel>
         {gpus.length > 0 && (
@@ -145,7 +145,7 @@ export async function EnterpriseListSection() {
               label="Declared GPUs by enterprise"
               items={gpus}
               horizontal
-              height={150}
+              height={Math.min(150, Math.max(86, gpus.length * 22 + 14))}
             />
           </ChartPanel>
         )}

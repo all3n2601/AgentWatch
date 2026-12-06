@@ -24,8 +24,8 @@ export function EChart<Data>({
   data: Data;
   build: (data: Data, theme: ChartTheme) => EChartsCoreOption;
   label: string;
-  /** Height in CSS pixels; the width follows the container. */
-  height: number;
+  /** Height in CSS pixels, or "fill" to take the height of the box it sits in. */
+  height: number | "fill";
   className?: string;
 }) {
   const box = React.useRef<HTMLDivElement>(null);
@@ -68,7 +68,7 @@ export function EChart<Data>({
       role="img"
       aria-label={label}
       className={cn("w-full min-w-0", className)}
-      style={{ height }}
+      style={{ height: height === "fill" ? "100%" : height }}
     />
   );
 }

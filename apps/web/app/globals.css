@@ -265,6 +265,27 @@ summary:focus-visible {
   }
 }
 
+/*
+ * Platform-admin pages are one step smaller than the rest of the app, like a dense admin tool:
+ * spacing, the type scale and the corner radii shrink together, so the sidebar, the top bar and
+ * the page all read at the same scale. Tailwind reads `--spacing` and `--text-*` wherever a
+ * utility is used, so setting them here, from the marker the admin layout renders, reaches the
+ * whole screen without touching a single component. Sizes written in pixels do not change.
+ */
+html:has([data-admin-page]) {
+  --spacing: 0.215rem;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.78rem;
+  --text-base: 0.84rem;
+  --text-lg: 0.95rem;
+  --text-xl: 1.05rem;
+  --text-2xl: 1.3rem;
+  --text-3xl: 1.55rem;
+  --text-4xl: 1.9rem;
+  --radius-panel: 14px;
+  --radius-inset: 10px;
+}
+
 /* Cards on the platform-admin pages rise into place one after another. */
 @keyframes aw-rise {
   from {

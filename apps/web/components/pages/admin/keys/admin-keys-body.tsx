@@ -117,7 +117,7 @@ export async function AdminKeysBody() {
             note="Keys created in each of the last 12 weeks, the newest on the right."
             summary={`New keys per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
           >
-            <BarsChart label="New keys per week" items={perWeek} height={150} />
+            <BarsChart label="New keys per week" items={perWeek} height={86} />
           </ChartPanel>
           <ChartPanel
             id="keys-usage-chart"
@@ -130,7 +130,7 @@ export async function AdminKeysBody() {
               label="Active keys by time since last use"
               items={usage}
               neutralLast
-              height={150}
+              height={86}
             />
           </ChartPanel>
         </div>
