@@ -79,7 +79,7 @@ content_sha256 = "fc405ec9bc021c2234146d7376cfd8eb04cea29f8b05b6ac58809d06f4a040
 [[task]]
 name = "fix-title-sort"
 revision = 1
-content_sha256 = "ccae392cc63aa061b94e2c77e03dfa2252111295333275c7102abcb31ed880bd"
+content_sha256 = "d10c487f9a3cbd471c2fdc70ae59ba506eb3ae3402919e41dfe145d8b1bf7fff"
 
 [[task]]
 name = "fix-basket-default"

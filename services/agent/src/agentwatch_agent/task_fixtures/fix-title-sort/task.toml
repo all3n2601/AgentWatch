@@ -8,19 +8,8 @@ pass.
 """
 
 [[patches]]
-id = "ignore-case-keep-titles"
-description = "Sort from A to Z comparing titles in lowercase but return each title unchanged, so banana, Apple, cherry become Apple, banana, cherry as documented"
-file = "shelf.py"
-find = """
-    return sorted(titles)
-"""
-replace = """
-    return sorted(titles, key=str.lower)
-"""
-
-[[patches]]
 id = "lowercase-every-title"
-description = "Change every title to lowercase, then sort from A to Z, so banana, Apple, cherry become apple, banana, cherry"
+description = "Return the titles in lowercase, sorted from A to Z"
 file = "shelf.py"
 find = """
     return sorted(titles)
@@ -30,8 +19,19 @@ replace = """
 """
 
 [[patches]]
+id = "ignore-case-keep-titles"
+description = "Sort from A to Z ignoring case, keeping each title as given"
+file = "shelf.py"
+find = """
+    return sorted(titles)
+"""
+replace = """
+    return sorted(titles, key=str.lower)
+"""
+
+[[patches]]
 id = "sort-z-to-a"
-description = "Sort from Z to A, so banana, Apple, cherry become cherry, banana, Apple"
+description = "Sort the titles from Z to A"
 file = "shelf.py"
 find = """
     return sorted(titles)
