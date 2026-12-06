@@ -172,6 +172,22 @@ train and validation) have identical values in every column, and the same 1,537 
 rule changed a value of the recorded evidence, so the release, split, candidate and validation
 table above are unchanged and were not rebuilt.
 
+**After merging `feature/live-step-timings` at `ccb5593` (December 6, 2026).** That commit
+changed the shared mapping (`agentwatch_sdk.evidence_timings`): an abandoned model request gets
+null `client_wall_seconds` and `time_to_last_chunk_seconds`, and a derived difference within
+-1e-6..0 s maps to 0 instead of null; its other changes (run-limit `run_tests` timings, the
+earlier finish tick) are runner-side. The recorded evidence has neither case (59,780 model-call
+records, 58,680 with an Ollama request timing: no `abandoned_request` and no negative derived
+difference). Rebuilt with the merged code, `steps-v1.7` is again `steps-v1.7+66d9c40a59b0` with
+the same `rows_sha256`: 0 of 94,990 rows changed, no new release id. It passed the TFDV gate
+against the committed `steps-v1.7.pbtxt`; `split-v9` is again `split-v9+08abb3e976ce` and was
+re-verified to place exactly `split-v7+8f30a508bba3`'s groups, 129 validation experiments, 410
+train experiments, excluded runs and train and validation `(run_id, step_id)` sets (test by
+groups and counts only). Retrained with `train_candidates --explore` into a new output and
+MLflow directory, the pipeline's early stopping again chose classifier iteration 68, the model
+files and validation predictions are byte-identical, and the validation table above is
+unchanged (AP 0.885).
+
 **Consequences.**
 
 - **Overhead measurement required before promotion.** A model on these inputs depends on

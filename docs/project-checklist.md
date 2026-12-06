@@ -3709,6 +3709,18 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
   above); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
   Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 758 of 761 (the 3
   Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Merged `feature/live-step-timings` at `ccb5593` (abandoned requests, in-tolerance derived
+  differences, run-limit test runs, earlier finish ticks), 2026-12-06. The recorded evidence has
+  no abandoned request and no negative derived difference, so the rebuilt release is again
+  `steps-v1.7+66d9c40a59b0` (same `rows_sha256`, 0 of 94,990 rows changed; TFDV gate passed),
+  `split-v9+08abb3e976ce` re-verified against `split-v7+8f30a508bba3`, and a retrain with
+  `train_candidates --explore` into a new directory chose iteration 68 with byte-identical model
+  files and predictions; the validation table is unchanged (ADR 0025). Checks after the merge:
+  `uv run ruff check .` clean, `ruff format --check` on the 48 changed Python files clean; full
+  `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,558 passed, 2 failed (the same
+  two environment-only failures), 32 skipped (28 Docker isolation, 4 held-out DVC data not
+  pulled); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  No TypeScript or web file changed in the merge.
 - [ ] Open: test evaluation (no test row opened or scored; the `split-v5`/`v6`/`v7` test
   lineage `split-v9` keeps has two evaluations left, the owner decides); instrumentation
   overhead of `agent-runner-v8` under a declared protocol before any promotion (needs GPU runs
