@@ -31,33 +31,41 @@ timings of ADR 0024 (`model_call_timing`, `test_run_timing`, `retrieval_timing`)
   runs), and execution seconds (earlier steps with the same step type and step-id prefix, the
   text before the first "-").
 
-The history is the run's executed (started) steps that are not `other` and ended `completed`
-or `failed`, ordered by submission tick (then step_id), among the steps with a valid terminal
-row. Only readings with availability `measured` are used, and a (clock, metric) stream reported
+The history is, per clock, the run's executed (started) steps that are not `other` and ended
+`completed` or `failed`, ordered by submission tick (then step_id), among the steps with a valid
+terminal row: ticks of different clocks are never compared or subtracted, so a step's gap and
+ratios read only earlier steps on its own clock. An `other` step (such as the run's root) and a
+step that never started have no v5 feature, as in the study, so they read no reading. Only readings with availability `measured` are used, and a (clock, metric) stream reported
 by more than one resource or service is ambiguous and gives no value, as for step-features-v2's
 counters. Every value is null, never zero, when an operand is missing, a denominator is zero,
 there is no earlier value or the median is not above zero, or the step type does not apply.
 Nothing outside the run (a baseline, a label, the worker count, the experiment) is read.
 
-Live, a row may still change while (a) a GPU or host PSI stream on the step's clock has no
-reading at or after `finish + 0.25 s` yet, or (b) a step submitted earlier, not `other`, has no
-terminal applied event yet; such rows are listed in `open_bracket_step_ids` so a scorer waits.
-`context_sample_ids` and `history_step_ids` record the readings and earlier steps a row used, so
-an audit can tell when its evidence changed.
+Live, an executed step that is not `other` may still change while (a) a GPU or host PSI avg10
+stream on its clock has no reading at or after `finish + 0.25 s` yet, or the host PSI total
+stream none strictly after it (the peak stall reads the interval that starts at the window's
+end), or (b) a step on its clock submitted earlier, not `other`, has no terminal applied event
+yet; such rows are listed in `open_bracket_step_ids` so a scorer waits. A step whose earlier
+submission is ingested only after the step was scored cannot be seen by (b): agent-runner submits
+steps on one thread and delivers records in order, so it never does this, and for any other
+producer the audit at the run's close notices the changed history. `context_sample_ids`,
+`history_step_count` and `history_sha256` record the readings and earlier steps a row used,
+bounded in size, so that audit can tell when its evidence changed.
 """
 
+import hashlib
+import json
 import statistics
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
-from itertools import groupby, pairwise
+from itertools import groupby
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from agentwatch_sdk.live import (
     Count,
-    Identifier,
     ResourceSampleFields,
     Seconds,
     StepEventFields,
@@ -217,35 +225,51 @@ class StepFeaturesV5(StepFeaturesV3):
 FEATURE_NAMES_V5 = tuple(StepFeaturesV5.model_fields)
 
 
+def history_entry(step_id: str) -> bytes:
+    """One history step's part of `history_digest`: its ID as a JSON string and a newline."""
+    return (json.dumps(step_id) + "\n").encode()
+
+
+def history_digest(step_ids: Iterable[str]) -> str:
+    """SHA-256 of the earlier history steps' IDs in history order, each a JSON string followed by
+    a newline (UTF-8), so a step's digest extends the one before it."""
+    return hashlib.sha256(b"".join(history_entry(step_id) for step_id in step_ids)).hexdigest()
+
+
+EMPTY_HISTORY_SHA256 = history_digest([])
+
+
 class FeatureRowV5(FeatureRowV3):
     """A step-features-v5 row: the v3 row plus the context readings and earlier steps it used.
 
     `context_sample_ids` lists every GPU and host PSI reading that entered a v5 feature, in the
-    order the features read them, each once. `history_step_ids` lists, in history order, the
-    earlier steps of the run's history, the only steps the previous-step gap and the
-    within-run ratios read. Both are empty for a step that never executed.
+    order the features read them, each once; they lie within about one second of the step, so
+    the list is bounded by the step's own length. The earlier steps of the step's history, the
+    only steps the previous-step gap and the within-run ratios read, are recorded as their count
+    (`history_step_count`) and the SHA-256 of their IDs in history order (`history_sha256`,
+    `history_digest`), so a row stays small however long the run. A step that never executed,
+    and an `other` step, have none.
     """
 
     feature_version: Literal["step-features-v5"]
     features: StepFeaturesV5
     context_sample_ids: list[UUID]
-    history_step_ids: list[Identifier]
+    history_step_count: Annotated[int, Field(strict=True, ge=0)]
+    history_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
     @model_validator(mode="after")
     def timing_lineage(self) -> Self:
         if len(self.context_sample_ids) != len(set(self.context_sample_ids)):
             raise ValueError("Context lineage IDs must be unique")
-        if len(self.history_step_ids) != len(set(self.history_step_ids)):
-            raise ValueError("History step IDs must be unique")
-        if self.step_id in self.history_step_ids:
-            raise ValueError("A step is never its own history")
+        if self.history_step_count == 0 and self.history_sha256 != EMPTY_HISTORY_SHA256:
+            raise ValueError("An empty history has the empty history's digest")
         values = self.features.model_dump()
-        if self.window.started_tick_ns is None and (
+        if (self.window.started_tick_ns is None or self.step_type == "other") and (
             self.context_sample_ids
-            or self.history_step_ids
+            or self.history_step_count
             or any(values[name] is not None for name in TIMING_FEATURES)
         ):
-            raise ValueError("A step that never executed has no v5 feature")
+            raise ValueError("A step that never executed, or an other step, has no v5 feature")
         allowed = set(OWN_TIMING_STEP_TYPES.get(self.step_type, ()))
         for features in OWN_TIMING_STEP_TYPES.values():
             for name in features:
@@ -312,10 +336,16 @@ class ContextIndex:
         return self.streams.get((clock_id, metric))
 
     def awaits_reading(self, clock_id: str, window_end_ns: int) -> bool:
-        """Whether a usable stream on this clock has no reading at or after `window_end_ns`."""
+        """Whether a usable stream on this clock may still gain a reading the step reads.
+
+        A gauge reads readings at or before the window's end, so it is final once its stream
+        has a reading at or after it. The peak stall also reads the interval that starts at a
+        host PSI total reading exactly at the window's end, so that stream needs a reading
+        strictly after it.
+        """
         return any(
-            latest < window_end_ns
-            for (clock, _metric), latest in self.latest_tick.items()
+            latest <= window_end_ns if metric == HOST_PSI_TOTAL_METRIC else latest < window_end_ns
+            for (clock, metric), latest in self.latest_tick.items()
             if clock == clock_id
         )
 
@@ -325,10 +355,12 @@ class Used:
 
     def __init__(self) -> None:
         self.sample_ids: list[UUID] = []
+        self.seen: set[UUID] = set()
 
     def add(self, readings: Iterable[Reading]) -> None:
         for reading in readings:
-            if reading.sample_id not in self.sample_ids:
+            if reading.sample_id not in self.seen:
+                self.seen.add(reading.sample_id)
                 self.sample_ids.append(reading.sample_id)
 
 
@@ -381,9 +413,12 @@ def peak_stall(stream: Stream | None, low_ns: int, high_ns: int, used: Used) -> 
     if stream is None:
         return None
     peak, pairs = None, []
-    for start, end in pairwise(stream.readings):
-        if end.tick_ns < low_ns or start.tick_ns > high_ns:
-            continue
+    readings = stream.readings
+    # Consecutive pairs (i, i + 1) overlap [low, high] when reading i + 1 is at or after low and
+    # reading i at or before high; both bounds are found by binary search.
+    first = max(bisect_left(stream.ticks, low_ns) - 1, 0)
+    last = min(bisect_right(stream.ticks, high_ns), len(readings) - 1)
+    for start, end in zip(readings[first:last], readings[first + 1 : last + 1], strict=True):
         fraction = stall_fraction(start, end)
         if fraction is None:
             continue
@@ -506,19 +541,19 @@ def context_features(
     return values
 
 
-def history_order(steps: Iterable[StepEventFields]) -> list[StepEventFields]:
-    """The run's history: executed, non-`other` steps that ended completed or failed, by
-    submission tick, then step_id."""
-    return sorted(
-        (
-            step
-            for step in steps
-            if step.state in HISTORY_STATES
-            and step.started_tick_ns is not None
-            and step.step_type != "other"
-        ),
-        key=history_key,
-    )
+def reads_v5(step: StepEventFields) -> bool:
+    """Whether a step has v5 features: it executed and is not `other` (the study's steps)."""
+    return step.started_tick_ns is not None and step.step_type != "other"
+
+
+def history_orders(steps: Iterable[StepEventFields]) -> list[list[StepEventFields]]:
+    """The run's histories, one per clock: executed, non-`other` steps that ended completed or
+    failed, by submission tick, then step_id. Ticks of different clocks are never compared."""
+    by_clock: dict[str, list[StepEventFields]] = defaultdict(list)
+    for step in steps:
+        if step.state in HISTORY_STATES and reads_v5(step):
+            by_clock[step.clock_id].append(step)
+    return [sorted(members, key=history_key) for _, members in sorted(by_clock.items())]
 
 
 def history_key(step: StepEventFields) -> tuple[int, str]:
@@ -536,13 +571,14 @@ def run_ratio_key(name: str, step: StepEventFields) -> str:
 @dataclass(frozen=True)
 class HistoryFeatures:
     values: dict[str, float | None]
-    step_ids: list[str]
+    step_count: int  # earlier steps of the history
+    step_sha256: str  # history_digest of their IDs
 
 
 def history_features(
     order: list[StepEventFields], own: dict[str, dict[str, object]]
 ) -> dict[str, HistoryFeatures]:
-    """The previous-step gap and within-run ratios of every step in the history.
+    """The previous-step gap and within-run ratios of every step in one clock's history.
 
     `own` holds each step's step-own values (its model, test and execution seconds). A ratio's
     history keeps only earlier values that exist; a median that is not above zero gives null,
@@ -551,6 +587,7 @@ def history_features(
     found: dict[str, HistoryFeatures] = {}
     earlier: dict[str, list[float]] = defaultdict(list)
     previous: StepEventFields | None = None
+    digest = hashlib.sha256()
     for position, step in enumerate(order):
         values: dict[str, float | None] = {
             "previous_step_gap_seconds": None
@@ -566,7 +603,8 @@ def history_features(
             )
             if value is not None:
                 history.append(float(value))
-        found[step.step_id] = HistoryFeatures(values, [s.step_id for s in order[:position]])
+        found[step.step_id] = HistoryFeatures(values, position, digest.hexdigest())
+        digest.update(history_entry(step.step_id))
         previous = step
     return found
 
@@ -616,7 +654,7 @@ def extend_row(
     """
     used = Used()
     values: dict[str, object] = dict.fromkeys(TIMING_FEATURES)
-    if row.window.started_tick_ns is not None:
+    if reads_v5(step):
         values |= {
             name: own[name] for name in (*MODEL_FEATURES, *TEST_FEATURES, *RETRIEVAL_FEATURES)
         }
@@ -630,7 +668,8 @@ def extend_row(
             "feature_version": FEATURE_VERSION_V5,
             "features": StepFeaturesV5(**row.features.model_dump(), **values),
             "context_sample_ids": used.sample_ids,
-            "history_step_ids": [] if history is None else history.step_ids,
+            "history_step_count": 0 if history is None else history.step_count,
+            "history_sha256": EMPTY_HISTORY_SHA256 if history is None else history.step_sha256,
         }
     )
 
@@ -649,9 +688,11 @@ def step_own_values(row: FeatureRowV3, step: StepEventFields) -> dict[str, objec
 
 
 def awaits_history(step: StepEventFields, unfinished: list[StepEventFields]) -> bool:
-    """Whether a step submitted before this one, not `other`, has not ended yet."""
+    """Whether a step on this step's clock submitted before it, not `other`, has not ended yet."""
     return any(
-        other.step_type != "other" and history_key(other) < history_key(step)
+        other.step_type != "other"
+        and other.clock_id == step.clock_id
+        and history_key(other) < history_key(step)
         for other in unfinished
     )
 
@@ -662,12 +703,16 @@ def compute_feature_rows_v5(
     declared_interval_seconds: float | None,
     *,
     isolate_invalid_steps: bool = False,
+    step_ids: Collection[str] | None = None,
 ) -> FeatureRowsV5:
-    """Rows for every terminal step of one run; arguments and errors as `compute_feature_rows`.
+    """Rows for every terminal step of one run, or only for `step_ids`; arguments and errors as
+    `compute_feature_rows`.
 
     `events` must be every applied event of the run, not only the wanted steps': the gap and the
     within-run ratios read earlier steps. The v3 rows are computed first, so every v3 feature,
-    lineage and status is exactly v3's. A row whose v5 features fail validation raises
+    lineage and status is exactly v3's. Only the wanted rows are extended to v5, so a live pass
+    costs the steps it attributes plus one pass over the run's history, and a wanted row's values
+    do not depend on which other steps are wanted. A row whose v5 features fail validation raises
     `ValueError`, or with `isolate_invalid_steps` is listed in `invalid_step_ids`.
     """
     events, samples = list(events), list(samples)
@@ -678,26 +723,42 @@ def compute_feature_rows_v5(
         return FeatureRowsV5([], base.incomplete_step_ids, base.invalid_step_ids)
     index = ContextIndex(distinct_samples(samples, base.rows[0].run_id))
     latest = latest_events(events)
-    own = {row.step_id: step_own_values(row, latest[row.step_id]) for row in base.rows}
-    order = history_order(latest[row.step_id] for row in base.rows)
-    history = history_features(order, own)
+    rows_by_id = {row.step_id: row for row in base.rows}
+    orders = history_orders(latest[step_id] for step_id in rows_by_id)
+    # Step-own values of every history step, which the ratios read; a wanted step outside the
+    # history computes its own when it is extended.
+    own = {
+        step.step_id: step_own_values(rows_by_id[step.step_id], step)
+        for order in orders
+        for step in order
+    }
+    history: dict[str, HistoryFeatures] = {}
+    for order in orders:
+        history |= history_features(order, own)
     unfinished = [latest[step_id] for step_id in base.incomplete_step_ids]
     waiting = set(base.open_bracket_step_ids)
+    wanted = None if step_ids is None else set(step_ids)
     rows, invalid, open_brackets = [], list(base.invalid_step_ids), []
     for row in base.rows:
+        if wanted is not None and row.step_id not in wanted:
+            continue
         step = latest[row.step_id]
         try:
-            rows.append(extend_row(row, step, index, history.get(row.step_id), own[row.step_id]))
+            own_values = own.get(row.step_id) or step_own_values(row, step)
+            rows.append(extend_row(row, step, index, history.get(row.step_id), own_values))
         except ValueError:
             if not isolate_invalid_steps:
                 raise
             invalid.append(row.step_id)
             continue
         finished = row.window.finished_tick_ns
+        # Only a step with v5 features reads context or history, so only it waits for them; a
+        # step that never started or an `other` step waits only as its v3 row does.
         if (
             row.step_id in waiting
             or (
-                finished is not None
+                reads_v5(step)
+                and finished is not None
                 and index.awaits_reading(row.window.clock_id, finished + WINDOW_MARGIN_NS)
             )
             or (row.step_id in history and awaits_history(step, unfinished))

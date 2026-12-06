@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V3
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V5
 from agentwatch_attribution.rules import Rules, load_rules
 from agentwatch_features import (
     FEATURE_NAMES,
@@ -31,6 +31,7 @@ from agentwatch_features import (
     live_v3,
 )
 from agentwatch_features import live as features_live
+from agentwatch_features.live_v5 import EMPTY_HISTORY_SHA256
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore, StoredRow
@@ -125,14 +126,14 @@ def served_pair(root: Path, **pair: object) -> ModelService:
 
 @pytest.fixture
 def ready(tmp_path: Path) -> ModelService:
-    """A 57-input pair, trained on steps-v1.7 (step-features-v5) rows."""
+    """A 20-input pair, trained on steps-v1.5 (step-features-v3) rows."""
     return served_pair(tmp_path)
 
 
 @pytest.fixture
-def ready_v3(tmp_path: Path) -> ModelService:
-    """A 20-input pair, trained on steps-v1.5 (step-features-v3) rows."""
-    return served_pair(tmp_path / "v3", inputs=MODEL_INPUTS_V3)
+def ready_v5(tmp_path: Path) -> ModelService:
+    """A 57-input pair, trained on the opt-in steps-v1.7 (step-features-v5) rows."""
+    return served_pair(tmp_path / "v5", inputs=MODEL_INPUTS_V5)
 
 
 @pytest.fixture
@@ -476,13 +477,13 @@ def test_the_feature_version_is_the_served_pairs_or_step_features_v2_without_a_p
     rules: Rules,
     unavailable: ModelService,
     ready: ModelService,
-    ready_v3: ModelService,
+    ready_v5: ModelService,
     ready_v2: ModelService,
 ) -> None:
     by_model = {
         "none": attribution_for(client, rules, unavailable),
-        "57 inputs": attribution_for(client, rules, ready),
-        "20 inputs": attribution_for(client, rules, ready_v3),
+        "57 inputs": attribution_for(client, rules, ready_v5),
+        "20 inputs": attribution_for(client, rules, ready),
         "18 inputs": attribution_for(client, rules, ready_v2),
     }
     assert {name: store.feature_version for name, store in by_model.items()} == {
@@ -496,11 +497,11 @@ def test_the_feature_version_is_the_served_pairs_or_step_features_v2_without_a_p
 
 
 def test_a_20_input_pair_appends_step_features_v3_rows_beside_the_rules_only_rows(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready_v3: ModelService
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready: ModelService
 ) -> None:
     finish_step(client, live)
     assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 1
-    served = attribution_for(client, rules, ready_v3)
+    served = attribution_for(client, rules, ready)
     assert served.attribute_run(UUID(live)) == 1
 
     rules_only, scored = stored(client, live)
@@ -584,11 +585,11 @@ def finish_timed_test_run(client: TestClient, run_id: str) -> None:
 
 
 def test_a_57_input_pair_appends_step_features_v5_rows_with_the_carried_timing(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready: ModelService
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready_v5: ModelService
 ) -> None:
     finish_timed_test_run(client, live)
     assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 1
-    served = attribution_for(client, rules, ready)
+    served = attribution_for(client, rules, ready_v5)
     assert served.attribute_run(UUID(live)) == 1
 
     rules_only, scored = stored(client, live)
@@ -603,7 +604,8 @@ def test_a_57_input_pair_appends_step_features_v5_rows_with_the_carried_timing(
     assert features["test_startup_seconds"] == pytest.approx(4e-9)
     assert features["test_outside_subprocess_seconds"] == pytest.approx(4e-9)  # 10 ns - 6 ns
     assert record["feature_row"]["context_sample_ids"] == []
-    assert record["feature_row"]["history_step_ids"] == []
+    assert record["feature_row"]["history_step_count"] == 0
+    assert record["feature_row"]["history_sha256"] == EMPTY_HISTORY_SHA256
     # A tool step has no model-call timing: missing, never a measured zero.
     assert "model_output_tokens" in record["missing_inputs"]
     assert "test_subprocess_wall_seconds" not in record["missing_inputs"]
@@ -612,14 +614,14 @@ def test_a_57_input_pair_appends_step_features_v5_rows_with_the_carried_timing(
 
 
 def test_a_step_waits_for_its_context_reading_under_a_57_input_pair(
-    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready: ModelService
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready_v5: ModelService
 ) -> None:
     """The clock has host PSI readings, none yet at or after finish + 0.25 s: one may still
     fall in the step's window, so a 57-input pair leaves it pending while the run is open."""
     finish_step(client, live)
     inside = sample(live, tick_ns=15, value=30)
     assert post(client, live, inside).status_code == 200
-    served = attribution_for(client, rules, ready)
+    served = attribution_for(client, rules, ready_v5)
     assert served.attribute_run(UUID(live)) == 0
     assert served.has_attribution_work(UUID(live))
     # Rules-only serving computes step-features-v2 rows, which never wait for this reading.
@@ -636,13 +638,13 @@ def test_a_step_waits_for_its_context_reading_under_a_57_input_pair(
 
 
 def test_a_late_context_reading_sets_evidence_changed_under_a_57_input_pair(
-    client: TestClient, live: str, rules: Rules, ready: ModelService
+    client: TestClient, live: str, rules: Rules, ready_v5: ModelService
 ) -> None:
     finish_step(client, live)
     closing = sample(live, tick_ns=CONTEXT_CLOSE_NS + 1, value=10)
     assert post(client, live, closing).status_code == 200
     assert change(client, live, "running", 0).status_code == 200
-    served = attribution_for(client, rules, ready)
+    served = attribution_for(client, rules, ready_v5)
     assert served.attribute_run(UUID(live)) == 1
     [before] = stored(client, live)
 
@@ -654,6 +656,42 @@ def test_a_late_context_reading_sets_evidence_changed_under_a_57_input_pair(
     [after] = stored(client, live)
     assert after["evidence_changed"] is True
     assert after["record"] == before["record"]
+
+
+def test_an_earlier_submission_ingested_late_sets_evidence_changed_under_a_57_input_pair(
+    client: TestClient, live: str, rules: Rules, ready_v5: ModelService
+) -> None:
+    """A row scored before an earlier-submitted step arrived cannot have waited for it. The
+    agent runner never sends one late (it submits on one thread and delivers in order), but
+    for any other producer the close audit compares the row's history digest and flags it."""
+    later = [
+        event(live, step_id="tool-2", submitted_tick_ns=100),
+        event(live, 1, "running", step_id="tool-2", submitted_tick_ns=100, started_tick_ns=110),
+        event(
+            live,
+            2,
+            "completed",
+            step_id="tool-2",
+            submitted_tick_ns=100,
+            started_tick_ns=110,
+            finished_tick_ns=120,
+        ),
+    ]
+    assert post(client, live, *later).status_code == 200
+    assert change(client, live, "running", 0).status_code == 200
+    served = attribution_for(client, rules, ready_v5)
+    assert served.attribute_run(UUID(live)) == 1
+    [before] = stored(client, live)
+    assert before["record"]["feature_row"]["history_step_count"] == 0
+
+    finish_step(client, live, "tool-1")  # submitted at 0, before tool-2
+    assert change(client, live, "completed", 1).status_code == 200
+    assert served.attribute_run(UUID(live)) == 1  # tool-1's own row
+
+    after = {row["step_id"]: row for row in stored(client, live)}
+    assert after["tool-2"]["evidence_changed"] is True
+    assert after["tool-2"]["record"] == before["record"]
+    assert after["tool-1"]["evidence_changed"] is False
 
 
 def store_step_features_v1_row(

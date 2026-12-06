@@ -25,7 +25,7 @@ from agentwatch_features import (
     FeatureRowV5,
 )
 from agentwatch_features.live import TelemetryStatus as FeatureTelemetryStatus
-from agentwatch_features.live_v5 import MODEL_FEATURES, TIMING_FEATURES
+from agentwatch_features.live_v5 import EMPTY_HISTORY_SHA256, MODEL_FEATURES, TIMING_FEATURES
 from agentwatch_sdk.attribution import AttributionRecord, ModelOutcome, StepState, TelemetryStatus
 from agentwatch_worker.attribution import (
     NOT_LIVE_INPUTS,
@@ -303,7 +303,8 @@ def v5_row(timed: bool = True) -> FeatureRowV5:
             "feature_version": "step-features-v5",
             "features": v3["features"] | timings,
             "context_sample_ids": [],
-            "history_step_ids": [],
+            "history_step_count": 0,
+            "history_sha256": EMPTY_HISTORY_SHA256,
         }
     )
 

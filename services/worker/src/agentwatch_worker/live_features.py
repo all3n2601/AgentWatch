@@ -41,8 +41,8 @@ def live_feature_rows(
     `step_ids` limits the rows to those steps; every resource sample is still read, since a
     window or a counter bracket can reach any of them. Under step-features-v5 every step event
     of the run is read too, since a row's previous-step gap and within-run ratios read the
-    run's earlier steps; only the result is limited. With `lock` (the default) the read holds
-    the run row lock and first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
+    run's earlier steps; only the selected rows are extended to v5. With `lock` (the default)
+    the read holds the run row lock and first applies gap expiry, as snapshots do. `lock=False` reads the applied records in one
     statement, so one consistent snapshot, without delaying ingest: expiry only turns pending
     records into expired ones, so it cannot change applied evidence.
 
@@ -85,12 +85,19 @@ def live_feature_rows(
         for r in records
         if r["record_type"] == "resource_sample"
     ]
-    computed = compute(
+    if whole_run:
+        # Only the selected steps' rows are extended, from every step event of the run.
+        computed = compute(
+            events,
+            samples,
+            declared_interval_seconds,
+            isolate_invalid_steps=isolate_invalid_steps,
+            step_ids=step_ids,
+        )
+        return computed if step_ids is None else computed.only(step_ids)
+    return compute(
         events, samples, declared_interval_seconds, isolate_invalid_steps=isolate_invalid_steps
     )
-    if step_ids is not None and whole_run:
-        return computed.only(step_ids)
-    return computed
 
 
 COMPUTE = {

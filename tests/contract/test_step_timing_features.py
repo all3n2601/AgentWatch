@@ -52,6 +52,7 @@ REPORTED_METRICS = {
     "eval_duration": 24_000_000,
 }
 V5 = "step-features-v5"
+RUNNER_V7 = "agent-runner-v7"  # a runner before the timings (ADR 0024)
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +100,11 @@ def test_backfilled_timings_give_the_carried_journals_v5_rows(recorded):
 
     carried = compute_feature_rows_v5(journal.events, journal.samples, SAMPLING_INTERVAL_SECONDS)
     stripped = without_timings(journal.events)
-    filled = backfill(stripped, evidence)
+    # The same evidence as an earlier runner wrote it: the runner version decides the backfill.
+    earlier = evidence | {
+        "configuration": evidence["configuration"] | {"runner_version": RUNNER_V7}
+    }
+    filled = backfill(stripped, earlier)
     assert (filled.carried, filled.filled_events, filled.invalid_step_ids) == (
         False,
         timed,
@@ -108,12 +113,17 @@ def test_backfilled_timings_give_the_carried_journals_v5_rows(recorded):
     assert list(filled.events) == list(journal.events)
     # Through the dataset builder's own path, the backfilled journal gives the same rows.
     backfilled, _ = timed_feature_rows(
-        tuple(stripped), journal.samples, SAMPLING_INTERVAL_SECONDS, evidence
+        tuple(stripped), journal.samples, SAMPLING_INTERVAL_SECONDS, earlier
     )
     assert backfilled.rows == carried.rows
     assert backfilled.invalid_step_ids == carried.invalid_step_ids == []
-    # A journal that carries timings is used as recorded.
+    # An agent-runner-v8 journal is used as recorded, with or without timings.
     assert backfill(journal.events, evidence).carried is True
+    assert backfill(stripped, evidence).events == tuple(stripped)
+    assert backfill(stripped, evidence).filled_events == 0
+    # Timings on a journal whose evidence names an earlier runner contradict it.
+    with pytest.raises(ValueError, match="carries step timings"):
+        backfill(journal.events, earlier)
     model_calls = [row for row in carried.rows if row.step_type == "model_call"]
     assert model_calls and all(row.features.model_output_tokens == 30 for row in model_calls)
     assert any(row.features.gpu_utilization_mean_percent is not None for row in carried.rows)
@@ -181,7 +191,8 @@ def test_the_worker_computes_the_release_rows_v5_inputs(client, recorded):
     for live_row, offline_row in zip(live.rows, offline.rows, strict=True):
         assert live_row.features == offline_row.features, live_row.step_id
         assert live_row.context_sample_ids == offline_row.context_sample_ids
-        assert live_row.history_step_ids == offline_row.history_step_ids
+        assert live_row.history_step_count == offline_row.history_step_count
+        assert live_row.history_sha256 == offline_row.history_sha256
         # The model sees the same inputs, missing ones as NaN, whichever side built them.
         release_values = feature_values(offline_row) | dict.fromkeys(NOT_LIVE_INPUTS)
         assert same(model_inputs(model_input_row(live_row)), model_inputs(release_values))

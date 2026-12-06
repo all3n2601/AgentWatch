@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attributionPageSchema,
+  EMPTY_HISTORY_SHA256,
   FEATURE_VERSION,
   FEATURE_VERSION_V1,
   FEATURE_VERSION_V2,
   FEATURE_VERSION_V3,
+  V5_FEATURE_NAMES,
 } from "../lib/attribution-schema";
 import {
   attributionRow,
@@ -687,29 +689,52 @@ test("a step-features-v3 row is read and is current when the served pair uses v3
 });
 
 test("a v3 row without model server readings is valid with null values", () => {
-  valid(attributionItem(1, v3Record("tool-1", { stepType: "tool", some: null, full: null, ids: [] })));
+  valid(
+    attributionItem(
+      1,
+      v3Record("tool-1", { stepType: "tool", some: null, full: null, ids: [] }),
+    ),
+  );
 });
 
 test("model server values out of range or without their lineage are malformed", () => {
   const above = v3Record("model-call-1", { some: 1.2 });
   malformed(attributionItem(1, above));
   assert.match(
-    malformed(attributionItem(1, v3Record("model-call-1", { ids: SERVER_IDS.slice(0, 4) }))).reasons.join(" "),
+    malformed(
+      attributionItem(
+        1,
+        v3Record("model-call-1", { ids: SERVER_IDS.slice(0, 4) }),
+      ),
+    ).reasons.join(" "),
     /two readings and their reads/,
   );
   assert.match(
-    malformed(attributionItem(1, v3Record("tool-1", { stepType: "tool" }))).reasons.join(" "),
+    malformed(
+      attributionItem(1, v3Record("tool-1", { stepType: "tool" })),
+    ).reasons.join(" "),
     /Only an executed model call/,
   );
   assert.match(
-    malformed(attributionItem(1, v3Record("model-call-1", { ids: [...SERVER_IDS.slice(0, 5), SERVER_IDS[0]] }))).reasons.join(" "),
+    malformed(
+      attributionItem(
+        1,
+        v3Record("model-call-1", {
+          ids: [...SERVER_IDS.slice(0, 5), SERVER_IDS[0]],
+        }),
+      ),
+    ).reasons.join(" "),
     /lineage IDs repeat/,
   );
 });
 
 test("v2 and v3 rows under one key form two groups, the served version's current", () => {
   const rows = [
-    row(attributionItem(1, attributionRecord(RUN_ID, "step-1")), RUN_ID, FEATURE_VERSION_V3),
+    row(
+      attributionItem(1, attributionRecord(RUN_ID, "step-1")),
+      RUN_ID,
+      FEATURE_VERSION_V3,
+    ),
     row(attributionItem(2, v3Record("step-1")), RUN_ID, FEATURE_VERSION_V3),
   ];
   assert.ok(rows.every((r) => r.kind === "valid"));
@@ -772,15 +797,19 @@ function v5Record(
     stepType = "model_call",
     values = {} as Record<string, number | null>,
     contextIds = [] as string[],
-    historyIds = [] as string[],
+    historyCount = 0,
+    historySha256 = EMPTY_HISTORY_SHA256,
   } = {},
 ) {
   const record = v3Record(stepId, { stepType });
   if (stepType !== "model_call") {
-    const v3Features = (record.feature_row as { features: Record<string, unknown> }).features;
+    const v3Features = (
+      record.feature_row as { features: Record<string, unknown> }
+    ).features;
     v3Features.model_server_psi_stall_fraction = null;
     v3Features.model_server_psi_full_stall_fraction = null;
-    (record.feature_row as Record<string, unknown>).model_server_sample_ids = [];
+    (record.feature_row as Record<string, unknown>).model_server_sample_ids =
+      [];
   }
   const feature = record.feature_row as Record<string, unknown>;
   feature.feature_version = FEATURE_VERSION;
@@ -788,10 +817,15 @@ function v5Record(
   for (const name of V5_FEATURES) features[name] = null;
   Object.assign(features, values);
   feature.context_sample_ids = contextIds;
-  feature.history_step_ids = historyIds;
+  feature.history_step_count = historyCount;
+  feature.history_sha256 = historySha256;
   record.feature_version = FEATURE_VERSION;
   return record;
 }
+
+test("the web app's v5 feature names are the 37 step-features-v5 appends", () => {
+  assert.deepEqual(V5_FEATURE_NAMES, V5_FEATURES);
+});
 
 test("a step-features-v5 row is read and is current when the served pair uses v5", () => {
   const item = attributionItem(
@@ -806,7 +840,8 @@ test("a step-features-v5 row is read and is current when the served pair uses v5
         previous_step_gap_seconds: 0.004,
       },
       contextIds: [SERVER_IDS[0]],
-      historyIds: ["model-call-1"],
+      historyCount: 1,
+      historySha256: "a".repeat(64),
     }),
   );
   const current = row(item, RUN_ID, FEATURE_VERSION);
@@ -815,38 +850,89 @@ test("a step-features-v5 row is read and is current when the served pair uses v5
   assert.equal((valid(item) as ValidRow).currentFeatures, false);
 });
 
-test("v5 timings of another step type, a repeated or own history, or bad values are malformed", () => {
+test("v5 timings of another step type, a misdigested empty history, or bad values are malformed", () => {
   assert.match(
     malformed(
       attributionItem(
         1,
-        v5Record("tool-1", { stepType: "tool", values: { model_output_tokens: 3 } }),
+        v5Record("tool-1", {
+          stepType: "tool",
+          values: { model_output_tokens: 3 },
+        }),
       ),
     ).reasons.join(" "),
     /model_output_tokens do not apply to a tool step/,
   );
   assert.match(
     malformed(
-      attributionItem(1, v5Record("model-call-2", { historyIds: ["model-call-1", "model-call-1"] })),
+      attributionItem(
+        1,
+        v5Record("model-call-2", { historySha256: "a".repeat(64) }),
+      ),
     ).reasons.join(" "),
-    /History step IDs repeat/,
+    /empty history has the empty history's digest/,
   );
-  assert.match(
-    malformed(
-      attributionItem(1, v5Record("model-call-2", { historyIds: ["model-call-2"] })),
-    ).reasons.join(" "),
-    /never its own history/,
-  );
-  malformed(attributionItem(1, v5Record("model-call-1", { values: { model_output_tokens: 2.5 } })));
   malformed(
-    attributionItem(1, v5Record("model-call-1", { values: { gpu_utilization_max_percent: 101 } })),
+    attributionItem(
+      1,
+      v5Record("model-call-2", { historySha256: "not-a-digest" }),
+    ),
   );
+  malformed(
+    attributionItem(
+      1,
+      v5Record("model-call-1", { values: { model_output_tokens: 2.5 } }),
+    ),
+  );
+  malformed(
+    attributionItem(
+      1,
+      v5Record("model-call-1", {
+        values: { gpu_utilization_max_percent: 101 },
+      }),
+    ),
+  );
+});
+
+test("an unexecuted or other step with any v5 feature or lineage is malformed", () => {
+  const unexecuted = v5Record("model-call-1", {
+    values: { gpu_utilization_mean_percent: 40 },
+  });
+  const window = (unexecuted.feature_row as { window: Record<string, unknown> })
+    .window;
+  window.started_tick_ns = null;
+  assert.match(
+    malformed(attributionItem(1, unexecuted)).reasons.join(" "),
+    /never executed, or an other step, has no v5 feature/,
+  );
+  const otherValues: Record<string, number | null>[] = [
+    { gpu_utilization_mean_percent: 40 },
+    { previous_step_gap_seconds: 0.1 },
+  ];
+  for (const values of otherValues) {
+    assert.match(
+      malformed(
+        attributionItem(
+          1,
+          v5Record("agent-run", { stepType: "other", values }),
+        ),
+      ).reasons.join(" "),
+      /never executed, or an other step, has no v5 feature/,
+    );
+  }
+  const plain = row(
+    attributionItem(1, v5Record("agent-run", { stepType: "other" })),
+    RUN_ID,
+    FEATURE_VERSION,
+  );
+  assert.equal(plain.kind, "valid", JSON.stringify(plain));
 });
 
 test("a step-features-v4 row, the unmerged ADR 0023 definition, is malformed", () => {
   const record = v3Record("model-call-1");
   record.feature_version = "step-features-v4";
-  (record.feature_row as Record<string, unknown>).feature_version = "step-features-v4";
+  (record.feature_row as Record<string, unknown>).feature_version =
+    "step-features-v4";
   assert.match(
     malformed(attributionItem(1, record)).reasons.join(" "),
     /step-features-v4 is not one this view reads/,

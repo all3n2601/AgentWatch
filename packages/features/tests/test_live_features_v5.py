@@ -18,6 +18,7 @@ from agentwatch_features import (
     compute_feature_rows_v5,
 )
 from agentwatch_features.live_v5 import (
+    EMPTY_HISTORY_SHA256,
     GAP_FEATURES,
     GPU_FEATURES,
     HOST_PSI_FEATURES,
@@ -27,6 +28,7 @@ from agentwatch_features.live_v5 import (
     TEST_FEATURES,
     TIMING_FEATURES,
     FeatureRowV5,
+    history_digest,
 )
 from agentwatch_sdk.live import StepEvent
 from pydantic import ValidationError
@@ -283,14 +285,16 @@ def test_the_gap_and_ratios_read_only_earlier_steps_of_the_history():
     assert all(
         v is None for v in values(rows["model-call-1"], (*GAP_FEATURES, *RUN_RATIO_FEATURES))
     )
-    assert rows["model-call-1"].history_step_ids == []
+    assert rows["model-call-1"].history_step_count == 0
+    assert rows["model-call-1"].history_sha256 == EMPTY_HISTORY_SHA256
     later = rows["model-call-2"]
     # Submitted 0.5 s before its start, 1 s after the first call finished.
     assert later.features.previous_step_gap_seconds == 0.5
     assert later.features.model_output_seconds_per_token_to_run_median == 2.0
     assert later.features.model_prompt_seconds_per_token_to_run_median == 1.0
     assert later.features.execution_seconds_to_run_median == 1.0
-    assert later.history_step_ids == ["model-call-1"]
+    assert later.history_step_count == 1
+    assert later.history_sha256 == history_digest(["model-call-1"])
 
 
 def test_execution_ratios_compare_steps_of_the_same_type_and_prefix_only():
@@ -319,12 +323,13 @@ def test_cancelled_unexecuted_and_other_steps_are_not_history():
     ]
     call = model_call("model-call-1", timing=MODEL_TIMING)
     rows = rows_of(root + cancelled + call)
-    assert rows["model-call-1"].history_step_ids == []
+    assert rows["model-call-1"].history_step_count == 0
     assert rows["model-call-1"].features.previous_step_gap_seconds is None
     # A step that never executed has no v5 value and no lineage.
     unexecuted = rows["model-call-0"]
     assert all(v is None for v in values(unexecuted, TIMING_FEATURES))
-    assert unexecuted.history_step_ids == [] and unexecuted.context_sample_ids == []
+    assert unexecuted.history_step_count == 0 and unexecuted.context_sample_ids == []
+    assert unexecuted.history_sha256 == EMPTY_HISTORY_SHA256
 
 
 def test_v5_keeps_every_v3_value_and_lineage():
@@ -369,7 +374,8 @@ def test_one_steps_row_is_computed_from_the_whole_run():
     first = model_call("model-call-1", timing=MODEL_TIMING, **ticks(0))
     second = run_tests_step(**ticks(1))
     row = compute_feature_row_v5(first + second, [], 0.25, step_id="tool-2-run_tests")
-    assert row.history_step_ids == ["model-call-1"]
+    assert row.history_step_count == 1
+    assert row.history_sha256 == history_digest(["model-call-1"])
     running = [event("tool-9", 0, "queued")]
     with pytest.raises(IncompleteStepError):
         compute_feature_row_v5(first + running, [], 0.25, step_id="tool-9")
@@ -384,6 +390,128 @@ def test_a_row_refuses_values_of_another_step_type():
     with pytest.raises(ValidationError, match="does not apply to a tool step"):
         FeatureRowV5.model_validate(document)
     document = row.model_dump()
-    document["history_step_ids"] = [row.step_id]
-    with pytest.raises(ValidationError, match="never its own history"):
+    document["history_sha256"] = history_digest([row.step_id])
+    with pytest.raises(ValidationError, match="empty history's digest"):
         FeatureRowV5.model_validate(document)
+    document = row.model_dump()
+    document["history_sha256"] = "A" * 64
+    with pytest.raises(ValidationError, match="history_sha256"):
+        FeatureRowV5.model_validate(document)
+
+
+def test_a_psi_total_reading_at_the_window_end_still_waits_but_a_gauge_reading_does_not():
+    """The peak stall reads the interval that starts at a total exactly at the window's end, so
+    that stream is final only once a later total arrives; a gauge reads nothing after the end."""
+    end = FINISH_NS + QUARTER_NS
+    at_end = [counter(START_NS - SECOND_NS, 0.0), counter(end, 100_000.0)]
+    computed = compute_feature_rows_v5(run_tests_step(), at_end, 0.25)
+    assert computed.open_bracket_step_ids == ["tool-2-run_tests"]
+    later = at_end + [counter(end + 1, 100_000.0)]
+    assert compute_feature_rows_v5(run_tests_step(), later, 0.25).open_bracket_step_ids == []
+    gauge_at_end = [gpu(end, 40.0)]
+    assert compute_feature_rows_v5(model_call(), gauge_at_end, 0.25).open_bracket_step_ids == []
+
+
+def test_the_peak_stall_reads_the_interval_starting_at_the_window_end():
+    end = FINISH_NS + QUARTER_NS
+    totals = [
+        counter(START_NS - SECOND_NS, 0.0),
+        counter(end, 100_000.0),
+        counter(end + SECOND_NS, 1_000_000.0),  # 0.9 over the interval starting at the end
+        counter(end + 2 * SECOND_NS, 2_000_000.0),  # 1.0, but it starts after the window
+    ]
+    row = rows_of(run_tests_step(), totals)["tool-2-run_tests"]
+    assert row.features.host_psi_peak_stall_fraction == pytest.approx(0.9)
+
+
+def test_a_step_that_never_executed_or_an_other_step_does_not_wait_for_readings():
+    """Neither reads a context reading, so a stream still short of its window holds neither."""
+    cancelled = [
+        event("model-call-0", 0, "queued", step_type="model_call", submitted=0),
+        event("model-call-0", 1, "cancelled", step_type="model_call", submitted=0),
+    ]
+    root = completed("root", step_type="other")
+    short = [gpu(START_NS, 40.0), counter(START_NS, 0.0), avg10(START_NS, 5.0)]
+    computed = compute_feature_rows_v5(cancelled + root, short, 0.25)
+    assert {row.step_id for row in computed.rows} == {"model-call-0", "root"}
+    # Each waits only as its step-features-v3 row does: the root's v2 counter brackets.
+    v3 = compute_feature_rows_v3(cancelled + root, short, 0.25)
+    assert computed.open_bracket_step_ids == v3.open_bracket_step_ids == ["root"]
+    gauges_only = compute_feature_rows_v5(cancelled + root, short[:1], 0.25)
+    assert gauges_only.open_bracket_step_ids == []
+    for row in computed.rows:
+        assert all(v is None for v in values(row, TIMING_FEATURES))
+        assert row.context_sample_ids == [] and row.history_step_count == 0
+
+
+def test_a_row_of_an_other_step_refuses_v5_values():
+    row = rows_of(completed("root", step_type="other"))["root"]
+    document = row.model_dump()
+    document["features"]["previous_step_gap_seconds"] = 1.0
+    with pytest.raises(ValidationError, match="has no v5 feature"):
+        FeatureRowV5.model_validate(document)
+
+
+def test_histories_are_per_clock_and_never_subtract_ticks_of_another_clock():
+    first = model_call("model-call-1", timing=MODEL_TIMING, **ticks(0))
+    other_clock = MODEL_TIMING | {"request_tick_ns": ticks(1)["started"] + SECOND_NS // 10}
+    elsewhere = timed(
+        completed("model-call-2", step_type="model_call", clock="clock-2", **ticks(1)),
+        model_call_timing=other_clock,
+    )
+    third_timing = MODEL_TIMING | {"request_tick_ns": ticks(2)["started"] + SECOND_NS // 10}
+    third = model_call("model-call-3", timing=third_timing, **ticks(2))
+    rows = rows_of(first + elsewhere + third)
+    # The only step on clock-2 has no earlier step on its clock: no gap, no ratio, no history.
+    lone = rows["model-call-2"]
+    assert all(v is None for v in values(lone, (*GAP_FEATURES, *RUN_RATIO_FEATURES)))
+    assert lone.history_step_count == 0 and lone.history_sha256 == EMPTY_HISTORY_SHA256
+    # On clock-1 the third call follows the first, submitted 3.5 s after the first finished.
+    later = rows["model-call-3"]
+    assert later.features.previous_step_gap_seconds == 3.5
+    assert later.history_step_count == 1
+    assert later.history_sha256 == history_digest(["model-call-1"])
+
+
+def test_a_step_on_another_clock_that_has_not_ended_does_not_hold_a_row_back():
+    running = [
+        event("model-call-1", 0, "queued", step_type="model_call", clock="clock-2", submitted=0),
+        event("model-call-1", 1, "running", step_type="model_call", clock="clock-2", submitted=0),
+    ]
+    later = run_tests_step(**ticks(1))
+    assert compute_feature_rows_v5(running + later, [], 0.25).open_bracket_step_ids == []
+
+
+def test_wanted_rows_are_identical_to_the_whole_runs_rows():
+    events = (
+        model_call("model-call-1", timing=MODEL_TIMING, **ticks(0))
+        + run_tests_step("tool-2-run_tests", **ticks(1))
+        + model_call(
+            "model-call-3",
+            timing=MODEL_TIMING | {"request_tick_ns": ticks(2)["started"]},
+            **ticks(2),
+        )
+        + completed("root", step_type="other", **ticks(0))
+    )
+    samples = [counter(START_NS - SECOND_NS, 0.0), counter(20 * SECOND_NS, 400_000.0)]
+    whole = compute_feature_rows_v5(events, samples, 0.25)
+    for wanted in (["model-call-3"], ["tool-2-run_tests", "root"], []):
+        part = compute_feature_rows_v5(events, samples, 0.25, step_ids=wanted)
+        assert [row.step_id for row in part.rows] == [
+            row.step_id for row in whole.rows if row.step_id in wanted
+        ]
+        assert part == whole.only(wanted)
+
+
+def test_an_earlier_submission_ingested_late_changes_the_later_rows_history_digest():
+    """A row scored before an earlier-submitted step arrived cannot wait for it; its recorded
+    history count and digest change once that step is ingested, which the close audit compares."""
+    earlier = model_call("model-call-1", timing=MODEL_TIMING, **ticks(0))
+    later = run_tests_step(**ticks(1))
+    before = rows_of(later)["tool-2-run_tests"]
+    after = rows_of(earlier + later)["tool-2-run_tests"]
+    assert (before.history_step_count, before.history_sha256) == (0, EMPTY_HISTORY_SHA256)
+    assert (after.history_step_count, after.history_sha256) == (
+        1,
+        history_digest(["model-call-1"]),
+    )

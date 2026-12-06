@@ -77,23 +77,23 @@ class StoredRow:
     evidence_audited: bool
     # The step-features-v3 model server readings (empty in a v2 row or a row without them).
     model_server_sample_ids: frozenset[str] = frozenset()
-    # The step-features-v5 GPU and host PSI readings and the earlier steps its history read
-    # (empty in a v2 or v3 row).
+    # The step-features-v5 GPU and host PSI readings and the digest of the earlier steps its
+    # history read (empty and None in a v2 or v3 row).
     context_sample_ids: frozenset[str] = frozenset()
-    history_step_ids: frozenset[str] = frozenset()
+    history_sha256: str | None = None
 
     def same_evidence(self, row: FeatureRowV2) -> bool:
         """Whether the row was computed from the same window samples, counter brackets, model
         server readings, context readings and earlier steps."""
         model_server = getattr(row, "model_server_sample_ids", [])
         context = getattr(row, "context_sample_ids", [])
-        history = getattr(row, "history_step_ids", [])
+        history = getattr(row, "history_sha256", None)
         return (
             {str(sample) for sample in row.source_sample_ids} == self.sample_ids
             and {str(sample) for sample in row.counter_sample_ids} == self.counter_sample_ids
             and {str(sample) for sample in model_server} == self.model_server_sample_ids
             and {str(sample) for sample in context} == self.context_sample_ids
-            and set(history) == self.history_step_ids
+            and history == self.history_sha256
         )
 
 
@@ -381,7 +381,7 @@ class AttributionStore:
             "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters,"
             "COALESCE(record->'feature_row'->'model_server_sample_ids','[]'::jsonb) AS servers,"
             "COALESCE(record->'feature_row'->'context_sample_ids','[]'::jsonb) AS context,"
-            "COALESCE(record->'feature_row'->'history_step_ids','[]'::jsonb) AS history "
+            "record->'feature_row'->>'history_sha256' AS history "
             "FROM live_step_attributions WHERE run_id=%s AND serving_key=%s AND feature_version=%s",
             (run_id, self.serving_key, self.feature_version),
         ).fetchall()
@@ -392,7 +392,7 @@ class AttributionStore:
                 row["evidence_audited"],
                 frozenset(row["servers"]),
                 frozenset(row["context"]),
-                frozenset(row["history"]),
+                row["history"],
             )
             for row in rows
         }

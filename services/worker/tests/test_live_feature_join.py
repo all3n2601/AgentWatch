@@ -4,6 +4,7 @@ and -v5 rows."""
 from uuid import UUID, uuid4
 
 import pytest
+from agentwatch_features.live_v5 import EMPTY_HISTORY_SHA256, history_digest
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import MissingRunError
 from test_live_api import change, event, post, sample
@@ -291,7 +292,7 @@ def test_v5_rows_add_the_carried_model_call_timing(client, model_run):
     assert features.gpu_utilization_mean_percent is None
     # The first step of its run has no earlier step.
     assert features.previous_step_gap_seconds is None
-    assert v5.history_step_ids == []
+    assert (v5.history_step_count, v5.history_sha256) == (0, EMPTY_HISTORY_SHA256)
     assert v5_rows.open_bracket_step_ids == []
 
 
@@ -330,7 +331,7 @@ def test_v5_rows_of_selected_steps_read_the_whole_runs_history(client, model_run
 
     [row] = selected.rows
     assert row == next(r for r in whole.rows if r.step_id == "model-2")
-    assert row.history_step_ids == ["model-1"]
+    assert (row.history_step_count, row.history_sha256) == (1, history_digest(["model-1"]))
     assert row.features.previous_step_gap_seconds == pytest.approx(1e-8)  # 30 ns - 20 ns
     # The same per-token time as the earlier call: a ratio of one.
     assert row.features.model_output_seconds_per_token_to_run_median == pytest.approx(1.0)

@@ -259,27 +259,34 @@ const v5Features = {
   execution_seconds_to_run_median: nonNegative,
 };
 
+/** The 37 features `step-features-v5` appends to v3's, in order. */
+export const V5_FEATURE_NAMES = Object.keys(v5Features).filter(
+  (name) => !(name in v3Features),
+);
+/** `EMPTY_HISTORY_SHA256` in `live_v5.py`: the SHA-256 of no history steps. */
+export const EMPTY_HISTORY_SHA256 =
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /**
  * The web app's copy of a `step-features-v5` FeatureRow (packages/features, `live_v5.py`): the
  * v3 row plus the step's own model-call, test-run and retrieval timings (ADR 0024) and its
- * run's GPU, host PSI and earlier-step context, with the readings and earlier steps it used.
+ * run's GPU, host PSI and earlier-step context, with the readings it used and the count and
+ * digest of the earlier steps it read.
  */
 export const featureRowV5Schema = z.looseObject({
   ...v3Envelope,
   feature_version: z.literal(FEATURE_VERSION),
   features: z.looseObject(v5Features),
   context_sample_ids: z.array(z.uuid()),
-  history_step_ids: z.array(z.string().min(1)),
+  history_step_count: z.number().int().nonnegative(),
+  history_sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type FeatureRowV1 = z.infer<typeof featureRowV1Schema>;
 export type FeatureRowV2 = z.infer<typeof featureRowV2Schema>;
 export type FeatureRowV3 = z.infer<typeof featureRowV3Schema>;
 export type FeatureRowV5 = z.infer<typeof featureRowV5Schema>;
 export type FeatureRow =
-  | FeatureRowV1
-  | FeatureRowV2
-  | FeatureRowV3
-  | FeatureRowV5;
+  FeatureRowV1 | FeatureRowV2 | FeatureRowV3 | FeatureRowV5;
 
 export const attributionRecordSchema = z.looseObject({
   run_id: z.uuid(),

@@ -9,7 +9,9 @@ import {
   featureRowV2Schema,
   featureRowV3Schema,
   featureRowV5Schema,
+  EMPTY_HISTORY_SHA256,
   READABLE_FEATURE_VERSIONS,
+  V5_FEATURE_NAMES,
   type AttributionItemData,
   type AttributionRecordData,
   type FeatureRow,
@@ -358,8 +360,7 @@ function modelServerContradictions(
     (name) => features[name] !== null,
   ).length;
   // Two readings per feature, then the two (or, when the brackets differ, four) reads.
-  const allowed =
-    measured === 0 ? [0] : measured === 1 ? [4] : [6, 7, 8];
+  const allowed = measured === 0 ? [0] : measured === 1 ? [4] : [6, 7, 8];
   if (!allowed.includes(ids.length))
     reasons.push(
       "Each model server feature needs its two readings and their reads in model_server_sample_ids.",
@@ -368,7 +369,8 @@ function modelServerContradictions(
     reasons.push("Model server lineage IDs repeat.");
   if (
     measured > 0 &&
-    (feature.step_type !== "model_call" || feature.window.started_tick_ns === null)
+    (feature.step_type !== "model_call" ||
+      feature.window.started_tick_ns === null)
   )
     reasons.push("Only an executed model call has model server features.");
   return reasons;
@@ -415,15 +417,14 @@ function timingContradictions(feature: FeatureRowV5): string[] {
   const {
     features,
     context_sample_ids: contextIds,
-    history_step_ids: historyIds,
+    history_step_count: historyCount,
+    history_sha256: historySha256,
   } = feature;
   const values = features as Record<string, unknown>;
   if (new Set(contextIds).size !== contextIds.length)
     reasons.push("Context lineage IDs repeat.");
-  if (new Set(historyIds).size !== historyIds.length)
-    reasons.push("History step IDs repeat.");
-  if (historyIds.includes(feature.step_id))
-    reasons.push("A step is never its own history.");
+  if (historyCount === 0 && historySha256 !== EMPTY_HISTORY_SHA256)
+    reasons.push("An empty history has the empty history's digest.");
   const allowed = new Set(OWN_TIMING_FEATURES[feature.step_type] ?? []);
   const misplaced = Object.values(OWN_TIMING_FEATURES)
     .flat()
@@ -433,10 +434,15 @@ function timingContradictions(feature: FeatureRowV5): string[] {
       `${misplaced.join(", ")} do not apply to a ${feature.step_type} step.`,
     );
   if (
-    feature.window.started_tick_ns === null &&
-    (contextIds.length > 0 || historyIds.length > 0)
+    (feature.window.started_tick_ns === null ||
+      feature.step_type === "other") &&
+    (contextIds.length > 0 ||
+      historyCount > 0 ||
+      V5_FEATURE_NAMES.some((name) => values[name] !== null))
   )
-    reasons.push("A step that never executed has no v5 lineage.");
+    reasons.push(
+      "A step that never executed, or an other step, has no v5 feature or lineage.",
+    );
   return reasons;
 }
 
@@ -532,7 +538,12 @@ export function attributionRow(
       reasons: issueText("Field", parsed.error.issues),
     };
   }
-  return validatedRow(parsed.data, runId, currentServingKey, currentFeatureVersion);
+  return validatedRow(
+    parsed.data,
+    runId,
+    currentServingKey,
+    currentFeatureVersion,
+  );
 }
 
 function validatedRow(
