@@ -4,11 +4,14 @@ from urllib.error import URLError
 
 import pytest
 from agentwatch_agent import overhead as overhead_module
+from agentwatch_agent.config import RUNNER_VERSION
 from agentwatch_agent.overhead import (
     PROTOCOL,
+    STEP_TIMINGS_PROTOCOL,
     OverheadCancelled,
     OverheadFailed,
     measure_overhead,
+    protocol_digest,
 )
 from agentwatch_agent.sampling_limits import INTERVAL_FIELDS, judge_sampling
 from agentwatch_agent.session import CancellationState
@@ -301,3 +304,94 @@ def test_a_step_that_fails_to_start_or_complete_ends_before_the_final_round(
     assert (step.state, step.reason) == ("failed", "Overhead measurement failed (RuntimeError)")
     # Ended inside the sampler's lifetime, so the sampler's final round follows it.
     assert max(sample_ticks(failure.value.journal)) >= step.finished_tick_ns
+
+
+# agent-overhead-v3: agent-runner-v8's terminal-event step timings (ADR 0024) ---------------
+
+
+def test_protocol_v3_ends_instrumented_steps_with_the_test_run_timing(mean_task, server, tmp_path):
+    report = measure(mean_task, server, tmp_path, warmup=1, step_timings=True)
+    assert report["protocol"] == STEP_TIMINGS_PROTOCOL
+    assert report["protocol"]["version"] == "agent-overhead-v3"
+    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v8"
+    run = server.only_run()
+    # Only instrumented repetitions record a step; each terminal event carries the timing the
+    # runner's mapping builds, and the test run's CPU time, as a run's run_tests step does.
+    assert sorted(run.steps) == ["overhead-1", "overhead-3"]
+    for step in run.steps.values():
+        assert step.state == "completed"
+        assert step.test_run_timing is not None
+        assert step.test_run_timing.subprocess_wall_seconds > 0
+        # The fixture suite is unittest, so its own elapsed time is parsed from the output.
+        assert step.test_run_timing.reported_test_seconds is not None
+        assert step.cpu_scope == "process_and_children" and step.cpu_seconds is not None
+    assert report["step_timings"] == {
+        "steps": 2,
+        "terminal_events": 2,
+        "with_timing": {"model_call_timing": 0, "test_run_timing": 2, "retrieval_timing": 0},
+        "reported_values": {
+            "model_call_timing": {},
+            "test_run_timing": {"subprocess_wall_seconds": 2, "reported_test_seconds": 2},
+            "retrieval_timing": {},
+        },
+    }
+    assert report["delivery"]["complete"]
+    json.dumps(report)
+
+
+def test_protocol_v3_times_the_step_window_and_keeps_the_subprocess_wall(
+    mean_task, server, tmp_path
+):
+    report = measure(mean_task, server, tmp_path, step_timings=True)
+    steps = server.only_run().steps
+    for measurement in report["measurements"]:
+        # Each timed wall holds its test subprocess.
+        assert measurement["wall_seconds"] >= measurement["test_wall_seconds"] > 0
+        if measurement["condition"] == "instrumented":
+            step = steps[f"overhead-{measurement['index']}"]
+            window = (step.finished_tick_ns - step.started_tick_ns) / 1e9
+            assert measurement["wall_seconds"] == pytest.approx(window, abs=1e-9)
+            assert step.test_run_timing.subprocess_wall_seconds == pytest.approx(
+                measurement["test_wall_seconds"]
+            )
+    for condition in ("uninstrumented", "instrumented"):
+        walls = [
+            m["test_wall_seconds"] for m in report["measurements"] if m["condition"] == condition
+        ]
+        assert report["test_wall_seconds"][condition] == summarize(walls)
+    assert any("step's execution window" in text for text in report["limitations"])
+
+
+def test_protocol_v1_carries_no_step_timing(mean_task, server, tmp_path):
+    report = measure(mean_task, server, tmp_path)
+    assert report["protocol"] == PROTOCOL and report["protocol"]["version"] == "agent-overhead-v1"
+    assert report["step_timings"] is None
+    for step in server.only_run().steps.values():
+        assert step.test_run_timing is None and step.cpu_seconds is None
+    # v1 times the test subprocess itself.
+    assert all(m["wall_seconds"] == m["test_wall_seconds"] for m in report["measurements"])
+
+
+def test_the_two_protocols_register_different_configuration_digests(mean_task):
+    v1 = protocol_digest(mean_task, 0.25)
+    assert v1 == protocol_digest(mean_task, 0.25, PROTOCOL)
+    assert v1 != protocol_digest(mean_task, 0.25, STEP_TIMINGS_PROTOCOL)
+
+
+def test_a_failed_v3_repetition_ends_its_step_failed_without_a_timing(
+    mean_task, server, tmp_path, monkeypatch
+):
+    real = overhead_module.run_project_tests
+    calls = []
+
+    def fail_second(*args, **kwargs):
+        calls.append(True)
+        result = real(*args, **kwargs)
+        return replace(result, outcome="failed") if len(calls) == 2 else result
+
+    monkeypatch.setattr(overhead_module, "run_project_tests", fail_second)
+    with pytest.raises(OverheadFailed):
+        measure(mean_task, server, tmp_path, step_timings=True)
+    step = server.only_run().steps["overhead-1"]
+    # The measurement's failure is not a test run the runner would time.
+    assert step.state == "failed" and step.test_run_timing is None

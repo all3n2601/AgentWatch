@@ -669,6 +669,13 @@ def parser() -> argparse.ArgumentParser:
         "--api-url", type=http_url, default=os.environ.get("AGENTWATCH_API_URL", DEFAULT_API_URL)
     )
     overhead.add_argument("--output-dir", type=Path, default=Path(".data/agent-overhead"))
+    overhead.add_argument(
+        "--step-timings",
+        action="store_true",
+        help="End each instrumented step as agent-runner-v8 ends a run_tests step, its terminal "
+        "event carrying the test run's timing (ADR 0024), and time the step's execution window: "
+        "protocol agent-overhead-v3 (default agent-overhead-v1)",
+    )
 
     sampling = commands.add_parser(
         "sampling-overhead",
@@ -679,6 +686,14 @@ def parser() -> argparse.ArgumentParser:
     add_gpu_device_arguments(sampling)
     add_model_server_cgroup_arguments(sampling)
     sampling.add_argument("--output-dir", type=Path, default=Path(".data/sampling-overhead"))
+    sampling.add_argument(
+        "--step-timings",
+        action="store_true",
+        help="Send every request streamed on a request thread as a run does, and run each "
+        "sampled request as agent-runner-v8's model call step, its terminal event carrying the "
+        "call's timing (ADR 0024): protocol resource-sampling-overhead-v7, or -v8 with service "
+        "probes; needs --model-server-cgroup-reader",
+    )
 
     admission = commands.add_parser(
         "admission-overhead",
@@ -1640,6 +1655,7 @@ def overhead_command(args: argparse.Namespace) -> int:
             LiveClient(args.api_url, LIVE_TIMEOUT_SECONDS),
             output_dir,
             cancel=cancel,
+            step_timings=args.step_timings,
         )
     except RunNotStarted as error:
         return not_started_exit(error, args.api_url, output_dir / "overhead-journal.jsonl")
@@ -1739,6 +1755,14 @@ def sampling_overhead_command(args: argparse.Namespace) -> int:
     except TaskDefinitionError as error:
         print(f"error: {error}", file=sys.stderr)
         return EXIT_USAGE
+    if args.step_timings and args.model_server_cgroup_reader is None:
+        # v7 and v8 are v3 and v4 plus the step timings; no protocol names the timings alone.
+        print(
+            "error: --step-timings needs --model-server-cgroup-reader "
+            "(resource-sampling-overhead-v7 and -v8 also take the edge readings)",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     output_dir = default_output_dir(args.output_dir, task)
     model = build_model(args)
     # One identity for the whole measurement: every sampled request reads the same device.
@@ -1771,7 +1795,7 @@ def sampling_overhead_command(args: argparse.Namespace) -> int:
     cgroup = model_server_cgroup_settings(args)
     identity = resolve_container(cgroup, model.endpoint) if cgroup is not None else None
     if identity is not None and identity["status"] != "resolved":
-        # The v3/v4 protocols measure the reads; with no container to read, none would happen.
+        # The v3, v4, v7 and v8 protocols measure the reads; with no container, none would happen.
         print(f"error: model server container not resolved: {identity['reason']}", file=sys.stderr)
         return EXIT_USAGE
     report = measure_sampling_overhead(
@@ -1782,6 +1806,9 @@ def sampling_overhead_command(args: argparse.Namespace) -> int:
         service_probes=service_probes if with_services else None,
         model_server_cgroup=cgroup,
         model_server_identity=identity,
+        step_timings=args.step_timings,
+        stream_chat=lambda payload, on_event: model.chat(payload, on_event=on_event),
+        request_timing=model.request_timing,
     )
     path = output_dir / "sampling-overhead.json"
     write_json_atomic(path, report)

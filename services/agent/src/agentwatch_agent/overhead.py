@@ -7,9 +7,20 @@ instrumented repetition runs exactly what a live run adds around a tool step: a 
 the run's interval with its final round after the step ends, background live delivery at its
 flush interval, and the step's three events. Uninstrumented repetitions run the workload alone.
 
-Reported per condition: median and 90th-percentile workload wall time and the runner
-process's own CPU time (the workload runs in a child process, so runner CPU is the
-instrumentation plus orchestration). The measurement applies no pass/fail threshold
+`agent-overhead-v1` (`PROTOCOL`) times the test subprocess. `agent-overhead-v3`
+(`STEP_TIMINGS_PROTOCOL`, `step_timings=True`) ends each instrumented step as agent-runner-v8
+ends a `run_tests` step (ADR 0024): its terminal event carries the test run's process CPU time
+and its `test_run_timing`, built from the test run's evidence by the runner's own mapping
+(`agentwatch_sdk.evidence_timings`). A run builds that timing inside the step's execution
+window, after the test subprocess, so v3 times that window: from the step's start tick to its
+finish tick for instrumented repetitions, and the workload call alone for uninstrumented ones,
+which build nothing. Each repetition also keeps its test subprocess wall (`test_wall_seconds`),
+and `step_timings` counts the terminal events that carried the timing. (`agent-overhead-v2`
+is taken by agent-runner-v7's step-task readings on another branch.)
+
+Reported per condition: median and 90th-percentile timed wall and the runner process's own
+CPU time (the workload runs in a child process, so runner CPU is the instrumentation plus
+orchestration). The measurement applies no pass/fail threshold
 (`PROTOCOL["threshold"]` stays None because the protocol is part of the configuration digest).
 Saved results are judged against the declared instrumentation overhead budget afterwards, by
 `agentwatch_data.overhead_verdict`.
@@ -23,7 +34,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from agentwatch_sandbox.project_tests import run_project_tests
+from agentwatch_sandbox.project_tests import ProjectTestResult, run_project_tests
+from agentwatch_sdk.evidence_timings import project_test_run_timing
 from agentwatch_sdk.live import ResourceRegistration, RunCreate
 
 from agentwatch_agent.clock import MonotonicClock
@@ -47,6 +59,7 @@ from agentwatch_agent.resources import CpuProbe, ResourceSampler
 from agentwatch_agent.sampling_limits import sampling_record
 from agentwatch_agent.session import TERMINAL_RUN_STATES, CancellationState, RunSession
 from agentwatch_agent.stats import summarize
+from agentwatch_agent.step_timing_counts import StepTimingCounter
 from agentwatch_agent.steps import Step, StepRecorder, new_trace_id
 from agentwatch_agent.tasks import Task
 from agentwatch_agent.workspace import Workspace
@@ -60,6 +73,22 @@ PROTOCOL = {
     "instrumented": "CPU sampler + background live delivery + one step lifecycle",
     "statistics": "median and p90 workload wall time; runner process CPU per repetition",
     "threshold": None,
+}
+# v3 (agent-runner-v8, ADR 0024) is v1 with each instrumented step ended as a run ends its
+# run_tests step, timed over the step's execution window where a run builds the timing.
+STEP_TIMINGS_PROTOCOL = PROTOCOL | {
+    "version": "agent-overhead-v3",
+    "instrumented": (
+        "CPU sampler + background live delivery + one step lifecycle whose terminal event "
+        "carries the test run's process CPU time and its test_run_timing, built from the test "
+        "run's evidence as agent-runner-v8 builds it"
+    ),
+    "uninstrumented": "the workload alone; no step, no timing",
+    "statistics": (
+        "median and p90 timed wall: the step's start to finish tick for instrumented "
+        "repetitions, the workload call for uninstrumented ones; runner process CPU per "
+        "repetition"
+    ),
 }
 FLUSH_INTERVAL_SECONDS = 0.5
 OVERHEAD_SERVICE_ID = "agentwatch-agent-overhead"
@@ -184,10 +213,15 @@ def _close_unfinished(
     return "closed" if result in TERMINAL_RUN_STATES else "deferred"
 
 
-def protocol_digest(task: Task, sampling_interval_seconds: float) -> str:
+def protocol_for(*, step_timings: bool) -> dict:
+    """The measurement protocol: v3 with agent-runner-v8's step timings, v1 without."""
+    return STEP_TIMINGS_PROTOCOL if step_timings else PROTOCOL
+
+
+def protocol_digest(task: Task, sampling_interval_seconds: float, protocol: dict = PROTOCOL) -> str:
     canonical = json.dumps(
         {
-            "protocol": PROTOCOL,
+            "protocol": protocol,
             "task_content_sha256": task.content_sha256,
             "sampling_interval_seconds": sampling_interval_seconds,
             "runner_version": RUNNER_VERSION,
@@ -209,7 +243,9 @@ def measure_overhead(
     sampling_interval_seconds: float = DEFAULT_SAMPLING_INTERVAL_SECONDS,
     proc: Path = Path("/proc"),
     cancel: CancellationState | None = None,
+    step_timings: bool = False,
 ) -> dict:
+    """Run the protocol: `agent-overhead-v3` with `step_timings`, else v1."""
     if repetitions < 1 or warmup < 0:
         raise ValueError("repetitions must be positive and warmup nonnegative")
     patch = task.patch(correct_patch_id)
@@ -219,6 +255,7 @@ def measure_overhead(
     # The task identity stays the task's own: dataset splits group by task_id, and the
     # overhead protocol is identified by the registered configuration digest instead.
     task_id = task.task_id
+    protocol = protocol_for(step_timings=step_timings)
     clock = MonotonicClock()
     host = ResourceRegistration(
         resource_id=f"tool-host-{uuid4().hex[:12]}",
@@ -239,7 +276,7 @@ def measure_overhead(
                 contract_version=CONTRACT_VERSION,
                 request_id=uuid4(),
                 task_id=task_id,
-                configuration_digest=protocol_digest(task, sampling_interval_seconds),
+                configuration_digest=protocol_digest(task, sampling_interval_seconds, protocol),
                 clock_ids=[clock.clock_id],
                 resources=[host],
             ),
@@ -253,14 +290,17 @@ def measure_overhead(
             f"{type(error).__name__}: {error}", "registration", closure_journaled=unconfirmed
         ) from error
     delivery = LiveDelivery(transport, session.run_id, journal, retry=retry)
+    # Counts the terminal events that carried a step timing, and keeps each one's finish tick.
+    timings = StepTimingCounter(delivery.emit)
     recorder = StepRecorder(
         run_id=session.run_id,
         task_id=task_id,
         trace_id=new_trace_id(),
         clock=clock,
-        emit=delivery.emit,
+        emit=timings,
     )
     walls: dict[str, list[float]] = {condition: [] for condition in CONDITIONS}
+    test_walls: dict[str, list[float]] = {condition: [] for condition in CONDITIONS}
     # Each measured repetition in run order, so analyses can pair adjacent repetitions.
     measurements: list[dict] = []
     runner_cpu: dict[str, float] = dict.fromkeys(CONDITIONS, 0.0)
@@ -268,7 +308,7 @@ def measure_overhead(
     workspace: Workspace | None = None
     open_step: Step | None = None
 
-    def workload() -> float:
+    def workload() -> ProjectTestResult:
         result = run_project_tests(
             workspace.root, timeout_seconds=TEST_TIMEOUT_SECONDS, cancel=cancel.event
         )
@@ -276,9 +316,35 @@ def measure_overhead(
             raise OverheadCancelled(cancel.request.reason if cancel.request else "Cancelled")
         if result.outcome != "passed":
             raise RuntimeError(f"Overhead workload did not pass: {result.outcome}")
-        return result.wall_seconds
+        return result
 
-    def instrumented(index: int) -> float:
+    def uninstrumented() -> tuple[float, float]:
+        """(timed wall, test subprocess wall) of the workload alone."""
+        started = clock.tick()
+        result = workload()
+        if step_timings:
+            return (clock.tick() - started) / 1e9, result.wall_seconds
+        return result.wall_seconds, result.wall_seconds
+
+    def end_step(step: Step, result: ProjectTestResult) -> None:
+        if not step_timings:
+            recorder.complete(step)
+            return
+        # As agent-runner-v8 ends its run_tests step: the test run's CPU time and the timing
+        # the shared mapping builds from the same evidence fields the tool records.
+        evidence = {
+            "subprocess_wall_seconds": result.wall_seconds,
+            "output_tail": result.output_tail,
+        }
+        recorder.complete(
+            step,
+            cpu_seconds=result.cpu_seconds,
+            cpu_scope="process_and_children" if result.cpu_seconds is not None else None,
+            timing=project_test_run_timing(evidence),
+        )
+
+    def instrumented(index: int) -> tuple[float, float]:
+        """(timed wall, test subprocess wall) of the workload run as an instrumented step."""
         nonlocal open_step
         sampler = ResourceSampler(
             delivery.emit,
@@ -290,14 +356,16 @@ def measure_overhead(
         )
         flusher = PeriodicFlusher(delivery, FLUSH_INTERVAL_SECONDS)
         with flusher, sampler:
-            open_step = recorder.submit(f"overhead-{index}", "tool", parent=None, resource=host)
+            step = open_step = recorder.submit(
+                f"overhead-{index}", "tool", parent=None, resource=host
+            )
             try:
-                recorder.start(open_step)
-                wall = workload()
-                recorder.complete(open_step)
+                recorder.start(step)
+                result = workload()
+                end_step(step, result)
             except BaseException as error:
                 # Ended before the sampler stops, so its final round follows the step's end.
-                _end_after_error(recorder, open_step, error)
+                _end_after_error(recorder, step, error)
                 raise
             open_step = None
         # A dead flusher or sampler would silently remove instrumentation work and understate
@@ -306,7 +374,10 @@ def measure_overhead(
             if component.error is not None:
                 raise component.error
         sampling.append(sampler.summary())
-        return wall
+        if step_timings:
+            finished = timings.finished_tick_ns(step.step_id)
+            return (finished - step.started_tick_ns) / 1e9, result.wall_seconds
+        return result.wall_seconds, result.wall_seconds
 
     try:
         workspace = Workspace.create(task)
@@ -317,10 +388,20 @@ def measure_overhead(
         for index in range(2 * repetitions):
             condition = CONDITIONS[index % 2]
             cpu_before = _process_cpu_seconds()
-            wall = instrumented(index) if condition == "instrumented" else workload()
+            wall, test_wall = (
+                instrumented(index) if condition == "instrumented" else uninstrumented()
+            )
             runner_cpu[condition] += _process_cpu_seconds() - cpu_before
             walls[condition].append(wall)
-            measurements.append({"index": index, "condition": condition, "wall_seconds": wall})
+            test_walls[condition].append(test_wall)
+            measurements.append(
+                {
+                    "index": index,
+                    "condition": condition,
+                    "wall_seconds": wall,
+                    "test_wall_seconds": test_wall,
+                }
+            )
         final_state = _close_completed(delivery, session)
     except BaseException as error:
         # Close the live run so it is not left running, then report how it was left.
@@ -344,8 +425,28 @@ def measure_overhead(
         s["observed_interval_max_seconds"] for s in sampling if s["observed_interval_max_seconds"]
     ]
     stats = delivery.stats()
+    limitations = [
+        "One host and one short subprocess workload; this is not an overhead budget",
+        (
+            f"Overhead runs share the task's task_id; identify them by the {protocol['version']} "
+            "configuration digest and exclude them from training datasets"
+        ),
+        "Model-call overhead is not measured: model requests run outside the runner",
+        (
+            "Each instrumented repetition starts its own sampler and flusher threads, so "
+            "thread start-up cost is included"
+        ),
+    ]
+    if step_timings:
+        limitations.append(
+            "The instrumented timed wall is the step's execution window, so it also holds the "
+            "running event's journaling and the timing's construction, which agent-overhead-v1's "
+            "subprocess wall left out; test_wall_seconds keeps the subprocess wall of both "
+            "conditions. The terminal event is journaled after the finish tick, so its larger "
+            "payload's cost shows in runner CPU and delivery, not in the timed wall"
+        )
     return {
-        "protocol": PROTOCOL,
+        "protocol": protocol,
         "recorded_at": datetime.now(UTC).isoformat(),
         "runner_version": RUNNER_VERSION,
         "task_id": task.task_id,
@@ -370,7 +471,11 @@ def measure_overhead(
             "max_observed_interval_seconds": max(gaps) if gaps else None,
             "availability_counts": merged_availability(sampling),
         },
+        # The timed wall (see the protocol's statistics); v1 times the test subprocess.
         "workload_wall_seconds": {"uninstrumented": baseline, "instrumented": measured},
+        "test_wall_seconds": {
+            condition: summarize(test_walls[condition]) for condition in CONDITIONS
+        },
         "measurements": measurements,
         "median_difference_seconds": measured["median"] - baseline["median"],
         "median_difference_fraction": (measured["median"] - baseline["median"])
@@ -380,16 +485,9 @@ def measure_overhead(
         },
         "workspace_removed": workspace_removed,
         "sampling_coverage": sampling_record(sampling, sampling_interval_seconds),
-        "limitations": [
-            "One host and one short subprocess workload; this is not an overhead budget",
-            (
-                "Overhead runs share the task's task_id; identify them by the agent-overhead-v1 "
-                "configuration digest and exclude them from training datasets"
-            ),
-            "Model-call overhead is not measured: model requests run outside the runner",
-            (
-                "Each instrumented repetition starts its own sampler and flusher threads, so "
-                "thread start-up cost is included"
-            ),
-        ],
+        # The terminal events that carried agent-runner-v8's timing: agent-overhead-v3 only.
+        "step_timings": (
+            {"steps": len(walls["instrumented"])} | timings.counts() if step_timings else None
+        ),
+        "limitations": limitations,
     }

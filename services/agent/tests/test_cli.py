@@ -302,9 +302,13 @@ def test_sampling_overhead_reads_one_dcgm_identity_for_every_request(tmp_path, m
         service_probes=None,
         model_server_cgroup=None,
         model_server_identity=None,
+        step_timings=False,
+        stream_chat=None,
+        request_timing=None,
     ):
         captured["probes"] = service_probes
         captured["cgroup"] = (model_server_cgroup, model_server_identity)
+        captured["step_timings"] = step_timings
         output_dir.mkdir(parents=True)  # as the real measurement does
         return {"status": "failed", "error": "not measured in this test"}
 
@@ -320,6 +324,51 @@ def test_sampling_overhead_reads_one_dcgm_identity_for_every_request(tmp_path, m
     assert first[1].resource.resource_id == second[1].resource.resource_id
     # Without --model-server-cgroup-reader no edge readings are taken or resolved.
     assert captured["cgroup"] == (None, None)
+    assert captured["step_timings"] is False
+
+
+def test_sampling_overhead_refuses_step_timings_without_the_cgroup_reader(
+    tmp_path, monkeypatch, capsys
+):
+    # v7 and v8 are v3 and v4 plus the step timings: without a reader nothing names them.
+    monkeypatch.delenv("AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL", raising=False)
+    monkeypatch.setattr(cli, "measure_sampling_overhead", lambda *a, **k: pytest.fail("measured"))
+    argv = ["sampling-overhead", "--step-timings", "--output-dir", str(tmp_path / "out")]
+    assert cli.main(argv) == cli.EXIT_USAGE
+    assert "--model-server-cgroup-reader" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+RESOLVED_CONTAINER = {"status": "resolved", "container_id": "0123456789abcdef" * 4, "reason": None}
+
+
+def test_sampling_overhead_passes_step_timings_and_the_streaming_model(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_measure(task, model, chat, output_dir, **settings):
+        captured.update(settings)
+        output_dir.mkdir(parents=True)
+        return {"status": "failed", "error": "not measured in this test"}
+
+    monkeypatch.setattr(cli, "measure_sampling_overhead", fake_measure)
+    monkeypatch.setattr(cli, "resolve_container", lambda *_args: RESOLVED_CONTAINER)
+    argv = ["sampling-overhead", "--model-backend", "ollama", "--output-dir", str(tmp_path)]
+    argv += ["--model-server-cgroup-reader", "http://127.0.0.1:18090", "--step-timings"]
+    assert cli.main(argv) == cli.EXIT_FAILED
+    assert captured["step_timings"] is True
+    assert captured["model_server_identity"] == RESOLVED_CONTAINER
+    assert callable(captured["stream_chat"]) and callable(captured["request_timing"])
+
+
+def test_overhead_step_timings_select_protocol_v3(tmp_path, monkeypatch):
+    from agent_test_doubles import FakeLiveServer
+
+    overhead = overhead_with(FakeLiveServer(), tmp_path, monkeypatch)
+    assert overhead("--step-timings") == cli.EXIT_PASSED
+    (path,) = tmp_path.glob("*/overhead.json")
+    report = json.loads(path.read_text())
+    assert report["protocol"]["version"] == "agent-overhead-v3"
+    assert report["step_timings"]["with_timing"]["test_run_timing"] == 1
 
 
 def test_admission_overhead_saves_its_report_in_a_new_directory(tmp_path, monkeypatch):

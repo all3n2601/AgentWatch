@@ -1,4 +1,4 @@
-"""Overhead verdicts (instrumentation-overhead-acceptance-v1 to -v6, which share one decision
+"""Overhead verdicts (instrumentation-overhead-acceptance-v1 to -v6 and -v8, which share one decision
 rule) from saved overhead commands.
 
 Every attempt document here is a synthetic fixture shaped like the `overhead` and
@@ -29,6 +29,7 @@ V3 = "instrumentation-overhead-acceptance-v3"
 V4 = "instrumentation-overhead-acceptance-v4"
 V5 = "instrumentation-overhead-acceptance-v5"
 V6 = "instrumentation-overhead-acceptance-v6"
+V8 = "instrumentation-overhead-acceptance-v8"
 # --acceptance-protocol has no default, so every command line here names one.
 ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
@@ -40,6 +41,7 @@ def attempt_document(baseline, treated, protocol="agent-overhead-v1", **changes)
     """A synthetic attempt whose repetitions alternate baseline, treated, baseline, ..."""
     names = {
         "agent-overhead-v1": ("uninstrumented", "instrumented"),
+        "agent-overhead-v3": ("uninstrumented", "instrumented"),
         "admission-overhead-v1": ("admission_off", "admission_on"),
         "admission-overhead-v2": ("admission_off", "admission_on"),
     }.get(protocol, ("unsampled", "sampled"))
@@ -56,7 +58,7 @@ def attempt_document(baseline, treated, protocol="agent-overhead-v1", **changes)
         "sampling_interval_seconds": 0.25,
         "measurements": measurements,
     }
-    if protocol != "agent-overhead-v1":
+    if not protocol.startswith("agent-overhead-"):
         document |= {"status": "completed", "error": None, "model": "fixture-model"}
     return document | changes
 
@@ -550,6 +552,7 @@ def test_evaluate_records_the_acceptance_protocol_it_is_given(tmp_path):
     assert report["protocol"] == V4
     assert evaluate(stable_attempts(tmp_path / "v5"), CONTRACT, HOST, protocol=V5)["protocol"] == V5
     assert evaluate(stable_attempts(tmp_path / "v6"), CONTRACT, HOST, protocol=V6)["protocol"] == V6
+    assert evaluate(stable_attempts(tmp_path / "v8"), CONTRACT, HOST, protocol=V8)["protocol"] == V8
 
 
 def test_evaluate_requires_the_acceptance_protocol(tmp_path):
@@ -558,13 +561,13 @@ def test_evaluate_requires_the_acceptance_protocol(tmp_path):
         evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
 
 
-@pytest.mark.parametrize("earlier", [V1, V2, V3, V4, V5])
+@pytest.mark.parametrize("earlier", [V1, V2, V3, V4, V5, V6])
 def test_earlier_results_keep_their_protocol_under_the_same_rule(tmp_path, earlier):
     paths = stable_attempts(tmp_path)
     old = evaluate(paths, CONTRACT, HOST, protocol=earlier)
-    new = evaluate(paths, CONTRACT, HOST, protocol=V6)
+    new = evaluate(paths, CONTRACT, HOST, protocol=V8)
     assert old["protocol"] == earlier
-    # Only the protocol name differs: v6 keeps v5's (and so every earlier) budget and decision rule.
+    # Only the protocol name differs: v8 keeps v6's (and so every earlier) budget and decision rule.
     assert {**old, "protocol": None} == {**new, "protocol": None}
 
 
@@ -687,3 +690,67 @@ def test_the_main_command_accepts_protocol_v6(tmp_path):
     assert main([*arguments, "--acceptance-protocol", V6]) == 0
     report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
     assert report["protocol"] == V6
+
+
+def test_the_main_command_accepts_protocol_v8(tmp_path):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    assert main([*arguments, "--acceptance-protocol", V8]) == 0
+    report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
+    assert report["protocol"] == V8
+
+
+def test_protocol_v7_is_not_accepted_on_this_branch(tmp_path):
+    # v7 (agent-runner-v7's step-task readings) is declared on another, unmerged branch; until it
+    # merges, its name is not an acceptance protocol here, so no verdict can be labelled with it.
+    with pytest.raises(AttemptError, match="acceptance protocol"):
+        evaluate(
+            stable_attempts(tmp_path),
+            CONTRACT,
+            HOST,
+            protocol="instrumentation-overhead-acceptance-v7",
+        )
+
+
+@pytest.mark.parametrize(
+    ("protocol", "file_name"),
+    [
+        ("agent-overhead-v3", "overhead.json"),
+        ("resource-sampling-overhead-v7", "sampling-overhead.json"),
+        ("resource-sampling-overhead-v8", "sampling-overhead.json"),
+    ],
+)
+def test_measurements_with_step_timings_are_judged_against_the_instrumentation_budget(
+    tmp_path, protocol, file_name
+):
+    # agent-overhead-v3 and resource-sampling-overhead-v7/-v8 add agent-runner-v8's step
+    # timings (ADR 0024) to agent-overhead-v1 and resource-sampling-overhead-v3/-v4.
+    paths = [
+        write(tmp_path / f"{name}/{file_name}", attempt_document(STABLE, scaled(1.01), protocol))
+        for name in ("first", "second")
+    ]
+    (group,) = evaluate(paths, CONTRACT, HOST, protocol=V8)["groups"]
+    assert group["settings"]["protocol"] == protocol
+    assert group["verdict"] == "within_budget"
+    assert group["budget"] == CONTRACT.max_median_instrumentation_overhead
+
+
+@pytest.mark.parametrize(
+    ("without", "with_timings"),
+    [
+        ("agent-overhead-v1", "agent-overhead-v3"),
+        ("resource-sampling-overhead-v3", "resource-sampling-overhead-v7"),
+        ("resource-sampling-overhead-v4", "resource-sampling-overhead-v8"),
+    ],
+)
+def test_a_measurement_with_and_one_without_step_timings_are_never_combined(
+    tmp_path, without, with_timings
+):
+    paths = [
+        write(tmp_path / f"{protocol}/m.json", attempt_document(STABLE, scaled(1.01), protocol))
+        for protocol in (without, with_timings)
+    ]
+    groups = evaluate(paths, CONTRACT, HOST, protocol=V8)["groups"]
+    assert sorted(group["settings"]["protocol"] for group in groups) == [without, with_timings]
+    assert all(len(group["attempts"]) == 1 for group in groups)

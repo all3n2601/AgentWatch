@@ -1,6 +1,7 @@
 """Sampling-overhead protocol with a scripted chat function (a test double, never evidence)."""
 
 import json
+import threading
 
 import pytest
 from agent_test_doubles import FakeGpu
@@ -276,3 +277,172 @@ def test_without_a_reader_no_edge_reading_is_taken(mean_task, tmp_path):
 def test_settings_without_an_identity_are_refused(mean_task, tmp_path):
     with pytest.raises(ValueError, match="go together"):
         measure(mean_task, tmp_path, lambda _payload: RESPONSE, model_server_cgroup=CGROUP)
+
+
+# resource-sampling-overhead-v7 and -v8: agent-runner-v8's model call step timing (ADR 0024) ---
+
+
+class StreamingChat:
+    """A scripted streaming chat (a test double): reports a response, two chunks and one output
+    chunk to the callback, records the thread each request ran on, and returns `reply`."""
+
+    def __init__(self, events, reply=RESPONSE):
+        self.events = events
+        self.reply = reply
+        self.threads = []
+
+    def __call__(self, _payload, on_event):
+        self.threads.append(threading.current_thread().name)
+        self.events.append("request")
+        for event in ("response", "chunk", "output", "chunk"):
+            on_event(event)
+        return self.reply
+
+
+def measure_v7(mean_task, tmp_path, streaming, timing=None, **settings):
+    from agentwatch_agent.model import OllamaChatModel
+
+    return measure(
+        mean_task,
+        tmp_path,
+        lambda _payload: pytest.fail("v7 sends every request through the streaming chat"),
+        model_server_cgroup=CGROUP,
+        model_server_identity=RESOLVED,
+        fetch_cgroup_pressure=GrowingReader(streaming.events),
+        step_timings=True,
+        stream_chat=streaming,
+        request_timing=timing or OllamaChatModel("http://127.0.0.1:1", "m").request_timing,
+        **settings,
+    )
+
+
+def journaled_steps(tmp_path):
+    entries = [
+        json.loads(line)["payload"]
+        for line in (tmp_path / "out/sampling-journal.jsonl").read_text().splitlines()
+    ]
+    return [e for e in entries if e.get("record_type") == "step_event"]
+
+
+def test_v7_runs_each_sampled_request_as_a_model_call_step_with_its_timing(mean_task, tmp_path):
+    streaming = StreamingChat([])
+    report = measure_v7(mean_task, tmp_path, streaming)
+    assert report["status"] == "completed", report["error"]
+    assert report["protocol"]["version"] == "resource-sampling-overhead-v7"
+    assert "streamed on a request thread" in report["protocol"]["workload"]
+    assert report["runner_version"] == "agent-runner-v8"
+    # Every request, warm-up and unsampled included, is streamed on a request thread.
+    assert len(streaming.threads) == 1 + 2 * 3
+    assert set(streaming.threads) == {"interruptible-request"}
+    # Edge readings still bracket only the sampled requests.
+    assert streaming.events == ["request"] + ["request", "read", "request", "read"] * 3
+    steps = journaled_steps(tmp_path)
+    terminal = [e for e in steps if e["state"] == "completed"]
+    # Three events per sampled request (queued, running, completed); none for unsampled ones.
+    assert len(steps) == 3 * 3 and len(terminal) == 3
+    for event in terminal:
+        assert event["step_type"] == "model_call"
+        timing = event["model_call_timing"]
+        assert timing["prompt_tokens"] == 300 and timing["output_tokens"] == 20
+        assert timing["server_total_seconds"] == pytest.approx(0.02)
+        assert timing["client_wall_seconds"] > 0
+        assert event["started_tick_ns"] <= timing["request_tick_ns"] <= event["finished_tick_ns"]
+        assert timing["time_to_first_output_seconds"] is not None
+    counts = report["step_timings"]
+    assert counts["steps"] == counts["terminal_events"] == 3
+    assert counts["with_timing"] == {
+        "model_call_timing": 3,
+        "test_run_timing": 0,
+        "retrieval_timing": 0,
+    }
+    assert counts["reported_values"]["model_call_timing"]["prompt_tokens"] == 3
+    assert counts["reported_values"]["model_call_timing"]["request_tick_ns"] == 3
+    assert any("stream timer" in text for text in report["limitations"])
+    json.dumps(report)
+
+
+def test_v8_is_v7_with_service_probes_and_carries_vllm_client_timings(mean_task, tmp_path):
+    from agentwatch_agent.model import VllmChatModel
+
+    reply = {
+        "message": {"role": "assistant", "content": "x"},
+        "vllm": {"id": "cmpl-1", "usage": {"completion_tokens": 9}},
+    }
+    streaming = StreamingChat([], reply)
+    report = measure_v7(
+        mean_task,
+        tmp_path,
+        streaming,
+        VllmChatModel("http://127.0.0.1:1", "m@1").request_timing,
+        service_probes=lambda server: [vllm_probe(server, "http://127.0.0.1:1", "m@1")],
+    )
+    assert report["status"] == "completed", report["error"]
+    assert report["protocol"]["version"] == "resource-sampling-overhead-v8"
+    reported = report["step_timings"]["reported_values"]["model_call_timing"]
+    # vLLM reports no server values while the step is open; the client values are measured.
+    assert reported["prompt_tokens"] == reported["server_total_seconds"] == 0
+    assert reported["client_wall_seconds"] == reported["request_tick_ns"] == 3
+    assert report["step_timings"]["with_timing"]["model_call_timing"] == 3
+
+
+def test_a_failed_v7_request_ends_its_step_failed_with_what_was_measured(mean_task, tmp_path):
+    streaming = StreamingChat([])
+    calls = []
+
+    def failing(payload, on_event):
+        calls.append(1)
+        if len(calls) == 3:  # the first sampled request (after one warm-up and one unsampled)
+            on_event("response")
+            raise OSError("connection reset")
+        return streaming(payload, on_event)
+
+    report = measure(
+        mean_task,
+        tmp_path,
+        lambda _payload: pytest.fail("not called"),
+        model_server_cgroup=CGROUP,
+        model_server_identity=RESOLVED,
+        fetch_cgroup_pressure=GrowingReader([]),
+        step_timings=True,
+        stream_chat=failing,
+        request_timing=lambda metrics, wall: {},
+    )
+    assert report["status"] == "failed" and report["error"] == "OSError: connection reset"
+    (failed,) = [e for e in journaled_steps(tmp_path) if e["state"] == "failed"]
+    assert failed["model_call_timing"]["client_wall_seconds"] > 0
+    assert report["step_timings"]["with_timing"]["model_call_timing"] == 1
+    # `steps` counts measured sampled requests; the failed one was not measured.
+    assert report["step_timings"]["steps"] == 0
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"step_timings": True},
+        {
+            "step_timings": True,
+            "model_server_cgroup": CGROUP,
+            "model_server_identity": RESOLVED,
+        },
+    ],
+)
+def test_step_timings_need_the_edge_readings_and_the_streaming_model(mean_task, tmp_path, settings):
+    with pytest.raises(ValueError, match="step timings"):
+        measure(mean_task, tmp_path, lambda _payload: RESPONSE, **settings)
+
+
+def test_the_protocol_with_step_timings_follows_the_probe_set():
+    assert protocol_for(services=False, edge_readings=True, step_timings=True)["version"] == (
+        "resource-sampling-overhead-v7"
+    )
+    assert protocol_for(services=True, edge_readings=True, step_timings=True)["version"] == (
+        "resource-sampling-overhead-v8"
+    )
+    with pytest.raises(ValueError, match="edge readings"):
+        protocol_for(services=False, edge_readings=False, step_timings=True)
+
+
+def test_without_step_timings_no_step_is_recorded(mean_task, tmp_path):
+    report = measure(mean_task, tmp_path, lambda _payload: RESPONSE)
+    assert report["step_timings"] is None
+    assert journaled_steps(tmp_path) == []
