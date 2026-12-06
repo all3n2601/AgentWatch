@@ -3006,7 +3006,7 @@
           "key"
         ],
         "title": "WhoAmI",
-        "description": "The identity the worker resolved for the presented credential.\n\n`enterprise` is null for the platform service (including open mode without a credential):\nruns it records are unassigned. A platform admin session may also have no enterprise.\n`key` is set only for an SDK key."
+        "description": "The identity the worker resolved for the presented credential.\n\n`enterprise` is null for the platform service (including open mode without a credential):\nruns it records are unassigned. A platform admin session has no enterprise.\n`key` is set only for an SDK key."
       },
       "WhoAmIEnterprise": {
         "properties": {

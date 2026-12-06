@@ -112,7 +112,7 @@ Open the web app and sign in at `/login`. An admin lands on `/admin`.
    key records into before recording, call `LiveClient.whoami()` (`GET /v1/live/whoami`): it
    returns the resolved `kind`, the enterprise's id, name and status, and the key's id, name and
    visible prefix, never the key itself. The platform service token and an open-mode worker
-   report no enterprise (their runs are unassigned). See the
+   with no credential report no enterprise (their runs are unassigned). See the
    [SDK README](../packages/sdk-python/README.md).
 
 ## Building the SDK wheel

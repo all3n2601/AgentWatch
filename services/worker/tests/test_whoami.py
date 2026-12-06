@@ -1,5 +1,7 @@
 """`GET /v1/live/whoami` reports the identity the worker resolves for the presented credential."""
 
+from agentwatch_worker.identity_store import IdentityStore
+
 WHOAMI = "/v1/live/whoami"
 
 
@@ -72,6 +74,32 @@ def test_suspended_enterprise_key_is_403(auth_client, tenants):
 
     assert auth_client.get(WHOAMI, headers=bearer(tenant.key_token)).status_code == 403
     assert auth_client.get(WHOAMI, headers=bearer(tenants.second.key_token)).status_code == 200
+
+
+def test_key_whose_record_vanishes_after_authentication_is_401(auth_client, tenants, monkeypatch):
+    # Authentication resolves the key without describe_key, so patching it only reaches
+    # the whoami lookup that races with a deletion.
+    monkeypatch.setattr(IdentityStore, "describe_key", lambda self, key_id: None)
+    token = tenants.first.key_token
+
+    response = auth_client.get(WHOAMI, headers=bearer(token))
+
+    assert response.status_code == 401
+    assert token not in response.text
+    assert "enterprise" not in response.text
+
+
+def test_member_whose_record_vanishes_after_authentication_is_401(
+    auth_client, tenants, monkeypatch
+):
+    monkeypatch.setattr(IdentityStore, "describe_user", lambda self, user_id: None)
+    token = tenants.first.member_token
+
+    response = auth_client.get(WHOAMI, headers=bearer(token))
+
+    assert response.status_code == 401
+    assert token not in response.text
+    assert "enterprise" not in response.text
 
 
 def test_missing_credential_is_401_in_required_mode(auth_client, tenants):

@@ -544,7 +544,7 @@ class WhoAmI(ResponseModel):
     """The identity the worker resolved for the presented credential.
 
     `enterprise` is null for the platform service (including open mode without a credential):
-    runs it records are unassigned. A platform admin session may also have no enterprise.
+    runs it records are unassigned. A platform admin session has no enterprise.
     `key` is set only for an SDK key.
     """
 
