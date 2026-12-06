@@ -3605,9 +3605,15 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   [`instrumentation-overhead-acceptance-v8`](instrumentation-overhead-protocol-v8.md) (v6's rules,
   budget and thresholds; attempt count from zero; per-attempt evidence of the timing objects).
   A proposal until the owner and the promotion-check owner approve it.
-- [ ] Open: no measurement under v8 exists (needs GPU runs and the owner's go-ahead); the overhead
-  evidence declaration for the `step-features-v5` evaluation contract; a protocol for a runner
-  that takes both agent-runner-v7's step-task readings and these timings; CI.
+- [x] Measured 2026-12-06 on `rtx5070-laptop-wsl2`, attempt 2 of each accepted under
+  `opt-contract-v2`: `agent-overhead-v3` +1.17%, `resource-sampling-overhead-v7` (Ollama)
+  +1.71%, `resource-sampling-overhead-v8` (vLLM) +1.65%; attempts 1 kept
+  ([record and verdicts](instrumentation-overhead/2026-12-06-protocol-v8/README.md)). Declared
+  for `eval-contract-v9` as `overhead-evidence-v11` (`c486188`,
+  `test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_contract_v9`).
+- [ ] Open: owner and promotion-check owner approval of the protocol, the measurements and
+  `overhead-evidence-v11`; a protocol for a runner that takes both agent-runner-v7's step-task
+  readings and these timings; CI.
 
 ### Live step timings on terminal step events (agent-runner-v8, ADR 0024) — 2026-12-06
 
@@ -3743,9 +3749,29 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
   two environment-only failures), 32 skipped (28 Docker isolation, 4 held-out DVC data not
   pulled); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
   No TypeScript or web file changed in the merge.
-- [ ] Open: test evaluation (no test row opened or scored; the `split-v5`/`v6`/`v7` test
-  lineage `split-v9` keeps has two evaluations left, the owner decides); instrumentation
-  overhead of `agent-runner-v8` under a declared protocol before any promotion (needs GPU runs
-  and the owner's go-ahead); a real agent-runner-v8 run against a live worker; attribution
-  latency for a 57-input pair (`attribution-latency-v1` cannot measure it); DVC versioning of
-  the release; CI.
+- [x] Combined branch `feature/cpu-contention-live-timings` (this branch merged with
+  `feature/overhead-protocol-runner-v8`, `3f6e924`, `f94b85f`), 2026-12-06: full `uv run pytest`
+  (WSL): 5,584 passed, 2 failed (the same two environment-only failures), 32 skipped; `pnpm
+  test` failed only the 3 Windows-only `sdk-snippets` and `sdk-wheel` tests.
+- [x] Test evaluation, 2026-12-06, the one Benoy authorised, at `c486188` after the evidence
+  declarations (`overhead-evidence-v11`, the
+  [latency declaration](attribution-latency/step-features-v5-pair-declaration.md), the
+  [real-run check](real-run-checks/2026-12-06-step-features-v5/declaration.md)): macro F1 0.922
+  (rules 0.210, `split-v7` pair 0.913), calibrated 0.920, MAE 0.0647, ECE 0.0023, abstention
+  0.33%, bias check pass; `inference` recall 0.924 against the `split-v7` pair's 0.978. Ledger
+  `test-split-uses-v3`; `split-v9` is development evidence
+  ([record](model-evaluation/2026-12-06-step-features-v5/README.md)).
+- [x] Real-pair latency, 2026-12-06 (identity `f3f65c8`): client p95 2.69 s over 203 steps,
+  none never visible, `ready_not_promoted` throughout; one host deviation (Windows Settings app
+  open, idle) reported ([record](attribution-latency/2026-12-06-step-features-v5-pair/README.md)).
+  The final calibration with both evidence files passes all eleven `eval-contract-v9` gates
+  (`blocks_promotion: false`, test predictions byte-identical).
+- [x] Real-run check, 2026-12-06: **FAIL**. Live v5 rows, inputs and pair scoring 100% (a);
+  clean steps predicted `cpu_sandbox` 0.0% (b, pass); 16-worker model-call and test steps
+  predicted `cpu_sandbox` 86.0% against the `split-v7` pair's 90.1% on the same 659 steps (c,
+  fail). Live latency median 0.28 s, timing coverage 100%, 0 rejected records
+  ([record](real-run-checks/2026-12-06-step-features-v5/README.md)). The pair was therefore not
+  registered, no `champion` change and no DVC push.
+- [ ] Open: a pair that passes the real-run check, and a test split of new test tasks for any
+  promotion claim (`split-v9` is development evidence); owner acceptance of `eval-contract-v9`;
+  DVC versioning of the release; CI.

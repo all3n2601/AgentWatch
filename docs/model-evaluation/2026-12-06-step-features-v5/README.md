@@ -93,7 +93,35 @@ Both calibrated, abstentions counted as misses:
 gain is not uniform across classes. These are observed differences on a reused, development test
 split, not a controlled comparison.
 
+## Final calibration and outcome
+
+After the [latency session](../../attribution-latency/2026-12-06-step-features-v5-pair/README.md)
+(`19ba622`), the pair was calibrated again at that commit with `overhead-evidence-v11` and the
+session's report (`LATENCY_REPORT`, SHA-256
+`2b19327c62469c5546e187ecd717c757e991c7a1c3809181e4ea3e973c074bd6`). No threshold changed.
+
+- **All eleven gates pass** and `blocks_promotion` is `false`. `instrumentation_overhead` passes
+  with the three protocol v8 verdicts; `attribution_latency` passes with p95 2.69 s over 203 steps
+  against 15.0 s. The other nine gates are unchanged from the table above.
+- **Same calibration and predictions.** Temperature 1.0646 and abstention threshold 0.5064 as
+  before; the calibrated test `predictions.jsonl` is byte-identical
+  (`f6aa37a9bcd89e625c5409923441c71d691f9b21a0bd23bd5ee0118a10a40a10`), so this is not a new
+  scoring of the test split and is not added to the ledger (whose hash, `343cfc15`, both reports
+  record). `calibration.json`
+  `cdf96356f051629e6692675e61072945054cf67f6af999b1747e1454d52dce59`, `report.json`
+  `8dd29bebd1e534666cca3cb1fab69ada3da3f2aa1aeb8c0a4685646edbbc3ead`; `test_split_uses.evidence`
+  is still `development`.
+- **Real-run check: FAIL.** Benoy's pre-promotion
+  [real-run check](../../real-run-checks/2026-12-06-step-features-v5/README.md) passed (a) and
+  (b) and failed (c): on 16-worker contention, 86.0% of model-call and test steps predicted
+  `cpu_sandbox` against the `split-v7` pair's 90.1% on the same 659 steps.
+
+**Outcome.** The pair is not registered: no `make register-model`, no `champion` change, no DVC
+tracking or push of its files. It would also have stayed out of `champion` on the development
+evidence above. The evidence is kept as recorded; nothing was rerun or re-tuned.
+
 ## Files
 
 The outputs are kept in the operator's `.data/eval-split-v9-20261206/` (candidates, calibration,
-bias and logs) and are not committed; the hashes above identify them.
+the final calibration in `calibration-final/`, bias, the latency report and logs) and are not
+committed; the hashes above identify them.
