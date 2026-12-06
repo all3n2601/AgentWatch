@@ -14,7 +14,8 @@ export const EXAMPLE_SOURCE = String.raw`"""Record one small run with the AgentW
     AGENTWATCH_API_URL=https://agentwatch.example.com AGENTWATCH_API_KEY=aw_live_... \
         python record_run.py --model qwen3:1.7b
 
-The key comes from Settings > SDK keys. The step does a small real computation and records its
+The key comes from Settings > SDK keys. Before recording, the example prints which enterprise
+the key records into (whoami). The step does a small real computation and records its
 queue delay, wall time and process CPU time from the clocks below; it records no resource samples,
 so the run has no resource-saturation evidence. The --model option is an optional label that is
 recorded with the run's registration; Home groups your runs by it. Leave it out and the run is
@@ -138,7 +139,13 @@ def main() -> int:
         return 2
     try:
         # With no api_key argument, LiveClient reads AGENTWATCH_API_KEY.
-        run_id = record_run(LiveClient(base_url), arguments.model)
+        client = LiveClient(base_url)
+        identity = client.whoami()
+        enterprise = (
+            identity.enterprise.name if identity.enterprise else "none (runs are unassigned)"
+        )
+        print(f"Recording as {identity.kind}, enterprise {enterprise}")
+        run_id = record_run(client, arguments.model)
     except AgentWatchAuthError as error:
         print(error, file=sys.stderr)
         return 1

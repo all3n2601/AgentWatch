@@ -108,7 +108,11 @@ Open the web app and sign in at `/login`. An admin lands on `/admin`.
    `AGENTWATCH_API_KEY` (or `LiveClient(url, api_key=...)`); the SDK sends it as
    `Authorization: Bearer aw_live_...` and the run is recorded under the key's enterprise. A
    revoked key or a suspended enterprise gets `401` or `403` on the next request; the SDK raises
-   `AgentWatchAuthError`, whose message never contains the key. See the
+   `AgentWatchAuthError`, whose message never contains the key. To confirm which enterprise a
+   key records into before recording, call `LiveClient.whoami()` (`GET /v1/live/whoami`): it
+   returns the resolved `kind`, the enterprise's id, name and status, and the key's id, name and
+   visible prefix, never the key itself. The platform service token and an open-mode worker
+   report no enterprise (their runs are unassigned). See the
    [SDK README](../packages/sdk-python/README.md).
 
 ## Building the SDK wheel

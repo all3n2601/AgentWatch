@@ -30,6 +30,7 @@ class FakeServer:
 
     url: str
     seen: list[dict[str, str]] = field(default_factory=list)
+    seen_paths: list[str] = field(default_factory=list)
     status: int = 200
     body: bytes = LIST_BODY
     redirect_to: str | None = None
@@ -41,6 +42,7 @@ def fake_server():
         def do_GET(self):
             state: FakeServer = self.server.state  # type: ignore[attr-defined]
             state.seen.append({name.lower(): value for name, value in self.headers.items()})
+            state.seen_paths.append(self.path)
             if state.redirect_to is not None:
                 self.send_response(307)
                 self.send_header("Location", state.redirect_to)
@@ -74,6 +76,31 @@ def fake_server():
 
 def authorization(server: FakeServer) -> str | None:
     return server.seen[-1].get("authorization")
+
+
+def test_whoami_sends_bearer_and_parses(fake_server, monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    body = {
+        "kind": "sdk_key",
+        "enterprise": {"enterprise_id": RUN_ID, "name": "Acme", "status": "active"},
+        "key": {"key_id": RUN_ID, "name": "acme sdk", "visible_prefix": "aw_live_Zq7"},
+    }
+    server = fake_server(body=json.dumps(body).encode())
+    identity = LiveClient(server.url, api_key=KEY).whoami()
+    assert server.seen_paths[-1] == "/v1/live/whoami"
+    assert authorization(server) == f"Bearer {KEY}"
+    assert identity.kind == "sdk_key"
+    assert identity.enterprise is not None and identity.enterprise.name == "Acme"
+    assert identity.key is not None and identity.key.visible_prefix == "aw_live_Zq7"
+
+
+def test_whoami_401_raises_auth_error(fake_server, monkeypatch):
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    server = fake_server(status=401, body=b'{"detail":"Authentication required"}')
+    with pytest.raises(AgentWatchAuthError) as raised:
+        LiveClient(server.url, api_key=KEY).whoami()
+    assert raised.value.status == 401
+    assert KEY not in str(raised.value)
 
 
 def test_client_sends_bearer_from_argument_and_env(fake_server, monkeypatch):
@@ -344,6 +371,27 @@ def test_sdk_key_registers_run_under_its_enterprise(worker_url, tenants, auth_cl
     assert row["enterprise_id"] == tenants.first.enterprise_id
 
 
+def test_sdk_whoami_reports_the_enterprise_of_its_key(worker_url, tenants):
+    identity = LiveClient(worker_url, api_key=tenants.first.key_token).whoami()
+    assert identity.kind == "sdk_key"
+    assert identity.enterprise is not None
+    assert identity.enterprise.enterprise_id == tenants.first.enterprise_id
+    assert identity.key is not None and identity.key.key_id == tenants.first.key_id
+    other = LiveClient(worker_url, api_key=tenants.second.key_token).whoami()
+    assert other.enterprise is not None
+    assert other.enterprise.enterprise_id == tenants.second.enterprise_id
+
+
+def test_sdk_whoami_reports_a_revoked_key_as_an_auth_error(worker_url, tenants):
+    tenant = tenants.first
+    sdk = LiveClient(worker_url, api_key=tenant.key_token)
+    assert sdk.whoami().kind == "sdk_key"
+    tenants.identity.revoke_key(tenants.admin_id, tenant.key_id, tenant.enterprise_id)
+    with pytest.raises(AgentWatchAuthError) as raised:
+        sdk.whoami()
+    assert raised.value.status == 401
+
+
 def test_sdk_reads_state_counts_of_its_own_enterprise_only(worker_url, tenants):
     sdk = LiveClient(worker_url, api_key=tenants.first.key_token)
     sdk.create_run(sdk_registration("qwen3:1.7b"))
@@ -434,7 +482,9 @@ def test_the_shipped_example_records_a_completed_run_against_a_real_worker(
     monkeypatch.setenv(API_KEY_VARIABLE, tenants.first.key_token)
     monkeypatch.setattr(sys, "argv", ["record_run.py", "--model", "qwen3:1.7b"])
     assert example.main() == 0
-    run_id = capsys.readouterr().out.split()[-1]
+    printed = capsys.readouterr().out
+    assert printed.splitlines()[0] == "Recording as sdk_key, enterprise Acme"
+    run_id = printed.split()[-1]
     snapshot = LiveClient(worker_url, api_key=tenants.first.key_token).get_run(UUID(run_id))
     assert snapshot.state == "completed"
     assert snapshot.registration.model == "qwen3:1.7b"
@@ -442,6 +492,18 @@ def test_the_shipped_example_records_a_completed_run_against_a_real_worker(
     (step,) = snapshot.steps
     assert step.event.state == "completed"
     assert step.timings.execution_seconds is not None
+
+
+def test_the_shipped_example_says_a_service_token_records_unassigned_runs(
+    worker_url, tenants, monkeypatch, capsys
+):
+    example = load_example()
+    monkeypatch.setenv("AGENTWATCH_API_URL", worker_url)
+    monkeypatch.setenv(API_KEY_VARIABLE, tenants.service_token)
+    monkeypatch.setattr(sys, "argv", ["record_run.py"])
+    assert example.main() == 0
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line == "Recording as platform_service, enterprise none (runs are unassigned)"
 
 
 def test_the_shipped_example_without_a_model_records_no_label(
