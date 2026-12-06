@@ -1,0 +1,18 @@
+kind: ollama-v1 attempt: 4
+commit: 7b676d263009eebc72c36de92e8c67f86b309c2d dirty: 0
+start_utc: 2026-12-05T04:26:12Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 2696 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+    326 65.8 journalctl
+    363 18.5 systemd
+      1 15.4 systemd
+    112  8.9 networkd-dispat
+    391  8.3 bash
+     44  8.0 systemd-journal
+     84  7.5 systemd-udevd
+    222  6.6 unattended-upgr
+model: qwen3:1.7b on Docker GPU Ollama 127.0.0.1:11435; no DCGM, no GPM file
+v3-check sampling-overhead.json: protocol resource-sampling-overhead-v1 (want resource-sampling-overhead-v1) runner agent-runner-v5 final_rounds 30
+end_utc: 2026-12-05T04:26:35Z exit: 0

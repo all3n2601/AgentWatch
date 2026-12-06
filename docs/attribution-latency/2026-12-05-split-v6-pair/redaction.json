@@ -1,0 +1,62 @@
+{
+  "method": "trace-redaction-v2",
+  "source": "source",
+  "files": [
+    {
+      "path": "measure/model-server.json",
+      "source_sha256": "9bef3a0f55ff2b5ddc95dc63b4270e55602d5aefab89ad020bc398272aec536a",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "measure/model-status.json",
+      "source_sha256": "baeb8cbedfd110036df194ae183b1fa37643bc5d7618a742b75e5707836586df",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "measure/report.json",
+      "source_sha256": "75cd77af5d845a151056a89b3e654577f62c4b77fe4638fda3453cab91bd6a25",
+      "replacements": {
+        "path": 4
+      },
+      "keys_redacted": 0
+    },
+    {
+      "path": "preflight/model-server.json",
+      "source_sha256": "1674a5626df76920de6c421ad3a702f7c6599ae45f8f1b167abdcc93a26b39c2",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "preflight/model-status.json",
+      "source_sha256": "baeb8cbedfd110036df194ae183b1fa37643bc5d7618a742b75e5707836586df",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "preflight/pair-identity.json",
+      "source_sha256": "be06be1c8154c5d4d290867a1be865def0cca715880481eee0858892a784d963",
+      "replacements": {
+        "path": 2
+      },
+      "keys_redacted": 0
+    }
+  ],
+  "not_copied": [],
+  "totals": {
+    "path": 6
+  },
+  "limitations": [
+    "Pattern-based: an unlabeled random secret is indistinguishable from data",
+    "A number held under a secret name in JSON is kept, since counts share those names",
+    "A plural JSON name such as api_keys is not read as a secret name",
+    "A string under a name ending in token, such as a tokenizer's pad_token, is replaced",
+    "A path containing spaces is replaced only up to the first space; later folder names stay",
+    "Host names inside URLs are kept",
+    "An upper-case secret name followed by a colon and prose is redacted, as in .env output",
+    "A route whose first folder is one letter, then home or Users, is read as an MSYS drive path",
+    "Files other than .json and .jsonl are not copied",
+    "Review the copy before sharing"
+  ]
+}
