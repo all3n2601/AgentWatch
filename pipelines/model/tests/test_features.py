@@ -64,6 +64,9 @@ def test_the_default_schema_contract_frozen_schema_and_inputs_belong_together():
     assert rows_feature_version(v5) == STEPS_V1_7.replay_feature_version
     v9 = load_contract(REPOSITORY / "pipelines/model/evaluation-contract-v9.toml")
     assert (v9.status, v9.schema_version) == ("proposed", STEPS_V1_7.version)
+    # split-v10 changes only the test tasks, so the same inputs are evaluated under it.
+    v10 = load_contract(REPOSITORY / "pipelines/model/evaluation-contract-v10.toml")
+    assert (v10.status, v10.schema_version) == ("proposed", STEPS_V1_7.version)
 
 
 def test_missing_readings_stay_nan_and_booleans_become_numbers():

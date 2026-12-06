@@ -62,6 +62,9 @@ LIVE_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
 # The proposed eval-contract-v9 (split-v9, ADR 0025) splits the step-features-v5 rows of the
 # opt-in steps-v1.7, which the releases built with `schema=STEPS_V1_7` hold.
 V9_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v9.toml"
+# The proposed eval-contract-v10 (split-v10, ADR 0026) is eval-contract-v9 with five fresh test
+# tasks and split-v9's test task groups retired to no split.
+V10_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
 STEP_FEATURES_V2_CONTRACTS = [V5_CONTRACT, V6_CONTRACT]
 SPLIT_FEATURE_VERSIONS = [
     (V5_CONTRACT, "step-features-v2"),
@@ -1790,3 +1793,50 @@ def test_the_cli_prints_the_split_v9_checks(v5_release, capsys):
     output = capsys.readouterr().out
     assert "held-out methods (split-v9): not_met" in output
     assert "left out (other feature definitions): steps-v1.2" in output
+
+
+# split-v10 (eval-contract-v10, proposed): split-v9 with fresh test tasks (ADR 0026)
+
+
+def test_split_v10_trains_and_validates_on_split_v9s_rows_and_retires_its_test(v5_release):
+    """v5_release holds no row of the five new tasks, as no recorded release does yet."""
+    v9 = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    v10 = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    for name in ("train", "validation"):
+        before = load_split(v9.path, name, V9_CONTRACT, FROZEN_V1_3)
+        after = load_split(v10.path, name, V10_CONTRACT, FROZEN_V1_3)
+        assert after, name
+        assert sorted((r["run_id"], r["step_id"]) for r in after) == sorted(
+            (r["run_id"], r["step_id"]) for r in before
+        ), name
+        assert v10.split["splits"][name]["rows"] == v9.split["splits"][name]["rows"]
+    retired = load_split(v9.path, "test", V9_CONTRACT, FROZEN_V1_3)
+    assert {row["task_group"] for row in retired} == {"fix-window-count"}
+    assert load_split(v10.path, "test", V10_CONTRACT, FROZEN_V1_3) == []
+    checks = v10.split[checks_key("split-v10")]
+    assert checks["retired_task_groups"]["fix-window-count"] == {
+        "rows": len(retired),
+        "runs": len({row["run_id"] for row in retired}),
+    }
+    assert "fix-window-count" not in v10.split["groups"]
+    assert "retired_task_groups" not in v9.split[checks_key("split-v9")]
+    assert v10.split["assignment"]["version"] == "split-v10"
+
+
+def test_a_split_v10_file_is_read_only_with_eval_contract_v10(v5_release):
+    result = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(
+        SplitError, match="made with eval-contract-v10 .*pass the eval-contract-v10"
+    ):
+        load_split(result.path, "train", V9_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
+    again = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    assert again.reused and again.path == result.path
+
+
+def test_the_cli_prints_the_split_v10_retired_groups(v5_release, capsys):
+    arguments = ["--release", str(v5_release), "--contract", str(V10_CONTRACT)]
+    assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0
+    output = capsys.readouterr().out
+    assert "held-out methods (split-v10): not_met" in output
+    assert "left out (retired test task groups): fix-config-precedence 0 rows" in output
+    assert "fix-window-count " in output.split("left out (retired test task groups): ")[1]

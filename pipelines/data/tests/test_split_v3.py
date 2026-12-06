@@ -168,8 +168,8 @@ def test_a_v2_assignment_is_refused(tmp_path):
     with pytest.raises(
         AssignmentError,
         match=(
-            "needs a split-v3 or split-v4 or split-v5 or split-v6 or split-v7 or split-v9 "
-            "assignment"
+            "needs a split-v3 or split-v4 or split-v5 or split-v6 or split-v7 or split-v9 or "
+            "split-v10 assignment"
         ),
     ):
         partition_v3([row("fix-mean-empty", "a")], load_assignment(), FRACTIONS)

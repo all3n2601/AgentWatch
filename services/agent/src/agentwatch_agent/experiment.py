@@ -91,21 +91,23 @@ DEFAULT_PREFILL_PROMPT_TOKENS = 2048
 # put the server's prompt size outside PREFILL_PROMPT_TOKENS_TOLERANCE of the target, and the
 # flood would never count as active.
 MIN_PREFILL_PROMPT_TOKENS = 512
-# The test task groups of the live split assignment
-# (pipelines/data/src/agentwatch_data/split-assignment-v7.toml, test_task_groups; split-v6 has the
-# same groups). split-v7
-# refuses a release with a held-out-method row on any other task, and an experiment added to the
-# immutable evidence store cannot be taken out, so the flood is refused on other tasks before
-# anything runs. Earlier splits declare fewer test tasks: split-v5 lacks fix-duration-hours and
-# fix-page-offset, so a flood recorded on either rules out a split-v5 split of any release that
-# holds it (ADR 0021). The agent does not depend on agentwatch_data, so the groups are repeated
-# here and a test pins them to the assignment the live evaluation contract selects.
+# The test task groups of the split new runs are recorded for
+# (pipelines/data/src/agentwatch_data/split-assignment-v10.toml, test_task_groups; ADR 0026).
+# split-v10 refuses a release with a held-out-method row on a task that is neither a test task
+# nor retired, and an experiment added to the immutable evidence store cannot be taken out, so
+# the flood is refused on other tasks before anything runs. split-v10 retires split-v9's five test
+# task groups, so a flood on one of them would add rows no split uses. Earlier splits declare
+# other test tasks: split-v9 and before do not declare these five, so a flood recorded on one of
+# them rules out a split-v9 (or earlier) split of any release that holds it, as split-v5 was ruled
+# out for floods on split-v6's new tasks (ADR 0021). The agent does not depend on agentwatch_data,
+# so the groups are repeated here and a test pins them to the assignment of
+# evaluation-contract-v10.toml.
 PREFILL_TEST_TASK_GROUPS = (
-    "fix-window-count",
-    "fix-median-even",
-    "fix-config-precedence",
-    "fix-duration-hours",
-    "fix-page-offset",
+    "fix-festival-days",
+    "fix-title-sort",
+    "fix-basket-default",
+    "fix-phone-digits",
+    "fix-timeout-units",
 )
 # A task ID is its group plus `-r<revision>` (agentwatch_data.replay_labels.task_group).
 REVISION_SUFFIX = re.compile(r"-r[0-9]+\Z")
@@ -194,7 +196,7 @@ class ExperimentSettings:
             raise ValueError(
                 f"inference_method {PREFILL_FLOOD!r} is the held-out method, allowed only on the "
                 f"split's test task groups {list(PREFILL_TEST_TASK_GROUPS)}, not {group!r}: on "
-                "any other task its rows would block every split"
+                "any other task its rows would block the split or be left out of it"
             )
 
     def inference_protocol(self) -> dict:

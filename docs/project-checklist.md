@@ -1200,6 +1200,9 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   unpatched and pass only with the documented patch, and searching each task's title ranks its
   contract document first (`services/agent/tests/test_tasks.py`). Open: no model has run them,
   so solvability on `qwen3:1.7b` is not measured, and their split assignment is not declared.
+  2026-12-06 (later, same branch): declared as `split-v10`'s five test task groups before any of
+  them was recorded ([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)); solvability is still
+  not measured.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -3784,3 +3787,41 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
 - [ ] Open: a pair that passes the real-run check, and a test split of new test tasks for any
   promotion claim (`split-v9` is development evidence); owner acceptance of `eval-contract-v9`;
   DVC versioning of the release; CI.
+
+### split-v10: five fresh test tasks, split-v9's test groups retired (ADR 0026) — 2026-12-06
+
+Local branch `feature/cpu-contention-live-timings` (not pushed). Decided by Benoy on 2026-12-06,
+before any run of the five new tasks (commit `89cdf04`) was recorded.
+
+- [x] `split-assignment-v10.toml` (`split-v10`, identifier `0ef40b71`): `split-v9` with
+  `test_task_groups` = `fix-festival-days`, `fix-title-sort`, `fix-basket-default`,
+  `fix-phone-digits`, `fix-timeout-units`, and a new `retired_task_groups` key naming `split-v9`'s
+  five test task groups. Retired rows go to no split, held-out-method rows on them are left out
+  rather than refused, and `split_v10_checks.retired_task_groups` counts rows and runs per retired
+  group (slices count them as `excluded`). A retired group may not be a test group; only
+  `split-v10` accepts the key, so `split-v9` and earlier are unchanged.
+- [x] `eval-contract-v10` (`pipelines/model/evaluation-contract-v10.toml`, `proposed`,
+  identifier `09a7ae79`): `eval-contract-v9` with only `version` and the split changed; every
+  threshold unchanged. Kept beside the live `eval-contract-v7` (still the default) and the kept
+  `eval-contract-v9`; selected with `EVALUATION_CONTRACT`. `overhead-evidence-v12`
+  (`pipelines/model/overhead-evidence-v12.toml`) is `overhead-evidence-v11`'s three protocol v8
+  verdicts for `eval-contract-v10`.
+- [x] `PREFILL_TEST_TASK_GROUPS` is now the five new tasks, pinned to `split-assignment-v10.toml`
+  by `services/agent/tests/test_experiment.py`; a flood on a retired group is refused.
+- [x] Tests: `pipelines/data/tests/test_split_v10.py` (packaged assignment and contract, invalid
+  assignments, retired rows in no split and counted, train and validation exactly `split-v9`'s
+  without the new tasks and `split-v9`'s less their rows with them, test only the new tasks' rows,
+  held-out methods on retired, new-test and training groups, `split-v9` retiring nothing, slices);
+  `test_dataset_splits.py` (`split-v10` on a built `steps-v1.7` release: train and validation
+  rows equal `split-v9`'s, empty test, retired counts, CLI line); `test_evidence_gates.py`
+  (`overhead-evidence-v12`).
+- [x] Checks, 2026-12-06 (WSL Ubuntu): `uv run ruff check .` clean; `uv run pytest pipelines/data
+  pipelines/model services/agent/tests`: 3,636 passed, 11 skipped, 1 failed (the known
+  environment-only `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, `git check-attr` in
+  a worktree mounted from Windows).
+- [ ] Open: record the five new tasks (solvability, baselines, mixed-contention and held-out-method
+  conditions, so the hold-out and mixed-in-test checks can be met), build a release, make its
+  `split-v10` split and run one declared evaluation of a pair fitted on `split-v9`'s train and
+  validation rows (no retraining needed: they are unchanged), then add it to
+  `test-split-uses.toml`. Owner acceptance of
+  `eval-contract-v10`. No `split-v10` split of a real release has been made yet.

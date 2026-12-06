@@ -1,6 +1,7 @@
 """The instrumentation-overhead and attribution-latency gates on synthetic evidence files."""
 
 import json
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
@@ -233,6 +234,34 @@ def test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_co
     assert given["undeclared_files"] == sorted(path.name for path in v10_files)
     # Under the live contract this declaration is not the one that counts.
     assert overhead_gate(contract, selection, files)["outcome"] == "not_evaluated"
+
+
+# overhead-evidence-v12, for eval-contract-v10 (split-v10, ADR 0026): v11's verdicts unchanged.
+V12_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v12.toml"
+V10_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
+
+
+def test_the_v12_declaration_is_v11_for_eval_contract_v10(contract):
+    """eval-contract-v10 changes only eval-contract-v9's split, so overhead-evidence-v12 accepts
+    the same protocol v8 verdicts for it; neither declaration counts under the other contract."""
+    v9_contract, v10_contract = load_contract(V9_CONTRACT), load_contract(V10_CONTRACT)
+    v11, v12 = load_overhead_selection(V11_DECLARATION), load_overhead_selection(V12_DECLARATION)
+    assert v12.version == "overhead-evidence-v12"
+    assert v12.evaluation_contract == v10_contract.version == "eval-contract-v10"
+    assert v12.acceptance_protocol == v11.acceptance_protocol
+    assert v12.required == v11.required and v12.accepted == v11.accepted
+    parsed_v11 = tomllib.loads(V11_DECLARATION.read_text(encoding="utf-8"))
+    parsed_v12 = tomllib.loads(V12_DECLARATION.read_text(encoding="utf-8"))
+    for key in ("version", "evaluation_contract"):
+        del parsed_v11[key], parsed_v12[key]
+    assert parsed_v12 == parsed_v11
+    files = [V11_VERDICTS / name for name in V11_ACCEPTED]
+    passed = overhead_gate(v10_contract, v12, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    assert overhead_gate(v10_contract, v11, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(v9_contract, v12, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(contract, v12, files)["outcome"] == "not_evaluated"
 
 
 def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
