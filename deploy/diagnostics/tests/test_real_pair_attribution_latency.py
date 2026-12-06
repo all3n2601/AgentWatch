@@ -224,6 +224,19 @@ case "$*" in
 esac
 exit 3
 """
+# When a test asks (`hold-closing-check`), the first GPU reading after the tool has had its signal
+# waits until the test releases it, so the test can signal the script during the closing check.
+FAKE_NVIDIA_SMI = """#!/bin/sh
+if [ -f "$STATE/hold-closing-check" ] && [ -f "$STATE/tool-signal" ] \
+  && [ ! -f "$STATE/closing-check" ]; then
+  touch "$STATE/closing-check"
+  for _ in $(seq 400); do
+    [ -f "$STATE/closing-release" ] && break
+    sleep 0.05
+  done
+fi
+echo fake
+"""
 WAIT_SECONDS = 20.0
 POLL_SECONDS = 0.05
 
@@ -254,7 +267,7 @@ def fake_session(
     fakes = {
         bin_dir / "curl": FAKE_CURL,
         bin_dir / "uv": "#!/bin/sh\nexit 0\n",
-        bin_dir / "nvidia-smi": "#!/bin/sh\necho fake\n",
+        bin_dir / "nvidia-smi": FAKE_NVIDIA_SMI,
         bin_dir / "powershell.exe": "#!/bin/sh\necho windows_conditions=fake\n",
         venv_bin / "python": FAKE_PYTHON,
     }
@@ -267,6 +280,8 @@ def fake_session(
             key: value
             for key, value in os.environ.items()
             if key not in {"AGENTWATCH_LATENCY_DATABASE_URL", "OLLAMA_URL", "VLLM_URL"}
+            # A developer's own libpq settings (PGUSER, PGPASSWORD) are not the fixture's.
+            and not key.startswith("PG")
         }
         | {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -320,6 +335,36 @@ def test_a_stop_signal_is_passed_on_to_the_tool_and_the_session_is_closed(
     assert "tool_exit_status=1" in session_lines
     stopped_by = {signal.SIGTERM: "TERM", signal.SIGHUP: "HUP", signal.SIGINT: "INT"}[sent]
     assert f"stop_signal={stopped_by} (passed on to the tool)" in session_lines
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_stop_signal_after_the_tool_ended_still_closes_the_session(tmp_path: Path) -> None:
+    command, environment, repo, state = fake_session(tmp_path)
+    (state / "hold-closing-check").touch()
+    session = subprocess.Popen(
+        command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        wait_for(state / "tool-started")
+        session.send_signal(signal.SIGTERM)
+        # The tool has ended and the closing host check is running: a second stop arrives.
+        wait_for(state / "closing-check")
+        session.send_signal(signal.SIGTERM)
+        (state / "closing-release").touch()
+        _, stderr = session.communicate(timeout=WAIT_SECONDS)
+    finally:
+        if session.poll() is None:
+            session.kill()
+            session.communicate()
+
+    assert session.returncode == 1, stderr
+    assert not (state / "worker-up").exists()
+    [out] = (repo / ".data" / "attribution-latency").iterdir()
+    assert (out / "report.json.sha256").exists()
+    session_lines = (out / "session.txt").read_text().splitlines()
+    assert "tool_exit_status=1" in session_lines
+    assert "stop_signal=TERM (passed on to the tool)" in session_lines
+    assert "late_signal=TERM (after the tool ended; ignored)" in session_lines
 
 
 def test_libpq_connection_variables_are_unset_before_the_database_is_checked(

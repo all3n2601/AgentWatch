@@ -793,11 +793,14 @@ def measure_agent_runs(
     revision: Callable[[], dict[str, object]] = code_revision,
     serve: Callable[[RecordingProxy], AbstractContextManager[str]] = serve_proxy,
     limit: LatencyLimit | None = None,
+    hold_stop_signals: Callable[[], None] = lambda: None,
 ) -> dict[str, object]:
     """Run the declared agent runs and report each terminal step's visible latency.
 
-    `limit` is the contract the report names; None reads the live contract. Raises NotStarted
-    before any agent runs, or MeasurementAborted carrying a failed report.
+    `limit` is the contract the report names; None reads the live contract. `hold_stop_signals`
+    is called as soon as the runs end or fail, before the report is built (which runs git), so a
+    stop signal then cannot lose the report. Raises NotStarted before any agent runs, or
+    MeasurementAborted carrying a failed report.
     """
     settings.validate()
     limit = load_latency_limit() if limit is None else limit
@@ -844,6 +847,7 @@ def measure_agent_runs(
                 session.run_agent(
                     index, task, lambda index=index, task=task: launch(index, task, proxy_url)
                 )
+        hold_stop_signals()
     except (
         OSError,
         HTTPException,
@@ -852,6 +856,7 @@ def measure_agent_runs(
         SessionInterrupted,
         KeyboardInterrupt,
     ) as error:
+        hold_stop_signals()
         steps = session.step_results()
         raise MeasurementAborted(
             header("failed", steps)
@@ -890,9 +895,7 @@ def measure_agent_runs(
             "holding its attribution"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(
-            client, unmeasured, limit_seconds=limit.p95_seconds
-        ),
+        "p95_within_limit": p95_within_limit(client, unmeasured, limit_seconds=limit.p95_seconds),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -996,15 +999,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     forward=HttpForwarder(settings.base_url),
                     launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
                     limit=limit,
+                    hold_stop_signals=stop_signals.hold,
                 )
             except MeasurementAborted as aborted:
-                stop_signals.hold()
                 print(f"Latency measurement failed: {aborted}", file=sys.stderr)
                 if write_report(arguments.output, aborted.report):
                     print(f"{arguments.output}: failed session recorded", file=sys.stderr)
                 return 1
-            # Measured: a stop signal now must not lose the completed report.
-            stop_signals.hold()
             if not write_report(arguments.output, report):
                 return 1
     except ValueError as error:

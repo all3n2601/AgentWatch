@@ -41,7 +41,11 @@ def is_loopback(host: str) -> bool:
 
 def database_name(url_text: str) -> str:
     """The database the URL names, after refusing any URL the session must not use."""
-    url = urlsplit(url_text)
+    try:
+        url = urlsplit(url_text)
+    except ValueError:
+        # Such as an unclosed IPv6 bracket. The URL itself is not repeated: it may hold a password.
+        raise Refused("The database URL is malformed") from None
     if url.scheme not in ("postgres", "postgresql"):
         raise Refused(
             "Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database URL "

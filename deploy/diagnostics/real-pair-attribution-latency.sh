@@ -41,7 +41,7 @@ calibration=$(cd "$2" && pwd)
 # already holds runs.
 # libpq also reads these from the environment, and they could point a connection at another
 # server, database or service than the URL names; the checks and the worker use the URL alone.
-unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS   PGTARGETSESSIONATTRS PGLOADBALANCEHOSTS
+unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS PGTARGETSESSIONATTRS PGLOADBALANCEHOSTS
 script_dir=$(cd "$(dirname "$0")" && pwd)
 database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
 if ! database_name=$(python3 "$script_dir/latency_database.py" url "$database_url"); then
@@ -203,7 +203,7 @@ fi
 "$python_bin" "$script_dir/latency_database.py" empty "$database_url"
 check_status=$?
 if [ "$check_status" -ne 0 ]; then
-  echo "refused=database check failed with exit status $check_status (reason on the terminal)"     >>"$out/session.txt"
+  echo "refused=database check failed with exit status $check_status (reason on the terminal)" >>"$out/session.txt"
   exit 2
 fi
 
@@ -256,10 +256,15 @@ tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibrati
 # non-interactive shell ignores SIGINT, so INT is passed on as TERM, which the tool handles.
 tool_pid=
 stop_signal=
+late_signal=
 forward_signal() {
-  stop_signal=$1
-  if [ -n "$tool_pid" ] && kill -0 "$tool_pid" 2>/dev/null; then
+  if [ -z "$tool_pid" ]; then
+    stop_signal=${stop_signal:-$1} # passed on once the tool's process ID is known
+  elif kill -0 "$tool_pid" 2>/dev/null; then
+    stop_signal=${stop_signal:-$1}
     kill -s "$2" "$tool_pid" 2>/dev/null
+  else
+    late_signal=${late_signal:-$1} # the tool had already ended: nothing to pass on
   fi
 }
 wait_for_tool() {
@@ -300,7 +305,11 @@ if [ -n "$stop_signal" ]; then
 fi
 wait_for_tool
 status=$?
-trap - TERM HUP INT
+# The tool has ended. A stop signal now is recorded, not obeyed, so the closing host check (up to
+# 90 s), the report's hash and the session's closing lines are still written.
+trap 'late_signal=${late_signal:-TERM}' TERM
+trap 'late_signal=${late_signal:-HUP}' HUP
+trap 'late_signal=${late_signal:-INT}' INT
 [ "$mode" = preflight ] && [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
 host_check "$out/environment-after.txt"
 stop_worker
@@ -311,6 +320,7 @@ fi
   echo "finished_utc=$(date -u +%FT%T.%NZ)"
   echo "tool_exit_status=$status"
   if [ -n "$stop_signal" ]; then echo "stop_signal=$stop_signal (passed on to the tool)"; fi
+  if [ -n "$late_signal" ]; then echo "late_signal=$late_signal (after the tool ended; ignored)"; fi
 } >>"$out/session.txt"
 echo "Evidence: $out (exit status $status)"
 exit "$status"

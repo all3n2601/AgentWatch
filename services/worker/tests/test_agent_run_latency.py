@@ -874,6 +874,60 @@ def test_sigterm_stops_the_current_agent_and_writes_a_failed_report() -> None:
     assert signal.getsignal(signal.SIGTERM) == before
 
 
+def signal_during_revision() -> dict[str, object]:
+    """The report's git revision, read while a stop signal arrives (the terminal closing)."""
+    os.kill(os.getpid(), signal.SIGTERM)
+    return dict(REVISION)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_stop_signal_while_the_completed_report_is_built_does_not_lose_it() -> None:
+    stub, launcher, clock = StubLiveApi(), FakeLauncher(), FakeClock()
+
+    with stop_signals_raise() as stop_signals:
+        report = measure_agent_runs(
+            settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+            dict(PAIR),
+            dict(IDENTITY),
+            api=stub,
+            forward=stub.forward,
+            launch=launcher,
+            clock=clock,
+            sleep=clock.sleep,
+            revision=signal_during_revision,
+            serve=launcher.serve,
+            hold_stop_signals=stop_signals.hold,
+        )
+
+    assert report["status"] == "completed"
+    assert report["code_revision"] == REVISION
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_stop_signal_while_a_failed_report_is_built_keeps_the_first_error() -> None:
+    stub, launcher, clock = StubLiveApi(), FakeLauncher({0: {"exit_code": 2}}), FakeClock()
+
+    with stop_signals_raise() as stop_signals, pytest.raises(MeasurementAborted) as aborted:
+        measure_agent_runs(
+            settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+            dict(PAIR),
+            dict(IDENTITY),
+            api=stub,
+            forward=stub.forward,
+            launch=launcher,
+            clock=clock,
+            sleep=clock.sleep,
+            revision=signal_during_revision,
+            serve=launcher.serve,
+            hold_stop_signals=stop_signals.hold,
+        )
+
+    report = aborted.value.report
+    assert report["status"] == "failed"
+    assert report["error"]["type"] == "AgentRunFailed"
+    assert report["code_revision"] == REVISION
+
+
 @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
 def test_only_the_first_stop_signal_interrupts_and_later_ones_are_ignored() -> None:
     before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}

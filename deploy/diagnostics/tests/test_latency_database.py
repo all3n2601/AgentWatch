@@ -35,6 +35,7 @@ def test_a_dedicated_local_database_is_named(url: str) -> None:
         ("postgresql://u@192.168.1.20/agentwatch_latency", "not '192.168.1.20'"),
         ("postgresql://u@[2001:db8::1]/agentwatch_latency", "not '2001:db8::1'"),
         ("postgresql:///agentwatch_latency", "one loopback host"),
+        ("postgresql://u@[::1/agentwatch_latency", "malformed"),
         ("postgresql://u@127.0.0.1,127.0.0.2/agentwatch_latency", "one loopback host"),
         ("postgresql://u@127.0.0.1/agentwatch_latency?host=/tmp", "without a host parameter"),
         ("postgresql://u@127.0.0.1/agentwatch_latency?service=x", "without a service parameter"),
