@@ -12,6 +12,7 @@ model results is B03.
 | `step-features-v1` | `agentwatch_features.live` | Applied live StepEvents and ResourceSamples | `[started_tick_ns, finished_tick_ns)` in the step's clock domain | Agent replay rows of `steps-v1.3` (D03 dataset v1 to v3); worker serving until `step-features-v2` |
 | `step-features-v2` | `agentwatch_features.live_v2` | As `step-features-v1` | v1's window, plus each counter's readings bracketing it | Worker join (`agentwatch_worker.live_features`); B03 serving for 18-input pairs, and the rows written when no pair is served; agent replay rows of `steps-v1.4`; held-out sweep rows |
 | `step-features-v3` | `agentwatch_features.live_v3` | As `step-features-v1` | v2's, plus the model server cgroup readings at each model call's edges | Agent replay rows of `steps-v1.5` (`split-v7`, `eval-contract-v7`); worker join and B03 serving for 20-input pairs; held-out sweep rows ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) |
+| `step-features-v5` | `agentwatch_features.live_v5` | As `step-features-v1`, plus the timings on terminal step events (ADR 0024) | v3's, plus GPU and host PSI readings around the step and the run's earlier steps | Agent replay rows of `steps-v1.7` (`split-v9`, `eval-contract-v9`, proposed); worker join and B03 serving for 57-input pairs ([ADR 0025](adr/0025-step-features-v5-live-step-timings.md)) |
 
 `steps-v1.2` definitions are unchanged; see the [data card](data-card.md). The two versions use
 different windows and inputs, so their values are not interchangeable. `step-features-v1` has
@@ -54,6 +55,22 @@ rules read no v3 input), and keeps serving 18-input pairs with `step-features-v2
 ([serving contract](model-serving-contract.md)). The first `steps-v1.5` release,
 `steps-v1.5+6e19097f890b` (2026-12-05), passed the TFDV gate, and its schema
 (`steps-v1.5.pbtxt`) was re-frozen from that release.
+
+**`step-features-v5` ([ADR 0025](adr/0025-step-features-v5-live-step-timings.md), 2026-12-06,
+local and unmerged).** Every `step-features-v3` feature, computed by the v3 code and unchanged,
+then 37 features from each step's own timings and its run's context (see
+[Step timings and run context](#step-timings-and-run-context-step-features-v5)). It needs the
+optional timings agent-runner-v8 sends on terminal step events
+([ADR 0024](adr/0024-live-step-timings.md)); for journals recorded earlier, the dataset builder
+backfills them from the run's `agent-evidence.json` with the same mapping. A `steps-v1.7`
+release carries the 37 in appended nullable FEATURE columns; its replay rows are
+`step-features-v5` and its run rows leave them null. `split-v9` (`split-assignment-v9.toml`,
+`eval-contract-v9`, proposed) is `split-v7` with `feature_versions = ["step-features-v5"]`.
+The model pipeline trains these 57 inputs (`MODEL_INPUTS_V5`) by default; it reproduces a model
+trained on another version when `AGENTWATCH_MODEL_FEATURE_VERSION` names `step-features-v3`
+(20) or `step-features-v2` (18). The worker computes v5 rows for a 57-input pair. The first
+local release, `steps-v1.7+66d9c40a59b0` (2026-12-06, not versioned), passed the TFDV gate, and
+`steps-v1.7.pbtxt` was frozen from it.
 
 ## Using it
 
@@ -226,6 +243,58 @@ arrived in `open_bracket_step_ids`, beside v2's waiting steps (a call that never
 waits); a call ended by cancellation
 never gets one, so a live scorer would wait for it until the run closes.
 
+## Step timings and run context (`step-features-v5`)
+
+`agentwatch_features.live_v5` appends 37 features, the `ALL_noC` family of the 2026-12-06
+study, in its order. The step-own families read the step's own terminal event: its
+`model_call_timing`, `test_run_timing` or `retrieval_timing`
+([live ingestion](live-ingestion.md#optional-step-timings-agent-runner-v8)). The context
+families read resource samples on the step's clock. Only `measured` readings are used, and a
+(clock, metric) stream reported by more than one resource or service is ambiguous and gives no
+value, as for v2's counters. Every value is null, never zero, when an operand is missing, a
+denominator is zero, the run has no earlier value or its median is not above zero, or the step
+type does not apply (a row carrying another step type's feature is refused). A step that never
+started has none. Nothing outside the run is read.
+
+| Family | Features | Step types | Definition |
+| --- | --- | --- | --- |
+| Model server (11) | `model_output_seconds_per_token`, `model_prompt_seconds_per_token` | `model_call` | Server output (prompt) evaluation seconds ÷ output (prompt) tokens |
+| | `model_server_load_seconds`, `model_server_unattributed_seconds`, `model_client_outside_server_seconds`, `model_time_to_first_output_seconds` | `model_call` | The timing's values, in seconds |
+| | `model_first_output_to_last_chunk_seconds` | `model_call` | Time to the last chunk minus time to first output, in seconds; may be negative and is kept |
+| | `model_request_offset_seconds` | `model_call` | (request tick − start tick) ÷ 10^9 |
+| | `model_output_tokens`, `model_prompt_tokens` | `model_call` | Token counts the server reported |
+| | `model_runner_overhead_seconds` | `model_call` | `execution_seconds` minus the runner's wall time around the request (`client_wall_seconds`); signed |
+| GPU (5) | `gpu_utilization_mean_percent`, `gpu_utilization_max_percent`, `gpu_sm_clock_mean_mhz`, `gpu_power_mean_watts`, `gpu_memory_utilization_mean_percent` | every executed step | Mean (max) of `gpu.nvml.utilization.gpu.v1`, and the means of `gpu.nvml.clock.sm_mhz.v1`, `gpu.nvml.power.usage_watts.v1` and `gpu.nvml.utilization.memory.v1`, over `[start − 0.25 s, finish + 0.25 s]`, both inclusive; with no reading inside, the latest at or before the window start |
+| Previous-step gap (1) | `previous_step_gap_seconds` | history steps | This step's submission tick minus the previous history step's finish tick, in seconds; may be negative (overlap); null for the first |
+| Test sub-timings (4) | `test_subprocess_wall_seconds`; `test_startup_seconds` (wall − `reported_test_seconds`, signed); `test_cpu_seconds_per_wall_second` (`cpu_seconds` ÷ wall); `test_outside_subprocess_seconds` (`execution_seconds` − wall, signed) | `tool` steps with a `test_run_timing` (`run_tests`, the runner's verification) | From the step's `test_run_timing` |
+| Retrieval sub-timings (4) | `retrieval_service_wall_seconds`; `retrieval_service_cpu_seconds`; `retrieval_cpu_seconds_per_wall_second`; `retrieval_outside_service_seconds` (`execution_seconds` − service wall, signed) | `retrieval` | From the step's `retrieval_timing` |
+| Host PSI (5) | `host_psi_stall_fraction_before_start` | every executed step | Gain of `cpu.psi.some.total_usec.v1` from the latest reading at or before start − 1 s to the earliest at or after the start ÷ that span in µs |
+| | `host_psi_peak_stall_fraction` | every executed step | The largest such fraction over consecutive readings whose interval overlaps `[start − 0.5 s, finish + 0.25 s]` (decreases skipped) |
+| | `host_psi_avg10_before_start`, `host_psi_avg10_max`, `host_psi_avg10_change_since_run_start` | every executed step | The latest `cpu.psi.some.avg10.v1` at or before the start; its max over `[start − 1 s, finish + 0.25 s]` (else the latest before); the first of these minus the run's first reading (signed) |
+| Within-run ratios (7) | `model_output_seconds_per_token_to_run_median`, `model_prompt_seconds_per_token_to_run_median`, `model_client_outside_server_seconds_to_run_median`, `model_server_unattributed_seconds_to_run_median`, `model_server_load_seconds_to_run_median` | `model_call` | The step's value ÷ the median of the same value over earlier history steps that have it |
+| | `test_subprocess_wall_seconds_to_run_median` | `tool` | The same, over earlier test runs |
+| | `execution_seconds_to_run_median` | history steps | `execution_seconds` ÷ the median over earlier history steps of the same step type and step-id prefix (the text before the first `-`) |
+
+The history is the run's executed steps that are not `other` and ended `completed` or `failed`,
+ordered by submission tick, then step_id, among the steps with a valid terminal row.
+
+`FeatureRowV5` keeps every v3 envelope field and adds `context_sample_ids` (each GPU and host PSI
+reading a feature used, once, in reading order) and `history_step_ids` (the earlier history
+steps). The worker's audit compares both, so a late reading or a late earlier step marks a
+stored row's evidence changed. Beside v3's waiting steps, `compute_feature_rows_v5` lists in
+`open_bracket_step_ids` an executed step while a GPU or host PSI stream on its clock has no
+reading at or after `finish + 0.25 s`, and a step behind an earlier-submitted step (not `other`)
+that has no terminal applied event yet. This wait has no bound in sampling intervals: if such a
+stream stops, the step waits until the run closes.
+
+Limits: the GPU gauges are whole-device (other work on the GPU moves them); the recorded runs
+sample every 0.25 s, so a short step often reads the latest earlier sample; `avg10` is itself a
+10 s average; vLLM calls carry no server values or tokens live, so their model server features
+are null; and the model server differences cross two clocks and are estimates. In the local
+release `steps-v1.7+66d9c40a59b0`, 46,176 of 46,936 model calls have server values, 16,570 tool
+steps have test timings and all 10,411 retrievals have retrieval timings, every one of them
+backfilled.
+
 ## Verification and limitations
 
 - `packages/features/tests/test_live_features.py`: 55 synthetic, test-only cases for measured
@@ -247,6 +316,15 @@ never gets one, so a live scorer would wait for it until the run closes.
   and v2 rows unchanged by the readings. `tests/contract/test_model_server_cpu_features.py`
   runs the agent runner with test doubles and a fake reader and computes v3 rows from its
   journal. No real journal with these readings exists yet (2026-12-05).
+- `packages/features/tests/test_live_features_v5.py` (2026-12-06): synthetic cases for each
+  family, nulls for missing operands and zero denominators (never zero), the negative chunk
+  difference, window margins and the latest-before fallback, unmeasured and ambiguous streams,
+  decreasing PSI totals, history order and membership, zero medians, unchanged v3 values and
+  lineage, the two live waits, rows computed from the whole run, and rows refusing another step
+  type's features. `tests/contract/test_step_timing_features.py` runs the agent runner with test
+  doubles: backfilled and carried timings give the same v5 rows, and the worker, fed the same
+  records, computes the same rows and model inputs as the dataset builder. No real
+  agent-runner-v8 journal exists yet.
 - 2026-12-04, read-only on the recorded replay evidence (756 journals, 8,568 steps): every v1
   value of the v2 rows equals `step-features-v1`'s; the counter features are present on 3,547
   of 3,780 model calls, all 756 retrievals and 2,044 of 3,276 tool steps (504 never started, 728

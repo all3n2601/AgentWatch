@@ -27,6 +27,17 @@ single-class test steps labeled `cpu_sandbox`, separately for rows whose
 count. Abstentions count as misses. It shows whether the new input helps where it exists, without
 the rows that lack it hiding the difference; it never blocks or allows promotion.
 
+**`eval-contract-v9` (proposed, local, 2026-12-06).** Kept beside the live `eval-contract-v7` as
+`pipelines/model/evaluation-contract-v9.toml`, and not in force. Proposed by Benoy on 2026-12-06,
+before any model was trained or scored on `step-features-v5` rows. It pins `steps-v1.7` and
+selects `split-v9` and `split-assignment-v9.toml` (`split-v7`'s assignment with
+`feature_versions` naming `step-features-v5`); every threshold, the reported metric and every
+other value is `eval-contract-v7`'s, and a model under it takes 57 inputs
+([ADR 0025](adr/0025-step-features-v5-live-step-timings.md)). `split-v9` keeps `split-v7`'s test
+task groups, so results on it are development evidence under the same count. No model may be
+promoted under it before agent-runner-v8's instrumentation overhead is measured and an overhead
+declaration names it. `eval-contract-v8` is the name of an unmerged change and is not used.
+
 `eval-contract-v6` (2026-12-05) is kept unchanged as `pipelines/model/evaluation-contract-v6.toml`.
 It was proposed by Benoy Joseph on 2026-12-05, before any run of the new tasks was recorded, and
 is accepted only through approval of the pull request that adds it by the repository owner and

@@ -30,8 +30,13 @@ split, `EVALUATION_CONTRACT` for the make targets) and the frozen `steps-v1.4.pb
 (`--frozen-schema`, `VALIDATION_SCHEMA`), not the live contract and schema, and `make calibrate`
 also gets the kept `overhead-evidence-v5.toml` (`OVERHEAD_EVIDENCE`). The script also exports
 `AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2`: the pipeline trains and scores the inputs
-that variable names, by default the current `step-features-v3` (20 inputs), and the evaluated
-model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns.
+that variable names, by default the current `step-features-v5` (57 inputs,
+[ADR 0025](adr/0025-step-features-v5-live-step-timings.md)), and the evaluated model was trained
+on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 or v5 columns. The default frozen
+schema is now `steps-v1.7.pbtxt`; work on a `split-v7` split of `steps-v1.5` passes
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.5.pbtxt` and
+`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v3`, and work on a `split-v9` split of
+`steps-v1.7` passes `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml`.
 
 The live contract is `eval-contract-v7` (`split-v7` of `steps-v1.5`,
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)); `eval-contract-v6` (`split-v6`,

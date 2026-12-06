@@ -3629,3 +3629,53 @@ evidence; live ingestion could not see them.
 - [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
   protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
   go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
+
+### step-features-v5 from live step timings, steps-v1.7 and split-v9 (ADR 0025) — 2026-12-06
+
+Local branch `feature/step-features-live-timings` (not pushed), on top of
+`feature/live-step-timings` (ADR 0024). Merge order: `feature/per-step-cpu-wait`, then
+`feature/live-step-timings`, then this branch.
+
+- [x] `agentwatch_features.live_v5`: `step-features-v3` unchanged plus the 37 `ALL_noC` inputs of
+  the 2026-12-06 study (model server 11, GPU 5, previous-step gap 1, test and retrieval
+  sub-timings 8, host PSI 5, within-run ratios 7), null never zero for missing operands, zero
+  denominators, inapplicable step types and zero medians; `context_sample_ids` and
+  `history_step_ids` lineage and two live waits (`open_bracket_step_ids`). No input excluded.
+  Tests: `packages/features/tests/test_live_features_v5.py`.
+- [x] Serving: `MODEL_INPUTS_V5` (57) in `INPUTS_BY_FEATURE_VERSION`; a 57-input pair loads and
+  is served with v5 rows, 18- and 20-input pairs unchanged; the worker reads the whole run's step
+  events for v5 and audits the new lineage (`test_inputs.py`, `test_served_model_load.py`,
+  `test_live_feature_join.py`, `test_attribution_store.py`, `test_attribution_record.py`). The
+  web attribution view reads v5 records (`attribution-view.test.ts`).
+- [x] Dataset `steps-v1.7` (37 appended nullable FEATURE columns) with step timings backfilled
+  from `agent-evidence.json` by the runner's own mapping (`agentwatch_data.timing_backfill`),
+  labelled in each manifest's `step_timings`; carried timings are never overwritten
+  (`test_replay_rows.py`, `test_dataset_schema.py`). `tests/contract/test_step_timing_features.py`
+  shows backfilled and carried timings give the same v5 rows, and the worker computes the same
+  rows and model inputs as the dataset builder.
+- [x] `split-v9` (`split-assignment-v9.toml`) and `eval-contract-v9` (proposed; thresholds of
+  `eval-contract-v7`, which stays live) (`test_split_v9.py`, `test_dataset_splits.py`).
+- [x] Local release `steps-v1.7+66d9c40a59b0` (94,990 rows, 1,537 rejections, TFDV gate passed;
+  `steps-v1.7.pbtxt` frozen from it) and `split-v9+08abb3e976ce`, verified programmatically to
+  place exactly `split-v7+8f30a508bba3`'s groups, validation experiments, excluded runs, counts
+  and train/validation rows (test by groups and counts only). Neither is versioned with DVC.
+- [x] Exploratory training (`train_candidates --explore`, `training-v3+71c4dd58`, validation
+  only): classifier iteration 68; on the identical 14,187 validation rows, against the `split-v7`
+  champion: macro F1 0.926 (0.911), `cpu_sandbox` AP 0.885 (0.824), argmax `cpu_sandbox` R/P
+  0.829/0.801 (0.799/0.727), recall at precision ≥ 0.70 (validation oracle) 0.906 (0.848). Full
+  table and deviations from the study in ADR 0025.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_features_timings`: 5,521 passed, 2 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks whose
+  DVC data is not in the copy); both failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`,
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`).
+  `pipelines/validation/tests` 86 passed (TFDV 1.21.0); `pipelines/orchestration/tests` 95
+  passed. Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 756 of 759
+  (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [ ] Open: test evaluation (no test row opened or scored; the `split-v5`/`v6`/`v7` test
+  lineage `split-v9` keeps has two evaluations left, the owner decides); instrumentation
+  overhead of `agent-runner-v8` under a declared protocol before any promotion (needs GPU runs
+  and the owner's go-ahead); a real agent-runner-v8 run against a live worker; attribution
+  latency for a 57-input pair (`attribution-latency-v1` cannot measure it); DVC versioning of
+  the release; CI.

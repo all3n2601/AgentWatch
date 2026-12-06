@@ -28,6 +28,17 @@ column and appends them; its replay rows follow `step-features-v3`, and every ro
 `agent-runner-v6` (or without the cgroup reader) has them null. Its first release,
 `steps-v1.5+6e19097f890b`, is described in [model training](model-training.md) and the project
 checklist; this card has no section for it yet.
+`step-features-v5` (2026-12-06, [ADR 0025](adr/0025-step-features-v5-live-step-timings.md),
+local and unmerged) adds 37 features from each step's own model-call, test-run and retrieval
+timings and its run's GPU, host PSI and earlier-step context. `steps-v1.7` keeps every
+`steps-v1.5` column and appends them; its replay rows follow `step-features-v5`, and the step
+timings of every journal recorded before `agent-runner-v8` are **backfilled** from that
+replay's `agent-evidence.json` (see [Step timing backfill](#step-timing-backfill-steps-v17)).
+`steps-v1.6` is the schema of the unmerged `step-features-v4` change (ADR 0023) and is not part
+of this lineage. The first `steps-v1.7` release, `steps-v1.7+66d9c40a59b0` (local, not
+versioned), was built on 2026-12-06 from the same evidence as `steps-v1.5+6e19097f890b`: the
+same 94,990 rows, with 1,537 rejections. It passed the TFDV gate and `steps-v1.7.pbtxt` was
+frozen from it. `split-v9` splits it under `eval-contract-v9` (proposed).
 
 ## Summary
 
@@ -41,7 +52,7 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v7` (eval-contract-v7): `split-v6` splitting only `step-features-v3` rows (`steps-v1.5` and later). `split-v6` (eval-contract-v6, kept): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Split | `split-v9` (eval-contract-v9, proposed, local): `split-v7` splitting only `step-features-v5` rows (`steps-v1.7`). `split-v7` (eval-contract-v7): `split-v6` splitting only `step-features-v3` rows (`steps-v1.5` and later). `split-v6` (eval-contract-v6, kept): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
 | Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)
@@ -706,7 +717,7 @@ under `data/datasets/builds/`:
 |---|---|
 | `<version>/steps.parquet` | Every row, every schema column, with Arrow types and nullability taken from `schema.py`; rows ordered by run, then condition, then baseline repeat |
 | `<version>/schema.json` | The column contract (names, types, roles, nullability, allowed values, bounds), for tools that cannot import `schema.py` |
-| `<version>/manifest.json` | Content only: release format (currently 3); dataset, schema, label, and builder versions; row, run, and task counts; label, basis, condition, and telemetry-status counts; from `steps-v1.3`, counts per `label_version` (`label_versions`), `feature_version`, `kind` and `label_resources` member, and the null count of every column (`missing`), and in format 3, per-kind/per-column null counts (`missing_by_kind[kind][column]`, including zeros); SHA-256 of the canonical rows, the Parquet file, and `schema.json`. With the same code and locked dependencies, rebuilding the same evidence reproduces it byte for byte |
+| `<version>/manifest.json` | Content only: release format (currently 3); dataset, schema, label, and builder versions; row, run, and task counts; label, basis, condition, and telemetry-status counts; from `steps-v1.3`, counts per `label_version` (`label_versions`), `feature_version`, `kind` and `label_resources` member, and the null count of every column (`missing`), and in format 3, per-kind/per-column null counts (`missing_by_kind[kind][column]`, including zeros); from `steps-v1.7`, `step_timings`, which labels the step timings' source and their backfill from `agent-evidence.json` ([Step timing backfill](#step-timing-backfill-steps-v17)); SHA-256 of the canonical rows, the Parquet file, and `schema.json`. With the same code and locked dependencies, rebuilding the same evidence reproduces it byte for byte |
 | `builds/<build id>.json` | That build's events: build time, the release it created or reused (`reused_release`), per-source run and rejection counts, duplicate copies, the number of replay experiment directories read (`experiments`, including those that produced no rows), and every rejection with its stage and reason |
 
 The command prints the release and report paths. Because rejections live in each build's
@@ -1111,6 +1122,22 @@ does, under its own split identity. The split file records its checks under `spl
 The evaluated `split-v5+c98bdd1fd1b1` is rebuilt with `evaluation-contract-v5.toml`. Changing the
 file requires `split-v7` and a new test split.
 
+## Frozen split assignment (`split-v9`)
+
+`split-v9` (2026-12-06, local, [ADR 0025](adr/0025-step-features-v5-live-step-timings.md)) is
+selected by `eval-contract-v9` (proposed). Its assignment file `split-assignment-v9.toml` equals
+`split-v7`'s apart from `version` and `feature_versions = ["step-features-v5"]`, and it keeps
+every `split-v3` rule (`split_assignment.partition_v3`, the `split-v3:` hash), so the same
+tasks, experiments and methods land in the same splits. It refuses a release without
+`step-features-v5` rows, and `split-v7` refuses a `steps-v1.7` release. The split file records
+its checks under `split_v9_checks`. `split-v9+08abb3e976ce` of `steps-v1.7+66d9c40a59b0` was
+checked against `split-v7+8f30a508bba3` of `steps-v1.5+6e19097f890b`: the same groups, 129
+validation experiments, excluded runs and row counts (train 49,387, validation 14,638, test
+30,615), and the same train and validation `(run_id, step_id)` sets; test was compared by groups
+and counts only, without loading its rows. `eval-contract-v9` changes only the split and the
+pinned schema; it keeps the `split-v5` to `split-v7` test tasks, so an evaluation on its test
+split spends one of that test lineage's remaining uses.
+
 ## Versioning
 
 The evidence store and the dataset store (releases, build reports, quality-gate attempts, and
@@ -1271,6 +1298,39 @@ replay row's other 18 feature values are the `step-features-v2` values, unchange
 steps that are not model calls, and replays recorded without the model server cgroup reader
 leave the two new columns null.
 
+`steps-v1.7` keeps every `steps-v1.5` column name, type, role, nullability and bound, and
+appends 37 nullable FEATURE columns (`model_output_seconds_per_token` through
+`execution_seconds_to_run_median`, the `step-features-v5` features). Only `feature_version`'s
+allowed values change: replay rows now follow `step-features-v5`, so the column allows
+`steps-v1.2` and `step-features-v5`. A replay row's other 20 feature values are the
+`step-features-v3` values, unchanged. Run rows leave the 37 columns null, and each is null,
+never zero, wherever its step type does not apply, an operand is missing, a denominator is zero
+or the run has no earlier value ([step features](step-features.md#step-timings-and-run-context-step-features-v5)).
+Bounds: durations, counts, rates, ratios, GPU readings and host stall fractions are at least 0
+(stall fractions have no upper bound, as for `cpu_psi_stall_fraction`); GPU utilizations and PSI
+`avg10` values are at most 100, and `host_psi_avg10_change_since_run_start` lies between −100
+and 100. The other differences (`model_first_output_to_last_chunk_seconds`,
+`model_runner_overhead_seconds`, `previous_step_gap_seconds`, `test_startup_seconds`,
+`test_outside_subprocess_seconds`, `retrieval_outside_service_seconds`) may be negative. The
+exact bounds are in `schema.py` and `contracts/steps-v1.7.json`.
+
+### Step timing backfill (`steps-v1.7`)
+
+Every replay in the evidence store was recorded before `agent-runner-v8`, so its terminal step
+events lack the timings the step-own `step-features-v5` features read. The builder fills them
+from the same replay's `agent-evidence.json` with the mapping the runner uses live
+(`agentwatch_sdk.evidence_timings`, applied by `agentwatch_data.timing_backfill`), then computes
+the rows through the same feature code. A journal that already carries any timing is used as
+recorded. Only the terminal event of an executed step of the matching type is filled, matched by
+step_id; a repeated evidence step_id, or a filled event the live contract refuses, makes that
+step invalid (rejected, never guessed). Each `steps-v1.7` manifest carries a `step_timings`
+object naming the source fields, the backfill method and the journals it fills, and the build
+logs the number of backfilled events per experiment. In `steps-v1.7+66d9c40a59b0`, every one of
+the 94,640 replay rows reads backfilled timings where its step has one: 46,176 of 46,936 model
+calls have model server values (vLLM calls and calls without an Ollama timing have none),
+16,570 tool steps have test timings and all 10,411 retrievals have retrieval timings. A
+backfilled value is one the live event could have carried, but it was not delivered live.
+
 ### Identity
 
 | Column | Type | Description |
@@ -1311,6 +1371,43 @@ leave the two new columns null.
 | `cpu_window_seconds` | float, nullable | Length of the host PSI bracket in seconds; it covers the whole step and can be longer by up to about one sampling interval at each end. Null exactly when `cpu_psi_stall_fraction` is null |
 | `model_server_psi_stall_fraction` | float, nullable | `steps-v1.5`, `step-features-v3`: gain of the model server container's cgroup CPU PSI `some` total (`inference.server_cgroup.cpu.psi.some.total_usec.v1`, µs) between the readings taken at the model call's edges ÷ the bracket length in µs, between 0 and 1.05 ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)). Null on run rows, on steps that are not model calls, and when a reading is missing, unmeasured, too far from its edge, too slow to read, or inconsistent |
 | `model_server_psi_full_stall_fraction` | float, nullable | As `model_server_psi_stall_fraction`, for the `full` total (`inference.server_cgroup.cpu.psi.full.total_usec.v1`) |
+| `model_output_seconds_per_token` | float, nullable | `steps-v1.7`, `step-features-v5` (backfilled before `agent-runner-v8`): model call's server output-evaluation seconds ÷ output tokens. Null on other step types, without an Ollama timing (vLLM) or with zero tokens |
+| `model_prompt_seconds_per_token` | float, nullable | The same for prompt evaluation and prompt tokens |
+| `model_server_load_seconds` | float, nullable | Model call: the server's model-load seconds |
+| `model_server_unattributed_seconds` | float, nullable | Model call: server total minus load, prompt and output evaluation seconds (estimate) |
+| `model_client_outside_server_seconds` | float, nullable | Model call: the runner's wall time around the request minus the server total (estimate across two clocks) |
+| `model_time_to_first_output_seconds` | float, nullable | Model call: seconds from the request to the first streamed output (includes queueing, prefill and the network; not a measured queue delay) |
+| `model_first_output_to_last_chunk_seconds` | float, nullable | Model call: time to the last chunk minus time to the first output, seconds; may be negative |
+| `model_request_offset_seconds` | float, nullable | Model call: seconds from the step's start tick to its request tick |
+| `model_output_tokens` | int, nullable | Model call: output tokens the server reported |
+| `model_prompt_tokens` | int, nullable | Model call: prompt tokens the server reported |
+| `model_runner_overhead_seconds` | float, nullable | Model call: `execution_seconds` minus the runner's wall time around the request; signed |
+| `gpu_utilization_mean_percent` | float, nullable | Mean whole-device GPU utilization (`gpu.nvml.utilization.gpu.v1`) over `[start − 0.25 s, finish + 0.25 s]` on the step's clock, else the latest reading at or before the window; 0 to 100. Null without a measured, single-source reading |
+| `gpu_utilization_max_percent` | float, nullable | The maximum of the same readings |
+| `gpu_sm_clock_mean_mhz` | float, nullable | Mean GPU SM clock (`gpu.nvml.clock.sm_mhz.v1`) over the same window, MHz |
+| `gpu_power_mean_watts` | float, nullable | Mean GPU power (`gpu.nvml.power.usage_watts.v1`) over the same window, watts |
+| `gpu_memory_utilization_mean_percent` | float, nullable | Mean GPU memory utilization (`gpu.nvml.utilization.memory.v1`) over the same window, 0 to 100 |
+| `previous_step_gap_seconds` | float, nullable | Submission tick minus the previous history step's finish tick, seconds; may be negative. Null for the run's first history step and outside the history (unexecuted, `other`, cancelled steps) |
+| `test_subprocess_wall_seconds` | float, nullable | Test run (`run_tests` or the runner's verification): the runner's wall time around the test subprocess |
+| `test_startup_seconds` | float, nullable | Test run: subprocess wall minus the elapsed time unittest reported; signed |
+| `test_cpu_seconds_per_wall_second` | float, nullable | Test run: `cpu_seconds` ÷ subprocess wall |
+| `test_outside_subprocess_seconds` | float, nullable | Test run: `execution_seconds` minus subprocess wall; signed |
+| `retrieval_service_wall_seconds` | float, nullable | Retrieval: the search's wall time |
+| `retrieval_service_cpu_seconds` | float, nullable | Retrieval: the search's thread CPU time |
+| `retrieval_cpu_seconds_per_wall_second` | float, nullable | Retrieval: service CPU ÷ service wall |
+| `retrieval_outside_service_seconds` | float, nullable | Retrieval: `execution_seconds` minus service wall; signed |
+| `host_psi_stall_fraction_before_start` | float, nullable | Host CPU PSI `some` total (`cpu.psi.some.total_usec.v1`) gain from the latest reading at or before start − 1 s to the earliest at or after the start ÷ that span |
+| `host_psi_peak_stall_fraction` | float, nullable | The largest such fraction over consecutive readings overlapping `[start − 0.5 s, finish + 0.25 s]` |
+| `host_psi_avg10_before_start` | float, nullable | Latest host `cpu.psi.some.avg10.v1` at or before the start (%) |
+| `host_psi_avg10_max` | float, nullable | Maximum `avg10` over `[start − 1 s, finish + 0.25 s]`, else the latest before it (%) |
+| `host_psi_avg10_change_since_run_start` | float, nullable | `host_psi_avg10_before_start` minus the run's first `avg10` reading; signed |
+| `model_output_seconds_per_token_to_run_median` | float, nullable | Model call: `model_output_seconds_per_token` ÷ the median over the run's earlier model calls with a value. Null without an earlier value or when the median is not above 0 |
+| `model_prompt_seconds_per_token_to_run_median` | float, nullable | The same for `model_prompt_seconds_per_token` |
+| `model_client_outside_server_seconds_to_run_median` | float, nullable | The same for `model_client_outside_server_seconds` |
+| `model_server_unattributed_seconds_to_run_median` | float, nullable | The same for `model_server_unattributed_seconds` |
+| `model_server_load_seconds_to_run_median` | float, nullable | The same for `model_server_load_seconds` |
+| `test_subprocess_wall_seconds_to_run_median` | float, nullable | Test run: `test_subprocess_wall_seconds` ÷ the median over the run's earlier test runs |
+| `execution_seconds_to_run_median` | float, nullable | `execution_seconds` ÷ the median over the run's earlier history steps of the same step type and step-id prefix |
 
 Missing readings stay null and are paired with an availability flag. They are never stored as
 zero, because a measured zero and an unavailable reading mean different things. On macOS, PSI and
