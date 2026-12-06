@@ -3586,3 +3586,46 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
+
+### Live step timings on terminal step events (agent-runner-v8, ADR 0024) — 2026-12-06
+
+Local branch `feature/live-step-timings` (not pushed). A train-only study of readings the runner
+records but only wrote to `agent-evidence.json` found per-call model-server timings, test
+subprocess timings and retrieval service timings were the strongest unused `cpu_sandbox`
+evidence; live ingestion could not see them.
+
+- [x] `live-contracts-v1` gains three optional, strict StepEvent objects, allowed only on an
+  executed step's terminal event of the matching type: `model_call_timing` (Ollama token counts
+  and durations in seconds, the two derived differences, the runner's request wall time, the
+  request tick inside the step's execution, time to first output and to the last chunk),
+  `test_run_timing` (test subprocess wall time, unittest's own elapsed time) and
+  `retrieval_timing` (search wall and thread CPU time). Unreported values are null, never 0.
+  Absent fields are omitted from dumps, so older events serialize exactly as before. Updated
+  together: `agentwatch_sdk.live`, `api/openapi/live.json`, `@agentwatch/sdk` `live.ts`, the web
+  read schema (`apps/web/lib/live-api-schema.ts`, optional fields), `docs/live-ingestion.md`,
+  `docs/shared-event-contracts.md` and `services/agent/README.md`.
+- [x] Worker: payloads are JSONB and idempotency compares whole payloads, so no migration was
+  needed. Tests (`services/worker/tests/test_live_step_timings.py`, PostgreSQL): stored and
+  returned timings; an exact retry adds nothing; another timing (or none) under the same
+  `event_id` is `409`; a misplaced timing is `422` and rolls back the whole batch; a terminal
+  event stored as an older worker wrote it (no keys) reads back unchanged and its exact retry is
+  still idempotent.
+- [x] `agentwatch_sdk.evidence_timings` builds the objects from the runner's evidence records,
+  using only what the runner knows when the step ends (no vLLM trace-joined breakdown;
+  malformed values null). `agent-runner-v8` computes a model call's request timing before its
+  terminal event and sends each timing; `services/agent/tests/test_runner.py` asserts every
+  terminal event's timing equals the mapping applied to the evidence the run wrote, and that a
+  failed call carries only the runner's own values. v7 is reserved by the unmerged
+  `feature/per-step-cpu-wait` (ADR 0023); merge order per-step-cpu-wait, then this branch.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_live_timings`: 5,382 passed, 3 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks
+  whose DVC data is not in the copy). Two failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`;
+  both fail the same way on unmodified `origin/main`); the third was a wrong case in the new
+  test file, fixed, and the file then passed 44 of 44. Windows: `pnpm lint`, `pnpm typecheck`
+  and `pnpm build` clean; `pnpm test` 753 of 756 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, also failing on `origin/main`).
+- [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
+  protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
+  go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
