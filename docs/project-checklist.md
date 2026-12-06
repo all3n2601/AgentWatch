@@ -3667,6 +3667,12 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `tests/admin-overview-view.test.ts` (858 unit tests) and a new step in `e2e/admin-overview.spec.ts`;
   `auth-chromium` and `auth-layout-*` for the Overview and layout specs 146 of 146 with the
   accessibility scan. Not verified: the charts in dark mode in a browser, and with a screen reader.
+- [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
+  (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
+  that gives every request the scripted worker's synthetic admin session and redirects `/login` to the
+  console. The app and its auth code are unchanged, and the token is accepted only by the scripted
+  worker. `DEMO_AUTOLOGIN=0` turns it off to try the sign-in page. Checked with curl (no cookie, a stale
+  cookie, `/login`) and in the Zen tab.
 - [x] Health has two sections, Enterprises and Our stack (2026-12-06), design in
   `docs/superpowers/specs/2026-12-06-admin-health-stack-design.md`. Our stack (`/admin/load`) now
   leads with service checks measured by the web server when the page loads: the worker's `/healthz`
