@@ -2,11 +2,13 @@
 
 `make sweep-truth` (`agentwatch_data.sweep_truth`) writes, per sweep, `truth.jsonl` (one record
 per recorded step, each naming its `run_folder` relative to the sweep folder) and `truth.json`
-(the summary). This module joins every judged truth record, on (run, step), to the `steps-v1.7`
-feature row (`step-features-v5`, whose model server inputs are null for sweeps recorded before
-agent-runner-v6, and whose step timings are backfilled from the run's `agent-evidence.json` for
-sweeps recorded before agent-runner-v8, as for replay rows) computed from that run's own
-`live-journal.jsonl`. A record
+(the summary). This module joins every judged truth record, on (run, step), to the feature row
+of the scored pair's feature version computed from that run's own `live-journal.jsonl`: the
+`steps-v1.5` row (`step-features-v3`, whose model server inputs are null for sweeps recorded
+before agent-runner-v6) for every pair but a 57-input one, whose `step-features-v5` row has its
+step timings backfilled from the run's `agent-evidence.json` for sweeps recorded before
+agent-runner-v8, as for steps-v1.7 replay rows. So the step set an 18- or 20-input pair is
+scored on does not depend on step-features-v5's backfill. A record
 whose three truths are all null is unjudged (a root step, or a step with no reference): it is
 returned apart and never feature-joined, so its missing journal is not a refusal. Sweep runs
 have no `experiment.json`, so the per-replay join of `agentwatch_data.replay_rows` is composed
@@ -31,10 +33,12 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 from uuid import UUID
 
+from agentwatch_attribution.inputs import MODEL_INPUTS_V5
 from agentwatch_data.extract import canonical_sha256
 from agentwatch_data.files import file_sha256
 from agentwatch_data.replay_evidence import EVIDENCE_FILE, JOURNAL_FILE
@@ -49,10 +53,11 @@ from agentwatch_data.replay_rows import (
     feature_values,
     joined_feature,
     read_run_evidence,
+    run_feature_rows,
     same_run,
-    timed_feature_rows,
 )
 from agentwatch_data.sweep_truth import TRUTH_FILE, TRUTH_NAMES, TRUTH_SUMMARY_FILE
+from agentwatch_features import FEATURE_VERSION_V3, FEATURE_VERSION_V5
 
 # The `sweep-truth-v2` rule's label version: the rule's name plus the fingerprint of its values
 # and logic (`load_truth_rule().label_version`; a test keeps this equal to it). Truths labelled
@@ -249,8 +254,18 @@ def run_directory(sweep_dir: Path, run_folder: object) -> Path:
     return sweep_dir / relative
 
 
-def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
-    """One run's features and the run its journal records, from its own two files."""
+def rows_feature_version(inputs: Sequence[str]) -> str:
+    """The feature version of the held-out rows a pair with these inputs is scored on:
+    step-features-v5 for the 57 step-features-v5 inputs, step-features-v3 for any other pair
+    (its inputs are all step-features-v3 columns, computed unchanged since)."""
+    return FEATURE_VERSION_V5 if tuple(inputs) == MODEL_INPUTS_V5 else FEATURE_VERSION_V3
+
+
+def run_features(
+    run_dir: Path, feature_version: str = FEATURE_VERSION_V3
+) -> tuple[ReplayFeatures, UUID | None]:
+    """One run's features of `feature_version` and the run its journal records, from its own
+    two files."""
     try:
         evidence = read_run_evidence(run_dir)
         declared = declared_interval_seconds(run_dir, evidence)
@@ -268,7 +283,9 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
             FEATURE_EVIDENCE_UNREADABLE, f"{run_dir.name}: evidence cannot be read: {error}"
         ) from error
     try:
-        computed, filled = timed_feature_rows(journal.events, journal.samples, declared, evidence)
+        computed, backfilled = run_feature_rows(
+            journal.events, journal.samples, declared, evidence, feature_version
+        )
     except ValueError as error:
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
@@ -281,7 +298,8 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=source_sha256,
         invalid_step_ids=frozenset(computed.invalid_step_ids),
-        backfilled_timing_events=filled.filled_events,
+        backfilled_timing_events=backfilled,
+        feature_version=feature_version,
     )
     return features, records[0].run_id if records else None
 
@@ -300,7 +318,9 @@ def is_unjudged(record: dict) -> bool:
     return all(record["truths"][name] is None for name in TRUTH_NAMES)
 
 
-def held_out_rows(truth_dirs: list[Path], sweep_root: Path) -> HeldOutSet:
+def held_out_rows(
+    truth_dirs: list[Path], sweep_root: Path, feature_version: str = FEATURE_VERSION_V3
+) -> HeldOutSet:
     """Joined rows (truth record, feature columns, telemetry_status), refusal counts by code,
     the summaries, and the unjudged records.
 
@@ -308,6 +328,7 @@ def held_out_rows(truth_dirs: list[Path], sweep_root: Path) -> HeldOutSet:
     Unjudged records are set aside before any journal is read, so they neither join nor
     count as refused. Each run's journal is read once. Unacceptable truth files, a sweep
     passed twice and a repeated (run, step) raise HeldOutError before any journal is read.
+    Rows are of `feature_version` (`rows_feature_version` of the scored pair's inputs).
     """
     loaded = [(truth_dir, *load_truths(truth_dir)) for truth_dir in truth_dirs]
     refuse_repeats(loaded)
@@ -326,7 +347,9 @@ def held_out_rows(truth_dirs: list[Path], sweep_root: Path) -> HeldOutSet:
                 by_run.setdefault(record.get("run_folder"), []).append(record)
         for run_folder, run_records in by_run.items():
             try:
-                features, journal_run = run_features(run_directory(sweep_dir, run_folder))
+                features, journal_run = run_features(
+                    run_directory(sweep_dir, run_folder), feature_version
+                )
             except FeatureJoinError as error:
                 refused[error.code] += len(run_records)
                 continue

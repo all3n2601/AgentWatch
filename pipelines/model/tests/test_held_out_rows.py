@@ -17,12 +17,15 @@ from agentwatch_data.sweep_truth import load_truth_rule
 # The synthetic live journals are written by the data tests' fixtures.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "data" / "tests"))
 
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V3, MODEL_INPUTS_V5
+from agentwatch_features.live_v5 import TIMING_FEATURES
 from agentwatch_model.held_out_rows import (
     ACCEPTED_PROTOCOL_SHA256,
     ACCEPTED_TRUTH_LABEL_VERSION,
     HeldOutError,
     held_out_rows,
     load_truths,
+    rows_feature_version,
 )
 from replay_fixtures import live_timing, write_experiment
 
@@ -151,8 +154,48 @@ def test_held_out_rows_carry_the_step_features_v2_counter_features(sweep, tmp_pa
 
 def test_journals_without_counters_give_null_counter_features(sweep):
     rows, _, _, _ = held_out_rows([sweep["truth"]], sweep["root"])
-    # The step-features-v2 and v3 columns; the v5 context columns read other readings.
-    assert all(row[name] is None for row in rows for name in feature_columns()[14:20])
+    assert all(row[name] is None for row in rows for name in feature_columns()[14:])
+
+
+def test_a_pair_is_scored_on_rows_of_its_own_feature_version():
+    assert rows_feature_version(MODEL_INPUTS_V5) == "step-features-v5"
+    assert rows_feature_version(list(MODEL_INPUTS_V5)) == "step-features-v5"
+    for inputs in (MODEL_INPUTS_V3, MODEL_INPUTS_V2, MODEL_INPUTS_V2[:14]):
+        assert rows_feature_version(inputs) == "step-features-v3"
+
+
+def refused_backfill_sweep(sweep, tmp_path) -> None:
+    """Replace the sweep's run with one recorded before agent-runner-v8 whose model call's
+    evidence gives a request tick outside the step: step-features-v5 refuses that step."""
+    synthetic = write_experiment(tmp_path / "timings", live=True, timings="evidence")
+    shutil.rmtree(sweep["run_dir"])
+    shutil.copytree(synthetic / "replays" / "01", sweep["run_dir"])
+    path = sweep["run_dir"] / "agent-evidence.json"
+    evidence = json.loads(path.read_text())
+    evidence["model_calls"][0]["stream_timing"]["request_tick_ns"] = 0
+    path.write_text(json.dumps(evidence))
+
+
+def test_an_earlier_pairs_held_out_steps_do_not_depend_on_the_timing_backfill(sweep, tmp_path):
+    """An 18- or 20-input pair is scored on step-features-v3 rows computed from the journal as
+    recorded, so a step whose step-features-v5 backfill is refused stays in its held-out set."""
+    refused_backfill_sweep(sweep, tmp_path)
+    rows, refused, _, _ = held_out_rows([sweep["truth"]], sweep["root"])
+    assert refused == {}
+    assert [row["step_id"] for row in rows] == list(STEP_SECONDS)
+    assert not set(TIMING_FEATURES) & set(rows[0])  # step-features-v3 rows have none
+
+
+def test_a_57_input_pair_is_scored_on_backfilled_step_features_v5_rows(sweep, tmp_path):
+    refused_backfill_sweep(sweep, tmp_path)
+    rows, refused, _, _ = held_out_rows([sweep["truth"]], sweep["root"], "step-features-v5")
+    assert refused == {"feature_row_missing": 1}
+    assert [row["step_id"] for row in rows] == ["agent-run", "tool-call-1"]
+    assert all(set(TIMING_FEATURES) <= set(row) for row in rows)
+    [tool] = [row for row in rows if row["step_id"] == "tool-call-1"]
+    assert tool["test_subprocess_wall_seconds"] is not None  # backfilled from the evidence
+    # The refused model call never ended live, so the tool call has no earlier step.
+    assert tool["previous_step_gap_seconds"] is None
 
 
 def test_a_timing_mismatch_refuses_only_that_step(sweep):
