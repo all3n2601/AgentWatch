@@ -6,6 +6,7 @@ import {
   STALE_AFTER_DAYS,
   adminKeysView,
   filterKeyRows,
+  sortKeyRows,
   pageOfKeys,
   type AdminKeyView,
   DEFAULT_KEY_FILTERS,
@@ -250,5 +251,33 @@ test("pages hold 25 rows, clamp an out-of-range page, and report the positions s
   assert.deepEqual(
     [none.page, none.pageCount, none.from, none.to],
     [0, 1, 0, 0],
+  );
+});
+
+test("sortKeyRows orders by newest, name or last used, with a never-used key last", () => {
+  const view = adminKeysView(
+    data([
+      row({
+        name: "b",
+        createdAt: "2026-11-02T00:00:00Z",
+        lastUsedAt: daysBefore(5),
+      }),
+      row({ name: "a", createdAt: "2026-11-03T00:00:00Z", lastUsedAt: null }),
+      row({
+        name: "c",
+        createdAt: "2026-11-01T00:00:00Z",
+        lastUsedAt: daysBefore(1),
+      }),
+    ]),
+    AS_OF,
+  );
+  const order = (sort: Parameters<typeof sortKeyRows>[1]) =>
+    sortKeyRows(view.rows, sort).map((key) => key.name);
+  assert.deepEqual(order("newest"), ["a", "b", "c"]);
+  assert.deepEqual(order("name"), ["a", "b", "c"]);
+  assert.deepEqual(order("last_used"), ["c", "b", "a"]);
+  assert.deepEqual(
+    order("enterprise"),
+    view.rows.map((key) => key.name),
   );
 });

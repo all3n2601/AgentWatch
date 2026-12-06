@@ -3646,6 +3646,17 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   workspace pages and the group is absent). `/admin` is now titled "Enterprises". The workspace
   pages themselves are untouched. Verified by `tests/navigation.test.ts` and the admin,
   layout, home-live, accessibility and keyboard Playwright specs (80 of 80 plus the admin specs 45 of 45).
+- [x] Enterprises, Users and SDK keys share one list layout (2026-12-06), taken from the owner's
+  reference screenshot: a joined three-cell summary panel, status or role tabs with counts, a search and
+  filter panel with a sort and quick filters, a Table / Cards switch, and a pager with rows per page
+  (10, 25, 50, 100). Every figure is derived from the rows the worker returned: "Recording" is a last
+  run inside 7 days (an enterprise with no run is "Never recorded", not zero), and "New ..." counts
+  `created_at` per week over the last 12 weeks. The summary pieces are shared with the Overview. The
+  Board view in the reference is not built. The Users role filter became tabs, the SDK keys status filter
+  became tabs, and the summary lists are now regions. Verified by the new `tests/admin-list-page.test.ts`,
+  `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
+  (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
+  specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
 - [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
   `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
   `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%

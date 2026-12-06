@@ -10,6 +10,7 @@ import {
   filterUsers,
   filtersActive,
   pageOfUsers,
+  sortUsers,
   usersView,
 } from "../lib/admin-users-view";
 import type { AdminUser } from "../lib/identity-api";
@@ -208,5 +209,38 @@ test("a page past the end or before the start is clamped, and an empty list has 
   assert.deepEqual(
     [empty.rows.length, empty.page, empty.pageCount, empty.first, empty.last],
     [0, 0, 1, 0, 0],
+  );
+});
+
+test("sortUsers orders by email or by newest and keeps the enterprise order by default", () => {
+  const view = usersView(
+    data([
+      user(1, {
+        email: "zed@example.test",
+        created_at: "2026-12-01T00:00:00Z",
+      }),
+      user(2, {
+        email: "amy@example.test",
+        created_at: "2026-12-03T00:00:00Z",
+        enterprise_id: BIRCH,
+      }),
+      admin(3, "root@example.test"),
+    ]),
+  );
+  const emails = (sort: Parameters<typeof sortUsers>[1]) =>
+    sortUsers(view.rows, sort).map((row) => row.email);
+  assert.deepEqual(emails("email"), [
+    "amy@example.test",
+    "root@example.test",
+    "zed@example.test",
+  ]);
+  assert.deepEqual(emails("newest"), [
+    "amy@example.test",
+    "root@example.test",
+    "zed@example.test",
+  ]);
+  assert.deepEqual(
+    emails("enterprise"),
+    view.rows.map((row) => row.email),
   );
 });

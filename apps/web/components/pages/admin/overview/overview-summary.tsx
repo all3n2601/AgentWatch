@@ -1,9 +1,13 @@
 import { ArrowDown, ArrowUp, Minus } from "lucide-react";
-import type { ReactNode } from "react";
-import { GlassPanel } from "@/components/ui/glass-panel";
 import type { OverviewSummary } from "@/lib/admin-overview-view";
 import { formatCount, formatDecimal, plural } from "@/lib/analysis-format";
-import { cn } from "@/lib/utils";
+import {
+  Legend,
+  Sparkbars,
+  SplitBar,
+  SummaryCell,
+  SummaryPanel,
+} from "../list/summary-parts";
 import { HEALTH_TONES, type HealthTone } from "@/lib/admin-analysis-schema";
 
 /** Short words for each tone in a sentence; the full labels live in the Customer health view. */
@@ -13,27 +17,6 @@ const TONE_WORDS: Record<HealthTone, string> = {
   ok: "Healthy",
   wait: "Waiting",
 };
-const SPARK_HEIGHT_PX = 36;
-
-function SummaryCell({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="min-w-0 space-y-2 px-1 py-3 lg:px-5 lg:py-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold text-ink">{title}</h2>
-        <span className="text-xs text-ink-muted">{aside}</span>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /** Direction by icon and words as well as by number, so colour never carries it alone. */
 function ChangeChip({
@@ -65,52 +48,6 @@ function ChangeChip({
   );
 }
 
-function WeekBars({ weeks }: { weeks: readonly number[] }) {
-  const busiest = Math.max(1, ...weeks);
-  return (
-    <>
-      <span
-        aria-hidden
-        className="flex items-end gap-1"
-        style={{ height: SPARK_HEIGHT_PX }}
-      >
-        {weeks.map((runs, index) => (
-          <i
-            key={index}
-            className="block w-1.5 rounded-sm bg-brand-strong"
-            style={{
-              height: `${Math.max(2, (runs / busiest) * SPARK_HEIGHT_PX)}px`,
-            }}
-          />
-        ))}
-      </span>
-      <span className="sr-only">
-        Runs per week, oldest first: {weeks.map(formatCount).join(", ")}.
-      </span>
-    </>
-  );
-}
-
-function Legend({
-  items,
-}: {
-  items: { label: string; value: number; swatch: string }[];
-}) {
-  return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink-muted">
-      {items.map((item) => (
-        <li key={item.label} className="inline-flex items-center gap-1.5">
-          <i aria-hidden className={cn("size-2.5 rounded-full", item.swatch)} />
-          {item.label}{" "}
-          <strong className="font-semibold text-ink tabular-nums">
-            {formatCount(item.value)}
-          </strong>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** One glass panel, four cells: runs, enterprises, people and what needs attention. */
 export function OverviewSummaryFigures({
   summary,
@@ -121,15 +58,9 @@ export function OverviewSummaryFigures({
     summary.enterpriseCount === 0
       ? null
       : summary.recordingThisWeek / summary.enterpriseCount;
-  const people = summary.activeUsers + summary.openInvites;
   const toReview = summary.tones.help + summary.tones.watch;
   return (
-    <GlassPanel
-      as="section"
-      aria-label="Platform summary"
-      padding="sm"
-      className="grid gap-0 divide-y divide-line lg:grid-cols-4 lg:divide-x lg:divide-y-0"
-    >
+    <SummaryPanel label="Platform summary" columns={4}>
       <SummaryCell title="Runs recorded" aside="this week">
         <div className="flex items-center gap-3">
           <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">
@@ -139,7 +70,10 @@ export function OverviewSummaryFigures({
             percent={summary.runsChangePercent}
             lastWeek={summary.runsLastWeek}
           />
-          <WeekBars weeks={summary.weeklyTotals} />
+          <Sparkbars
+            values={summary.weeklyTotals}
+            label="Runs per week, oldest first"
+          />
         </div>
         <p className="text-[13px] text-ink-muted">
           {formatCount(summary.runsLastWeek)} the week before
@@ -176,18 +110,12 @@ export function OverviewSummaryFigures({
         title="People"
         aside={plural(summary.activeUsers, "active user")}
       >
-        <div
-          aria-hidden
-          className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-line"
-        >
-          <div
-            className="bg-brand-strong"
-            style={{
-              width: `${people === 0 ? 0 : (summary.activeUsers / people) * 100}%`,
-            }}
-          />
-          <div className="flex-1 bg-warning-solid" />
-        </div>
+        <SplitBar
+          segments={[
+            { value: summary.activeUsers, swatch: "bg-brand-strong" },
+            { value: summary.openInvites, swatch: "bg-warning-solid" },
+          ]}
+        />
         <Legend
           items={[
             {
@@ -216,6 +144,6 @@ export function OverviewSummaryFigures({
           Listed below, with a link to each one.
         </p>
       </SummaryCell>
-    </GlassPanel>
+    </SummaryPanel>
   );
 }

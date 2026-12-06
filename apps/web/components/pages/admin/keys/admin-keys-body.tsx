@@ -1,35 +1,66 @@
 import { EmptyState, UnavailableState } from "@/components/widgets/state-views";
 import { loadAdminKeysView } from "@/lib/admin-keys-server";
 import { STALE_AFTER_DAYS, type AdminKeysView } from "@/lib/admin-keys-view";
+import { NEW_WEEKS, weeklyCounts } from "@/lib/admin-weekly-counts";
 import { formatCount, plural } from "@/lib/analysis-format";
 import { AdminAlert } from "../admin-alert";
-import { AdminSection } from "../admin-section";
-import { FigureGrid, type Figure } from "../analysis/analysis-parts";
+import {
+  BigFigure,
+  Legend,
+  Sparkbars,
+  SplitBar,
+  SummaryCell,
+  SummaryPanel,
+} from "../list/summary-parts";
 import { AdminKeysBrowser } from "./admin-keys-browser";
 
-export function keyFigures({ totals }: AdminKeysView): Figure[] {
-  return [
-    {
-      id: "active",
-      value: formatCount(totals.active),
-      label: totals.active === 1 ? "active SDK key" : "active SDK keys",
-    },
-    {
-      id: "never-used",
-      value: formatCount(totals.neverUsed),
-      label: "active keys never used",
-    },
-    {
-      id: "idle",
-      value: formatCount(totals.idle),
-      label: `active keys last used ${STALE_AFTER_DAYS} or more days ago`,
-    },
-    {
-      id: "revoked",
-      value: formatCount(totals.revoked),
-      label: totals.revoked === 1 ? "revoked key" : "revoked keys",
-    },
+function KeysSummary({ view, asOf }: { view: AdminKeysView; asOf: string }) {
+  const { totals } = view;
+  const created = weeklyCounts(
+    view.rows.map((row) => row.createdAt),
+    asOf,
+  );
+  const status = [
+    { label: "Active", value: totals.active, swatch: "bg-brand-strong" },
+    { label: "Revoked", value: totals.revoked, swatch: "bg-danger-solid" },
   ];
+  const usage = [
+    {
+      label: "In use",
+      value: totals.active - totals.stale,
+      swatch: "bg-brand-strong",
+    },
+    {
+      label: `Idle ${STALE_AFTER_DAYS}+ days`,
+      value: totals.idle,
+      swatch: "bg-warning-solid",
+    },
+    { label: "Never used", value: totals.neverUsed, swatch: "bg-ink-subtle" },
+  ];
+  return (
+    <SummaryPanel label="SDK key summary" columns={3}>
+      <SummaryCell
+        title="SDK keys"
+        aside={`${formatCount(totals.active + totals.revoked)} in total`}
+      >
+        <SplitBar segments={status} />
+        <Legend items={status} />
+      </SummaryCell>
+      <SummaryCell title="Usage" aside="active keys">
+        <SplitBar segments={usage} />
+        <Legend items={usage} />
+      </SummaryCell>
+      <SummaryCell title="New keys" aside={`last ${NEW_WEEKS} weeks`}>
+        <div className="flex items-center justify-between gap-3">
+          <BigFigure value={formatCount(created.total)} caption="created" />
+          <Sparkbars
+            values={created.weeks}
+            label="Keys created per week, oldest first"
+          />
+        </div>
+      </SummaryCell>
+    </SummaryPanel>
+  );
 }
 
 /** Names the enterprises whose keys could not be read and says they are not in the figures. */
@@ -64,31 +95,39 @@ export async function AdminKeysBody() {
       />
     );
   const view = result.data;
+  const asOf = new Date().toISOString();
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
-        <FigureGrid figures={keyFigures(view)} label="SDK key summary" />
-        {view.unreadable.length > 0 && <UnreadableKeys view={view} />}
-        {!view.creatorsResolved && <CreatorsUnknown />}
-      </div>
-      <AdminSection
-        id="all-keys"
-        title="All SDK keys"
-        description={`Visible prefixes only; a key's secret is shown once, when it is created, and is never listed. Stale means an active key that was never used or was last used ${STALE_AFTER_DAYS} or more days ago.`}
-      >
-        {view.rows.length === 0 ? (
-          <EmptyState
-            title="No SDK keys yet"
-            detail={
-              view.unreadable.length > 0
-                ? "None of the enterprises that could be read has a key."
-                : "Members create keys from their Settings page."
-            }
+      <KeysSummary view={view} asOf={asOf} />
+      {(view.unreadable.length > 0 || !view.creatorsResolved) && (
+        <div className="space-y-2">
+          {view.unreadable.length > 0 && <UnreadableKeys view={view} />}
+          {!view.creatorsResolved && <CreatorsUnknown />}
+        </div>
+      )}
+      {view.rows.length === 0 ? (
+        <EmptyState
+          title="No SDK keys yet"
+          detail={
+            view.unreadable.length > 0
+              ? "None of the enterprises that could be read has a key."
+              : "Members create keys from their Settings page."
+          }
+        />
+      ) : (
+        <>
+          <p className="text-[13px] text-ink-muted">
+            Visible prefixes only; a key&apos;s secret is shown once, when it is
+            created, and is never listed. Stale means an active key that was
+            never used or was last used {STALE_AFTER_DAYS} or more days ago.
+          </p>
+          <AdminKeysBrowser
+            rows={view.rows}
+            totals={view.totals}
+            enterprises={view.enterprises}
           />
-        ) : (
-          <AdminKeysBrowser rows={view.rows} enterprises={view.enterprises} />
-        )}
-      </AdminSection>
+        </>
+      )}
     </div>
   );
 }

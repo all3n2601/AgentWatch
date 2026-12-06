@@ -16,7 +16,12 @@ export const metadata: Metadata = {
 
 /** The users and their summary; read after the page shell is sent. */
 async function UsersPageBody() {
-  return <UsersBody result={await loadAdminUsers()} />;
+  return (
+    <UsersBody
+      result={await loadAdminUsers()}
+      asOf={new Date().toISOString()}
+    />
+  );
 }
 
 export default async function AdminUsersPage() {

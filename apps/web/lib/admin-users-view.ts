@@ -129,6 +129,32 @@ export function usersView(data: AdminUsersData): UsersView {
   };
 }
 
+export type UserSort = "enterprise" | "email" | "newest";
+
+export const USER_SORT_LABEL: Record<UserSort, string> = {
+  enterprise: "Enterprise, then email",
+  email: "Email A to Z",
+  newest: "Newest first",
+};
+
+/** `rows` in the chosen order. "enterprise" is the order `usersView` already returns. */
+export function sortUsers(
+  rows: readonly UserListRow[],
+  sort: UserSort,
+): UserListRow[] {
+  const ordered = [...rows];
+  if (sort === "email")
+    return ordered.sort(
+      (a, b) => byText(a.email, b.email) || a.userId.localeCompare(b.userId),
+    );
+  if (sort === "newest")
+    return ordered.sort(
+      (a, b) =>
+        Date.parse(b.createdAt) - Date.parse(a.createdAt) || compareRows(a, b),
+    );
+  return ordered.sort(compareRows);
+}
+
 export type UserFilters = {
   /** Matched anywhere in the email, ignoring case and surrounding spaces. */
   query: string;

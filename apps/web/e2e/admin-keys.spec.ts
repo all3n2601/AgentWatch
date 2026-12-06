@@ -76,10 +76,11 @@ test("an admin opens SDK keys from the sub-navigation and sees each key by prefi
     mainNavigation(page).getByRole("link", { name: "SDK keys" }),
   ).toHaveAttribute("aria-current", "page");
 
-  const summary = page.getByRole("list", { name: "SDK key summary" });
-  await expect(summary).toContainText("2active SDK keys");
-  await expect(summary).toContainText("2active keys never used");
-  await expect(summary).toContainText("1revoked key");
+  const summary = page.getByRole("region", { name: "SDK key summary" });
+  await expect(summary).toContainText("3 in total");
+  await expect(summary).toContainText("Active 2");
+  await expect(summary).toContainText("Never used 2");
+  await expect(summary).toContainText("Revoked 1");
 
   const table = page.getByRole("region", { name: /SDK keys table/ });
   const ci = table.getByRole("row", { name: /ci-pipeline/ });
@@ -112,13 +113,11 @@ test("search and filters narrow the table and the page says when nothing matches
   await expect(table.getByRole("row")).toHaveCount(2);
 
   await page.getByLabel("Search keys by name or prefix").fill("");
-  await page.getByRole("combobox", { name: "Status" }).click();
-  await page.getByRole("option", { name: "Revoked" }).click();
+  await page.getByRole("tab", { name: /^Revoked/ }).click();
   await expect(table.getByRole("row")).toHaveCount(2);
   await expect(table.getByRole("row", { name: /old-key/ })).toBeVisible();
 
-  await page.getByRole("combobox", { name: "Status" }).click();
-  await page.getByRole("option", { name: "All statuses" }).click();
+  await page.getByRole("tab", { name: /^All/ }).click();
   await page.getByRole("combobox", { name: "Enterprise" }).click();
   await page.getByRole("option", { name: "Acme" }).click();
   await expect(table.getByRole("row")).toHaveCount(2);
@@ -157,8 +156,44 @@ test("a platform with no keys says so rather than showing an empty table", async
     page.getByRole("region", { name: /SDK keys table/ }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("list", { name: "SDK key summary" }),
-  ).toContainText("0active SDK keys");
+    page.getByRole("region", { name: "SDK key summary" }),
+  ).toContainText("Active 0");
+});
+
+test("the status tabs, the sort and the cards view show the same keys", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  await seedKeys(browser, baseUrlOf(testInfo), request);
+  await signInAsAdmin(page);
+  await page.goto("/admin/keys");
+  const table = page.getByRole("region", { name: /SDK keys table/ });
+
+  await expect(page.getByRole("tab", { name: /^All/ })).toContainText("3");
+  await expect(page.getByRole("tab", { name: /^Active/ })).toContainText("2");
+  await expect(page.getByRole("tab", { name: /^Stale/ })).toContainText("2");
+  await expect(page.getByRole("tab", { name: /^Revoked/ })).toContainText("1");
+  await page.getByRole("tab", { name: /^Stale/ }).click();
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await page.getByRole("tab", { name: /^All/ }).click();
+
+  await page.getByRole("combobox", { name: "Sort by" }).click();
+  await page.getByRole("option", { name: "Name A to Z" }).click();
+  const names = await table.getByRole("rowheader").allInnerTexts();
+  expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+
+  await page.getByRole("button", { name: "Cards" }).click();
+  await expect(
+    page.getByRole("region", { name: /SDK keys table/ }),
+  ).toHaveCount(0);
+  const cards = page.getByRole("list", { name: "SDK key cards" });
+  await expect(cards.getByRole("listitem")).toHaveCount(3);
+  const old = cards.getByRole("listitem").filter({ hasText: "old-key" });
+  await expect(old).toContainText("Revoked");
+  await expect(old).toContainText("Birch Labs");
+  await expect(old).toContainText("aw_live_TEST_");
+  await expect(page.locator("body")).not.toContainText("xxxxxxxx");
 });
 
 test("a member cannot open the SDK keys page", async ({

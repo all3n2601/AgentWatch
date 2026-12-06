@@ -76,9 +76,10 @@ test("an admin opens Users from the sub-navigation and sees every user with thei
     mainNavigation(page).getByRole("link", { name: "Users" }),
   ).toHaveAttribute("aria-current", "page");
 
-  const totals = page.getByRole("list", { name: "User totals" });
-  await expect(totals).toContainText("3");
-  await expect(totals).toContainText("platform admins");
+  const summary = page.getByRole("region", { name: "User summary" });
+  await expect(summary).toContainText("3 in total");
+  await expect(summary).toContainText("Platform admins 1");
+  await expect(summary).toContainText("Members 2");
 
   const table = usersTable(page);
   await expect(
@@ -93,7 +94,10 @@ test("an admin opens Users from the sub-navigation and sees every user with thei
   await expect(table.getByRole("row", { name: new RegExp(BO) })).toContainText(
     "Active",
   );
-  await expect(page.getByText("3 users")).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "3 users" }),
+  ).toBeVisible();
+  await expect(page.getByText("1–3 of 3 users")).toBeVisible();
 });
 
 test("search and filters narrow the list, and clearing them restores it", async ({
@@ -126,9 +130,68 @@ test("search and filters narrow the list, and clearing them restores it", async 
 
   await page.getByRole("combobox", { name: "Enterprise" }).click();
   await page.getByRole("option", { name: "Platform" }).click();
-  await page.getByRole("combobox", { name: "Role" }).click();
-  await page.getByRole("option", { name: "Member" }).click();
+  await page.getByRole("tab", { name: /^Members/ }).click();
   await expect(page.getByText("No users match these filters")).toBeVisible();
+});
+
+test("the role tabs, the sort and the cards view show the same users", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  await seedUsers(browser, request, String(testInfo.project.use.baseURL));
+  await signInAsAdmin(page);
+  await page.goto("/admin/users");
+  const table = usersTable(page);
+
+  await expect(page.getByRole("tab", { name: /^All/ })).toContainText("3");
+  await expect(page.getByRole("tab", { name: /^Members/ })).toContainText("2");
+  await page.getByRole("tab", { name: /^Platform admins/ }).click();
+  await expect(
+    table.getByRole("row", { name: new RegExp(SEEDED_ADMIN.email) }),
+  ).toBeVisible();
+  await expect(table.getByRole("row", { name: new RegExp(ADA) })).toHaveCount(
+    0,
+  );
+  await page.getByRole("tab", { name: /^All/ }).click();
+
+  await page.getByRole("combobox", { name: "Sort by" }).click();
+  await page.getByRole("option", { name: "Email A to Z" }).click();
+  const emails = await table.getByRole("rowheader").allInnerTexts();
+  expect(emails).toEqual([...emails].sort((a, b) => a.localeCompare(b)));
+
+  await page.getByRole("button", { name: "Cards" }).click();
+  await expect(page.getByRole("region", { name: /^Users table/ })).toHaveCount(
+    0,
+  );
+  const cards = page.getByRole("list", { name: "User cards" });
+  await expect(cards.getByRole("listitem")).toHaveCount(3);
+  await expect(
+    cards.getByRole("listitem").filter({ hasText: BO }),
+  ).toContainText("Birch Labs");
+  await page.getByRole("button", { name: "Table" }).click();
+  await expect(usersTable(page)).toBeVisible();
+});
+
+test("rows per page changes how many users show and the pager names the range", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  await seedUsers(browser, request, String(testInfo.project.use.baseURL));
+  await signInAsAdmin(page);
+  await page.goto("/admin/users");
+  await page.getByRole("combobox", { name: "Rows per page" }).click();
+  await page.getByRole("option", { name: "10", exact: true }).click();
+  await expect(page.getByText("1–3 of 3 users")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Previous page" }),
+  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Page 1" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 });
 
 test("Manage opens the user's enterprise page, where deactivate and reset live", async ({

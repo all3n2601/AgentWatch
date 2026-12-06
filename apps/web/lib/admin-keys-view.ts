@@ -129,6 +129,43 @@ export function adminKeysView(
   };
 }
 
+export type KeySort = "enterprise" | "newest" | "last_used" | "name";
+
+export const KEY_SORT_LABEL: Record<KeySort, string> = {
+  enterprise: "Enterprise, then newest",
+  newest: "Newest first",
+  last_used: "Used most recently",
+  name: "Name A to Z",
+};
+
+const lastUsedMs = (row: AdminKeyView) =>
+  row.lastUsedAt === null ? -Infinity : Date.parse(row.lastUsedAt);
+
+/** `rows` in the chosen order. "enterprise" is the order `adminKeysView` already returns. */
+export function sortKeyRows(
+  rows: readonly AdminKeyView[],
+  sort: KeySort,
+): AdminKeyView[] {
+  const ordered = [...rows];
+  const tie = (a: AdminKeyView, b: AdminKeyView) =>
+    byText(a.enterpriseName, b.enterpriseName) ||
+    a.enterpriseId.localeCompare(b.enterpriseId) ||
+    newestFirst(a, b);
+  if (sort === "newest")
+    return ordered.sort((a, b) => newestFirst(a, b) || tie(a, b));
+  if (sort === "name")
+    return ordered.sort((a, b) => byText(a.name, b.name) || tie(a, b));
+  if (sort === "last_used")
+    // A key never used has no time and sorts last.
+    return ordered.sort((a, b) => {
+      const first = lastUsedMs(a);
+      const second = lastUsedMs(b);
+      if (first === second) return tie(a, b);
+      return second > first ? 1 : -1;
+    });
+  return ordered.sort(tie);
+}
+
 export type KeyFilters = {
   query: string;
   /** An enterprise id, or "all". */
