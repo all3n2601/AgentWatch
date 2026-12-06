@@ -198,7 +198,7 @@ def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
     assert passed["outcome"] == "pass", passed.get("reason")
     assert passed["missing"] == [] and passed["undeclared_files"] == []
     # The verdicts overhead-evidence-v5 accepted for eval-contract-v5 are given but not counted.
-    v5_files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
+    v5_files = sorted(COMMITTED_VERDICTS / name for name in V5_ACCEPTED)
     assert len(v5_files) == 3
     given = overhead_gate(contract, selection, v5_files)
     assert given["outcome"] == "not_evaluated"
