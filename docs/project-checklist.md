@@ -3667,6 +3667,17 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `tests/admin-overview-view.test.ts` (858 unit tests) and a new step in `e2e/admin-overview.spec.ts`;
   `auth-chromium` and `auth-layout-*` for the Overview and layout specs 146 of 146 with the
   accessibility scan. Not verified: the charts in dark mode in a browser, and with a screen reader.
+- [x] Health and the three lists have more charts, added beside the existing ones (2026-12-06, ADR 0023):
+  Enterprises ("New enterprises per week", "When enterprises last recorded a run"), Users ("New users
+  per week", "Users per enterprise"), SDK keys ("New keys per week", "When active keys were last used"),
+  Health: Enterprises ("Companies by status" donut, "Time from creation to first run", "Companies
+  recording each week") and Health: Our stack ("Last 7 days, hour by hour"). Bars print their values and
+  every chart's numbers are also written out for a screen reader; the sparkline bars in the lists'
+  summary cells were dropped because the new weekly charts replace them. No existing Server load or
+  Customer health chart was changed. A company with no run, a key never used and an enterprise that
+  never recorded are their own bars, never zero-length waits. Verified by `tests/admin-chart-data.test.ts`,
+  `tests/admin-chart-options.test.ts` and chart steps in the four admin Playwright specs. Not verified:
+  with a screen reader, and in dark mode on these pages.
 - [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
   (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
   that gives every request the scripted worker's synthetic admin session and redirects `/login` to the

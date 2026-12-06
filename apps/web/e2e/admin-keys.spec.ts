@@ -234,3 +234,31 @@ test("at 390 pixels the table scrolls inside its region and the page does not sc
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("the charts show new keys per week and when active keys were last used", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  await seedKeys(browser, baseUrlOf(testInfo), request);
+  await signInAsAdmin(page);
+  await page.goto("/admin/keys");
+
+  for (const name of ["New keys per week", "When active keys were last used"]) {
+    const region = page.getByRole("region", { name, exact: true });
+    await expect(region.getByRole("img").first()).toHaveAttribute(
+      "data-chart-ready",
+      "true",
+    );
+  }
+  // The scripted worker never records a key as used; the revoked key is not counted.
+  await expect(
+    page.getByRole("region", {
+      name: "When active keys were last used",
+      exact: true,
+    }),
+  ).toContainText("Never used: 2");
+  await expect(
+    page.getByRole("region", { name: "New keys per week", exact: true }),
+  ).toContainText(/: 3\.$/);
+});

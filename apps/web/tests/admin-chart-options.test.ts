@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activityHeatmapOption,
+  barsOption,
+  donutOption,
   escapeHtml,
+  hourlyAreaOption,
   outcomesOption,
   weeklyRunsOption,
 } from "../lib/admin-chart-options";
@@ -181,4 +184,59 @@ test("the heatmap tooltip escapes an enterprise name and a week label, so markup
     /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;&amp;&#39;/,
   );
   assert.equal(escapeHtml("a<b>&\"'"), "a&lt;b&gt;&amp;&quot;&#39;");
+});
+
+test("bars print each value, point horizontal bars down the side and draw the last bar neutral on request", () => {
+  const items = [
+    { label: "Today", value: 3 },
+    { label: "Never used", value: 1 },
+  ];
+  const vertical = barsOption({ items, neutralLast: true }, theme) as Loose;
+  assert.deepEqual(vertical.xAxis.data, ["Today", "Never used"]);
+  assert.equal(vertical.series[0].label.show, true);
+  assert.equal(vertical.series[0].data[0].itemStyle.color, theme.brand);
+  assert.equal(vertical.series[0].data[1].itemStyle.color, theme.series[5]);
+  const horizontal = barsOption({ items, horizontal: true }, theme) as Loose;
+  assert.deepEqual(horizontal.yAxis.data, ["Today", "Never used"]);
+  assert.equal(horizontal.yAxis.inverse, true);
+  assert.equal(horizontal.series[0].data[1].itemStyle.color, theme.brand);
+});
+
+test("the donut gives each slice its tone colour and writes the count beside its name", () => {
+  const option = donutOption(
+    [
+      { label: "Needs help now", value: 2, tone: "danger" },
+      { label: "Healthy", value: 5, tone: "success" },
+    ],
+    theme,
+  ) as Loose;
+  assert.deepEqual(
+    option.series[0].data.map((d: Loose) => [
+      d.name,
+      d.value,
+      d.itemStyle.color,
+    ]),
+    [
+      ["Needs help now", 2, theme.danger],
+      ["Healthy", 5, theme.success],
+    ],
+  );
+  assert.equal(option.legend.formatter("Healthy"), "Healthy   5");
+  assert.equal(option.legend.formatter("Unknown"), "Unknown   0");
+});
+
+test("the hourly line plots every hour, including hours with nothing, over a time axis", () => {
+  const volume = {
+    points: [
+      [Date.parse("2026-12-06T10:00:00Z"), 0],
+      [Date.parse("2026-12-06T11:00:00Z"), 40],
+    ] as [number, number][],
+    total: 40,
+    peak: { at: Date.parse("2026-12-06T11:00:00Z"), records: 40 },
+    hours: 2,
+  };
+  const option = hourlyAreaOption(volume, theme) as Loose;
+  assert.equal(option.xAxis.type, "time");
+  assert.deepEqual(option.series[0].data, volume.points);
+  assert.equal(option.tooltip.valueFormatter(1234), "1,234 records");
 });

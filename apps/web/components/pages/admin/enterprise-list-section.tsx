@@ -6,13 +6,19 @@ import {
   enterpriseListTotals,
   type EnterpriseListTotals,
 } from "@/lib/admin-enterprise-list-view";
+import {
+  labelled,
+  recencyBuckets,
+  weekEndingLabels,
+} from "@/lib/admin-chart-data";
 import { NEW_WEEKS, weeklyCounts } from "@/lib/admin-weekly-counts";
 import { formatCount } from "@/lib/analysis-format";
+import { BarsChart } from "@/components/charts/admin-charts";
+import { ChartPanel, summaryOf } from "./chart-panel";
 import { EnterpriseBrowser } from "./enterprise-browser";
 import {
   BigFigure,
   Legend,
-  Sparkbars,
   SplitBar,
   SummaryCell,
   SummaryPanel,
@@ -57,10 +63,6 @@ function EnterpriseSummary({
       <SummaryCell title="New enterprises" aside={`last ${NEW_WEEKS} weeks`}>
         <div className="flex items-center justify-between gap-3">
           <BigFigure value={formatCount(created.total)} caption="created" />
-          <Sparkbars
-            values={created.weeks}
-            label="Enterprises created per week, oldest first"
-          />
         </div>
       </SummaryCell>
     </SummaryPanel>
@@ -87,15 +89,42 @@ export async function EnterpriseListSection() {
   const asOf = new Date().toISOString();
   const rows = enterpriseListRows(result.data, asOf);
   const totals = enterpriseListTotals(rows);
+  const created = weeklyCounts(
+    result.data.map((row) => row.createdAt),
+    asOf,
+  );
+  const perWeek = labelled(weekEndingLabels(asOf, NEW_WEEKS), created.weeks);
+  const recency = recencyBuckets(result.data, asOf);
   return (
     <div className="space-y-4">
-      <EnterpriseSummary
-        totals={totals}
-        created={weeklyCounts(
-          result.data.map((row) => row.createdAt),
-          asOf,
-        )}
-      />
+      <EnterpriseSummary totals={totals} created={created} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <ChartPanel
+          id="enterprises-new-chart"
+          title="New enterprises per week"
+          note="Created in each of the last 12 weeks, the newest on the right."
+          summary={`New enterprises per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
+        >
+          <BarsChart
+            label="New enterprises per week"
+            items={perWeek}
+            height={150}
+          />
+        </ChartPanel>
+        <ChartPanel
+          id="enterprises-recency-chart"
+          title="When enterprises last recorded a run"
+          note="Every enterprise once, by how long ago its newest run was. An enterprise with no run is its own bar."
+          summary={`Enterprises by when they last recorded a run: ${summaryOf(recency)}.`}
+        >
+          <BarsChart
+            label="Enterprises by time since their last run"
+            items={recency}
+            neutralLast
+            height={150}
+          />
+        </ChartPanel>
+      </div>
       <EnterpriseBrowser rows={rows} totals={totals} />
     </div>
   );

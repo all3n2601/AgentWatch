@@ -306,3 +306,34 @@ test("when the worker's database is unreachable Our stack says so and the page s
     ),
   ).toBeVisible();
 });
+
+test("Health draws a chart on each Enterprises tab and one for the last seven days of our stack", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/health");
+  const ready = async (name: string) => {
+    const region = page.getByRole("region", { name, exact: true });
+    await expect(region.getByRole("img").first()).toHaveAttribute(
+      "data-chart-ready",
+      "true",
+    );
+    return region;
+  };
+  const status = await ready("Companies by status");
+  await expect(status).toContainText("Needs help now: 2");
+
+  await page.getByRole("tab", { name: "Journeys" }).click();
+  const first = await ready("Time from creation to first run");
+  await expect(first).toContainText("No run yet");
+
+  await page.getByRole("tab", { name: "Activity" }).click();
+  const recording = await ready("Companies recording each week");
+  await expect(recording).toContainText("Companies with a run, by week");
+
+  await page.goto("/admin/load");
+  const hourly = await ready("Last 7 days, hour by hour");
+  await expect(hourly).toContainText(
+    /records were stored in the last 168 hours/,
+  );
+});

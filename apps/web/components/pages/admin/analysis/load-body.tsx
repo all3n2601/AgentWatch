@@ -4,6 +4,7 @@ import type { ServerLoad } from "@/lib/admin-analysis-schema";
 import { plural } from "@/lib/analysis-format";
 import { serverLoadView } from "@/lib/server-load-view";
 import { Answer } from "./analysis-parts";
+import { HourlyPanel } from "../stack/hourly-panel";
 import { OverTime, SendersAndBursts, Storage } from "./load-views";
 
 /** The Server load tabs, led by the one-sentence answer and the volume-not-strain caveat. */
@@ -38,7 +39,16 @@ export function LoadBody({
         </div>
       }
       tabs={[
-        { id: "time", label: "Over time", content: <OverTime view={view} /> },
+        {
+          id: "time",
+          label: "Over time",
+          content: (
+            <div className="space-y-4">
+              <HourlyPanel load={load} />
+              <OverTime view={view} />
+            </div>
+          ),
+        },
         {
           id: "senders",
           label: "Senders and bursts",

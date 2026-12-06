@@ -5,6 +5,11 @@ import { formatCount } from "@/lib/analysis-format";
 import { healthView } from "@/lib/customer-health-view";
 import { Answer } from "./analysis-parts";
 import {
+  RecordingPerWeekPanel,
+  StatusMixPanel,
+  TimeToFirstRunPanel,
+} from "./health-charts";
+import {
   ActivityTable,
   JourneyViews,
   RulesList,
@@ -38,17 +43,32 @@ export function HealthBody({
           id: "status",
           label: "Who needs help",
           badge: formatCount(view.counts.help),
-          content: <StatusTable view={view} />,
+          content: (
+            <div className="space-y-4">
+              <StatusMixPanel counts={view.counts} />
+              <StatusTable view={view} />
+            </div>
+          ),
         },
         {
           id: "journey",
           label: "Journeys",
-          content: <JourneyViews view={view} />,
+          content: (
+            <div className="space-y-4">
+              <TimeToFirstRunPanel health={health} />
+              <JourneyViews view={view} />
+            </div>
+          ),
         },
         {
           id: "activity",
           label: "Activity",
-          content: <ActivityTable view={view} />,
+          content: (
+            <div className="space-y-4">
+              <RecordingPerWeekPanel health={health} />
+              <ActivityTable view={view} />
+            </div>
+          ),
         },
         {
           id: "rules",

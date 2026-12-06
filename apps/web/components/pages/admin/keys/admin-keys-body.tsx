@@ -1,13 +1,19 @@
 import { EmptyState, UnavailableState } from "@/components/widgets/state-views";
 import { loadAdminKeysView } from "@/lib/admin-keys-server";
 import { STALE_AFTER_DAYS, type AdminKeysView } from "@/lib/admin-keys-view";
+import {
+  keyUsageBuckets,
+  labelled,
+  weekEndingLabels,
+} from "@/lib/admin-chart-data";
 import { NEW_WEEKS, weeklyCounts } from "@/lib/admin-weekly-counts";
+import { BarsChart } from "@/components/charts/admin-charts";
+import { ChartPanel, summaryOf } from "../chart-panel";
 import { formatCount, plural } from "@/lib/analysis-format";
 import { AdminAlert } from "../admin-alert";
 import {
   BigFigure,
   Legend,
-  Sparkbars,
   SplitBar,
   SummaryCell,
   SummaryPanel,
@@ -53,10 +59,6 @@ function KeysSummary({ view, asOf }: { view: AdminKeysView; asOf: string }) {
       <SummaryCell title="New keys" aside={`last ${NEW_WEEKS} weeks`}>
         <div className="flex items-center justify-between gap-3">
           <BigFigure value={formatCount(created.total)} caption="created" />
-          <Sparkbars
-            values={created.weeks}
-            label="Keys created per week, oldest first"
-          />
         </div>
       </SummaryCell>
     </SummaryPanel>
@@ -96,9 +98,42 @@ export async function AdminKeysBody() {
     );
   const view = result.data;
   const asOf = new Date().toISOString();
+  const perWeek = labelled(
+    weekEndingLabels(asOf, NEW_WEEKS),
+    weeklyCounts(
+      view.rows.map((row) => row.createdAt),
+      asOf,
+    ).weeks,
+  );
+  const usage = keyUsageBuckets(view.rows, asOf);
   return (
     <div className="space-y-4">
       <KeysSummary view={view} asOf={asOf} />
+      {view.rows.length > 0 && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <ChartPanel
+            id="keys-new-chart"
+            title="New keys per week"
+            note="Keys created in each of the last 12 weeks, the newest on the right."
+            summary={`New keys per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
+          >
+            <BarsChart label="New keys per week" items={perWeek} height={150} />
+          </ChartPanel>
+          <ChartPanel
+            id="keys-usage-chart"
+            title="When active keys were last used"
+            note="Active keys only, by how long ago the worker last saw each used. A key never used is its own bar."
+            summary={`Active keys by when they were last used: ${summaryOf(usage)}.`}
+          >
+            <BarsChart
+              label="Active keys by time since last use"
+              items={usage}
+              neutralLast
+              height={150}
+            />
+          </ChartPanel>
+        </div>
+      )}
       {(view.unreadable.length > 0 || !view.creatorsResolved) && (
         <div className="space-y-2">
           {view.unreadable.length > 0 && <UnreadableKeys view={view} />}

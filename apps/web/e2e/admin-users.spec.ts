@@ -258,3 +258,30 @@ test("at 390 pixels the table scrolls inside its region and the page does not", 
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("the charts show new users per week and users per enterprise, with the numbers as text", async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  await seedUsers(browser, request, String(testInfo.project.use.baseURL));
+  await signInAsAdmin(page);
+  await page.goto("/admin/users");
+
+  for (const name of ["New users per week", "Users per enterprise"]) {
+    const region = page.getByRole("region", { name, exact: true });
+    await expect(region.getByRole("img").first()).toHaveAttribute(
+      "data-chart-ready",
+      "true",
+    );
+  }
+  const perEnterprise = page.getByRole("region", {
+    name: "Users per enterprise",
+    exact: true,
+  });
+  await expect(perEnterprise).toContainText("Acme Research: 1");
+  await expect(perEnterprise).toContainText("Birch Labs: 1");
+  await expect(
+    page.getByRole("region", { name: "New users per week", exact: true }),
+  ).toContainText(/: 3\.$/);
+});

@@ -140,3 +140,34 @@ test("at 390 pixels the cards stack and the page does not scroll sideways", asyn
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("the charts show new enterprises per week and when each last recorded, with the numbers as text", async ({
+  page,
+  request,
+}) => {
+  await seedList(request);
+  await signInAsAdmin(page);
+  await page.goto("/admin");
+
+  const created = page.getByRole("region", {
+    name: "New enterprises per week",
+    exact: true,
+  });
+  await expect(created.getByRole("img").first()).toHaveAttribute(
+    "data-chart-ready",
+    "true",
+  );
+  // All three enterprises were created just now, so the newest week holds them.
+  await expect(created).toContainText(/New enterprises per week, oldest first/);
+  await expect(created).toContainText(/: 3\.$/);
+
+  const recency = page.getByRole("region", {
+    name: "When enterprises last recorded a run",
+    exact: true,
+  });
+  await expect(recency.getByRole("img").first()).toHaveAttribute(
+    "data-chart-ready",
+    "true",
+  );
+  await expect(recency).toContainText("Never recorded: 3");
+});

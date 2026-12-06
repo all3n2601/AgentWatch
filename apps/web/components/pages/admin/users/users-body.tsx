@@ -2,14 +2,20 @@ import { EmptyState, UnavailableState } from "@/components/widgets/state-views";
 import type { Loaded } from "@/lib/admin-data";
 import type { AdminUsersData } from "@/lib/admin-users-data";
 import { usersView, type UsersTotals } from "@/lib/admin-users-view";
+import {
+  labelled,
+  usersPerEnterprise,
+  weekEndingLabels,
+} from "@/lib/admin-chart-data";
 import { NEW_WEEKS, weeklyCounts } from "@/lib/admin-weekly-counts";
+import { BarsChart } from "@/components/charts/admin-charts";
+import { ChartPanel, summaryOf } from "../chart-panel";
 import { formatCount } from "@/lib/analysis-format";
 import { AdminAlert } from "../admin-alert";
 import { AdminSection } from "../admin-section";
 import {
   BigFigure,
   Legend,
-  Sparkbars,
   SplitBar,
   SummaryCell,
   SummaryPanel,
@@ -55,10 +61,6 @@ function UsersSummary({
       <SummaryCell title="New users" aside={`last ${NEW_WEEKS} weeks`}>
         <div className="flex items-center justify-between gap-3">
           <BigFigure value={formatCount(created.total)} caption="joined" />
-          <Sparkbars
-            values={created.weeks}
-            label="Users created per week, oldest first"
-          />
         </div>
       </SummaryCell>
     </SummaryPanel>
@@ -87,6 +89,12 @@ export function UsersBody({
       </AdminSection>
     );
   const view = usersView(result.data);
+  const created = weeklyCounts(
+    view.rows.map((row) => row.createdAt),
+    asOf,
+  );
+  const perWeek = labelled(weekEndingLabels(asOf, NEW_WEEKS), created.weeks);
+  const perEnterprise = usersPerEnterprise(view.rows);
   if (view.rows.length === 0)
     return (
       <AdminSection id="users-list" title="All users">
@@ -98,13 +106,34 @@ export function UsersBody({
     );
   return (
     <div className="space-y-4">
-      <UsersSummary
-        totals={view.totals}
-        created={weeklyCounts(
-          view.rows.map((row) => row.createdAt),
-          asOf,
-        )}
-      />
+      <UsersSummary totals={view.totals} created={created} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <ChartPanel
+          id="users-new-chart"
+          title="New users per week"
+          note="Accounts created in each of the last 12 weeks, the newest on the right."
+          summary={`New users per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
+        >
+          <BarsChart label="New users per week" items={perWeek} height={150} />
+        </ChartPanel>
+        <ChartPanel
+          id="users-per-enterprise-chart"
+          title="Users per enterprise"
+          note={
+            perEnterprise.length === 0
+              ? "No enterprise has a user yet."
+              : "The enterprises with the most users; platform admins belong to none."
+          }
+          summary={`Users per enterprise: ${summaryOf(perEnterprise)}.`}
+        >
+          <BarsChart
+            label="Users per enterprise"
+            items={perEnterprise}
+            horizontal
+            height={150}
+          />
+        </ChartPanel>
+      </div>
       {result.data.namesMessage && (
         <AdminAlert tone="warning" role="status">
           {result.data.namesMessage} Users are still listed, and their
