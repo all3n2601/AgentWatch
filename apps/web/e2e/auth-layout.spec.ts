@@ -133,7 +133,7 @@ test("member SDK tab fits, ready and with a damaged package", async ({
 test("admin pages fit, with the invite link notice open", async ({ page }) => {
   await signInAsAdmin(page);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform admin" }),
+    page.getByRole("heading", { level: 1, name: "Enterprises" }),
   ).toBeVisible();
   await expectFits(page, "admin enterprises");
 

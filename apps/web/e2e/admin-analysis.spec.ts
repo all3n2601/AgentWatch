@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { newSignedOutPage, signInAsAdmin, signUpMember } from "./auth-helpers";
+import {
+  newSignedOutPage,
+  signInAsAdmin,
+  signUpMember,
+  mainNavigation,
+} from "./auth-helpers";
 import { resetAuthFixture, setAnalysisMode } from "./identity-control";
 
 // The platform-admin analyses (Customer health, Server load) against the scripted worker
@@ -12,8 +17,7 @@ test("an admin reads who needs help, each journey, activity and the rules", asyn
   page,
 }) => {
   await signInAsAdmin(page);
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
+  await mainNavigation(page)
     .getByRole("link", { name: "Customer health" })
     .click();
   await expect(

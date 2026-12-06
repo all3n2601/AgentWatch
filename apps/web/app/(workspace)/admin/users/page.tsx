@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { UsersBody } from "@/components/pages/admin/users/users-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -31,7 +30,6 @@ export default async function AdminUsersPage() {
           description="Everyone with an account, across all enterprises"
           info="Read from the worker when the page loads. A user list it cannot answer says so instead of showing none."
         />
-        <AdminSubnav current="users" />
         <Suspense fallback={<SectionLoading label="Loading users" />}>
           <UsersPageBody />
         </Suspense>

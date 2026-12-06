@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { newSignedOutPage, signInAsAdmin, signUpMember } from "./auth-helpers";
+import {
+  newSignedOutPage,
+  signInAsAdmin,
+  signUpMember,
+  mainNavigation,
+} from "./auth-helpers";
 import {
   resetAuthFixture,
   seedEnterprise,
@@ -62,16 +67,14 @@ test("an admin opens SDK keys from the sub-navigation and sees each key by prefi
 }, testInfo) => {
   await seedKeys(browser, baseUrlOf(testInfo), request);
   await signInAsAdmin(page);
-  const subnav = page.getByRole("navigation", { name: "Admin sections" });
-  await subnav.getByRole("link", { name: "SDK keys" }).click();
+  await mainNavigation(page).getByRole("link", { name: "SDK keys" }).click();
   await expect(page).toHaveURL(/\/admin\/keys$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "SDK keys" }),
   ).toBeVisible();
-  await expect(subnav.getByRole("link", { name: "SDK keys" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(
+    mainNavigation(page).getByRole("link", { name: "SDK keys" }),
+  ).toHaveAttribute("aria-current", "page");
 
   const summary = page.getByRole("list", { name: "SDK key summary" });
   await expect(summary).toContainText("2active SDK keys");

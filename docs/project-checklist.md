@@ -3618,9 +3618,14 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   endpoint, read once per enterprise with at most 6 in flight; prefix only, creator email, last used
   ("Never used" when null), stale rule (active and never used or unused 30+ days); an enterprise whose
   keys cannot be read is listed and kept out of the totals, never counted as having zero keys.
-- [x] The admin sub-navigation gained Users, SDK keys, Data quality (`/quality`) and Controls
-  (`/controls`); the last two are the workspace's existing pages, unchanged. Home, Runs, Analysis and
-  the other workspace pages are untouched.
+- [x] The admin pages moved into the sidebar (2026-12-05): a platform admin's main navigation lists the
+  workspace pages, then an "Admin" group (Overview, Enterprises, Users, SDK keys, Data quality,
+  Controls, Customer health, Server load, Audit log), then Settings. The single "Admin" item and the
+  pill row on every admin page are gone. Data quality and Controls are the workspace's existing pages,
+  unchanged, listed in that group once there is a real sign-in (with web auth off they stay among the
+  workspace pages and the group is absent). `/admin` is now titled "Enterprises". Home, Runs, Analysis
+  and the other workspace pages are untouched. Verified by `tests/navigation.test.ts` and the admin,
+  layout, home-live, accessibility and keyboard Playwright specs (80 of 80 plus the admin specs 45 of 45).
 - [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
   `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
   `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%

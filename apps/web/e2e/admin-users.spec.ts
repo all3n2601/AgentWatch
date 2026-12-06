@@ -5,7 +5,12 @@ import {
   type Browser,
   type Page,
 } from "@playwright/test";
-import { newSignedOutPage, signInAsAdmin, signUpMember } from "./auth-helpers";
+import {
+  newSignedOutPage,
+  signInAsAdmin,
+  signUpMember,
+  mainNavigation,
+} from "./auth-helpers";
 import {
   SEEDED_ADMIN,
   SEEDED_ENTERPRISE,
@@ -62,18 +67,13 @@ test("an admin opens Users from the sub-navigation and sees every user with thei
 }, testInfo) => {
   await seedUsers(browser, request, String(testInfo.project.use.baseURL));
   await signInAsAdmin(page);
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
-    .getByRole("link", { name: "Users" })
-    .click();
+  await mainNavigation(page).getByRole("link", { name: "Users" }).click();
   await expect(page).toHaveURL(/\/admin\/users$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Users" }),
   ).toBeVisible();
   await expect(
-    page
-      .getByRole("navigation", { name: "Admin sections" })
-      .getByRole("link", { name: "Users" }),
+    mainNavigation(page).getByRole("link", { name: "Users" }),
   ).toHaveAttribute("aria-current", "page");
 
   const totals = page.getByRole("list", { name: "User totals" });

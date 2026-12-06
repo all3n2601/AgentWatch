@@ -4,7 +4,6 @@ import {
   AdminSection,
   SectionLoading,
 } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { CreateEnterpriseForm } from "@/components/pages/admin/create-enterprise-form";
 import { EnterpriseListSection } from "@/components/pages/admin/enterprise-list-section";
 import { UnassignedNote } from "@/components/pages/admin/unassigned-note";
@@ -25,11 +24,10 @@ export default async function AdminPage() {
     <WorkspacePage>
       <div className="space-y-6">
         <PageHeader
-          title="Platform admin"
-          description="Enterprises, their members and their SDK keys"
+          title="Enterprises"
+          description="Create enterprises and manage their members and SDK keys"
           info="Counts are read from the worker when the page loads."
         />
-        <AdminSubnav current="enterprises" />
         <AdminSection id="enterprises" title="Enterprises">
           <Suspense fallback={<SectionLoading label="Loading enterprises" />}>
             <EnterpriseListSection />

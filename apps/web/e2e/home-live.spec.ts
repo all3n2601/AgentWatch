@@ -507,7 +507,7 @@ test.describe("an admin's Home", () => {
     );
     await expect(page.getByText("1 step across 1 run")).toBeVisible();
     await expect(
-      mainNavigation(page).getByRole("link", { name: "Admin" }),
+      mainNavigation(page).getByRole("link", { name: "Enterprises" }),
     ).toBeVisible();
   });
 

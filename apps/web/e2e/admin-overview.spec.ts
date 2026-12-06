@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsAdmin } from "./auth-helpers";
+import { signInAsAdmin, mainNavigation } from "./auth-helpers";
 import { resetAuthFixture, setAnalysisMode } from "./identity-control";
 
 // The platform-admin Overview against the scripted worker (e2e/fixture-identity.ts) with web auth
@@ -7,23 +7,18 @@ import { resetAuthFixture, setAnalysisMode } from "./identity-control";
 
 test.beforeEach(async ({ request }) => resetAuthFixture(request));
 
-test("an admin opens the overview from the sub-navigation and follows an enterprise that needs attention", async ({
+test("an admin opens the overview from the sidebar and follows an enterprise that needs attention", async ({
   page,
 }) => {
   await signInAsAdmin(page);
   await page.goto("/admin");
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
-    .getByRole("link", { name: "Overview" })
-    .click();
+  await mainNavigation(page).getByRole("link", { name: "Overview" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Platform overview" }),
   ).toBeVisible();
   await expect(
-    page
-      .getByRole("navigation", { name: "Admin sections" })
-      .getByRole("link", { name: "Overview" }),
+    mainNavigation(page).getByRole("link", { name: "Overview" }),
   ).toHaveAttribute("aria-current", "page");
 
   const attention = page.getByRole("region", { name: "Needs attention" });

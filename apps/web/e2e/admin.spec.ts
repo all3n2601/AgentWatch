@@ -50,13 +50,13 @@ test("an admin creates an enterprise and invites a member whose link is shown on
 }, testInfo) => {
   await signInAsAdmin(page);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform admin" }),
+    page.getByRole("heading", { level: 1, name: "Enterprises" }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: SEEDED_ENTERPRISE.name }),
   ).toBeVisible();
   const navigation = mainNavigation(page);
-  for (const name of ["Experiments", "Controls", "Admin"])
+  for (const name of ["Experiments", "Controls", "Enterprises", "Users"])
     await expect(
       navigation.getByRole("link", { name, exact: true }),
     ).toBeVisible();
@@ -345,11 +345,9 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
     .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
     .click();
   await expect(
-    page
-      .getByRole("dialog")
-      .getByRole("checkbox", {
-        name: "Also revoke the 1 SDK key they created",
-      }),
+    page.getByRole("dialog").getByRole("checkbox", {
+      name: "Also revoke the 1 SDK key they created",
+    }),
   ).not.toBeChecked();
   await page
     .getByRole("dialog")
@@ -451,8 +449,7 @@ test("the audit log records the actions and never a token or password", async ({
     page.getByText("Key “ci-pipeline” was revoked.").first(),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Admin", exact: true }).first().click();
-  await page.getByRole("link", { name: "Audit log" }).click();
+  await mainNavigation(page).getByRole("link", { name: "Audit log" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Audit log" }),
   ).toBeVisible();

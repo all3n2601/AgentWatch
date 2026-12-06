@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { HealthBody } from "@/components/pages/admin/analysis/health-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -47,7 +46,6 @@ export default async function CustomerHealthPage({
             description="Who needs help, and where each company is in its journey"
             info="Judged on the real calendar by fixed rules, listed under Why this status?. Runs record neither the person nor the key that sent them."
           />
-          <AdminSubnav current="health" />
         </div>
         <div className="min-w-0 fit:min-h-0 fit:flex-1">
           <Suspense

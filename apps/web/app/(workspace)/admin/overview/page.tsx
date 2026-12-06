@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { OverviewBody } from "@/components/pages/admin/overview/overview-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -32,7 +31,6 @@ export default async function PlatformOverviewPage() {
           description="Is the platform fine, and what to look at first"
           info="Every figure is read from the worker. A section it cannot answer says so instead of showing zero."
         />
-        <AdminSubnav current="overview" />
         <Suspense fallback={<SectionLoading label="Loading the overview" />}>
           <PlatformOverviewBody />
         </Suspense>

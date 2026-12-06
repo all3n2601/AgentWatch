@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { LoadBody } from "@/components/pages/admin/analysis/load-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -46,7 +45,6 @@ export default async function ServerLoadPage({
             description="What reports arrive, when, from whom, and what they weigh"
             info="Counts of stored reports by the time the server received them, in UTC. Volume, not strain."
           />
-          <AdminSubnav current="load" />
         </div>
         <div className="min-w-0 fit:min-h-0 fit:flex-1">
           <Suspense fallback={<SectionLoading label="Loading server load" />}>
