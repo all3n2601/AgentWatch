@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  createEnterpriseViaFlow,
   mainNavigation,
   MEMBER_PASSWORD,
   newSignedOutPage,
@@ -66,12 +67,7 @@ test("an admin creates an enterprise and invites a member whose link is shown on
       navigation.getByRole("link", { name, exact: true }),
     ).toHaveCount(0);
 
-  await page.getByLabel("Name", { exact: true }).fill("Globex Labs");
-  await page.getByLabel("Slug").fill("globex-labs");
-  await page.getByRole("button", { name: "Create enterprise" }).click();
-  await page
-    .getByRole("link", { name: "Open it to invite its first member" })
-    .click();
+  await createEnterpriseViaFlow(page, "Globex Labs", "globex-labs");
   await expect(page).toHaveURL(/\/admin\/enterprises\/[0-9a-f-]{36}$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Globex Labs" }),
@@ -490,14 +486,7 @@ test("an enterprise page lists only that enterprise's runs", async ({
 }) => {
   const globex = await (async () => {
     await signInAsAdmin(page);
-    await page.getByLabel("Name", { exact: true }).fill("Globex Labs");
-    await page.getByLabel("Slug").fill("globex-labs");
-    await page.getByRole("button", { name: "Create enterprise" }).click();
-    await page
-      .getByRole("link", { name: "Open it to invite its first member" })
-      .click();
-    await expect(page).toHaveURL(/\/admin\/enterprises\/([0-9a-f-]{36})$/);
-    return /([0-9a-f-]{36})$/.exec(page.url())![1];
+    return createEnterpriseViaFlow(page, "Globex Labs", "globex-labs");
   })();
   const acmeRun = await registerEnterpriseRun(
     request,

@@ -1,7 +1,8 @@
 # Enterprise onboarding: a step-by-step flow and an enterprise profile
 
-Date: 2026-12-06. Status: proposed, not built. Needs the owner's go-ahead because it adds a worker
-table, API routes and an OpenAPI change (shared interfaces).
+Date: 2026-12-06. Status: built (worker, API, scripted worker and web flow); editing a saved profile
+from the enterprise page is not built yet. It added a worker table, API routes and an OpenAPI change
+(shared interfaces), approved by the owner before the build.
 
 ## Why
 
@@ -69,6 +70,16 @@ empty is "not provided", never zero.
   declared, with an Edit that reopens the matching chapter.
 - Enterprises list: a "Declared GPUs" column and a chart of declared GPUs by enterprise.
 - Overview and Health stay measured-only.
+
+## Differences from the proposal
+
+- Invitees are not stored in the profile. After the enterprise is created the web server invites each
+  person through the existing invite route, one by one, and shows each link once; a failed invitation
+  is listed and does not undo the enterprise. The worker's create route takes the profile only.
+- Editing: the `PUT` route and its stale-edit refusal exist and are tested, but the enterprise page
+  only shows the profile; reopening a chapter to edit it is the next step.
+- The profile body cap is 64 KiB for `POST /v1/admin/enterprises` and the profile routes, because a
+  full profile is about 10 KiB; every other identity route keeps its 16 KiB cap.
 
 ## Not in this change
 

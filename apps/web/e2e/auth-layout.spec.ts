@@ -169,6 +169,7 @@ test("the admin analyses fit and pass the accessibility scan in every tab", asyn
   for (const [path, heading] of [
     ["/admin/users", "Users"],
     ["/admin/keys", "SDK keys"],
+    ["/admin/enterprises/new", "New enterprise"],
   ] as const) {
     await page.goto(path);
     await expect(

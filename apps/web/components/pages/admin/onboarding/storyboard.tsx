@@ -29,7 +29,10 @@ export function StoryboardStrip({
   onSelect: (chapter: ChapterId) => void;
 }) {
   return (
-    <nav aria-label="Onboarding chapters">
+    <nav
+      aria-label="Onboarding chapters"
+      className="min-w-0 lg:sticky lg:top-0"
+    >
       <ol className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-0 lg:overflow-visible lg:pb-0">
         {CHAPTERS.map((chapter, index) => {
           const state = states[chapter.id];

@@ -34,7 +34,9 @@ case "${1:-}" in
     FIXTURE_API_PORT=$API_PORT FIXTURE_DEV_SESSION=1 \
       nohup node --import tsx e2e/fixture-api.ts >/tmp/agentwatch-demo-api.log 2>&1 &
     until curl -fs "http://127.0.0.1:$API_PORT/v1/live/runs" >/dev/null; do sleep 0.5; done
+    # A production build refuses to write invite links without a trusted public origin.
     AGENTWATCH_API_URL="http://127.0.0.1:$API_PORT" AGENTWATCH_WEB_AUTH=required \
+      AGENTWATCH_WEB_PUBLIC_URL="http://127.0.0.1:$WEB_PORT" \
       AGENTWATCH_SERVICE_TOKEN= \
       nohup pnpm exec next start --port $UPSTREAM_PORT --hostname 127.0.0.1 \
       >/tmp/agentwatch-demo-web.log 2>&1 &

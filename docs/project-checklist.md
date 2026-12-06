@@ -3687,6 +3687,22 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   so screenshots, scans and geometry checks never meet a half-played entrance. Verified by
   `tests/admin-chart-options.test.ts` (871 unit tests in all) and the chart, admin and layout Playwright
   specs, 150 of 150. Not verified: animation timing on a slow device, and dark mode on every chart.
+- [x] New enterprises are onboarded one chapter at a time (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-enterprise-onboarding-design.md`. The worker gained migration
+  `0010_enterprise_profile.sql` (additive; one table, droppable), `GET` and `PUT
+  /v1/admin/enterprises/{id}/profile` (a stale `expected_updated_at` is refused with 409), an optional
+  `profile` on `POST /v1/admin/enterprises` (stored in the same transaction, so a profile that cannot be
+  stored creates nothing), `declared_gpu_count` and `declared_node_count` on the enterprise list, audit
+  events that name changed sections only, and a 64 KiB body cap for those routes; `api/openapi/identity.json`
+  is regenerated. The web app has `/admin/enterprises/new` (a storyboard of six chapters with a live card,
+  a draft kept in this browser, review, and one-time invite links), a "Declared profile" section on the
+  enterprise page and a Declared GPUs column and chart on the list. The profile is declared by an admin,
+  labelled so, and never mixed with measured data; a field left out is "not provided", never zero.
+  Verified: worker `pytest` against a disposable PostgreSQL (`services/worker/tests/test_enterprise_profile.py`,
+  the migration list, the contract export and body caps; 1,167 passed), `ruff check`, web unit tests
+  (`enterprise-draft`, `enterprise-profile-view`, the create action) and the new `e2e/admin-onboarding.spec.ts`.
+- [ ] Not built: editing a saved profile from the enterprise page (the route exists), enforcing any limit
+  in the worker, and reading GPU inventory from customer systems.
 - [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
   (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
   that gives every request the scripted worker's synthetic admin session and redirects `/login` to the

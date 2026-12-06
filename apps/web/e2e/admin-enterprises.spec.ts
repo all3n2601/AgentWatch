@@ -1,10 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { signInAsAdmin } from "./auth-helpers";
-import {
-  SEEDED_ENTERPRISE,
-  resetAuthFixture,
-  seedEnterprise,
-} from "./identity-control";
+import { resetAuthFixture, seedEnterprise } from "./identity-control";
 
 // The platform-admin Enterprises list against the scripted worker (e2e/fixture-identity.ts) with
 // web auth `required`. Acme Research is seeded; Birch Labs and Cedar Works are added here. None
@@ -106,18 +102,16 @@ test("the cards view lists the same enterprises and each opens its page", async 
   ).toBeVisible();
 });
 
-test("New enterprise leads to the create form below the list", async ({
-  page,
-}) => {
+test("New enterprise opens the step-by-step flow", async ({ page }) => {
   await signInAsAdmin(page);
   await page.goto("/admin");
   await page.getByRole("link", { name: "New enterprise" }).click();
-  await expect(page).toHaveURL(/\/admin#create-enterprise$/);
+  await expect(page).toHaveURL(/\/admin\/enterprises\/new$/);
   await expect(
-    page.getByRole("heading", { name: "Create an enterprise" }),
+    page.getByRole("heading", { level: 1, name: "New enterprise" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: SEEDED_ENTERPRISE.name }),
+    page.getByRole("heading", { level: 2, name: "Company" }),
   ).toBeVisible();
 });
 
