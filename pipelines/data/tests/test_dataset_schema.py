@@ -12,6 +12,9 @@ from agentwatch_data.flatten import NO_OVERLAP
 from agentwatch_data.schema import (
     COLUMNS,
     COLUMNS_BY_NAME,
+    COLUMNS_V1_7,
+    CURRENT_SCHEMA,
+    DATASET_SCHEMAS,
     KINDS,
     LABEL_BASES,
     LABEL_RESOURCE_VALUES,
@@ -21,7 +24,10 @@ from agentwatch_data.schema import (
     REPLAY_LABEL_BASES,
     REPLAY_ROLES,
     SCHEMA_VERSION,
+    STEPS_V1_5,
+    STEPS_V1_7,
     TELEMETRY_STATUSES,
+    TIMING_COLUMNS,
     Column,
     Role,
     SchemaError,
@@ -253,18 +259,15 @@ NEW_IN_V1_5 = [
     "model_server_psi_stall_fraction",
     "model_server_psi_full_stall_fraction",
 ]
-# steps-v1.7: the step-features-v5 timing and context features (ADR 0025), in the feature
-# definition's order. steps-v1.6 (step-features-v4) is an unmerged change outside this lineage.
-NEW_IN_V1_7 = list(TIMING_FEATURES)
 
 
 def v1_2_columns() -> tuple[Column, ...]:
     return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.2.json").read_text("utf-8")))
 
 
-def test_schema_version_is_v1_7():
-    assert SCHEMA_VERSION == "steps-v1.7"
-    assert contract()["schema_version"] == "steps-v1.7"
+def test_schema_version_is_v1_5():
+    assert SCHEMA_VERSION == "steps-v1.5"
+    assert contract()["schema_version"] == "steps-v1.5"
 
 
 def test_empty_string_is_allowed_only_where_declared():
@@ -287,14 +290,10 @@ def test_frozen_v1_2_contract_still_parses_without_allow_empty():
     assert len(v1_2_columns()) == 40
 
 
-def test_v1_3_to_v1_7_append_their_columns_after_the_v1_2_ones():
+def test_v1_3_to_v1_5_append_their_columns_after_the_v1_2_ones():
     names = [column.name for column in COLUMNS]
     assert names == (
-        [column.name for column in v1_2_columns()]
-        + NEW_IN_V1_3
-        + NEW_IN_V1_4
-        + NEW_IN_V1_5
-        + NEW_IN_V1_7
+        [column.name for column in v1_2_columns()] + NEW_IN_V1_3 + NEW_IN_V1_4 + NEW_IN_V1_5
     )
 
 
@@ -317,7 +316,7 @@ def test_v1_3_column_changes():
 @pytest.mark.parametrize(
     ("name", "dtype", "role", "nullable", "allowed"),
     [
-        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v5")),
+        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v3")),
         ("task_group", "string", Role.ID, False, None),
         ("experiment", "string", Role.ID, True, None),
         ("plan_sha256", "string", Role.ID, True, None),
@@ -350,9 +349,8 @@ def test_experiment_design_columns_are_leaky():
     assert design | {"experiment"} <= LEAKY_COLUMNS
 
 
-def test_feature_columns_are_the_v1_2_features_then_the_v2_v3_and_v5_additions():
-    assert feature_columns() == V1_2_FEATURES + NEW_IN_V1_4 + NEW_IN_V1_5 + NEW_IN_V1_7
-    assert len(NEW_IN_V1_7) == 37
+def test_feature_columns_are_the_v1_2_features_then_the_v2_counters_then_the_v3_server_stall():
+    assert feature_columns() == V1_2_FEATURES + NEW_IN_V1_4 + NEW_IN_V1_5
     assert feature_columns()[:14] == [c.name for c in v1_2_columns() if c.role == Role.FEATURE]
 
 
@@ -410,12 +408,8 @@ def test_frozen_v1_3_contract_is_unchanged():
 # steps-v1.5: step-features-v3 model server features appended (ADR 0022)
 
 
-def v1_5_columns() -> tuple[Column, ...]:
-    return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.5.json").read_text("utf-8")))
-
-
 def test_v1_5_keeps_every_v1_4_column_except_the_feature_versions_it_holds():
-    old, new = v1_4_columns(), v1_5_columns()
+    old, new = v1_4_columns(), columns_from(contract())
     assert [column.name for column in new] == [column.name for column in old] + NEW_IN_V1_5
     for before, after in zip(old, new, strict=False):
         if before.name == "feature_version":
@@ -450,8 +444,9 @@ def test_frozen_v1_4_contract_is_unchanged():
     assert hashlib.sha256(text.encode()).hexdigest() == STEPS_V1_4_SHA256
 
 
-# steps-v1.7: step-features-v5 timing and context features appended (ADR 0025)
+# steps-v1.7 (opt-in): step-features-v5 timing and context features appended (ADR 0025)
 
+V1_7_BY_NAME = {column.name: column for column in COLUMNS_V1_7}
 # Differences of two measured durations or ticks; they may be negative and are kept.
 SIGNED_V1_7 = {
     "model_first_output_to_last_chunk_seconds",
@@ -471,20 +466,41 @@ PERCENT_V1_7 = {
 COUNT_V1_7 = {"model_output_tokens", "model_prompt_tokens"}
 
 
+def test_the_current_schema_is_the_one_eval_contract_v7_pins_and_v1_7_is_opt_in():
+    """The build, split and model defaults belong together: eval-contract-v7 pins steps-v1.5,
+    whose replay rows follow step-features-v3, until a contract pinning steps-v1.7 is accepted."""
+    assert CURRENT_SCHEMA is STEPS_V1_5 and SCHEMA_VERSION == "steps-v1.5"
+    assert COLUMNS is STEPS_V1_5.columns and STEPS_V1_5.replay_feature_version == "step-features-v3"
+    assert set(DATASET_SCHEMAS) == {"steps-v1.5", "steps-v1.7"}
+    assert STEPS_V1_7.columns is COLUMNS_V1_7
+    assert STEPS_V1_7.replay_feature_version == "step-features-v5"
+
+
+def test_every_v1_7_column_is_documented():
+    card = DATA_CARD.read_text(encoding="utf-8")
+    assert all(column.description.strip() for column in TIMING_COLUMNS)
+    missing = [column.name for column in COLUMNS_V1_7 if f"`{column.name}`" not in card]
+    assert not missing, f"Columns missing from docs/data-card.md: {missing}"
+
+
 def test_v1_7_keeps_every_v1_5_column_except_the_feature_versions_it_holds():
-    old, new = v1_5_columns(), columns_from(contract())
-    assert [column.name for column in new] == [column.name for column in old] + NEW_IN_V1_7
-    for before, after in zip(old, new, strict=False):
+    old, new = COLUMNS, columns_from(contract(STEPS_V1_7))
+    assert [column.name for column in new] == [column.name for column in old] + list(
+        TIMING_FEATURES
+    )
+    for before, after in zip(columns_from(contract()), new, strict=False):
         if before.name == "feature_version":
             assert before.allowed == ("steps-v1.2", "step-features-v3")
             assert after.allowed == ("steps-v1.2", "step-features-v5")
             before, after = replace(before, allowed=None), replace(after, allowed=None)
         assert after == before, before.name
+    assert feature_columns(COLUMNS_V1_7) == feature_columns() + list(TIMING_FEATURES)
+    assert len(TIMING_FEATURES) == 37
 
 
-@pytest.mark.parametrize("name", NEW_IN_V1_7)
+@pytest.mark.parametrize("name", TIMING_FEATURES)
 def test_v5_timing_columns_are_nullable_features_that_refuse_non_finite_values(name):
-    column = COLUMNS_BY_NAME[name]
+    column = V1_7_BY_NAME[name]
     dtype = "int64" if name in COUNT_V1_7 else "float64"
     assert (column.dtype, column.role, column.nullable, column.allowed) == (
         dtype,
@@ -496,12 +512,12 @@ def test_v5_timing_columns_are_nullable_features_that_refuse_non_finite_values(n
     assert check_value(column, 0 if name in COUNT_V1_7 else 0.0) is None
     assert check_value(column, float("nan")) is not None
     assert check_value(column, float("inf")) is not None
-    assert name not in LEAKY_COLUMNS
+    assert name not in LEAKY_COLUMNS and name not in COLUMNS_BY_NAME
 
 
-@pytest.mark.parametrize("name", NEW_IN_V1_7)
+@pytest.mark.parametrize("name", TIMING_FEATURES)
 def test_v5_timing_column_bounds(name):
-    column = COLUMNS_BY_NAME[name]
+    column = V1_7_BY_NAME[name]
     if name in SIGNED_V1_7:
         assert (column.minimum, column.maximum) == (None, None)
         assert check_value(column, -0.5) is None
@@ -512,6 +528,21 @@ def test_v5_timing_column_bounds(name):
     else:
         assert (column.minimum, column.maximum) == (0, None)
         assert check_value(column, -1 if name in COUNT_V1_7 else -0.1) is not None
+
+
+def test_the_v1_7_contract_and_tfdv_schema_are_frozen_beside_the_current_ones():
+    import re
+
+    from agentwatch_data.build import contract_text
+    from agentwatch_data.integrity import CONTRACTS
+
+    assert CONTRACTS["steps-v1.7"] == contract_text(STEPS_V1_7)
+    frozen = (VALIDATION / "schema" / "steps-v1.7.pbtxt").read_text(encoding="utf-8")
+    assert frozen.startswith("# Frozen TFDV schema for steps-v1.7.")
+    names = re.findall(r'^feature \{\n  name: "([^"]+)"', frozen, flags=re.MULTILINE)
+    assert sorted(names) == sorted(column.name for column in COLUMNS_V1_7)
+    [fixture] = sorted((VALIDATION / "tests" / "fixtures-v1.7").iterdir())
+    assert json.loads((fixture / "schema.json").read_text(encoding="utf-8")) == contract(STEPS_V1_7)
 
 
 def test_frozen_v1_5_contract_is_unchanged():

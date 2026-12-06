@@ -20,6 +20,7 @@ from agentwatch_attribution.inputs import (
     MODEL_INPUTS,
     MODEL_INPUTS_V2,
     MODEL_INPUTS_V3,
+    MODEL_INPUTS_V5,
     feature_matrix,
 )
 
@@ -43,12 +44,12 @@ SETTINGS = {"learning_rate": 0.3, "num_leaves": 7, "min_data_in_leaf": 5}
 V2_INPUTS = MODEL_INPUTS_V2[-4:]
 # The step-features-v3 model server inputs (ADR 0022), the two MODEL_INPUTS_V3 adds to them.
 V3_INPUTS = MODEL_INPUTS_V3[len(MODEL_INPUTS_V2) :]
-# The step-features-v5 timing and context inputs (ADR 0025), the 37 MODEL_INPUTS adds to v3's.
-V5_INPUTS = MODEL_INPUTS[len(MODEL_INPUTS_V3) :]
+# The step-features-v5 timing and context inputs (ADR 0025), the 37 MODEL_INPUTS_V5 adds to v3's.
+V5_INPUTS = MODEL_INPUTS_V5[len(MODEL_INPUTS_V3) :]
 
 
 def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
-    """Generated step rows over MODEL_INPUTS; a quarter have no CPU-pressure reading.
+    """Generated step rows over MODEL_INPUTS_V5; a quarter have no CPU-pressure reading.
 
     The step-features-v2 counter inputs, the step-features-v3 model server inputs and the
     step-features-v5 timing inputs each come from their own generator, so the draws of the other
@@ -215,14 +216,14 @@ def write_synthetic_pair(
 
     regressor_offset is added to every regressor target, so a positive offset makes the
     regressor predict above the [0, 1] excess-fraction clip. `inputs` trains the boosters on,
-    and lists in preprocessing.json, a subset of MODEL_INPUTS, such as the 14 a pair trained
+    and lists in preprocessing.json, a subset of MODEL_INPUTS_V5, such as the 14 a pair trained
     before step-features-v2 takes.
     """
     candidates_dir, calibration_dir = root / "candidates", root / "calibration"
     candidates_dir.mkdir(parents=True)
     calibration_dir.mkdir(parents=True)
     rows = synthetic_rows(TRAINING_ROWS)
-    features = feature_matrix(rows)[:, [MODEL_INPUTS.index(name) for name in inputs]]
+    features = feature_matrix(rows, inputs)
     index = {name: position for position, name in enumerate(RESOURCE_CLASSES)}
     classes = np.array([index[synthetic_label(row)] for row in rows], dtype=np.float64)
     queue_fraction = features[:, inputs.index("queue_fraction")]

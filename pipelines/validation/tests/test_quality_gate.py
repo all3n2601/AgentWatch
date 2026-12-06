@@ -1,4 +1,4 @@
-"""Quality gate tests on a real release: steps-v1.7 built from the recorded macOS coding run."""
+"""Quality gate tests on a real release: steps-v1.5 built from the recorded macOS coding run."""
 
 import hashlib
 import json
@@ -32,7 +32,7 @@ from agentwatch_validation.gate import (
 
 HERE = Path(__file__).parent
 [FIXTURE] = sorted((HERE / "fixtures").iterdir())
-FROZEN = HERE.parent / "schema" / "steps-v1.7.pbtxt"
+FROZEN = HERE.parent / "schema" / "steps-v1.5.pbtxt"
 NOW = datetime(2026, 10, 12, tzinfo=UTC)
 
 
@@ -125,7 +125,7 @@ def test_frozen_schema_uses_contract_domains_not_observed_values(schema):
 
 
 def test_frozen_schema_file_is_marked_as_reviewed_input(schema):
-    assert schema.read_text().startswith("# Frozen TFDV schema for steps-v1.7.")
+    assert schema.read_text().startswith("# Frozen TFDV schema for steps-v1.5.")
 
 
 # Passing and failing releases
@@ -322,7 +322,7 @@ def test_an_unsupported_contract_dtype_is_refused(release, schema):
 
 def test_drift_is_reported_against_the_previous_passing_release(datasets, release, schema):
     assert validate(release, schema, now=NOW).status == PASSED
-    later = copy_release(datasets, "steps-v1.7+later")
+    later = copy_release(datasets, "steps-v1.5+later")
     change_column(later, "label_resource", ["cpu_sandbox"] * 7)
     outcome = validate(later, schema, now=datetime(2026, 10, 13, tzinfo=UTC))
     assert outcome.status == PASSED  # drift alone never fails the gate
@@ -538,7 +538,7 @@ def test_missing_or_broken_frozen_schema_is_refused(release, tmp_path, content):
 def test_a_frozen_schema_of_another_schema_version_is_refused_by_name(release, schema, tmp_path):
     other = tmp_path / "steps-v1.3.pbtxt"
     write_schema(tfdv.load_schema_text(str(schema)), other, "steps-v1.3")
-    with pytest.raises(GateError, match="is a steps-v1.7 release, but steps-v1.3.pbtxt is frozen"):
+    with pytest.raises(GateError, match="is a steps-v1.5 release, but steps-v1.3.pbtxt is frozen"):
         validate(release, other)
     assert not (release.parent / VALIDATIONS_DIR).exists()  # no attempt was committed
 
@@ -602,7 +602,7 @@ def test_cli_exits_one_when_the_gate_cannot_run(tmp_path, schema, capsys):
 
 def test_cli_reports_drift(datasets, release, schema, capsys):
     validate(release, schema, now=NOW)
-    later = copy_release(datasets, "steps-v1.7+later")
+    later = copy_release(datasets, "steps-v1.5+later")
     change_column(later, "label_resource", ["cpu_sandbox"] * 7)
     assert main(["validate", "--release", str(later), "--schema", str(schema)]) == 0
     assert "drift label_resource" in capsys.readouterr().out
@@ -626,7 +626,7 @@ def test_dataset_level_anomalies_block_the_gate(release, schema, tmp_path):
     frozen = tfdv.load_schema_text(str(schema))
     frozen.dataset_constraints.min_examples_count = 1000
     strict = tmp_path / "strict.pbtxt"
-    write_schema(frozen, strict, "steps-v1.7")
+    write_schema(frozen, strict, "steps-v1.5")
     outcome = validate(release, strict, now=NOW)
     assert outcome.status == FAILED
     [found] = outcome.result["anomalies"]

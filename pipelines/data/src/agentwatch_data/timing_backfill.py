@@ -12,17 +12,24 @@ The backfill is labelled wherever it is used (the release manifest's `step_timin
 card): a backfilled value is one the live event could have carried, since the mapping uses only
 what the runner knows when the step ends, but it was not delivered live.
 
-- A journal in which any step event already carries a timing is used as recorded, never
-  overwritten or completed.
+- Whether to backfill is decided by the runner that recorded the run, from the evidence's
+  `configuration.runner_version`: a journal of agent-runner-v8 or later is used as recorded,
+  never overwritten or completed, even where a step carries no timing (the runner sent none).
+  An earlier runner, or evidence that names none, is backfilled. A journal that carries timings
+  although its evidence names an earlier runner (or none) contradicts its evidence and is
+  refused (ValueError), rather than trusted or overwritten.
 - Only the terminal event of an executed step (a start tick) gets a timing, and only of its own
   step type: a model call's from its `model_calls` record, a `run_tests` tool call's or the
   runner verification's from that test run's evidence, and a retrieval call's from its search
   evidence, matched by step_id. A record the mapping finds no timing in adds nothing.
 - An evidence record whose step_id repeats, or a filled event the live contract refuses (such as
   a request tick outside the step's execution), makes that step invalid; it is reported, not
-  filled with a guess and not silently left unfilled.
+  filled with a guess and not silently left unfilled. Its terminal event is left out of the
+  returned events: live, the runner could not have sent it and the worker would have refused
+  it, so the step never ends and is not part of any other step's history.
 """
 
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -38,6 +45,8 @@ from pydantic import BaseModel, ValidationError
 # Recorded in the release manifest of every schema that reads backfilled timings.
 BACKFILL_METHOD = "agentwatch_sdk.evidence_timings applied to agent-evidence.json (ADR 0025)"
 RUN_TESTS_TOOL = "run_tests"  # agentwatch_agent.tools.RUN_TESTS_TOOL; the agent is not imported
+RUNNER_VERSION = re.compile(r"agent-runner-v(\d+)")
+FIRST_TIMING_RUNNER = 8  # agent-runner-v8 sends the timings on terminal events (ADR 0024)
 
 
 @dataclass(frozen=True)
@@ -45,14 +54,28 @@ class Backfill:
     events: tuple[StepEvent, ...]
     # Terminal events given a timing from the evidence; 0 for a journal used as recorded.
     filled_events: int
-    # Whether the journal already carried timings (agent-runner-v8 and later).
+    # Whether the journal is used as recorded (agent-runner-v8 and later).
     carried: bool
-    # Steps whose evidence is ambiguous or whose filled event the contract refuses.
+    # Steps whose evidence is ambiguous or whose filled event the contract refuses; their
+    # terminal events are not in `events`.
     invalid_step_ids: frozenset[str] = frozenset()
 
 
 def carries_timings(events: Iterable[StepEvent]) -> bool:
     return any(getattr(event, name) is not None for event in events for name in TIMING_STEP_TYPES)
+
+
+def runner_version(evidence: Mapping) -> str | None:
+    configuration = evidence.get("configuration")
+    version = configuration.get("runner_version") if isinstance(configuration, Mapping) else None
+    return version if isinstance(version, str) else None
+
+
+def runner_sends_timings(evidence: Mapping) -> bool:
+    """Whether the evidence names agent-runner-v8 or later, which sends the timings live."""
+    version = runner_version(evidence)
+    match = RUNNER_VERSION.fullmatch(version) if version is not None else None
+    return match is not None and int(match.group(1)) >= FIRST_TIMING_RUNNER
 
 
 def records(evidence: Mapping, key: str) -> list[Mapping]:
@@ -91,8 +114,13 @@ def evidence_timings(evidence: Mapping) -> tuple[dict[str, dict[str, BaseModel]]
 def backfill(events: Iterable[StepEvent], evidence: Mapping) -> Backfill:
     """The journal's events with the timings agent-runner-v8 would have sent filled in."""
     events = tuple(events)
-    if carries_timings(events):
+    if runner_sends_timings(evidence):
         return Backfill(events, 0, carried=True)
+    if carries_timings(events):
+        raise ValueError(
+            "the journal carries step timings, but its evidence names runner "
+            f"{runner_version(evidence)!r}, which sends none"
+        )
     timings, repeated = evidence_timings(evidence)
     filled, count, invalid = [], 0, set()
     for event in events:
@@ -107,13 +135,11 @@ def backfill(events: Iterable[StepEvent], evidence: Mapping) -> Backfill:
             continue
         if event.step_id in repeated:
             invalid.add(event.step_id)
-            filled.append(event)
             continue
         try:
             filled.append(StepEvent.model_validate(event.model_dump(mode="json") | timing))
         except ValidationError:
             invalid.add(event.step_id)
-            filled.append(event)
             continue
         count += 1
     return Backfill(tuple(filled), count, carried=False, invalid_step_ids=frozenset(invalid))

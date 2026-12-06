@@ -25,10 +25,10 @@ from agentwatch_attribution.inputs import feature_matrix as inputs_matrix
 from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FEATURE_VERSION
 
 # Which served feature version the pipeline trains and scores: the current inputs
-# (step-features-v5, 57, ADR 0025) unless the operator names an earlier version to reproduce a
-# model trained on it, as run_pipeline.sh does for the evaluated split-v5 model
-# (step-features-v2, 18 inputs) and as a model trained on steps-v1.5 (step-features-v3, 20)
-# needs. A release must hold every input of the version named.
+# (step-features-v3, 20, ADR 0022) unless the operator names another version: an earlier one to
+# reproduce a model trained on it, as run_pipeline.sh does for the evaluated split-v5 model
+# (step-features-v2, 18 inputs), or the opt-in step-features-v5 (57, ADR 0025) to train on a
+# steps-v1.7 release. A release must hold every input of the version named.
 FEATURE_VERSION_VARIABLE = "AGENTWATCH_MODEL_FEATURE_VERSION"
 
 

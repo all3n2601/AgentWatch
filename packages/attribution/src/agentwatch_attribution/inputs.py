@@ -87,8 +87,9 @@ MODEL_INPUTS_V5 = (
     "execution_seconds_to_run_median",
 )
 # What the model pipeline trains on now. A drift test in the model package asserts it equals the
-# current dataset schema's feature columns.
-MODEL_INPUTS = MODEL_INPUTS_V5
+# current dataset schema's feature columns. step-features-v5's 57 are opt-in
+# (AGENTWATCH_MODEL_FEATURE_VERSION) until an evaluation contract pinning steps-v1.7 is accepted.
+MODEL_INPUTS = MODEL_INPUTS_V3
 # The feature version whose live rows feed each served input list; a pair's preprocessing.json
 # `features` must equal one of these lists exactly, which fixes the rows the worker computes.
 INPUTS_BY_FEATURE_VERSION = {

@@ -77,7 +77,8 @@ CONTRACT_ORDER = (
 
 
 def complete_row() -> dict[str, object]:
-    return {name: float(index + 1) for index, name in enumerate(MODEL_INPUTS)}
+    """A value for every input of every feature version, numbered in contract order."""
+    return {name: float(index + 1) for index, name in enumerate(MODEL_INPUTS_V5)}
 
 
 def test_none_is_nan_and_zero_stays_zero() -> None:
@@ -109,8 +110,8 @@ def test_non_finite_value_is_refused(value: object) -> None:
 
 
 def test_column_order_is_the_contract_order() -> None:
-    assert MODEL_INPUTS == CONTRACT_ORDER
-    [values] = feature_matrix([complete_row()]).tolist()
+    assert MODEL_INPUTS_V5 == CONTRACT_ORDER
+    [values] = feature_matrix([complete_row()], MODEL_INPUTS_V5).tolist()
     assert values == [float(index + 1) for index in range(len(CONTRACT_ORDER))]
 
 
@@ -124,7 +125,9 @@ def test_the_v2_inputs_follow_the_step_features_v1_inputs_unchanged() -> None:
     assert math.isnan(values[MODEL_INPUTS_V2.index("cpu_window_seconds")])
 
 
-def test_the_v3_inputs_follow_the_v2_inputs_unchanged() -> None:
+def test_the_v3_inputs_follow_the_v2_inputs_unchanged_and_are_the_current_inputs() -> None:
+    # step-features-v5's inputs are opt-in (ADR 0025); the model pipeline trains on v3's.
+    assert MODEL_INPUTS == MODEL_INPUTS_V3
     assert len(MODEL_INPUTS_V3) == 20
     assert MODEL_INPUTS_V3 == CONTRACT_ORDER[:20]
     assert MODEL_INPUTS_V3[:18] == MODEL_INPUTS_V2
@@ -136,20 +139,21 @@ def test_the_v3_inputs_follow_the_v2_inputs_unchanged() -> None:
     assert values[MODEL_INPUTS_V3.index("model_server_psi_full_stall_fraction")] == 20.0
 
 
-def test_the_v5_inputs_follow_the_v3_inputs_unchanged_and_are_the_current_inputs() -> None:
-    assert MODEL_INPUTS == MODEL_INPUTS_V5
+def test_the_v5_inputs_follow_the_v3_inputs_unchanged() -> None:
     assert len(MODEL_INPUTS_V5) == 57
     assert len(set(MODEL_INPUTS_V5)) == 57
     assert MODEL_INPUTS_V5[:20] == MODEL_INPUTS_V3
     row = complete_row() | {"model_output_tokens": None, "test_startup_seconds": 0.0}
-    [values] = feature_matrix([row]).tolist()
-    by_name = dict(zip(MODEL_INPUTS, values, strict=True))
+    [values] = feature_matrix([row], MODEL_INPUTS_V5).tolist()
+    by_name = dict(zip(MODEL_INPUTS_V5, values, strict=True))
     # A step without a model-call timing stays NaN; a measured zero stays zero.
     assert math.isnan(by_name["model_output_tokens"])
     assert by_name["test_startup_seconds"] == 0.0
     # A signed difference such as the outside-server time keeps its sign.
-    [values] = feature_matrix([complete_row() | {"model_client_outside_server_seconds": -0.5}])
-    assert values[MODEL_INPUTS.index("model_client_outside_server_seconds")] == -0.5
+    [values] = feature_matrix(
+        [complete_row() | {"model_client_outside_server_seconds": -0.5}], MODEL_INPUTS_V5
+    )
+    assert values[MODEL_INPUTS_V5.index("model_client_outside_server_seconds")] == -0.5
 
 
 def test_each_served_input_list_names_its_feature_version() -> None:

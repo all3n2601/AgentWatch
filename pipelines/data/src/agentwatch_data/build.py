@@ -69,8 +69,11 @@ from agentwatch_data.replay_rows import LABEL_STAGE as REPLAY_LABEL_STAGE
 from agentwatch_data.replay_rows import REPLAY_STAGES, experiment_rows
 from agentwatch_data.schema import (
     COLUMNS,
+    CURRENT_SCHEMA,
+    DATASET_SCHEMAS,
     SCHEMA_VERSION,
     Column,
+    DatasetSchema,
     SchemaError,
     contract,
     validate_rows,
@@ -95,7 +98,10 @@ STEP_TIMING_SCHEMAS = frozenset({"steps-v1.7"})
 STEP_TIMINGS = {
     "source": "terminal step events' model_call_timing, test_run_timing and retrieval_timing",
     "backfill": BACKFILL_METHOD,
-    "backfilled_journals": "those whose step events carry no timing (before agent-runner-v8)",
+    "backfilled_journals": (
+        "those whose evidence configuration.runner_version names a runner before "
+        "agent-runner-v8, or none"
+    ),
 }
 NO_RESOURCE = "none"  # how an empty label_resources (no confirmed resource) is counted
 CONDITION_ORDER = {"baseline": 0, "clean": 1, "contended": 2}
@@ -383,8 +389,8 @@ def release_label_version(rows: list[dict]) -> str:
     return ",".join(sorted({row["label_version"] for row in rows}))
 
 
-def contract_text() -> str:
-    return json_text(contract())
+def contract_text(schema: DatasetSchema = CURRENT_SCHEMA) -> str:
+    return json_text(contract(schema))
 
 
 def rejection_records(stage: str, rejections: list[Rejection], redact: Redactor) -> list[dict]:
@@ -404,8 +410,10 @@ def build(
     rules: Path | None = None,
     now: datetime | None = None,
     replay_rules: Path | None = None,
+    schema: DatasetSchema = CURRENT_SCHEMA,
 ) -> BuildResult:
-    """Build or reuse a release under output_dir, and write this build's report."""
+    """Build or reuse a release of `schema` (the current one unless an operator opts in to
+    another, such as steps-v1.7) under output_dir, and write this build's report."""
     if not sources:
         raise BuildError("At least one source is required")
     redact = Redactor(sources)
@@ -436,7 +444,7 @@ def build(
     experiments, experiment_rejections, experiment_duplicates = experiment_directories(
         sources, redact
     )
-    labeled, stage_rejections = derive_rows(merged.runs, config, experiments, replay_config)
+    labeled, stage_rejections = derive_rows(merged.runs, config, experiments, replay_config, schema)
     rejections = rejection_records("extract", merged.rejections, redact) + experiment_rejections
     for stage, items in stage_rejections.items():
         rejections += rejection_records(stage, items, redact)
@@ -447,10 +455,10 @@ def build(
     label_version = release_label_version(labeled)
 
     digest = rows_digest(labeled)
-    version = f"{SCHEMA_VERSION}+{release_digest(digest)[:12]}"
+    version = f"{schema.version}+{release_digest(digest, contract(schema))[:12]}"
     final = [row | {"dataset_version": version} for row in labeled]
     try:  # every run already passed; a failure here is a defect in the builder itself
-        validate_rows(final, ALL_COLUMNS)
+        validate_rows(final, frozenset(column.name for column in schema.columns), schema.columns)
     except SchemaError as error:
         raise BuildError(f"Release rows violate the dataset schema: {error}") from error
 
@@ -483,10 +491,10 @@ def build(
     # and reported must survive this build's failure.
     staged = None
     try:
-        reused = release.exists() and verify_existing(release, digest)
+        reused = release.exists() and verify_existing(release, digest, schema)
         staged = stage_report(report_path, report(reused))
         if not reused:
-            reused = write_release(release, final, version, digest, label_version)
+            reused = write_release(release, final, version, digest, label_version, schema)
             if reused:  # a concurrent build published the identical release first
                 staged = stage_report(report_path, report(reused))
         os.replace(staged, report_path)
@@ -511,8 +519,10 @@ def derive_rows(
     config: LabelConfig,
     experiments: Sequence[Path] = (),
     replay_config: ReplayLabelConfig | None = None,
+    schema: DatasetSchema = CURRENT_SCHEMA,
 ) -> tuple[list[dict], dict[str, list[Rejection]]]:
-    """The rows runs and experiments produce, in release order, with each stage's rejections.
+    """The rows of `schema` runs and experiments produce, in release order, with each stage's
+    rejections.
 
     Run rows come first, sorted by step_order, then replay rows sorted by (experiment,
     replay_index, step_id). Rejections are keyed by stage: flatten, label and schema for runs,
@@ -521,12 +531,12 @@ def derive_rows(
     The one derivation of release rows from evidence: the build uses it, and integrity uses
     it to prove a release is what its stored evidence builds.
     """
-    rows, flatten_rejections = flatten_runs(runs)
+    rows, flatten_rejections = flatten_runs(runs, schema)
     labeled, label_rejections = label_rows(rows, config)
     origins = {run.run_id: run.origin for run in runs}
-    labeled, schema_rejections = validate_runs(labeled, origins)
+    labeled, schema_rejections = validate_runs(labeled, origins, schema)
     labeled.sort(key=step_order)
-    replayed, replay_rejections = derive_replay_rows(experiments, replay_config)
+    replayed, replay_rejections = derive_replay_rows(experiments, replay_config, schema)
     return labeled + replayed, {
         "flatten": flatten_rejections,
         "label": label_rejections,
@@ -536,7 +546,9 @@ def derive_rows(
 
 
 def derive_replay_rows(
-    experiments: Sequence[Path], config: ReplayLabelConfig | None
+    experiments: Sequence[Path],
+    config: ReplayLabelConfig | None,
+    schema: DatasetSchema = CURRENT_SCHEMA,
 ) -> tuple[list[dict], dict[str, list[Rejection]]]:
     """Replay rows of every experiment, sorted, and rejections keyed by REPLAY_STAGES.
 
@@ -568,7 +580,7 @@ def derive_replay_rows(
             )
             continue
         try:
-            found, stages = experiment_rows(directory, rules)
+            found, stages = experiment_rows(directory, rules, schema)
         except (ReplayEvidenceError, OSError) as error:
             reason = f"Experiment cannot be read: {summarize(error)}"
             logger.warning("Rejected experiment %s: %s", directory, reason)
@@ -588,7 +600,9 @@ def parquet_bytes(rows: list[dict], schema: pa.Schema = ARROW_SCHEMA) -> bytes:
     return buffer.getvalue().to_pybytes()
 
 
-def validate_runs(rows: list[dict], origins: dict[str, str]) -> tuple[list[dict], list[Rejection]]:
+def validate_runs(
+    rows: list[dict], origins: dict[str, str], schema: DatasetSchema = CURRENT_SCHEMA
+) -> tuple[list[dict], list[Rejection]]:
     """Check each run's rows against the schema; a run that fails is rejected, not fatal.
 
     The ingestion contract is looser than the dataset schema (it allows an empty
@@ -600,7 +614,7 @@ def validate_runs(rows: list[dict], origins: dict[str, str]) -> tuple[list[dict]
     valid, rejections = [], []
     for run_id, run_rows in runs.items():
         try:
-            validate_rows(run_rows)
+            validate_rows(run_rows, columns=schema.columns)
         except SchemaError as error:
             logger.warning("Rejected run %s at schema validation: %s", run_id, error)
             rejections.append(Rejection(origins.get(run_id) or f"run {run_id}", str(error)))
@@ -610,7 +624,12 @@ def validate_runs(rows: list[dict], origins: dict[str, str]) -> tuple[list[dict]
 
 
 def write_release(
-    release: Path, rows: list[dict], version: str, digest: str, label_version: str
+    release: Path,
+    rows: list[dict],
+    version: str,
+    digest: str,
+    label_version: str,
+    schema: DatasetSchema = CURRENT_SCHEMA,
 ) -> bool:
     """Write a release atomically. Returns True if a concurrent build had already written it.
 
@@ -626,8 +645,8 @@ def write_release(
         # (DVC, Airflow workers, training jobs) that may run as other users.
         staging.chmod(0o755)
         dataset = staging / DATASET_FILE
-        dataset.write_bytes(parquet_bytes(rows))
-        (staging / SCHEMA_FILE).write_text(contract_text(), encoding="utf-8")
+        dataset.write_bytes(parquet_bytes(rows, arrow_schema(schema.columns)))
+        (staging / SCHEMA_FILE).write_text(contract_text(schema), encoding="utf-8")
         manifest = release_manifest(
             rows,
             version,
@@ -635,6 +654,8 @@ def write_release(
             label_version,
             file_sha256(dataset),
             file_sha256(staging / SCHEMA_FILE),
+            schema_version=schema.version,
+            columns=schema.columns,
         )
         (staging / MANIFEST_FILE).write_text(json_text(manifest), encoding="utf-8")
         # Durable before the rename publishes it: after a crash a release is whole or absent.
@@ -708,9 +729,9 @@ def is_release(output_dir: Path, name: str) -> bool:
     return isinstance(manifest, dict) and manifest.get("dataset_version") == name
 
 
-def verify_existing(release: Path, digest: str) -> bool:
+def verify_existing(release: Path, digest: str, schema: DatasetSchema = CURRENT_SCHEMA) -> bool:
     """A release with this version already exists; confirm it is intact and identical."""
-    expected_contract = hashlib.sha256(contract_text().encode()).hexdigest()
+    expected_contract = hashlib.sha256(contract_text(schema).encode()).hexdigest()
     try:
         manifest = json.loads((release / MANIFEST_FILE).read_text(encoding="utf-8"))
         intact = (
@@ -743,11 +764,23 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="replay label rules (default: packaged labels-v2.toml)",
     )
+    parser.add_argument(
+        "--schema-version",
+        choices=sorted(DATASET_SCHEMAS),
+        default=SCHEMA_VERSION,
+        help=f"dataset schema to write (default: the current {SCHEMA_VERSION}; steps-v1.7 is opt-in)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         sources = [Source.parse(text) for text in args.source]
-        result = build(sources, args.output, args.rules, replay_rules=args.replay_rules)
+        result = build(
+            sources,
+            args.output,
+            args.rules,
+            replay_rules=args.replay_rules,
+            schema=DATASET_SCHEMAS[args.schema_version],
+        )
     except (ValueError, BuildError) as error:
         print(f"Dataset build failed: {error}", file=sys.stderr)
         return 1

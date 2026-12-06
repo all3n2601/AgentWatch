@@ -886,7 +886,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--frozen-schema",
         type=Path,
-        default=Path("pipelines/validation/schema/steps-v1.7.pbtxt"),
+        default=Path("pipelines/validation/schema/steps-v1.5.pbtxt"),
     )
     args = parser.parse_args(argv)
     try:

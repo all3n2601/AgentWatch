@@ -4,7 +4,7 @@ Everything here is made up: a small LightGBM candidate trained on training_fixtu
 reports and a calibration written to match it. It is not recorded evidence and is never a
 substitute for the files `make train-candidates` and `make calibrate` write.
 
-By default the pair is trained on the current inputs (FEATURES: the 57 of `step-features-v5`
+By default the pair is trained on the current inputs (FEATURES: the 20 of `step-features-v3`
 unless the environment names an earlier version), as `make train-candidates` trains. `write_frozen_pair(..., feature_version="step-features-v1")`
 instead writes a pair shaped like the real frozen one: a classifier trained on the 14
 `step-features-v1` inputs, with validation and test rows that have no step-features-v2 column,

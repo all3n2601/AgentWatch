@@ -15,7 +15,7 @@ from typing import Self
 from uuid import uuid4
 
 import pytest
-from agentwatch_attribution.inputs import MODEL_INPUTS_V3
+from agentwatch_attribution.inputs import MODEL_INPUTS_V5
 from agentwatch_attribution.rules import load_rules
 from agentwatch_worker import attribution_latency
 from agentwatch_worker.attribution_latency import (
@@ -657,10 +657,9 @@ def test_measurement_drives_the_real_live_api(
     """The records, commands and reads `measure` sends are accepted by the worker's own API.
 
     TestClient runs the background attribution pass before a POST returns, so this checks
-    shapes and bookkeeping, not latency. The model pair is the synthetic 20-input test pair:
-    attribution-latency-v1 samples only inside each step, which a step-features-v3 row needs.
+    shapes and bookkeeping, not latency. The model pair is the synthetic test pair.
     """
-    serve_synthetic_pair(client, monkeypatch, tmp_path, inputs=MODEL_INPUTS_V3)
+    serve_synthetic_pair(client, monkeypatch, tmp_path)
     report = measured_through(client)
 
     assert report["steps_never_visible"] == {"count": 0, "step_ids": []}
@@ -691,7 +690,7 @@ def test_attribution_latency_v1_cannot_measure_a_57_input_pair(
     each step before starting the next, so no step becomes visible before the run closes.
     Measuring a 57-input pair's latency needs a harness that keeps sampling, as the runner
     does; until then the report says so instead of a latency figure."""
-    serve_synthetic_pair(client, monkeypatch, tmp_path)
+    serve_synthetic_pair(client, monkeypatch, tmp_path, inputs=MODEL_INPUTS_V5)
     report = measured_through(client)
 
     assert report["steps_never_visible"]["count"] == 3

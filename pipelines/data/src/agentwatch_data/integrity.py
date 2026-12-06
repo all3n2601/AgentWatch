@@ -78,7 +78,14 @@ from agentwatch_data.replay_evidence import EVIDENCE_FILE, JOURNAL_FILE, ReplayE
 from agentwatch_data.replay_evidence import MANIFEST_FILE as EXPERIMENT_MANIFEST
 from agentwatch_data.replay_labels import ReplayLabelConfig, load_replay_config
 from agentwatch_data.replay_rows import evidence_dirs, replay_source_sha256
-from agentwatch_data.schema import Column, SchemaError, columns_from, validate_rows
+from agentwatch_data.schema import (
+    CURRENT_SCHEMA,
+    DATASET_SCHEMAS,
+    Column,
+    SchemaError,
+    columns_from,
+    validate_rows,
+)
 from agentwatch_data.splits import (
     RESULT_FILE,
     SPLITS_DIR,
@@ -465,7 +472,10 @@ def derived_problem(
     rules: LabelConfig,
     replay_rules: ReplayLabelConfig,
 ) -> str | None:
-    rows, stage_rejections = derive_rows(runs, rules, experiments, replay_rules)
+    # A release of a schema the build can still write (the current one or an opt-in one, such
+    # as steps-v1.7) is rebuilt as that schema; any other is rebuilt as the current one.
+    schema = DATASET_SCHEMAS.get(release.manifest["schema_version"], CURRENT_SCHEMA)
+    rows, stage_rejections = derive_rows(runs, rules, experiments, replay_rules, schema)
     refused = [
         f"{stage}: {item.reason}"
         for stage in RUN_STAGES

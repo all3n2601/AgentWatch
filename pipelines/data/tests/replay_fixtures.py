@@ -42,6 +42,7 @@ LIVE_RESOURCES = {
     "tool": ("tool-host-1", "agentwatch-agent-runner", "cpu_sandbox"),
 }
 LIVE_CONFIGURATION = {"sampling_interval_seconds": 0.25}
+TIMING_RUNNER = "agent-runner-v8"  # the first runner that sends step timings (ADR 0024)
 SAMPLING_INTERVAL_NS = 250_000_000
 QUEUE_NS = 1_000_000  # every live step waits 1 ms between submission and start
 CLOCK_ID = "synthetic-clock"
@@ -151,8 +152,12 @@ def write_experiment(
         }
         step_parents = {s: ROOT_STEP for s in step_ids if s != ROOT_STEP} | dict(parents or {})
         if live:
-            evidence["configuration"] = LIVE_CONFIGURATION
-            evidence["configuration_digest"] = configuration_digest()
+            # A journal that carries timings was recorded by agent-runner-v8, which says so.
+            configuration = LIVE_CONFIGURATION | (
+                {"runner_version": TIMING_RUNNER} if timings == "carried" else {}
+            )
+            evidence["configuration"] = configuration
+            evidence["configuration_digest"] = configuration_digest(configuration)
             if timings:
                 evidence |= timing_evidence(seconds)
             lines = live_journal(
@@ -255,8 +260,8 @@ def live_durations_ns(total_seconds: float) -> tuple[int, int]:
     return queue_ns, total_ns - queue_ns
 
 
-def configuration_digest() -> str:
-    canonical = json.dumps(LIVE_CONFIGURATION, sort_keys=True, separators=(",", ":"))
+def configuration_digest(configuration: Mapping = LIVE_CONFIGURATION) -> str:
+    canonical = json.dumps(configuration, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 

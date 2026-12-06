@@ -9,9 +9,9 @@ SPLIT=data/datasets/splits/steps-v1.4+0281b301593d/split-v5+c98bdd1fd1b1.json
 # byte-identical. The model's 18 inputs include step-features-v2's counter features, which only
 # steps-v1.4 releases hold, so the pipeline trains on dataset v4 under eval-contract-v5.
 EXPECTED_SPLIT_SHA256=5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2
-# The pipeline now trains step-features-v5's 57 inputs by default (ADR 0025); that model was
-# trained on step-features-v2's 18, so every step names them. Until a later dataset and its
-# split are evaluated, this script keeps reproducing the evaluated model.
+# The pipeline now trains step-features-v3's 20 inputs by default (ADR 0022); that model was
+# trained on step-features-v2's 18, so every step names them. Until a steps-v1.5 release and its
+# split-v7 exist, this script keeps reproducing the evaluated model.
 export AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2
 # split-v5 and the evaluated model were made under eval-contract-v5, kept beside the live
 # eval-contract-v7 (ADR 0021, ADR 0022); every step passes it, so the pipeline keeps reproducing

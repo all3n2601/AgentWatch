@@ -232,7 +232,7 @@
   "schema_version": "steps-v1.7",
   "step_timings": {
     "backfill": "agentwatch_sdk.evidence_timings applied to agent-evidence.json (ADR 0025)",
-    "backfilled_journals": "those whose step events carry no timing (before agent-runner-v8)",
+    "backfilled_journals": "those whose evidence configuration.runner_version names a runner before agent-runner-v8, or none",
     "source": "terminal step events' model_call_timing, test_run_timing and retrieval_timing"
   },
   "tasks": 1,
