@@ -3657,6 +3657,11 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
   (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
   specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
+- [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
+  titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
+  figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and
+  `TabbedView`, `density="compact"` on the summary panel, a new `underline` tab style), so the enterprise
+  pages keep their size. `auth-chromium` and `auth-layout-*` 142 of 142 after the change.
 - [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
   `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
   `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%

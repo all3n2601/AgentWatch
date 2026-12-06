@@ -45,7 +45,7 @@ export function SearchBox({
         {label}
       </label>
       <Search
-        className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-ink-muted"
+        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted"
         aria-hidden
       />
       <input
@@ -55,7 +55,7 @@ export function SearchBox({
         maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="glass-raised h-12 w-full rounded-2xl pr-4 pl-12 text-[15px] text-ink outline-none placeholder:text-ink-subtle focus-visible:ring-[3px] focus-visible:ring-brand/40"
+        className="glass-raised h-10 w-full rounded-xl pr-3 pl-9 text-sm text-ink outline-none placeholder:text-ink-subtle focus-visible:ring-[3px] focus-visible:ring-brand/40"
       />
     </div>
   );
@@ -77,11 +77,12 @@ export function SortSelect<T extends string>({
   return (
     <FilterSelect
       label="Sort by"
+      compact
       icon={ArrowUpDown}
       value={value}
       onValueChange={choose}
       options={options as readonly FilterOption[]}
-      className="w-full md:w-auto md:min-w-52"
+      className="w-full md:w-auto md:min-w-48"
     />
   );
 }
@@ -116,19 +117,11 @@ export function ListTabs<T extends string>({
         const tab = tabs.find((candidate) => candidate.value === next);
         if (tab) onValueChange(tab.value);
       }}
-      className="gap-4"
+      className="gap-3"
     >
-      <TabsList
-        aria-label={label}
-        variant="line"
-        className="h-auto w-full justify-start gap-1 overflow-x-auto border-b border-line p-0"
-      >
+      <TabsList aria-label={label} variant="underline">
         {tabs.map((tab) => (
-          <TabsTrigger
-            key={tab.value}
-            value={tab.value}
-            className="h-11 flex-none rounded-none px-4 text-[15px] text-ink-muted after:!bottom-0 after:!h-0.5 after:!bg-brand-strong hover:text-ink data-[state=active]:font-semibold data-[state=active]:text-ink"
-          >
+          <TabsTrigger key={tab.value} value={tab.value}>
             {tab.label}
             <span className="rounded-full bg-bar-track px-1.5 text-xs font-medium text-ink-muted tabular-nums">
               {formatCount(tab.count)}
@@ -136,7 +129,7 @@ export function ListTabs<T extends string>({
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value={value} className="space-y-4">
+      <TabsContent value={value} className="space-y-3">
         {children}
       </TabsContent>
     </Tabs>
@@ -161,7 +154,7 @@ export function QuickFilter({
       aria-pressed={pressed}
       onClick={() => onPressedChange(!pressed)}
       className={cn(
-        "inline-flex h-11 items-center gap-2 rounded-full border px-4 text-sm text-ink-muted transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
+        "inline-flex h-8 items-center gap-2 rounded-full border px-3 text-[13px] text-ink-muted transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
         pressed
           ? "border-success-line bg-brand-soft font-semibold text-ink"
           : "border-line bg-glass",
@@ -199,7 +192,7 @@ export function ViewToggle({
           aria-pressed={value === option}
           onClick={() => onValueChange(option)}
           className={cn(
-            "inline-flex h-9 items-center gap-2 rounded-lg border border-transparent px-3 text-sm text-ink-muted transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
+            "inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-3 text-[13px] text-ink-muted transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
             value === option &&
               "border-success-line bg-glass-strong font-semibold text-ink shadow-glow",
           )}
@@ -232,7 +225,7 @@ export function ListToolbar({
 }) {
   return (
     <GlassPanel padding="none" className="overflow-hidden">
-      <div role="search" aria-label={label} className="space-y-3 p-4">
+      <div role="search" aria-label={label} className="space-y-2.5 p-3">
         <div className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap">
           {controls}
         </div>
@@ -246,11 +239,11 @@ export function ListToolbar({
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-2">
         <p
           role="status"
           aria-live="polite"
-          className="text-sm text-ink-muted tabular-nums"
+          className="text-[13px] text-ink-muted tabular-nums"
         >
           {status}
         </p>
@@ -280,13 +273,14 @@ export function ListFooter({
     label: String(size),
   }));
   return (
-    <GlassPanel padding="none" className="px-4 py-3">
+    <GlassPanel padding="none" className="px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label={`${noun} pages`} className="flex items-center gap-1">
           <Button
             type="button"
             variant="glass"
             size="icon-round"
+            className="size-9"
             aria-label="Previous page"
             disabled={page.page === 0}
             onClick={() => onPageChange(page.page - 1)}
@@ -310,7 +304,7 @@ export function ListFooter({
                 aria-current={slot === page.page ? "page" : undefined}
                 onClick={() => onPageChange(slot)}
                 className={cn(
-                  "size-11 rounded-full text-sm text-ink-muted tabular-nums transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
+                  "size-9 rounded-full text-[13px] text-ink-muted tabular-nums transition-colors outline-none hover:text-ink focus-visible:ring-[3px] focus-visible:ring-brand/40",
                   slot === page.page &&
                     "bg-brand-strong font-semibold text-white",
                 )}
@@ -323,6 +317,7 @@ export function ListFooter({
             type="button"
             variant="glass"
             size="icon-round"
+            className="size-9"
             aria-label="Next page"
             disabled={page.page >= page.pageCount - 1}
             onClick={() => onPageChange(page.page + 1)}
@@ -330,7 +325,7 @@ export function ListFooter({
             <ChevronRight aria-hidden />
           </Button>
         </nav>
-        <div className="flex flex-wrap items-center gap-4 text-sm text-ink-muted">
+        <div className="flex flex-wrap items-center gap-4 text-[13px] text-ink-muted">
           <span className="tabular-nums">
             {page.total === 0
               ? `0 ${noun}`
@@ -343,7 +338,8 @@ export function ListFooter({
               value={String(pageSize)}
               onValueChange={(size) => onPageSizeChange(Number(size))}
               options={sizeOptions}
-              className="h-11! w-24"
+              compact
+              className="w-20"
             />
           </span>
         </div>

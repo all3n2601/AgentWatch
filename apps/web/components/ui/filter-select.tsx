@@ -24,6 +24,7 @@ export interface FilterOption {
 function FilterSelect({
   label,
   caption = false,
+  compact = false,
   icon: Icon,
   value,
   onValueChange,
@@ -35,6 +36,8 @@ function FilterSelect({
 }: {
   label: string;
   caption?: boolean;
+  /** A 40px single-line trigger, for dense toolbars. */
+  compact?: boolean;
   icon?: LucideIcon;
   value: string | undefined;
   onValueChange: (value: string) => void;
@@ -63,10 +66,16 @@ function FilterSelect({
         className={cn(
           "glass-raised h-12! min-w-0 gap-3 rounded-2xl border-line px-4 text-[15px] text-ink dark:bg-glass-strong dark:hover:bg-glass",
           caption && "h-14! min-w-48 justify-between",
+          compact && "h-10! gap-2 px-3 text-sm",
           className,
         )}
       >
-        {Icon && <Icon className="size-5 text-ink!" aria-hidden />}
+        {Icon && (
+          <Icon
+            className={cn("text-ink!", compact ? "size-4" : "size-5")}
+            aria-hidden
+          />
+        )}
         {caption ? (
           <span className="flex min-w-0 flex-1 flex-col items-start leading-tight">
             <span className="text-xs text-ink-muted">{label}</span>

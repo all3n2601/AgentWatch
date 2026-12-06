@@ -236,6 +236,7 @@ export function WeeklyRunsChart({
       className="min-w-0"
     >
       <PanelHeader
+        compact
         title="Runs per week by enterprise"
         titleId="overview-weekly-heading"
         actions={weekly && !empty && <Legend weekly={weekly} />}
@@ -284,7 +285,11 @@ export function ShareOfRuns({
       aria-labelledby="overview-share-heading"
       className="min-w-0"
     >
-      <PanelHeader title="Share of runs" titleId="overview-share-heading" />
+      <PanelHeader
+        compact
+        title="Share of runs"
+        titleId="overview-share-heading"
+      />
       {children ??
         (weekly &&
           (empty ? (

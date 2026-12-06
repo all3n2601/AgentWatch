@@ -15,20 +15,24 @@ const COLUMNS = {
 export function SummaryPanel({
   label,
   columns,
+  density = "default",
   children,
 }: {
   /** Names the region, e.g. "Platform summary". */
   label: string;
   columns: keyof typeof COLUMNS;
+  /** "compact" shrinks the cells' titles and figures; the cells read it through the group. */
+  density?: "default" | "compact";
   children: ReactNode;
 }) {
   return (
     <GlassPanel
       as="section"
       aria-label={label}
+      data-density={density}
       padding="sm"
       className={cn(
-        "grid gap-0 divide-y divide-line lg:divide-x lg:divide-y-0",
+        "group/summary grid gap-0 divide-y divide-line lg:divide-x lg:divide-y-0",
         COLUMNS[columns],
       )}
     >
@@ -49,7 +53,9 @@ export function SummaryCell({
   return (
     <div className="min-w-0 space-y-2 px-1 py-3 lg:px-5 lg:py-1">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold text-ink">{title}</h2>
+        <h2 className="text-base font-semibold text-ink group-data-[density=compact]/summary:text-sm">
+          {title}
+        </h2>
         <span className="text-xs text-ink-muted">{aside}</span>
       </div>
       {children}
@@ -114,7 +120,7 @@ export function BigFigure({
 }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">
+      <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums group-data-[density=compact]/summary:text-2xl">
         {value}
       </span>
       <span className="text-[13px] text-ink-muted">{caption}</span>

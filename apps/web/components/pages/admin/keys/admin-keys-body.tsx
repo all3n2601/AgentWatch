@@ -38,7 +38,7 @@ function KeysSummary({ view, asOf }: { view: AdminKeysView; asOf: string }) {
     { label: "Never used", value: totals.neverUsed, swatch: "bg-ink-subtle" },
   ];
   return (
-    <SummaryPanel label="SDK key summary" columns={3}>
+    <SummaryPanel label="SDK key summary" columns={3} density="compact">
       <SummaryCell
         title="SDK keys"
         aside={`${formatCount(totals.active + totals.revoked)} in total`}
@@ -97,7 +97,7 @@ export async function AdminKeysBody() {
   const view = result.data;
   const asOf = new Date().toISOString();
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <KeysSummary view={view} asOf={asOf} />
       {(view.unreadable.length > 0 || !view.creatorsResolved) && (
         <div className="space-y-2">

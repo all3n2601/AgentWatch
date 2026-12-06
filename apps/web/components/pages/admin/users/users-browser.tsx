@@ -44,7 +44,7 @@ import {
 } from "../list/list-controls";
 
 const MAX_QUERY_LENGTH = 200;
-const FILTER_CLASS = "w-full min-w-0 md:w-auto md:min-w-44 md:flex-none";
+const FILTER_CLASS = "w-full min-w-0 md:w-auto md:min-w-40 md:flex-none";
 
 const STATUS_OPTIONS: FilterOption[] = [
   { value: ALL_FILTER, label: "All statuses" },
@@ -128,7 +128,7 @@ export function UsersBrowser({
               className="col-span-2 md:max-w-sm md:flex-1"
             />
             <FilterSelect
-              caption
+              compact
               label="Enterprise"
               icon={Building2}
               value={filters.enterprise}
@@ -140,7 +140,7 @@ export function UsersBrowser({
               className={FILTER_CLASS}
             />
             <FilterSelect
-              caption
+              compact
               label="Status"
               icon={CircleCheck}
               value={filters.status}

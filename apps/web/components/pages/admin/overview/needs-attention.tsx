@@ -27,6 +27,7 @@ export function NeedsAttention({
   return (
     <GlassPanel as="section" aria-labelledby="overview-attention-heading">
       <PanelHeader
+        compact
         title="Needs attention"
         titleId="overview-attention-heading"
         actions={

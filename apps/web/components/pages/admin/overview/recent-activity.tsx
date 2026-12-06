@@ -17,6 +17,7 @@ export function RecentActivity({
   return (
     <GlassPanel as="section" aria-labelledby="overview-activity-heading">
       <PanelHeader
+        compact
         title="Recent admin activity"
         titleId="overview-activity-heading"
         actions={

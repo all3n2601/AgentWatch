@@ -95,8 +95,9 @@ export default async function AuditPage({
   const { before } = await searchParams;
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="Audit log"
           description="Account, invite, key and status changes, newest first"
           info="Events never include secrets or tokens."

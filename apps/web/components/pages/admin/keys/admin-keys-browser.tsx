@@ -171,7 +171,7 @@ export function AdminKeysBrowser({
             />
             <FilterSelect
               label="Enterprise"
-              caption
+              compact
               value={filters.enterpriseId}
               onValueChange={(enterpriseId) => change({ enterpriseId })}
               options={enterpriseOptions}

@@ -60,7 +60,7 @@ export function OverviewSummaryFigures({
       : summary.recordingThisWeek / summary.enterpriseCount;
   const toReview = summary.tones.help + summary.tones.watch;
   return (
-    <SummaryPanel label="Platform summary" columns={4}>
+    <SummaryPanel label="Platform summary" columns={4} density="compact">
       <SummaryCell title="Runs recorded" aside="this week">
         <div className="flex items-center gap-3">
           <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">

@@ -33,6 +33,9 @@ const tabsListVariants = cva(
         line: "gap-1 bg-transparent",
         glass:
           "glass-panel h-auto! w-full justify-start gap-1 overflow-x-auto rounded-2xl p-1.5",
+        // Plain text tabs on a rule with a bar under the selected one: the dense admin pages.
+        underline:
+          "h-auto! w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-line bg-transparent p-0",
       },
     },
     defaultVariants: {
@@ -69,7 +72,8 @@ function TabsTrigger({
         "group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent dark:group-data-[variant=line]/tabs-list:data-[state=active]:border-transparent dark:group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent",
         "data-[state=active]:bg-background data-[state=active]:text-foreground dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 dark:data-[state=active]:text-foreground",
         "group-data-[variant=glass]/tabs-list:h-11 group-data-[variant=glass]/tabs-list:flex-none group-data-[variant=glass]/tabs-list:rounded-xl group-data-[variant=glass]/tabs-list:px-5 group-data-[variant=glass]/tabs-list:text-[15px] group-data-[variant=glass]/tabs-list:text-ink-muted group-data-[variant=glass]/tabs-list:data-[state=active]:border-success-line group-data-[variant=glass]/tabs-list:data-[state=active]:bg-brand-soft group-data-[variant=glass]/tabs-list:data-[state=active]:font-semibold group-data-[variant=glass]/tabs-list:data-[state=active]:text-ink group-data-[variant=glass]/tabs-list:data-[state=active]:shadow-glow dark:group-data-[variant=glass]/tabs-list:data-[state=active]:border-success-line dark:group-data-[variant=glass]/tabs-list:data-[state=active]:bg-brand-soft",
-        "after:absolute after:bg-foreground after:opacity-0 after:transition-opacity group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:bottom-[-5px] group-data-[orientation=horizontal]/tabs:after:h-0.5 group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-1 group-data-[orientation=vertical]/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-[state=active]:after:opacity-100",
+        "group-data-[variant=underline]/tabs-list:h-10 group-data-[variant=underline]/tabs-list:flex-none group-data-[variant=underline]/tabs-list:rounded-none group-data-[variant=underline]/tabs-list:px-3 group-data-[variant=underline]/tabs-list:text-sm group-data-[variant=underline]/tabs-list:text-ink-muted group-data-[variant=underline]/tabs-list:hover:text-ink group-data-[variant=underline]/tabs-list:data-[state=active]:border-transparent group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent group-data-[variant=underline]/tabs-list:data-[state=active]:font-semibold group-data-[variant=underline]/tabs-list:data-[state=active]:text-ink group-data-[variant=underline]/tabs-list:data-[state=active]:shadow-none group-data-[variant=underline]/tabs-list:data-[state=active]:after:opacity-100 dark:group-data-[variant=underline]/tabs-list:data-[state=active]:border-transparent dark:group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent",
+        "after:absolute after:bg-foreground group-data-[variant=underline]/tabs-list:after:!bottom-0 group-data-[variant=underline]/tabs-list:after:!bg-brand-strong after:opacity-0 after:transition-opacity group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:bottom-[-5px] group-data-[orientation=horizontal]/tabs:after:h-0.5 group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-1 group-data-[orientation=vertical]/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-[state=active]:after:opacity-100",
         className,
       )}
       {...props}

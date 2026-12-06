@@ -39,7 +39,7 @@ function EnterpriseSummary({
     },
   ];
   return (
-    <SummaryPanel label="Enterprise summary" columns={3}>
+    <SummaryPanel label="Enterprise summary" columns={3} density="compact">
       <SummaryCell
         title="Enterprises"
         aside={`${formatCount(totals.total)} in total`}
@@ -88,7 +88,7 @@ export async function EnterpriseListSection() {
   const rows = enterpriseListRows(result.data, asOf);
   const totals = enterpriseListTotals(rows);
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <EnterpriseSummary
         totals={totals}
         created={weeklyCounts(

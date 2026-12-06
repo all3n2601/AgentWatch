@@ -29,8 +29,9 @@ export default async function PlatformOverviewPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="Overview"
           description="Platform at a glance · recorded runs · weeks of 7 days, UTC"
           info="Every figure is read from the worker. A section it cannot answer says so instead of showing zero."

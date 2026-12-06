@@ -10,7 +10,7 @@ export function Answer({ children }: { children: React.ReactNode }) {
   return (
     <p
       data-slot="analysis-answer"
-      className="max-w-prose text-base leading-snug font-semibold text-ink sm:text-lg"
+      className="max-w-prose text-base leading-snug font-semibold text-ink"
     >
       {children}
     </p>
@@ -55,6 +55,7 @@ export function AnalysisPanel({
       className={cn("min-w-0", className)}
     >
       <PanelHeader
+        compact
         title={title}
         titleId={titleId}
         description={description}

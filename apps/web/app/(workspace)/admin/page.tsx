@@ -25,8 +25,9 @@ export default async function AdminPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="Enterprises"
           description="Create enterprises and manage their members and SDK keys"
           info="Counts are read from the worker when the page loads."

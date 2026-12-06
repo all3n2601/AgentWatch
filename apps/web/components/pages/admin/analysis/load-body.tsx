@@ -24,6 +24,7 @@ export function LoadBody({
     );
   return (
     <TabbedView
+      compact
       label="Server load views"
       initialTab={initialTab}
       header={

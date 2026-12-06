@@ -33,6 +33,7 @@ export function TabbedView({
   initialTab,
   param = "view",
   label,
+  compact = false,
   className,
 }: {
   tabs: readonly TabbedViewTab[];
@@ -43,6 +44,8 @@ export function TabbedView({
   param?: string;
   /** Accessible name for the tab list, e.g. "Run views". */
   label: string;
+  /** Plain underlined tabs, for the dense platform-admin pages. */
+  compact?: boolean;
   className?: string;
 }) {
   const fallback = tabs[0]?.id ?? "";
@@ -72,7 +75,11 @@ export function TabbedView({
         onValueChange={select}
         className="gap-3 fit:min-h-0 fit:flex-1"
       >
-        <TabsList variant="glass" aria-label={label} className="shrink-0">
+        <TabsList
+          variant={compact ? "underline" : "glass"}
+          aria-label={label}
+          className="shrink-0"
+        >
           {tabs.map((tab) => (
             <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
               {tab.label}

@@ -36,48 +36,46 @@ export function EntityCard({
         muted && "text-ink-muted",
       )}
     >
-      <div className="relative h-16 bg-brand-soft">
+      <div className="relative h-14 bg-brand-soft">
         <div className="absolute top-3 right-3 flex flex-wrap justify-end gap-1">
           {badge}
         </div>
       </div>
-      <div className="relative -mt-7 px-5">
+      <div className="relative -mt-6 px-4">
         <div
           aria-hidden
-          className="glass-raised grid size-14 place-items-center rounded-2xl text-lg font-semibold text-brand-ink"
+          className="glass-raised grid size-12 place-items-center rounded-xl text-base font-semibold text-brand-ink"
         >
           {avatar}
         </div>
       </div>
-      <div className="min-w-0 space-y-0.5 px-5 pt-3">
-        <h3 className="text-base font-semibold [overflow-wrap:anywhere]">
+      <div className="min-w-0 space-y-0.5 px-4 pt-2.5">
+        <h3 className="text-[15px] font-semibold [overflow-wrap:anywhere]">
           {title}
         </h3>
         {subtitle && (
-          <p className="text-[13px] text-ink-muted [overflow-wrap:anywhere]">
+          <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">
             {subtitle}
           </p>
         )}
       </div>
       <dl
-        className="glass-inset mx-5 mt-4 grid divide-x divide-line rounded-xl"
+        className="glass-inset mx-4 mt-3 grid divide-x divide-line rounded-xl"
         style={{
           gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))`,
         }}
       >
         {stats.map((stat) => (
-          <div key={stat.label} className="min-w-0 px-3 py-2.5">
+          <div key={stat.label} className="min-w-0 px-3 py-2">
             <dt className="text-xs text-ink-muted">{stat.label}</dt>
-            <dd className="mt-0.5 text-sm font-semibold [overflow-wrap:anywhere]">
+            <dd className="mt-0.5 text-[13px] font-semibold [overflow-wrap:anywhere]">
               {stat.value}
             </dd>
           </div>
         ))}
       </dl>
-      {footer && (
-        <p className="px-5 pt-3 text-[13px] text-ink-muted">{footer}</p>
-      )}
-      <div className="mt-auto px-5 pt-3 pb-5">{action}</div>
+      {footer && <p className="px-4 pt-2.5 text-xs text-ink-muted">{footer}</p>}
+      <div className="mt-auto px-4 pt-2.5 pb-4">{action}</div>
     </article>
   );
 }

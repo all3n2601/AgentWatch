@@ -29,8 +29,9 @@ export default async function AdminUsersPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="Users"
           description="Everyone with an account, across all enterprises"
           info="Read from the worker when the page loads. A user list it cannot answer says so instead of showing none."

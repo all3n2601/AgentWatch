@@ -54,7 +54,7 @@ export default async function EnterprisePage({
   if (lookup.status === "unavailable")
     return (
       <WorkspacePage>
-        <div className="space-y-6">
+        <div className="space-y-4">
           <BackLink />
           <UnavailableState
             title="Enterprise unavailable"
@@ -67,9 +67,10 @@ export default async function EnterprisePage({
   const id = enterprise.enterpriseId;
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <BackLink />
         <PageHeader
+          compact
           title={
             <span className="[overflow-wrap:anywhere]">{enterprise.name}</span>
           }

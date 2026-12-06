@@ -40,7 +40,7 @@ function UsersSummary({
     },
   ];
   return (
-    <SummaryPanel label="User summary" columns={3}>
+    <SummaryPanel label="User summary" columns={3} density="compact">
       <SummaryCell
         title="Users"
         aside={`${formatCount(totals.total)} in total`}
@@ -97,7 +97,7 @@ export function UsersBody({
       </AdminSection>
     );
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <UsersSummary
         totals={view.totals}
         created={weeklyCounts(

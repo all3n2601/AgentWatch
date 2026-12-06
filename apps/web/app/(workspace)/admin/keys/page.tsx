@@ -19,8 +19,9 @@ export default async function AdminKeysPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="SDK keys"
           description="Every key across all enterprises, and which ones nobody uses"
           info="Keys are read from the worker once per enterprise. An enterprise whose keys cannot be read is named and left out of the figures, never counted as having none."

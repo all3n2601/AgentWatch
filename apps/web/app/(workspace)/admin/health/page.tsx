@@ -46,6 +46,7 @@ export default async function CustomerHealthPage({
       <div className="flex flex-col gap-4 fit:h-full fit:min-h-0">
         <div className="shrink-0 space-y-4">
           <PageHeader
+            compact
             title="Customer health"
             description="Who needs help, and where each company is in its journey"
             actions={

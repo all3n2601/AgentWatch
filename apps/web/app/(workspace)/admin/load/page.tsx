@@ -45,6 +45,7 @@ export default async function ServerLoadPage({
       <div className="flex flex-col gap-4 fit:h-full fit:min-h-0">
         <div className="shrink-0 space-y-4">
           <PageHeader
+            compact
             title="Server load"
             description="What reports arrive, when, from whom, and what they weigh"
             actions={

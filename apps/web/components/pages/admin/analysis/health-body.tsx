@@ -29,6 +29,7 @@ export function HealthBody({
     );
   return (
     <TabbedView
+      compact
       label="Customer health views"
       initialTab={initialTab}
       header={<Answer>{view.answer}</Answer>}
