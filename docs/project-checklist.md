@@ -3747,3 +3747,24 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
 - [ ] Not built, no backend yet: Model and DVC registry, Reports and feedback, tenant-scoped Controls,
   Experiments and roles. Each needs its own design.
 - [ ] Still open: CI and review.
+
+### Enterprise pages: charts and motion (in progress)
+
+- [x] Home, Runs and a run's Summary tab have charts (2026-12-06), drawn with the same ECharts setup as the
+  admin console; the 3D campus on Home is unchanged. Home shows six counts (runs, completed, failed, in
+  progress, failure share, queue share) that count up, a "How runs ended" ring, runs per model, and where
+  step time goes, from the Home overview the page already loaded (`lib/live-home-rail.ts`). Runs shows runs
+  per day, split done / need attention / in progress, for the runs that match the filters
+  (`lib/runs-trend.ts`). A run's Summary tab shows queue and execution seconds per step and steps by type
+  (`lib/run-step-charts.ts`). A timing the worker did not measure is left out and counted in a note, never
+  drawn as zero; every chart's numbers are also written as text.
+- [x] Verified by `tests/live-home-rail.test.ts` (5), `tests/runs-trend.test.ts` (4),
+  `tests/run-step-charts.test.ts` (3), and the existing `e2e/home-live.spec.ts`, `e2e/auth-layout.spec.ts`
+  (390, 768, 1280 px and 200% zoom with the accessibility scan), `e2e/a11y.spec.ts`, `e2e/runs-filters.spec.ts`,
+  `e2e/run-evidence.spec.ts`, `e2e/keyboard.spec.ts`, `e2e/large-runs.spec.ts`. Local: `pnpm lint`,
+  `pnpm typecheck` clean; `pnpm test` 903 of 903; those Playwright specs 124 of 124.
+- [ ] Not verified: the new charts have no Playwright assertions of their own (the existing specs only prove
+  the pages still fit and pass the accessibility scan); the Home rail was checked by screenshot at
+  1440 x 900 only.
+- [ ] Not built yet: the Live feed page, Analysis and Compare charts, and a Members page (needs a worker route
+  that lists the caller's own enterprise's members).

@@ -120,6 +120,125 @@ export function weeklyRunsOption(
   };
 }
 
+export type StackedBarsInput = {
+  labels: readonly string[];
+  series: readonly {
+    name: string;
+    data: readonly number[];
+    tone: "success" | "danger" | "warning" | "info" | "neutral";
+  }[];
+  /** Leave out the legend and the headroom for it, for a chart whose card draws its own key. */
+  compact?: boolean;
+};
+
+/** Stacked bars over labelled categories, one coloured segment per series, newest on the right. */
+export function stackedBarsOption(
+  input: StackedBarsInput,
+  t: ChartTheme,
+): EChartsCoreOption {
+  const b = base(t);
+  const colour = {
+    success: t.brand,
+    danger: t.danger,
+    warning: t.warning,
+    info: t.info,
+    neutral: t.series[5],
+  } as const;
+  const caps = capIndexes(input.series.map((series) => series.data));
+  return {
+    ...b,
+    grid: {
+      left: 4,
+      right: 8,
+      top: input.compact ? 6 : 30,
+      bottom: 4,
+      containLabel: true,
+    },
+    legend: input.compact ? { show: false } : pillLegend(t),
+    tooltip: {
+      ...b.tooltip,
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+        shadowStyle: { color: withAlpha(t.line, 0.25) },
+      },
+    },
+    xAxis: quietCategoryAxis(t, input.labels),
+    yAxis: { ...quietValueAxis(t), splitNumber: input.compact ? 2 : 5 },
+    series: input.series.map((series, index) =>
+      segment(
+        series.name,
+        series.data,
+        colour[series.tone],
+        "stack",
+        caps.has(index),
+      ),
+    ),
+  };
+}
+
+export type StepTimeInput = {
+  labels: readonly string[];
+  queue: readonly number[];
+  execution: readonly number[];
+};
+
+/** Seconds each step waited and ran, one stacked horizontal bar per step, first step on top. */
+export function stepTimeOption(
+  input: StepTimeInput,
+  t: ChartTheme,
+): EChartsCoreOption {
+  const b = base(t);
+  const bar = (name: string, data: readonly number[], colour: string) => ({
+    name,
+    type: "bar",
+    stack: "step",
+    barMaxWidth: 18,
+    data,
+    itemStyle: { color: fadeAcross(colour, 0.7), borderRadius: 0 },
+    emphasis: { focus: "series", itemStyle: glow(colour) },
+  });
+  return {
+    ...b,
+    grid: { left: 4, right: 14, top: 30, bottom: 4, containLabel: true },
+    legend: pillLegend(t),
+    tooltip: {
+      ...b.tooltip,
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+        shadowStyle: { color: withAlpha(t.line, 0.2) },
+      },
+      valueFormatter: (value: unknown) => `${Number(value).toFixed(2)} s`,
+    },
+    xAxis: {
+      ...quietValueAxis(t),
+      minInterval: undefined,
+      axisLabel: {
+        color: t.inkMuted,
+        fontSize: 11,
+        formatter: (value: number) => `${value} s`,
+      },
+    },
+    yAxis: {
+      ...quietCategoryAxis(t, input.labels),
+      inverse: true,
+      axisLine: { show: false },
+      axisLabel: {
+        color: t.ink,
+        fontSize: 11,
+        width: 110,
+        overflow: "truncate",
+        interval: 0,
+      },
+    },
+    series: [
+      bar("Waiting in queue", input.queue, t.info),
+      bar("Executing", input.execution, t.brand),
+    ],
+  };
+}
+
 /** Row height of the activity heatmap, and room for its week labels. */
 export const HEATMAP_ROW_PX = 30;
 export const HEATMAP_CHROME_PX = 44;
@@ -344,7 +463,7 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
 export type DonutSlice = {
   label: string;
   value: number;
-  tone: "danger" | "warning" | "success" | "neutral";
+  tone: "danger" | "warning" | "success" | "neutral" | "info";
 };
 
 function donut(
@@ -358,6 +477,7 @@ function donut(
     warning: t.warning,
     success: t.success,
     neutral: t.series[5],
+    info: t.info,
   } as const;
   const counts = new Map(slices.map((slice) => [slice.label, slice.value]));
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);

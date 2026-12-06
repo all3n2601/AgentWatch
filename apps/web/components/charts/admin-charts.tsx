@@ -6,8 +6,12 @@ import {
   barsOption,
   donutOption,
   hourlyAreaOption,
+  stackedBarsOption,
   stackedDonutOption,
+  stepTimeOption,
   type BarsInput,
+  type StackedBarsInput,
+  type StepTimeInput,
   type DonutSlice,
 } from "@/lib/admin-chart-options";
 
@@ -62,5 +66,30 @@ export function HourlyChart({
       label={label}
       height={height}
     />
+  );
+}
+
+export function StackedBarsChart({
+  label,
+  height = 140,
+  ...input
+}: StackedBarsInput & { label: string; height?: number | "fill" }) {
+  return (
+    <EChart
+      data={input}
+      build={stackedBarsOption}
+      label={label}
+      height={height}
+    />
+  );
+}
+
+export function StepTimeChart({
+  label,
+  height = 220,
+  ...input
+}: StepTimeInput & { label: string; height?: number | "fill" }) {
+  return (
+    <EChart data={input} build={stepTimeOption} label={label} height={height} />
   );
 }

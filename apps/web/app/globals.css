@@ -304,6 +304,22 @@ html:has([data-admin-page]) {
   }
 }
 
+/* A bar that grows from its left edge when it first appears. */
+@keyframes aw-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aw-grow {
+    transform-origin: left center;
+    animation: aw-grow 900ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+}
+
 /* The new-enterprise flow: a chapter slides in, and a finished chapter's check pops. */
 @keyframes aw-slide {
   from {

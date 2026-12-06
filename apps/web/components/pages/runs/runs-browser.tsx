@@ -18,6 +18,7 @@ import { TabbedView, type TabbedViewTab } from "@/components/shell/tabbed-view";
 import { GlassPanel } from "@/components/ui/glass-panel";
 import { AlertBanner } from "@/components/widgets/alert-banner";
 import { StatStrip } from "@/components/widgets/stat";
+import { RunsTrendPanel } from "./runs-trend-panel";
 import {
   EmptyState,
   ErrorState,
@@ -662,6 +663,7 @@ export function RunsBrowser({
               },
             ]}
           />
+          <RunsTrendPanel rows={filtered} />
           {matchLines.length > 0 && (
             <div
               id={matchLinesId}

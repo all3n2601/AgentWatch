@@ -27,6 +27,7 @@ import {
   LiveNotes,
 } from "./live-home-panels";
 import { LiveModelSwitcher } from "./live-model-switcher";
+import { RunHealthRail } from "./run-health-rail";
 
 /**
  * Home for an enterprise's recorded live runs (a member's, or a platform admin's chosen
@@ -110,25 +111,28 @@ export function LiveHome({
           own main column). The title block is in normal flow above the scene, not floating
           over it, so its scope lines (a 128-character model label included) never cover the
           scene's building chips. */}
-      <div className="flex flex-col gap-3 fit:h-[calc(100%-4rem)] fit:shrink-0">
-        <LiveHomeHeader
-          scopeName={scopeName}
-          unassigned={enterprise === UNASSIGNED_SCOPE}
-          overview={overview}
-          listTruncated={load.listTruncated}
-          allTime={load.allTime}
-        />
-        <CampusLiveScene
-          className="fit:min-h-0 fit:flex-1"
-          stages={liveCampusStages(overview)}
-          traffic={liveCampusTraffic(overview)}
-          labels={liveCampusLabels(overview)}
-          caption={LIVE_CAMPUS_CAPTION}
-          interactiveCaption={LIVE_CAMPUS_INTERACTIVE_CAPTION}
-          legendItems={LIVE_LEGEND_ITEMS}
-          legendSize="readable"
-          legendClassName="fit:max-w-[26rem]"
-        />
+      <div className="grid gap-4 fit:h-[calc(100%-4rem)] fit:shrink-0 fit:grid-cols-[minmax(0,3fr)_minmax(19rem,2fr)]">
+        <div className="flex min-w-0 flex-col gap-3 fit:min-h-0">
+          <LiveHomeHeader
+            scopeName={scopeName}
+            unassigned={enterprise === UNASSIGNED_SCOPE}
+            overview={overview}
+            listTruncated={load.listTruncated}
+            allTime={load.allTime}
+          />
+          <CampusLiveScene
+            className="fit:min-h-0 fit:flex-1"
+            stages={liveCampusStages(overview)}
+            traffic={liveCampusTraffic(overview)}
+            labels={liveCampusLabels(overview)}
+            caption={LIVE_CAMPUS_CAPTION}
+            interactiveCaption={LIVE_CAMPUS_INTERACTIVE_CAPTION}
+            legendItems={LIVE_LEGEND_ITEMS}
+            legendSize="readable"
+            legendClassName="fit:max-w-[26rem]"
+          />
+        </div>
+        <RunHealthRail overview={overview} className="fit:min-h-0" />
       </div>
       <div className="mt-4 space-y-4">
         <LiveModelSwitcher
