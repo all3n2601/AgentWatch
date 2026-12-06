@@ -100,6 +100,12 @@ word, with only the differences below. In short:
   (`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL=http://127.0.0.1:18090`), as the pair's training
   rows were recorded. The script does not record this variable, so the operator's notes record
   it.
+- **Access.** The script's worker runs with `AGENTWATCH_AUTH_MODE=open`, exported by the
+  operator and inherited by the worker, as [attribution serving](../attribution-serving.md)
+  requires when no `AGENTWATCH_API_KEY` is set: the worker binds `127.0.0.1` only and holds no
+  enterprise data. The first preflight, at 14:51Z on 2026-12-06, ran without it and was refused
+  (the model status read returned `401`) before any agent ran: nothing was measured, and this
+  line was added before the next preflight.
 - **Operator host check.** Besides the script's `environment-before.txt` and
   `environment-after.txt`, the operator runs a host check immediately before the session (power,
   10 s of CPU use, busiest processes, windows open, browsers, launchers, overlays and file-sync
