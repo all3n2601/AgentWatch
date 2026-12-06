@@ -83,3 +83,16 @@ of that release is the new tasks' rows and nothing else. A pair evaluated on it 
   `eval-contract-v7` stays the default until the owner accepts a later contract.
 - A change to the assignment file, including adding test tasks, needs a new split version and a
   new test split.
+
+**Follow-up, 2026-12-06 (later).** The five tasks were recorded:
+
+- 180 GPU Ollama replay experiments and 20 vLLM prefill-flood experiments, all `completed`.
+- Release `steps-v1.7+53429e1e159d` (111,256 rows) and its `split-v10+1412566426e7`. Train and
+  validation are row-for-row `split-v9`'s, and test holds 16,266 rows of the five tasks.
+  The contract's held-out method count and the class minimums are met.
+
+The one declared evaluation scored the `step-features-v5` pair (`held_out`, macro F1 0.919),
+and it was added to the ledger as `test-split-uses-v4`. With its latency session and
+`overhead-evidence-v12`, all eleven gates pass, and the pair was registered as `champion`
+([record](../model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)). The contract
+is still proposed until the owners accept it.

@@ -1203,6 +1203,10 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   2026-12-06 (later, same branch): declared as `split-v10`'s five test task groups before any of
   them was recorded ([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)); solvability is still
   not measured.
+  2026-12-06 (later): `fix-title-sort` failed its first solvability pilot (0 of 5: the model
+  always applied the Z-to-A decoy); its decoy became a length sort (`2adde87`) before any
+  recording, after which the pilot passed 5 of 5. Recorded solvability: 5 of 5 for every task on
+  GPU Ollama (`replay-batch-20261206`) and 3 of 3 on vLLM (`prefill-batch-20261206`).
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -3784,9 +3788,16 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
   fail). Live latency median 0.28 s, timing coverage 100%, 0 rejected records
   ([record](real-run-checks/2026-12-06-step-features-v5/README.md)). The pair was therefore not
   registered, no `champion` change and no DVC push.
-- [ ] Open: a pair that passes the real-run check, and a test split of new test tasks for any
-  promotion claim (`split-v9` is development evidence); owner acceptance of `eval-contract-v9`;
-  DVC versioning of the release; CI.
+- [x] Post-hoc label-rule scoring of that check (`b4ee6e8`): 48 of the 51 16-worker model calls
+  the v5 pair called `none` were not slowed under the label rule. A second real-run check,
+  declared afterwards and disclosed as chosen after the first result (`a9a25ef`), scored both
+  pairs against the label rule on fresh same-session baselines: **PASS** (`344789c`), v5
+  `cpu_sandbox` recall / precision / F1 0.880 / 0.603 / 0.715 against the `split-v7` pair's
+  0.852 / 0.595 / 0.701, clean false alarms 0%
+  ([record](real-run-checks/2026-12-06-step-features-v5-label-rule/README.md)). The first
+  check's FAIL stands as recorded.
+- [x] A test split of new test tasks: `split-v10`, below.
+- [ ] Open: owner acceptance of `eval-contract-v9`.
 
 ### split-v10: five fresh test tasks, split-v9's test groups retired (ADR 0026) — 2026-12-06
 
@@ -3819,9 +3830,28 @@ before any run of the five new tasks (commit `89cdf04`) was recorded.
   pipelines/model services/agent/tests`: 3,636 passed, 11 skipped, 1 failed (the known
   environment-only `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, `git check-attr` in
   a worktree mounted from Windows).
-- [ ] Open: record the five new tasks (solvability, baselines, mixed-contention and held-out-method
-  conditions, so the hold-out and mixed-in-test checks can be met), build a release, make its
-  `split-v10` split and run one declared evaluation of a pair fitted on `split-v9`'s train and
-  validation rows (no retraining needed: they are unchanged), then add it to
-  `test-split-uses.toml`. Owner acceptance of
-  `eval-contract-v10`. No `split-v10` split of a real release has been made yet.
+- [x] Recorded the five new tasks, 2026-12-06, each batch declared before it ran:
+  `replay-batch-20261206` (GPU Ollama, cgroup reader, 5 tasks × 12 conditions × 3 rounds = 180
+  experiments, all `completed`; its first attempt stopped at a preflight-selection bug and is kept
+  apart) and `prefill-batch-20261206` (vLLM prefill-flood, 20 experiments, all `completed`).
+- [x] Release `steps-v1.7+53429e1e159d` (111,256 rows; TFDV gate passed) from the DVC v6 store
+  plus the 200 experiments (1,134 entries; one store-wide replay identity check, 0 conflicts,
+  because `add_experiment` re-reads the whole store per add). `split-v10+1412566426e7`: train and
+  validation row-for-row `split-v9`'s (49,387 and 14,638), test 16,266 rows of the five new
+  tasks only; the contract's held-out method count and the class minimums are met.
+- [x] Held-out test evaluation, 2026-12-06, at `60de908`: the `step-features-v5` pair
+  (byte-identical model files to the `split-v9` pair), macro F1 0.919 (rules 0.212), nine of
+  nine quality gates pass, `cpu_sandbox` recall / precision / F1 0.871 / 0.780 / 0.823,
+  `test_split_uses.evidence` `held_out`; ledger `test-split-uses-v4`
+  ([record](model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Latency session under `eval-contract-v10` (identity `6bdceb1`): client p95 2.54 s over 203
+  steps, none never visible ([record](attribution-latency/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Final calibration at `9d211bd` with `overhead-evidence-v12` and that report: all eleven
+  gates pass, `blocks_promotion: false`, test predictions byte-identical. Registered with
+  `register-model` (`registry-v2+63b9fa9b`): version 1, `champion`, eligible, bias pass.
+- [x] DVC: `data/evidence.dvc` (38,080 files) and `data/datasets.dvc` (73 files) versioned and
+  pushed; every file of the previous versions is kept unchanged.
+- [ ] Open: owner and promotion-check owner acceptance of `eval-contract-v10`,
+  `overhead-evidence-v12` and the declarations; PR CI.
+- [ ] Open, separate task: `agentwatch_data.evidence.add_experiment` re-reads every stored
+  experiment for each add (about one minute per experiment on a 900-entry store).

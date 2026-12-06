@@ -41,7 +41,12 @@ same 94,990 rows, with 1,537 rejections. It passed the TFDV gate and `steps-v1.7
 frozen from it. `split-v9` splits it under `eval-contract-v9` (proposed). The release predates
 `split-v10`'s test tasks, so by its rules `split-v10` (`eval-contract-v10`, proposed) would give
 it `split-v9`'s train and validation rows and an empty test split; no `split-v10` split of it has
-been made. `steps-v1.7` is
+been made. The second `steps-v1.7` release, `steps-v1.7+53429e1e159d` (2026-12-06), adds the
+five new test tasks' 200 recorded experiments to the same evidence (store of 1,134 entries):
+111,256 rows, 2,048 rejections. It passed the TFDV gate. Its `split-v10+1412566426e7` keeps
+`split-v9`'s train and validation rows exactly and tests on the new tasks' 16,266 rows. The
+store and this release are versioned in DVC (`data/evidence.dvc`, `data/datasets.dvc`)
+([evaluation](model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)). `steps-v1.7` is
 opt-in: the builder's current schema stays `steps-v1.5`, and a `steps-v1.7` release is built
 with `make dataset DATASET_SCHEMA=steps-v1.7` (`build --schema-version steps-v1.7`).
 
@@ -57,7 +62,7 @@ step, and experiment-derived labels naming the resource that caused excess waiti
 | Format | Parquet, with a `manifest.json` per release |
 | Targets | `label_resource` (classification), `label_excess_fraction` (regression) |
 | Classes | `none`, `cpu_sandbox`, `inference`, `retrieval`; `mixed` is a `labels-v2` label value outside the four prediction classes |
-| Split | `split-v10` (eval-contract-v10, proposed, local; [ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)): `split-v9` with five test task groups no evaluation has scored (`fix-festival-days`, `fix-title-sort`, `fix-basket-default`, `fix-phone-digits`, `fix-timeout-units`, none recorded yet) and `split-v9`'s five test task groups retired: their rows go to no split and are counted in the split file; train and validation are `split-v9`'s on any release without the new tasks. `split-v9` (eval-contract-v9, proposed, local): `split-v7` splitting only `step-features-v5` rows (`steps-v1.7`). `split-v7` (eval-contract-v7): `split-v6` splitting only `step-features-v3` rows (`steps-v1.5` and later). `split-v6` (eval-contract-v6, kept): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
+| Split | `split-v10` (eval-contract-v10, proposed, local; [ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)): `split-v9` with five test task groups no evaluation has scored (`fix-festival-days`, `fix-title-sort`, `fix-basket-default`, `fix-phone-digits`, `fix-timeout-units`, recorded 2026-12-06; `split-v10+1412566426e7` of `steps-v1.7+53429e1e159d`) and `split-v9`'s five test task groups retired: their rows go to no split and are counted in the split file; train and validation are `split-v9`'s on any release without the new tasks. `split-v9` (eval-contract-v9, proposed, local): `split-v7` splitting only `step-features-v5` rows (`steps-v1.7`). `split-v7` (eval-contract-v7): `split-v6` splitting only `step-features-v3` rows (`steps-v1.5` and later). `split-v6` (eval-contract-v6, kept): `split-v5` with two more test task groups, `fix-duration-hours` and `fix-page-offset`, which have no rows yet. `split-v5` (eval-contract-v5, kept; dataset v4's evaluated split) is `split-v4` splitting only `step-features-v2` rows (`steps-v1.4` and later). `split-v4` is `split-v3`'s rules with two test tasks (`fix-window-count`, `fix-config-precedence`): grouped by `task_group` so test shares no task with training, with whole experiments of training tasks in validation and only `step-features-v1` rows split (`split-v2`, `split-v3` and `split-v4` are kept; `steps-v1.2` keeps `split-v1`, 70/15/15 grouped by `task_id`) |
 | Current coverage | Dataset v2: all four classes and `mixed` from agent replays of five tasks; `none` and `cpu_sandbox` from the CPU and coding experiments |
 
 ## Dataset v1 (`steps-v1.3+aafae73eb211`)

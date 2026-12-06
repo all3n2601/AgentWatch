@@ -107,7 +107,44 @@ already below the `split-v7` pair's there.
 
 ## Final calibration and outcome
 
-(Recorded after the [latency session](../../attribution-latency/step-features-v5-split-v10-declaration.md).)
+After the [latency session](../../attribution-latency/2026-12-06-step-features-v5-split-v10/README.md),
+the pair was calibrated again at `9d211bd` (22:49:10Z), the commit recording the
+evaluation, the ledger entry and the session. It used `overhead-evidence-v12` with the three
+protocol v8 verdicts and the session's report (SHA-256
+`cdd68e7b71d2d175e183102a05d9d1c6af3d0fbb960fb91e001c70b8cad5788b`). No threshold changed.
+
+- **All eleven gates pass** and `blocks_promotion` is `false`. `instrumentation_overhead` passes
+  with the three protocol v8 verdicts. `attribution_latency` passes with p95 2.54 s over 203
+  steps against 15.0 s. The other nine are unchanged from the table above.
+- **Same calibration and predictions.** The metrics equal the first calibration's, and the
+  calibrated test `predictions.jsonl` is byte-identical (`09cb78d8…`). So this is not a new
+  scoring of the test split; it is noted in the ledger entry, not added. The report records ledger
+  `test-split-uses-v4` (`585b7966`) with this split's one recorded evaluation, and
+  `test_split_uses.evidence` is `held_out`.
+- Output hashes:
+
+  | File | SHA-256 |
+  | --- | --- |
+  | `calibration.json` | `0a0bc6ed7092c0eedb789bfd601c888eaa0e5e774a15bc7d3a9d7639888a819e` |
+  | `report.json` | `e1f52cd0b058cb1ad1e6639b72b12fbdb649678f66f7445f81f683816fe92ddf` |
+- **Real-run check.** The pair's
+  [label-rule real-run check](../../real-run-checks/2026-12-06-step-features-v5-label-rule/README.md)
+  passed. The [first real-run check](../../real-run-checks/2026-12-06-step-features-v5/README.md)
+  failed its criterion (c) and stands as recorded.
+
+**Outcome.** `register-model` (`registry-v2+63b9fa9b`) registered the pair as version 1 of
+`agentwatch-attribution`. It is `eligible` with no failed gate, the bias check passed on test,
+and `champion` is 1, because no model was champion before.
+
+The registration tags record:
+
+- dataset `steps-v1.7+53429e1e159d`
+- split SHA-256 `13b2d6c3…`
+- macro F1 0.919
+- identity `a44672268ac21fd9669c17c025b53bdc2e54fc0c8264ef54a4fd33653e311153`
+
+The registry is the local MLflow registry of the evaluation clone, which stands in for GCP. The
+release and the store are versioned in DVC (`data/datasets.dvc`, `data/evidence.dvc`).
 
 ## Files
 
