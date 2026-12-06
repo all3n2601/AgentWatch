@@ -599,6 +599,19 @@ the model request measurements of overhead protocol v5
 ([`instrumentation-overhead-acceptance-v5`](../../docs/instrumentation-overhead-protocol-v5.md)) and
 of v6 ([`instrumentation-overhead-acceptance-v6`](../../docs/instrumentation-overhead-protocol-v6.md)),
 which re-measures v5 under its rules.
+
+With `--step-timings` as well (it needs `--model-server-cgroup-reader`, or it exits 2 without
+measuring; [ADR 0024](../../docs/adr/0024-live-step-timings.md)), the protocol is
+`resource-sampling-overhead-v7`, or `-v8` with service probes: every request, in both
+conditions, is streamed on a request thread as a run sends it, and each sampled request runs
+inside its edge readings as agent-runner-v8's model call step: the step starts, a stream timer
+observes the reply, the finish tick is taken, and the step completes with a terminal event
+carrying the `model_call_timing` the runner's own mapping builds. The step's events are
+journaled. `step_timings` reports the measured sampled requests (`steps`), the terminal events,
+how many carried each timing object (`with_timing`) and how many of each value were reported
+(`reported_values`). These are the model request measurements of overhead protocol v8
+([`instrumentation-overhead-acceptance-v8`](../../docs/instrumentation-overhead-protocol-v8.md)).
+(`-v5` and `-v6` name agent-runner-v7's step-task readings on another branch.)
 The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
@@ -621,6 +634,15 @@ training datasets. They are recognizable without runner internals: their single 
 resource uses `service_id` `agentwatch-agent-overhead`, there is no `agent-run` root step, and
 their steps are named `overhead-<n>`. Their configuration digest also covers the
 `agent-overhead-v1` protocol.
+
+`overhead --step-timings` runs `agent-overhead-v3` (ADR 0024; `-v2` names agent-runner-v7's
+step-task readings on another branch): each instrumented repetition ends its step as
+agent-runner-v8 ends a `run_tests` step, taking the finish tick first and then recording the
+terminal event with the test run's CPU time and its `test_run_timing`. Its timed wall runs from
+just before the step's start to just after its terminal event was recorded, where a run does
+that work; uninstrumented repetitions time the workload call alone. Every repetition keeps its
+test subprocess wall (`test_wall_seconds`), and `step_timings` counts the terminal events that
+carried the timing. This is measurement 1 of overhead protocol v8.
 
 Both `overhead.json` and `sampling-overhead.json` list every measured repetition in run order
 under `measurements` (`index`, `condition`, `wall_seconds`; `overhead.json` files saved before

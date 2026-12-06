@@ -1,7 +1,7 @@
 """Judge saved overhead measurements against the instrumentation overhead budget (A07).
 
-Applies protocol `instrumentation-overhead-acceptance-v6`
-(docs/instrumentation-overhead-protocol-v6.md), `-v5` (docs/instrumentation-overhead-protocol-v5.md), `-v4` (docs/instrumentation-overhead-protocol-v4.md),
+Applies protocol `instrumentation-overhead-acceptance-v8`
+(docs/instrumentation-overhead-protocol-v8.md), `-v6` (docs/instrumentation-overhead-protocol-v6.md), `-v5` (docs/instrumentation-overhead-protocol-v5.md), `-v4` (docs/instrumentation-overhead-protocol-v4.md),
 `-v3` (docs/instrumentation-overhead-protocol-v3.md),
 `-v2` (docs/instrumentation-overhead-protocol-v2.md) or `-v1`
 (docs/instrumentation-overhead-protocol.md), whichever the attempts were measured under:
@@ -9,9 +9,10 @@ the command line must name it, so re-judging earlier results never relabels them
 same decision rule, which this module implements, and
 the report names the one applied. An attempt the operator marks deviated (`--deviated`, with the
 reason) is judged as usual and recorded with its deviation; its group is marked `deviated`, and
-protocols v2 to v6 do not accept such a verdict as evidence. It reads the JSON that the agent's
-`overhead` (`agent-overhead-v1`) and `sampling-overhead` (`resource-sampling-overhead-v1` to `-v4`;
-v3 and v4 add the model server cgroup's edge readings) commands write. It reads their saved output only and never reruns a measurement.
+protocols v2 to v8 do not accept such a verdict as evidence. It reads the JSON that the agent's
+`overhead` (`agent-overhead-v1`, or `-v3` with agent-runner-v8's step timings) and
+`sampling-overhead` (`resource-sampling-overhead-v1` to `-v4`, `-v7` and `-v8`; v3 and v4 add the
+model server cgroup's edge readings, v7 and v8 add the step timings to them) commands write. It reads their saved output only and never reruns a measurement.
 
 Per attempt, the uninstrumented repetition at index 2k and the instrumented one at 2k + 1 form
 a pair. The statistic is `median(instrumented) / median(uninstrumented) - 1` over pairs, with a
@@ -71,8 +72,12 @@ PROTOCOL_V4 = "instrumentation-overhead-acceptance-v4"
 PROTOCOL_V5 = "instrumentation-overhead-acceptance-v5"
 # v6 (declared 2026-12-05) keeps v5 word for word and restarts the attempt count: v5's measurement 1
 # ended inconclusive with no attempt left, and the gate accepts verdicts of one protocol only.
-PROTOCOL = "instrumentation-overhead-acceptance-v6"
-PROTOCOLS = (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3, PROTOCOL_V4, PROTOCOL_V5, PROTOCOL)
+PROTOCOL_V6 = "instrumentation-overhead-acceptance-v6"
+# v8 (declared 2026-12-06) keeps v6's rule and conditions; it measures the instrumentation with
+# agent-runner-v8's terminal-event step timings (ADR 0024) and restarts the attempt count. v7
+# (agent-runner-v7's step-task readings) is declared on another, unmerged branch.
+PROTOCOL = "instrumentation-overhead-acceptance-v8"
+PROTOCOLS = (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3, PROTOCOL_V4, PROTOCOL_V5, PROTOCOL_V6, PROTOCOL)
 METHOD = "overhead-verdict-v1"
 REPORT_FILE = "overhead-verdict.json"
 DEFAULT_REPORTS = Path(".data/reports/overhead")
@@ -86,11 +91,17 @@ HOST_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # (uninstrumented, instrumented) condition names for each measurement protocol.
 CONDITIONS = {
     "agent-overhead-v1": ("uninstrumented", "instrumented"),
+    # v3: v1 with each instrumented step's terminal event carrying its test-run timing (ADR 0024).
+    "agent-overhead-v3": ("uninstrumented", "instrumented"),
     "resource-sampling-overhead-v1": ("unsampled", "sampled"),
     "resource-sampling-overhead-v2": ("unsampled", "sampled"),
     # v3 and v4: v1 and v2 plus the model server cgroup's edge readings around each request.
     "resource-sampling-overhead-v3": ("unsampled", "sampled"),
     "resource-sampling-overhead-v4": ("unsampled", "sampled"),
+    # v7 and v8: v3 and v4 with streamed requests and each sampled one run as a model call step
+    # whose terminal event carries its timing (ADR 0024).
+    "resource-sampling-overhead-v7": ("unsampled", "sampled"),
+    "resource-sampling-overhead-v8": ("unsampled", "sampled"),
     "admission-overhead-v1": ("admission_off", "admission_on"),
     "admission-overhead-v2": ("admission_off", "admission_on"),
 }

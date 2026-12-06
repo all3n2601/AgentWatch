@@ -10,7 +10,14 @@ request starts its own sampler, which reads once immediately and once more when 
 after the request, so sampling is denser around the request than in a long run. With a model
 server cgroup reader (`resource-sampling-overhead-v3`, or `-v4` with service probes), each
 sampled request is also bracketed by the two edge readings a run takes around every model call
-(agent-runner-v6, ADR 0022), inside its timed wall.
+(agent-runner-v6, ADR 0022), inside its timed wall. With agent-runner-v8's step timings as well
+(`resource-sampling-overhead-v7`, or `-v8` with service probes; ADR 0024), every request is
+sent as a run sends it: streamed, on a request thread (`wait_interruptibly`). Inside its edge
+readings each sampled request runs as a run's model call step does: the step starts, a
+`StreamTimer` observes the stream, and the step completes with a terminal event carrying the
+`model_call_timing` the runner's own mapping builds from the call's metrics, request timing,
+stream timing and wall time. Unsampled requests stream to a callback that records nothing and
+take no step. (v5 and v6 are taken by agent-runner-v7's step-task readings on another branch.)
 
 Reported per condition: median and 90th-percentile runner wall time and Ollama's reported
 total, prompt-evaluation and generation durations, the generated token counts (identical
@@ -22,7 +29,9 @@ interrupted measurement still returns everything measured, with its status and e
 
 import hashlib
 import json
+import math
 import platform
+import threading
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -30,6 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from agentwatch_sdk.evidence_timings import model_call_timing
 from agentwatch_sdk.live import ResourceRegistration
 from agentwatch_worker.nvml import NvmlDevice
 
@@ -40,7 +50,7 @@ from agentwatch_agent.config import (
     RUNNER_VERSION,
 )
 from agentwatch_agent.delivery import Journal
-from agentwatch_agent.model import chat_payload
+from agentwatch_agent.model import StreamTimer, chat_payload, parse_reply, wait_interruptibly
 from agentwatch_agent.model_server_cgroup import (
     ModelServerCgroupSettings,
     ModelServerCpuProbe,
@@ -52,6 +62,8 @@ from agentwatch_agent.prompts import SYSTEM_PROMPT, task_message
 from agentwatch_agent.resources import CpuProbe, GpuProbe, Probe, ResourceSampler
 from agentwatch_agent.sampling_limits import sampling_record
 from agentwatch_agent.stats import summarize
+from agentwatch_agent.step_timing_counts import StepTimingCounter
+from agentwatch_agent.steps import Step, StepRecorder, new_trace_id
 from agentwatch_agent.tasks import Task
 from agentwatch_agent.tools import tool_definitions
 
@@ -91,7 +103,35 @@ PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS = PROTOCOL_WITH_SERVICES | {
     "version": "resource-sampling-overhead-v4",
     "sampled": PROTOCOL_WITH_SERVICES["sampled"] + EDGE_READINGS,
 }
+# v7 and v8 (ADR 0024, agent-runner-v8) are v3 and v4 with every request sent as a run sends it
+# (streamed, on a request thread) and each sampled request run as a model call step whose
+# terminal event carries its model_call_timing, all inside its timed wall. v5 and v6 name
+# agent-runner-v7's step-task readings on another branch, so these skip to v7 and v8.
+STREAMED_WORKLOAD = (
+    "the runner's first chat request for the task, against the real model server, streamed on "
+    "a request thread as a run sends it"
+)
+STEP_TIMINGS = (
+    "; each sampled request runs as a model call step as agent-runner-v8 runs it: the step "
+    "starts, a stream timer observes the reply, and the step's terminal event carries the "
+    "model_call_timing built from the call's metrics, request timing, stream timing and wall "
+    "time, all journaled, inside its timed wall"
+)
+PROTOCOL_WITH_STEP_TIMINGS = PROTOCOL_WITH_EDGE_READINGS | {
+    "version": "resource-sampling-overhead-v7",
+    "workload": STREAMED_WORKLOAD,
+    "sampled": PROTOCOL_WITH_EDGE_READINGS["sampled"] + STEP_TIMINGS,
+}
+PROTOCOL_WITH_SERVICES_AND_STEP_TIMINGS = PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS | {
+    "version": "resource-sampling-overhead-v8",
+    "workload": STREAMED_WORKLOAD,
+    "sampled": PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS["sampled"] + STEP_TIMINGS,
+}
 CONDITIONS = ("unsampled", "sampled")
+# A streamed request's callback: the model's `chat(payload, on_event=...)`.
+StreamingChat = Callable[[dict, Callable[[str], None]], dict]
+# The model's request timing: `request_timing(metrics, client_wall_seconds)`.
+RequestTiming = Callable[[dict, float], dict]
 # Ollama's reported durations compared between conditions, in nanoseconds.
 SERVER_DURATIONS = ("total_duration", "prompt_eval_duration", "eval_duration")
 
@@ -133,8 +173,16 @@ def generated_tokens(response: dict) -> object:
     return usage.get("completion_tokens")
 
 
-def protocol_for(*, services: bool, edge_readings: bool) -> dict:
-    """The measurement protocol a probe set records: v1 to v4."""
+def protocol_for(*, services: bool, edge_readings: bool, step_timings: bool = False) -> dict:
+    """The measurement protocol a probe set records: v1 to v4, v7 or v8.
+
+    The step timings are measured only with the edge readings: a run with a cgroup reader takes
+    both around every model call, and overhead acceptance protocol v8 measures them together.
+    """
+    if step_timings:
+        if not edge_readings:
+            raise ValueError("step timings are measured with the edge readings (v7, v8)")
+        return PROTOCOL_WITH_SERVICES_AND_STEP_TIMINGS if services else PROTOCOL_WITH_STEP_TIMINGS
     if edge_readings:
         return PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS if services else PROTOCOL_WITH_EDGE_READINGS
     return PROTOCOL_WITH_SERVICES if services else PROTOCOL
@@ -156,14 +204,24 @@ def measure_sampling_overhead(
     model_server_cgroup: ModelServerCgroupSettings | None = None,
     model_server_identity: dict | None = None,
     fetch_cgroup_pressure: Callable[[str, str, float], PressureReading] = fetch_pressure,
+    step_timings: bool = False,
+    stream_chat: StreamingChat | None = None,
+    request_timing: RequestTiming | None = None,
 ) -> dict:
     """Run the protocol; `service_probes` builds a run's HTTP probes for its model server.
 
     With `model_server_cgroup` (and the container identity `resolve_container` returned), each
     sampled request also takes the model server cgroup's edge readings (v3, or v4 with services).
+    `step_timings` adds agent-runner-v8's model call step and its timing (v7, or v8 with
+    services); every request then goes through `stream_chat` (the model's streaming chat) and
+    `chat` is not called, and `request_timing` is the model's own request timing.
     """
     if (model_server_cgroup is None) != (model_server_identity is None):
         raise ValueError("model server cgroup settings and identity go together")
+    if step_timings and model_server_cgroup is None:
+        raise ValueError("step timings are measured with the edge readings (v7, v8)")
+    if step_timings and (stream_chat is None or request_timing is None):
+        raise ValueError("step timings need the model's streaming chat and request timing")
     if repetitions < 1 or warmup < 0:
         raise ValueError("repetitions must be positive and warmup nonnegative")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -184,7 +242,9 @@ def measure_sampling_overhead(
         resource_class="inference",
     )
     protocol = protocol_for(
-        services=service_probes is not None, edge_readings=model_server_cgroup is not None
+        services=service_probes is not None,
+        edge_readings=model_server_cgroup is not None,
+        step_timings=step_timings,
     )
     measurements: list[dict] = []
     sampling: list[dict] = []
@@ -205,11 +265,78 @@ def measure_sampling_overhead(
         if model_server_cgroup is not None
         else None
     )
+    # Each sampled request's model call step (v7, v8), journaled like every other record here;
+    # the counter shows how many terminal events carried their timing.
+    timings = StepTimingCounter(lambda record: journal.write("record", record))
+    steps = StepRecorder(
+        run_id=run_id, task_id=task.task_id, trace_id=new_trace_id(), clock=clock, emit=timings
+    )
+    # Nothing cancels a request here: an interrupted measurement stops in the measuring thread.
+    never_cancelled = threading.Event()
 
-    def timed(condition: str, index: int, probe: ModelServerCpuProbe | None = None) -> dict:
+    def ignore(_event: str) -> None:
+        """An unsampled request's stream callback: the run's transport, nothing recorded."""
+
+    def streamed(request: Callable[[], dict]) -> dict:
+        return wait_interruptibly(request, cancel=never_cancelled, deadline_monotonic=math.inf)
+
+    def model_call(step: Step) -> dict:
+        """One sampled request as agent-runner-v8 runs a model call step (ADR 0024)."""
+        record: dict = {}
+        timer = StreamTimer(clock)
+
+        def request() -> dict:
+            timer("request")
+            return stream_chat(payload, timer)
+
+        steps.start(step)
+        started = time.monotonic()
+        try:
+            try:
+                response = streamed(request)
+            finally:
+                record["request_wall_seconds"] = time.monotonic() - started
+                record["stream_timing"] = timer.summary()
+            reply = parse_reply(response)
+        except BaseException as error:
+            finished = steps.finish_tick()
+            try:
+                steps.fail(
+                    step,
+                    f"Sampled request failed ({type(error).__name__})",
+                    timing=model_call_timing(record),
+                    finished_tick_ns=finished,
+                )
+            # Attached to the request's own error, which is what ends the measurement.
+            except Exception as end_error:  # noqa: BLE001
+                error.add_note(f"The step could not be ended: {end_error!r}")
+            raise
+        # As the runner does: the finish tick first, then the request timing and the step
+        # timing, which stay outside the step's window but inside this request's timed wall.
+        finished = steps.finish_tick()
+        record["metrics"] = reply.metrics
+        record["timing"] = request_timing(reply.metrics, record["request_wall_seconds"])
+        steps.complete(step, timing=model_call_timing(record), finished_tick_ns=finished)
+        return response
+
+    def send(step: Step | None) -> dict:
+        """One request: on this thread up to v4; from v7 streamed on a request thread, as a
+        run sends it, and, for a sampled request, as a model call step with its timing."""
+        if not step_timings:
+            return chat(payload)
+        if step is None:
+            return streamed(lambda: stream_chat(payload, ignore))
+        return model_call(step)
+
+    def timed(
+        condition: str,
+        index: int,
+        probe: ModelServerCpuProbe | None = None,
+        step: Step | None = None,
+    ) -> dict:
         started = time.monotonic_ns()
         start = probe.start() if probe is not None else None
-        response = chat(payload)
+        response = send(step)
         end = probe.end(start) if probe is not None else None
         wall = (time.monotonic_ns() - started) / 1e9
         measured = {
@@ -242,10 +369,16 @@ def measure_sampling_overhead(
         samplers = [sampler_for(probes)]
         if service_probes is not None:
             samplers.append(sampler_for(service_probes(server)))
+        # Submitted before the timed wall, as a run submits a call before its bracket opens.
+        step = (
+            steps.submit(f"sampled-request-{index}", "model_call", parent=None, resource=server)
+            if step_timings
+            else None
+        )
         with ExitStack() as running:
             for sampler in samplers:
                 running.enter_context(sampler)
-            measurement = timed("sampled", index, edges)
+            measurement = timed("sampled", index, edges, step)
         for sampler in samplers:
             # A dead sampler would silently remove the work being measured.
             if sampler.error is not None:
@@ -277,12 +410,35 @@ def measure_sampling_overhead(
         "status": status,
         "error": error,
         "model_server_cpu": edges.summary() if edges is not None else None,
+        # The sampled requests' model call steps and their timings (ADR 0024): v7 and v8 only.
+        "step_timings": (
+            {"steps": sum(m["condition"] == "sampled" for m in measurements)} | timings.counts()
+            if step_timings
+            else None
+        ),
     }
     if edges is not None:
         report["limitations"].append(
             "Each sampled request's wall includes its two model server cgroup reads, so their "
             "time counts as overhead; a read's cost on the model server itself is not separated"
         )
+    if step_timings:
+        report["limitations"] += [
+            (
+                "Each sampled request's wall includes its model call step's start and end "
+                "(journaling its running and completed events), the stream timer's per-chunk "
+                "ticks and the timing's construction, so their time counts as overhead"
+            ),
+            (
+                "Requests in both conditions are streamed on a request thread, as a run sends "
+                "them, so walls are not comparable with v1 to v4, which sent them unstreamed on "
+                "the measuring thread"
+            ),
+            (
+                "Requests carry no W3C trace context header, which a run sends with every vLLM "
+                "call; the header is in neither condition"
+            ),
+        ]
     if service_probes is not None:
         report["limitations"].append(
             "Sampling rounds and per-round thread CPU combine the host and service samplers' "
