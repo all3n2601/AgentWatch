@@ -1,0 +1,24 @@
+== host check before per-step attempt 1
+utc: 2026-12-04T23:14:04Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 7.7% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  powershell [196180] 1.65%
+  Code [77820] 0.66%
+  Code [200552] 0.62%
+  logioptionsplus_agent [204788] 0.37%
+  LogiPluginService [204752] 0.36%
+  Code [173728] 0.28%
+  claude [193080] 0.21%
+  nvcontainer [13652] 0.17%
+  ipf_helper [9704] 0.09%
+  Code [201900] 0.08%
+windows open:
+  Code: <window title removed>
+  TextInputHost: <window title removed>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  Code [77820] 6.66
+  dwm [2132] 4.68
+RESULT: PASS

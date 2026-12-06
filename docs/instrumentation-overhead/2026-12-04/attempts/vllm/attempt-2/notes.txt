@@ -1,0 +1,17 @@
+kind: vllm attempt: 2
+commit: 88faaa5b1377078a8f5ff1597f5293d0a37334e7 dirty: 0
+start_utc: 2026-12-04T23:20:07Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 5671 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+    323 70.7 journalctl
+    359 19.2 systemd
+      1 18.0 systemd
+    112  9.8 networkd-dispat
+    211  8.5 unattended-upgr
+     86  8.4 systemd-udevd
+     44  8.0 systemd-journal
+    130  7.1 snapd
+model: Qwen/Qwen3-1.7B@70d244cc86cc on vLLM 127.0.0.1:8000 (cfg-default); dcgm http://127.0.0.1:9400/metrics; gpm-file <path>
+end_utc: 2026-12-04T23:20:26Z exit: 0

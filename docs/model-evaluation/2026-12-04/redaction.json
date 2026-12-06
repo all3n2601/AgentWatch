@@ -1,0 +1,48 @@
+{
+  "method": "trace-redaction-v2",
+  "source": "model",
+  "files": [
+    {
+      "path": "bias-report.json",
+      "source_sha256": "1be271bfec9b94df6408349df84c372fd8ec3dfab1934e27e1c0b637af9b0d82",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "calibration-report.json",
+      "source_sha256": "f4162bacc5fd4d9a0054f6c8658179d16bd100ad83696efbd983982b941210c7",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "calibration.json",
+      "source_sha256": "93785e38e3aae4e58f6552bb20ac66a717ce499e7f9b15ebf6d2f666b3e9f725",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "registration.json",
+      "source_sha256": "e14c4341c7e8a207ad1eccdaf12c007492094ff15f9d80087c4190ae5dba3045",
+      "replacements": {
+        "path": 1
+      },
+      "keys_redacted": 0
+    }
+  ],
+  "not_copied": [],
+  "totals": {
+    "path": 1
+  },
+  "limitations": [
+    "Pattern-based: an unlabeled random secret is indistinguishable from data",
+    "A number held under a secret name in JSON is kept, since counts share those names",
+    "A plural JSON name such as api_keys is not read as a secret name",
+    "A string under a name ending in token, such as a tokenizer's pad_token, is replaced",
+    "A path containing spaces is replaced only up to the first space; later folder names stay",
+    "Host names inside URLs are kept",
+    "An upper-case secret name followed by a colon and prose is redacted, as in .env output",
+    "A route whose first folder is one letter, then home or Users, is read as an MSYS drive path",
+    "Files other than .json and .jsonl are not copied",
+    "Review the copy before sharing"
+  ]
+}
