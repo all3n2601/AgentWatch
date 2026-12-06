@@ -1291,7 +1291,7 @@
           "time_to_last_chunk_seconds"
         ],
         "title": "ModelCallTiming",
-        "description": "One model call's timings as the runner measured them and the model server reported them\n(ADR 0024, agent-runner-v8). Every key is present; a value the server or runner did not\nreport is null, never 0.\n\nServer values are the server's own report (Ollama's counts and durations); the vLLM backend\nreports none of them while the call's step is open, so they are null there. Client values\nare the runner's: `client_wall_seconds` is its wall time around the request, and\n`client_outside_server_seconds` that wall minus the server's total (an estimate across two\nclocks). The stream values are runner-clock offsets from `request_tick_ns`, which is on the\nstep's own clock."
+        "description": "One model call's timings as the runner measured them and the model server reported them\n(ADR 0024, agent-runner-v8). Every key is present; a value the server or runner did not\nreport is null, never 0.\n\nServer values are Ollama's own report (its evaluated-token counts and durations). For the\nvLLM backend they are null: its duration breakdown arrives only after the run, from trace\nspans, and its usage counts every prompt token rather than the evaluated ones, so they stay\nin the run evidence only. Client values are the runner's: `client_wall_seconds` is its wall\ntime around a request that ended (null when the run stopped waiting for it), and\n`client_outside_server_seconds` that wall minus the server's total (an estimate across two\nclocks). The stream values are runner-clock offsets from `request_tick_ns`, which is on the\nstep's own clock."
       },
       "PolicyLimits": {
         "properties": {

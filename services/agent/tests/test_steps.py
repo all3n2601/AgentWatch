@@ -155,3 +155,23 @@ def test_a_step_that_never_started_drops_its_timing(recorder):
     recorder.fail(step, "Admission refused", timing=timing)
     assert recorder.events[-1].model_call_timing is None
     assert recorder.events[-1].started_tick_ns is None
+
+
+def test_a_finish_tick_taken_earlier_ends_the_step_there(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("tool-1-run_tests", "tool", parent=root, resource=RESOURCE)
+    recorder.start(step)
+    finished = recorder.finish_tick()
+    later = recorder.finish_tick()
+    recorder.complete(step, finished_tick_ns=finished)
+    assert recorder.events[-1].finished_tick_ns == finished <= later
+    assert_valid_lifecycle(recorder.events)
+
+
+def test_a_finish_tick_before_the_start_is_refused(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("tool-1-run_tests", "tool", parent=root, resource=RESOURCE)
+    recorder.start(step)
+    with pytest.raises(ValueError):
+        recorder.fail(step, "Fixture failure", finished_tick_ns=step.started_tick_ns - 1)
+    assert step.state == "running"

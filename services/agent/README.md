@@ -298,7 +298,8 @@ the stream offsets; Ollama values are null for vLLM calls), a `run_tests` or `ve
 step's `test_run_timing` (test subprocess wall time and unittest's own elapsed time) and a
 `search_docs` step's `retrieval_timing` (service wall and thread CPU time). They are built by
 `agentwatch_sdk.evidence_timings` from the same evidence records written above, so the two
-always agree; a value not reported is null, never 0.
+always agree; a value not reported is null, never 0. A model request the run stopped waiting
+for has a null request wall time and last chunk, since it may still have been running.
 
 ## Failure, cancellation and delivery
 

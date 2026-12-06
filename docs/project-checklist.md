@@ -3626,6 +3626,18 @@ evidence; live ingestion could not see them.
   test file, fixed, and the file then passed 44 of 44. Windows: `pnpm lint`, `pnpm typecheck`
   and `pnpm build` clean; `pnpm test` 753 of 756 (the 3 Windows-only `sdk-snippets` and
   `sdk-wheel` failures, also failing on `origin/main`).
+- [x] Review fixes, 2026-12-06: a model request the run stopped waiting for (run limit) sends
+  null `client_wall_seconds` and `time_to_last_chunk_seconds` (lower bounds, not the
+  request's); a derived difference within the Ollama request timing's 1 µs tolerance below zero
+  is 0, not null; a `run_tests` call cut short by the run limit carries its `test_run_timing`
+  and records its evidence; each step's finish tick is taken before its timing is built, so the
+  timing work stays outside the step's execution; vLLM usage stays out of the token keys (its
+  prompt count is the whole prompt) and the docs now say so. Tests: `test_runner.py`,
+  `test_steps.py`, `test_live_step_timings.py`. Checks: `uv run ruff check .` and
+  `ruff format --check` clean; in WSL with `agentwatch_test_live_timings`, `services/agent/tests`
+  plus the worker's live timing, contract, API and Ollama tests: 1,754 passed, 1 failed (the
+  non-git-copy `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, also failing on
+  `origin/main`). `api/openapi/live.json` regenerated (description only); TypeScript unchanged.
 - [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
   protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
   go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
