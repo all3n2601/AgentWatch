@@ -29,12 +29,12 @@ differences below.
 
   | Field | Value |
   | --- | --- |
-  | `training_version` | (after preflight) |
-  | `calibration_version` | (after preflight) |
-  | `classifier_sha256` | (after preflight) |
-  | `regressor_sha256` | (after preflight) |
-  | `preprocessing_sha256` | (after preflight) |
-  | `calibration_sha256` | (after preflight) |
+  | `training_version` | `training-v3+71c4dd58` |
+  | `calibration_version` | `calibration-v1+08119e78` |
+  | `classifier_sha256` | `3ce27601ec3be516f444aad1f508322cd75f52d048edceeda092a2453c652091` |
+  | `regressor_sha256` | `1f5984dcba80af5d57f1862d3499124a7f385712cba31171f19077856268a31f` |
+  | `preprocessing_sha256` | `c2e51accf1a526703a13e61e0e04bfab7ee13df7292017642a201e795eca8f31` |
+  | `calibration_sha256` | `35600551379f4a60fc3d1ac93e591ce5b13eaed8992f4f9ac6d8b984e0331e6a` |
 
 ## Differences from the step-features-v5 declaration
 
