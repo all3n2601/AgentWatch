@@ -3587,6 +3587,28 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
 
+### Overhead protocol v8 for agent-runner-v8's step timings — declared 2026-12-06
+
+- [x] Implemented 2026-12-06 (local branch `feature/overhead-protocol-runner-v8`, on
+  `feature/live-step-timings`): `overhead --step-timings` (`agent-overhead-v3`) ends each
+  instrumented step as agent-runner-v8 ends a `run_tests` step (finish tick first, then the test
+  run's CPU time and `test_run_timing` on the terminal event) and times it from just before the
+  step's start to just after its terminal event; `sampling-overhead --model-server-cgroup-reader
+  --step-timings` (`resource-sampling-overhead-v7`, `-v8` with service probes) streams every
+  request on a request thread and runs each sampled request as a model call step whose terminal
+  event carries `model_call_timing`. Both report `step_timings` counts
+  (`agentwatch_agent.step_timing_counts`). `overhead_verdict` accepts
+  `instrumentation-overhead-acceptance-v8` and the three measurement protocols. Tests:
+  `test_overhead.py`, `test_sampling_overhead.py`, `test_step_timing_counts.py`, `test_cli.py`,
+  `pipelines/data/tests/test_overhead_verdict.py`.
+- [x] Declared 2026-12-06, before any measurement:
+  [`instrumentation-overhead-acceptance-v8`](instrumentation-overhead-protocol-v8.md) (v6's rules,
+  budget and thresholds; attempt count from zero; per-attempt evidence of the timing objects).
+  A proposal until the owner and the promotion-check owner approve it.
+- [ ] Open: no measurement under v8 exists (needs GPU runs and the owner's go-ahead); the overhead
+  evidence declaration for the `step-features-v5` evaluation contract; a protocol for a runner
+  that takes both agent-runner-v7's step-task readings and these timings; CI.
+
 ### Live step timings on terminal step events (agent-runner-v8, ADR 0024) — 2026-12-06
 
 Local branch `feature/live-step-timings` (not pushed). A train-only study of readings the runner
@@ -3641,25 +3663,3 @@ evidence; live ingestion could not see them.
 - [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
   protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
   go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
-
-### Overhead protocol v8 for agent-runner-v8's step timings — declared 2026-12-06
-
-- [x] Implemented 2026-12-06 (local branch `feature/overhead-protocol-runner-v8`, on
-  `feature/live-step-timings`): `overhead --step-timings` (`agent-overhead-v3`) ends each
-  instrumented step as agent-runner-v8 ends a `run_tests` step (finish tick first, then the test
-  run's CPU time and `test_run_timing` on the terminal event) and times it from just before the
-  step's start to just after its terminal event; `sampling-overhead --model-server-cgroup-reader
-  --step-timings` (`resource-sampling-overhead-v7`, `-v8` with service probes) streams every
-  request on a request thread and runs each sampled request as a model call step whose terminal
-  event carries `model_call_timing`. Both report `step_timings` counts
-  (`agentwatch_agent.step_timing_counts`). `overhead_verdict` accepts
-  `instrumentation-overhead-acceptance-v8` and the three measurement protocols. Tests:
-  `test_overhead.py`, `test_sampling_overhead.py`, `test_step_timing_counts.py`, `test_cli.py`,
-  `pipelines/data/tests/test_overhead_verdict.py`.
-- [x] Declared 2026-12-06, before any measurement:
-  [`instrumentation-overhead-acceptance-v8`](instrumentation-overhead-protocol-v8.md) (v6's rules,
-  budget and thresholds; attempt count from zero; per-attempt evidence of the timing objects).
-  A proposal until the owner and the promotion-check owner approve it.
-- [ ] Open: no measurement under v8 exists (needs GPU runs and the owner's go-ahead); the overhead
-  evidence declaration for the `step-features-v5` evaluation contract; a protocol for a runner
-  that takes both agent-runner-v7's step-task readings and these timings; CI.
