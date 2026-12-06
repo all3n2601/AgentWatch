@@ -1,4 +1,4 @@
-"""Replay release rows: labels joined to step-features-v2, tested with synthetic experiments only."""
+"""Replay release rows: labels joined to step-features-v5, tested with synthetic experiments only."""
 
 import json
 from datetime import UTC, datetime
@@ -17,9 +17,22 @@ from agentwatch_data.replay_rows import (
     replay_source_sha256,
 )
 from agentwatch_data.schema import SCHEMA_VERSION, feature_columns, validate_rows
+from agentwatch_features.live_v5 import (
+    GPU_FEATURES,
+    MODEL_FEATURES,
+    RETRIEVAL_FEATURES,
+    TEST_FEATURES,
+    TIMING_FEATURES,
+)
 from replay_fixtures import (
     COUNTER_RATES,
     DEFAULT_STEPS,
+    MODEL_CALL_SHARES,
+    OUTPUT_TOKENS,
+    PROMPT_TOKENS,
+    REPORTED_TEST_SHARE,
+    REQUEST_OFFSET_NS,
+    TEST_WALL_SHARE,
     configuration_digest,
     live_id,
     rejected_line,
@@ -30,6 +43,8 @@ from replay_fixtures import (
 CONTENDED, CONTROL = 4, 5
 LEAF_STEPS = ("model-call-1", "tool-call-1")
 LABELED_REPLAYS = (1, 2, 3, CONTENDED, CONTROL)
+# steps-v1.7: the step-features-v5 columns read from a step's own timing (ADR 0025)
+OWN_TIMING_COLUMNS = (*MODEL_FEATURES, *TEST_FEATURES, *RETRIEVAL_FEATURES)
 
 
 @pytest.fixture
@@ -107,19 +122,96 @@ def test_counters_change_no_step_features_v1_column(tmp_path, config):
     assert [{n: r[n] for n in v1_columns} for r in with_counters] == [
         {n: r[n] for n in v1_columns} for r in without
     ]
-    assert all(r[name] is None for r in without for name in feature_columns()[14:])
+    # Without counters or model server readings the step-features-v2 and v3 columns stay null.
+    assert all(r[name] is None for r in without for name in feature_columns()[14:20])
+
+
+def test_evidence_timings_fill_the_step_features_v5_columns(tmp_path, config):
+    """A journal without timings (before agent-runner-v8) gets them from its evidence."""
+    rows, rejections = experiment_rows(experiment(tmp_path, timings="evidence"), config)
+    assert rows and all(not found for found in rejections.values())
+    for row in (r for r in rows if r["step_id"] == "model-call-1"):
+        execution = row["execution_seconds"]
+        assert row["model_output_tokens"] == OUTPUT_TOKENS
+        assert row["model_prompt_tokens"] == PROMPT_TOKENS
+        assert row["model_output_seconds_per_token"] == pytest.approx(
+            MODEL_CALL_SHARES["eval_duration"] * execution / OUTPUT_TOKENS
+        )
+        assert row["model_request_offset_seconds"] == pytest.approx(REQUEST_OFFSET_NS / 1e9)
+        assert row["model_runner_overhead_seconds"] == pytest.approx(
+            (1 - MODEL_CALL_SHARES["request_wall_seconds"]) * execution
+        )
+        assert all(row[name] is None for name in (*TEST_FEATURES, *RETRIEVAL_FEATURES))
+    for row in (r for r in rows if r["step_id"] == "tool-call-1"):
+        execution = row["execution_seconds"]
+        assert row["test_subprocess_wall_seconds"] == pytest.approx(TEST_WALL_SHARE * execution)
+        # The reported time is printed with three decimals.
+        assert row["test_startup_seconds"] == pytest.approx(
+            (TEST_WALL_SHARE - REPORTED_TEST_SHARE) * execution, abs=1e-3
+        )
+        assert all(row[name] is None for name in (*MODEL_FEATURES, *RETRIEVAL_FEATURES))
+    # No GPU readings were recorded, so the GPU columns stay null, never zero.
+    assert all(row[name] is None for row in rows for name in GPU_FEATURES)
+    validate_rows(rows)
+
+
+def test_backfilled_and_carried_timings_give_identical_rows(tmp_path, config):
+    """agent-runner-v8 sends the timings the backfill builds from the same evidence, so a
+    journal that carries them and one whose timings are backfilled give the same rows."""
+    backfilled, _ = experiment_rows(experiment(tmp_path / "a", timings="evidence"), config)
+    carried, _ = experiment_rows(experiment(tmp_path / "b", timings="carried"), config)
+    columns = list(TIMING_FEATURES)
+    assert [{n: r[n] for n in columns} for r in carried] == [
+        {n: r[n] for n in columns} for r in backfilled
+    ]
+    assert any(r["model_output_tokens"] is not None for r in carried)
+
+
+def test_carried_timings_are_used_as_recorded_not_overwritten(tmp_path, config):
+    """A journal that carries timings is never completed or overwritten from its evidence."""
+    directory = experiment(tmp_path, timings="carried")
+    for index in LABELED_REPLAYS:
+        path = directory / "replays" / f"{index:02d}" / "agent-evidence.json"
+        evidence = json.loads(path.read_text())
+        for call in evidence["model_calls"]:
+            call["metrics"]["eval_count"] = 999  # the evidence disagrees with the journal
+        path.write_text(json.dumps(evidence))
+    rows, _ = experiment_rows(directory, config)
+    assert {r["model_output_tokens"] for r in rows if r["step_id"] == "model-call-1"} == {
+        OUTPUT_TOKENS
+    }
+
+
+def test_a_backfilled_timing_the_contract_refuses_rejects_only_its_step(tmp_path, config):
+    """A request tick outside the step's execution makes the filled event invalid; the step is
+    rejected, never kept without its timing."""
+    directory = experiment(tmp_path, timings="evidence")
+    path = directory / "replays" / f"{CONTENDED:02d}" / "agent-evidence.json"
+    evidence = json.loads(path.read_text())
+    evidence["model_calls"][0]["stream_timing"]["request_tick_ns"] = 0
+    path.write_text(json.dumps(evidence))
+    rows, rejections = experiment_rows(directory, config)
+    assert len(rows) == 2 * len(LABELED_REPLAYS) - 1
+    (rejection,) = rejections["replay_features"]
+    assert rejection.origin == origin(CONTENDED, "model-call-1")
+    assert rejection.reason.startswith("feature_row_missing:")
 
 
 def test_labeled_steps_get_features_from_their_own_replay(tmp_path, config):
     directory = experiment(tmp_path)
     rows, rejections = experiment_rows(directory, config)
 
-    assert rows and all(r["feature_version"] == "step-features-v3" for r in rows)
-    # These replays carry no model server readings: the step-features-v3 columns stay null.
+    assert rows and all(r["feature_version"] == "step-features-v5" for r in rows)
+    # These replays carry no model server readings and no step timings: the step-features-v3
+    # columns and the step-features-v5 columns read from a step's own timing stay null.
     assert all(
-        r["model_server_psi_stall_fraction"] is None
-        and r["model_server_psi_full_stall_fraction"] is None
+        r[name] is None
         for r in rows
+        for name in (
+            "model_server_psi_stall_fraction",
+            "model_server_psi_full_stall_fraction",
+            *OWN_TIMING_COLUMNS,
+        )
     )
     assert {r["kind"] for r in rows} == {"agent_replay"}
     assert [(r["replay_index"], r["step_id"]) for r in rows] == [
@@ -309,7 +401,7 @@ def test_an_overflowing_counter_rejects_only_the_step_it_brackets(tmp_path, conf
     (rejection,) = rejections["replay_features"]
     assert rejection.origin == origin(CONTENDED, "tool-call-1")
     assert rejection.reason.startswith("feature_row_missing:")
-    assert "step-features-v3 validation" in rejection.reason
+    assert "step-features-v5 validation" in rejection.reason
 
 
 def test_swapped_journals_never_attribute_features_to_the_wrong_replay(tmp_path, config):

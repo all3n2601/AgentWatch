@@ -75,6 +75,7 @@ from agentwatch_data.schema import (
     contract,
     validate_rows,
 )
+from agentwatch_data.timing_backfill import BACKFILL_METHOD
 
 logger = logging.getLogger("agentwatch_data.build")
 
@@ -86,6 +87,16 @@ RELEASE_FORMAT = 3
 # Schema versions whose manifests predate content statistics. Their releases are checked
 # against the manifest they shipped, so it must stay recomputable in its original shape.
 MANIFEST_WITHOUT_STATISTICS = frozenset({"steps-v1", "steps-v1.1", "steps-v1.2"})
+# Schema versions whose replay rows read step timings that journals recorded before
+# agent-runner-v8 lack, backfilled from their runs' evidence (ADR 0025). Their manifests say so,
+# so the backfill is labelled wherever a release is used; it is fixed by the schema version, so
+# the manifest stays derived from the release's content.
+STEP_TIMING_SCHEMAS = frozenset({"steps-v1.7"})
+STEP_TIMINGS = {
+    "source": "terminal step events' model_call_timing, test_run_timing and retrieval_timing",
+    "backfill": BACKFILL_METHOD,
+    "backfilled_journals": "those whose step events carry no timing (before agent-runner-v8)",
+}
 NO_RESOURCE = "none"  # how an empty label_resources (no confirmed resource) is counted
 CONDITION_ORDER = {"baseline": 0, "clean": 1, "contended": 2}
 ARROW_TYPES = {
@@ -327,6 +338,8 @@ def release_manifest(
     }
     if schema_version in MANIFEST_WITHOUT_STATISTICS:
         return manifest
+    if schema_version in STEP_TIMING_SCHEMAS:
+        manifest["step_timings"] = STEP_TIMINGS
     manifest |= {
         "label_versions": counts(rows, "label_version"),
         "feature_version": counts(rows, "feature_version"),

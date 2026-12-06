@@ -900,13 +900,22 @@ def test_a_run_registered_while_the_agent_starts_belongs_to_that_agent() -> None
     assert report["steps"] == 2
 
 
-def test_the_preflight_takes_an_18_or_20_input_pair_and_refuses_a_14_input_one(
+def test_the_preflight_takes_an_18_20_or_57_input_pair_and_refuses_a_14_input_one(
     tmp_path: Path,
 ) -> None:
     pair_fixtures = pytest.importorskip("pair_fixtures")
     inputs = pytest.importorskip("agentwatch_attribution.inputs")
-    assert (len(inputs.MODEL_INPUTS_V2), len(inputs.MODEL_INPUTS_V3)) == (18, 20)
-    for version, served in (("v2", inputs.MODEL_INPUTS_V2), ("v3", inputs.MODEL_INPUTS_V3)):
+    served_inputs = {
+        "v2": inputs.MODEL_INPUTS_V2,
+        "v3": inputs.MODEL_INPUTS_V3,
+        "v5": inputs.MODEL_INPUTS_V5,
+    }
+    assert {version: len(served) for version, served in served_inputs.items()} == {
+        "v2": 18,
+        "v3": 20,
+        "v5": 57,
+    }
+    for version, served in served_inputs.items():
         current = pair_fixtures.write_synthetic_pair(tmp_path / version, inputs=served)
         preprocessing = json.loads((current[0] / "preprocessing.json").read_text())
         assert preprocessing["features"] == list(served)

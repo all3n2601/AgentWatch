@@ -115,7 +115,7 @@ def test_a_matching_pair_loads_and_records_its_identity(pair, split):
 def test_a_current_pair_is_scored_with_the_current_inputs(pair, split):
     model = load(pair, split)
 
-    assert model.inputs == FEATURES and len(FEATURES) == 20
+    assert model.inputs == FEATURES and len(FEATURES) == 57
     assert model.identity["feature_versions"] == [CURRENT_FEATURE_VERSION]
     assert model.identity["inputs"] == list(FEATURES)
 

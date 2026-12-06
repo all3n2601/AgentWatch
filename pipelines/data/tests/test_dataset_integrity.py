@@ -157,9 +157,17 @@ def test_damaged_releases_and_reports_are_reported(stores):
     (datasets / "builds" / "broken.json").write_text("{damaged")
     (datasets / "builds" / "notes.txt").write_text("{}")
     (datasets / "builds" / "listed.json").write_text(json.dumps({"release": ["x"]}))
+    # Entries are reported in name order, so the release's own hash decides which of these two
+    # comes first.
+    damaged = f"Release {release.name} does not match its manifest; rebuild it"
+    release_entries = sorted(
+        [
+            f"datasets/{release.name}: {damaged}",
+            f"datasets/{SCHEMA_VERSION}+aaaaaaaaaaaa: unexpected entry",
+        ]
+    )
     assert problems(evidence, datasets) == [
-        f"datasets/{release.name}: Release {release.name} does not match its manifest; rebuild it",
-        f"datasets/{SCHEMA_VERSION}+aaaaaaaaaaaa: unexpected entry",
+        *release_entries,
         "datasets/stray.txt: unexpected entry",
         "datasets/builds/broken.json: unreadable build report",
         "datasets/builds/listed.json: names release ['x'], which is missing",
@@ -280,8 +288,12 @@ def test_damaged_gate_attempts_are_reported(stores):
     write_attempt(datasets, release.name, "a1", result="{damaged")
     write_attempt(datasets, f"{SCHEMA_VERSION}+cccccccccccc", "a1")
     found = problems(evidence, datasets)
-    assert found[0].startswith(f"datasets/validations/{release.name}: Quality-gate verdict of ")
-    assert found[1:] == [f"datasets/validations/{SCHEMA_VERSION}+cccccccccccc: no such release"]
+    # Entries are reported in name order, so the release's own hash decides the order.
+    missing = f"datasets/validations/{SCHEMA_VERSION}+cccccccccccc: no such release"
+    assert missing in found and len(found) == 2
+    [damaged] = [entry for entry in found if entry != missing]
+    assert damaged.startswith(f"datasets/validations/{release.name}: Quality-gate verdict of ")
+    assert found == sorted(found, key=lambda entry: entry.split(":")[0])
 
 
 def test_gate_attempts_must_hold_their_matching_statistics(stores):

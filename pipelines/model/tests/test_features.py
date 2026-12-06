@@ -3,7 +3,12 @@ import math
 from importlib.resources import files
 
 import pytest
-from agentwatch_attribution.inputs import MODEL_INPUTS, MODEL_INPUTS_V2, MODEL_INPUTS_V3
+from agentwatch_attribution.inputs import (
+    MODEL_INPUTS,
+    MODEL_INPUTS_V2,
+    MODEL_INPUTS_V3,
+    MODEL_INPUTS_V5,
+)
 from agentwatch_data.schema import feature_columns
 from agentwatch_features import FEATURE_VERSION, FEATURE_VERSION_V2
 from agentwatch_model.features import (
@@ -62,8 +67,12 @@ def test_preprocessing_contract_records_what_serving_must_reproduce():
 
 def test_the_current_inputs_are_selected_unless_the_environment_names_a_version():
     assert FEATURE_VERSION_VARIABLE == "AGENTWATCH_MODEL_FEATURE_VERSION"
-    assert selected_inputs({}) == MODEL_INPUTS_V3 == MODEL_INPUTS
-    assert selected_inputs({FEATURE_VERSION_VARIABLE: ""}) == MODEL_INPUTS_V3
+    assert selected_inputs({}) == MODEL_INPUTS_V5 == MODEL_INPUTS
+    assert len(MODEL_INPUTS) == 57
+    assert selected_inputs({FEATURE_VERSION_VARIABLE: ""}) == MODEL_INPUTS_V5
+    assert selected_inputs({FEATURE_VERSION_VARIABLE: "step-features-v5"}) == MODEL_INPUTS_V5
+    # A model trained on steps-v1.5 rows, such as the split-v7 champion, is reproduced by naming
+    # step-features-v3.
     assert selected_inputs({FEATURE_VERSION_VARIABLE: "step-features-v3"}) == MODEL_INPUTS_V3
     # run_pipeline.sh names step-features-v2 to reproduce the evaluated 18-input model.
     assert selected_inputs({FEATURE_VERSION_VARIABLE: "step-features-v2"}) == MODEL_INPUTS_V2

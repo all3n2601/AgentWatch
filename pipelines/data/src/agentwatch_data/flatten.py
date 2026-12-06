@@ -2,9 +2,9 @@
 
 Rows carry identity, feature, rule, and provenance columns. Labels and release metadata are
 added later by the labeling and build stages. The steps-v1.3 replay columns describe replay
-evidence only, and the steps-v1.4 step-features-v2 counter features and the steps-v1.5
-step-features-v3 model server features are defined only for live journals, so run rows leave
-them null.
+evidence only, and the steps-v1.4 step-features-v2 counter features, the steps-v1.5
+step-features-v3 model server features and the steps-v1.7 step-features-v5 timing features are
+defined only for live journals, so run rows leave them null.
 """
 
 import logging
@@ -14,6 +14,7 @@ import statistics
 from itertools import pairwise
 
 from agentwatch_features.legacy import LEGACY_FEATURE_VERSION, window_readings
+from agentwatch_features.live_v5 import TIMING_FEATURES
 
 from agentwatch_data.extract import TELEMETRY_PRESENT, RawRun, Rejection
 from agentwatch_data.schema import SCHEMA_VERSION, brief, finite_number
@@ -38,6 +39,9 @@ REPLAY_ONLY_COLUMNS = (
     # steps-v1.5: step-features-v3 model server features, defined only for live model calls
     "model_server_psi_stall_fraction",
     "model_server_psi_full_stall_fraction",
+    # steps-v1.7: step-features-v5 timing features, read only from live journals and their runs'
+    # evidence (ADR 0025)
+    *TIMING_FEATURES,
 )
 NO_OVERLAP = "no_overlap"  # the run has samples, but none inside any of its steps
 

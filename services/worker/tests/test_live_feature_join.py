@@ -1,5 +1,5 @@
-"""Synthetic live fixtures joined from isolated PostgreSQL history into step-features-v2 and
--v3 rows."""
+"""Synthetic live fixtures joined from isolated PostgreSQL history into step-features-v2, -v3
+and -v5 rows."""
 
 from uuid import UUID, uuid4
 
@@ -217,6 +217,124 @@ def test_v3_rows_without_server_readings_keep_them_null(client, model_run):
     assert row.features.model_server_psi_stall_fraction is None  # never read: null, not zero
     assert row.features.model_server_psi_full_stall_fraction is None
     assert row.model_server_sample_ids == []
+
+
+def model_call_timing(**changes: object) -> dict:
+    """An invented ADR 0024 timing for the 10-20 ns fixture model call: requested at 11 ns,
+    8 ns of client wall time around a 7 ns server total."""
+    return {
+        "prompt_tokens": 10,
+        "output_tokens": 4,
+        "prompt_eval_seconds": 2e-9,
+        "output_eval_seconds": 4e-9,
+        "server_load_seconds": 0.0,
+        "server_total_seconds": 7e-9,
+        "server_unattributed_seconds": 1e-9,
+        "client_wall_seconds": 8e-9,
+        "client_outside_server_seconds": 1e-9,
+        "request_tick_ns": 11,
+        "time_to_first_output_seconds": 3e-9,
+        "time_to_last_chunk_seconds": 7e-9,
+    } | changes
+
+
+def timed_model_call(run: str, step_id: str = "model-1", offset_ns: int = 0) -> list[dict]:
+    """A model call's lifecycle shifted by offset_ns, its terminal event carrying the timing."""
+    call = MODEL_CALL | {"step_id": step_id}
+    ticks = {
+        "submitted_tick_ns": offset_ns,
+        "started_tick_ns": 10 + offset_ns,
+    }
+    return [
+        event(run, **call, submitted_tick_ns=offset_ns),
+        event(run, 1, "running", **call, **ticks),
+        event(
+            run,
+            2,
+            "completed",
+            **call,
+            **ticks,
+            finished_tick_ns=20 + offset_ns,
+            model_call_timing=model_call_timing(request_tick_ns=11 + offset_ns),
+        ),
+    ]
+
+
+def test_v5_rows_add_the_carried_model_call_timing(client, model_run):
+    records = model_call_with_server_readings(model_run)
+    terminal = records[2] | {"model_call_timing": model_call_timing()}
+    assert post(client, model_run, *records[:2], terminal, *records[3:]).status_code == 200
+    store, run_id = client.app.state.store, UUID(model_run)
+
+    [v3] = live_feature_rows(
+        store, run_id, INTERVAL_SECONDS, feature_version="step-features-v3"
+    ).rows
+    v5_rows = live_feature_rows(store, run_id, INTERVAL_SECONDS, feature_version="step-features-v5")
+    [v5] = v5_rows.rows
+
+    assert v5.feature_version == "step-features-v5"
+    # Every v3 feature and lineage is unchanged; the timings are v5's alone.
+    assert v5.features.model_dump(include=set(type(v3.features).model_fields)) == (
+        v3.features.model_dump()
+    )
+    assert v5.model_server_sample_ids == v3.model_server_sample_ids
+    features = v5.features
+    assert features.model_output_tokens == 4 and features.model_prompt_tokens == 10
+    assert features.model_output_seconds_per_token == pytest.approx(1e-9)
+    assert features.model_prompt_seconds_per_token == pytest.approx(2e-10)
+    assert features.model_request_offset_seconds == pytest.approx(1e-9)
+    assert features.model_first_output_to_last_chunk_seconds == pytest.approx(4e-9)
+    assert features.model_runner_overhead_seconds == pytest.approx(2e-9)  # 10 ns - 8 ns
+    # Not a test run or a retrieval, and no GPU reading: null, never zero.
+    assert features.test_subprocess_wall_seconds is None
+    assert features.retrieval_service_wall_seconds is None
+    assert features.gpu_utilization_mean_percent is None
+    # The first step of its run has no earlier step.
+    assert features.previous_step_gap_seconds is None
+    assert v5.history_step_ids == []
+    assert v5_rows.open_bracket_step_ids == []
+
+
+def test_v5_rows_without_timings_keep_them_null(client, model_run):
+    steps = model_call_with_server_readings(model_run)[:3]
+    assert post(client, model_run, *steps).status_code == 200
+
+    [row] = live_feature_rows(
+        client.app.state.store,
+        UUID(model_run),
+        INTERVAL_SECONDS,
+        feature_version="step-features-v5",
+    ).rows
+
+    assert row.features.model_output_tokens is None  # never reported: null, not zero
+    assert row.features.model_output_seconds_per_token is None
+    assert row.features.model_runner_overhead_seconds is None
+
+
+def test_v5_rows_of_selected_steps_read_the_whole_runs_history(client, model_run):
+    """A pass that computes only the pending steps still reads the run's earlier steps, so
+    the gap and the within-run ratios are those of the whole run."""
+    first = timed_model_call(model_run, "model-1")
+    second = timed_model_call(model_run, "model-2", offset_ns=30)
+    assert post(client, model_run, *first, *second).status_code == 200
+    store, run_id = client.app.state.store, UUID(model_run)
+
+    whole = live_feature_rows(store, run_id, INTERVAL_SECONDS, feature_version="step-features-v5")
+    selected = live_feature_rows(
+        store,
+        run_id,
+        INTERVAL_SECONDS,
+        step_ids=["model-2"],
+        feature_version="step-features-v5",
+    )
+
+    [row] = selected.rows
+    assert row == next(r for r in whole.rows if r.step_id == "model-2")
+    assert row.history_step_ids == ["model-1"]
+    assert row.features.previous_step_gap_seconds == pytest.approx(1e-8)  # 30 ns - 20 ns
+    # The same per-token time as the earlier call: a ratio of one.
+    assert row.features.model_output_seconds_per_token_to_run_median == pytest.approx(1.0)
+    assert row.features.execution_seconds_to_run_median == pytest.approx(1.0)
 
 
 def test_an_unknown_feature_version_is_refused_before_reading_the_run(client, live):

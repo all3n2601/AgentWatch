@@ -33,6 +33,7 @@ from agentwatch_data.schema import (
     validate_rows,
 )
 from agentwatch_features.live import TelemetryStatus
+from agentwatch_features.live_v5 import TIMING_FEATURES
 from test_dataset_end_to_end import build_rows
 
 DATA_CARD = Path(__file__).resolve().parents[3] / "docs" / "data-card.md"
@@ -41,6 +42,9 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "src" / "agentwatch_data" 
 STEPS_V1_3_SHA256 = "6acfdedbac3822d32d9438a5ea2cf8e8a44afe67a021e0a0fbb546afa2560f8e"
 # SHA-256 of contracts/steps-v1.4.json (LF line endings), the schema_sha256 dataset v4 records.
 STEPS_V1_4_SHA256 = "282ec863fdda94fcba3656e050e9dc4223fe844973d4bd4de09665da4cbcf680"
+# SHA-256 of contracts/steps-v1.5.json (LF line endings), the schema_sha256 steps-v1.5 releases
+# record (the first, steps-v1.5+6e19097f890b, among them).
+STEPS_V1_5_SHA256 = "02ebbcea4d8249a64a341abc692122d1ae27601c8d01d41c406f8fabf1d19f9a"
 
 
 def test_column_names_are_unique():
@@ -249,15 +253,18 @@ NEW_IN_V1_5 = [
     "model_server_psi_stall_fraction",
     "model_server_psi_full_stall_fraction",
 ]
+# steps-v1.7: the step-features-v5 timing and context features (ADR 0025), in the feature
+# definition's order. steps-v1.6 (step-features-v4) is an unmerged change outside this lineage.
+NEW_IN_V1_7 = list(TIMING_FEATURES)
 
 
 def v1_2_columns() -> tuple[Column, ...]:
     return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.2.json").read_text("utf-8")))
 
 
-def test_schema_version_is_v1_5():
-    assert SCHEMA_VERSION == "steps-v1.5"
-    assert contract()["schema_version"] == "steps-v1.5"
+def test_schema_version_is_v1_7():
+    assert SCHEMA_VERSION == "steps-v1.7"
+    assert contract()["schema_version"] == "steps-v1.7"
 
 
 def test_empty_string_is_allowed_only_where_declared():
@@ -280,10 +287,14 @@ def test_frozen_v1_2_contract_still_parses_without_allow_empty():
     assert len(v1_2_columns()) == 40
 
 
-def test_v1_3_to_v1_5_append_their_columns_after_the_v1_2_ones():
+def test_v1_3_to_v1_7_append_their_columns_after_the_v1_2_ones():
     names = [column.name for column in COLUMNS]
     assert names == (
-        [column.name for column in v1_2_columns()] + NEW_IN_V1_3 + NEW_IN_V1_4 + NEW_IN_V1_5
+        [column.name for column in v1_2_columns()]
+        + NEW_IN_V1_3
+        + NEW_IN_V1_4
+        + NEW_IN_V1_5
+        + NEW_IN_V1_7
     )
 
 
@@ -306,7 +317,7 @@ def test_v1_3_column_changes():
 @pytest.mark.parametrize(
     ("name", "dtype", "role", "nullable", "allowed"),
     [
-        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v3")),
+        ("feature_version", "string", Role.LINEAGE, False, ("steps-v1.2", "step-features-v5")),
         ("task_group", "string", Role.ID, False, None),
         ("experiment", "string", Role.ID, True, None),
         ("plan_sha256", "string", Role.ID, True, None),
@@ -339,8 +350,9 @@ def test_experiment_design_columns_are_leaky():
     assert design | {"experiment"} <= LEAKY_COLUMNS
 
 
-def test_feature_columns_are_the_v1_2_features_then_the_v2_counters_then_the_v3_server_stall():
-    assert feature_columns() == V1_2_FEATURES + NEW_IN_V1_4 + NEW_IN_V1_5
+def test_feature_columns_are_the_v1_2_features_then_the_v2_v3_and_v5_additions():
+    assert feature_columns() == V1_2_FEATURES + NEW_IN_V1_4 + NEW_IN_V1_5 + NEW_IN_V1_7
+    assert len(NEW_IN_V1_7) == 37
     assert feature_columns()[:14] == [c.name for c in v1_2_columns() if c.role == Role.FEATURE]
 
 
@@ -398,8 +410,12 @@ def test_frozen_v1_3_contract_is_unchanged():
 # steps-v1.5: step-features-v3 model server features appended (ADR 0022)
 
 
+def v1_5_columns() -> tuple[Column, ...]:
+    return columns_from(json.loads((CONTRACTS_DIR / "steps-v1.5.json").read_text("utf-8")))
+
+
 def test_v1_5_keeps_every_v1_4_column_except_the_feature_versions_it_holds():
-    old, new = v1_4_columns(), columns_from(contract())
+    old, new = v1_4_columns(), v1_5_columns()
     assert [column.name for column in new] == [column.name for column in old] + NEW_IN_V1_5
     for before, after in zip(old, new, strict=False):
         if before.name == "feature_version":
@@ -432,3 +448,76 @@ def test_frozen_v1_4_contract_is_unchanged():
     assert document["schema_version"] == "steps-v1.4"
     assert len(document["columns"]) == 55
     assert hashlib.sha256(text.encode()).hexdigest() == STEPS_V1_4_SHA256
+
+
+# steps-v1.7: step-features-v5 timing and context features appended (ADR 0025)
+
+# Differences of two measured durations or ticks; they may be negative and are kept.
+SIGNED_V1_7 = {
+    "model_first_output_to_last_chunk_seconds",
+    "model_runner_overhead_seconds",
+    "previous_step_gap_seconds",
+    "test_startup_seconds",
+    "test_outside_subprocess_seconds",
+    "retrieval_outside_service_seconds",
+}
+PERCENT_V1_7 = {
+    "gpu_utilization_mean_percent",
+    "gpu_utilization_max_percent",
+    "gpu_memory_utilization_mean_percent",
+    "host_psi_avg10_before_start",
+    "host_psi_avg10_max",
+}
+COUNT_V1_7 = {"model_output_tokens", "model_prompt_tokens"}
+
+
+def test_v1_7_keeps_every_v1_5_column_except_the_feature_versions_it_holds():
+    old, new = v1_5_columns(), columns_from(contract())
+    assert [column.name for column in new] == [column.name for column in old] + NEW_IN_V1_7
+    for before, after in zip(old, new, strict=False):
+        if before.name == "feature_version":
+            assert before.allowed == ("steps-v1.2", "step-features-v3")
+            assert after.allowed == ("steps-v1.2", "step-features-v5")
+            before, after = replace(before, allowed=None), replace(after, allowed=None)
+        assert after == before, before.name
+
+
+@pytest.mark.parametrize("name", NEW_IN_V1_7)
+def test_v5_timing_columns_are_nullable_features_that_refuse_non_finite_values(name):
+    column = COLUMNS_BY_NAME[name]
+    dtype = "int64" if name in COUNT_V1_7 else "float64"
+    assert (column.dtype, column.role, column.nullable, column.allowed) == (
+        dtype,
+        Role.FEATURE,
+        True,
+        None,
+    )
+    assert check_value(column, None) is None  # missing stays null, never zero
+    assert check_value(column, 0 if name in COUNT_V1_7 else 0.0) is None
+    assert check_value(column, float("nan")) is not None
+    assert check_value(column, float("inf")) is not None
+    assert name not in LEAKY_COLUMNS
+
+
+@pytest.mark.parametrize("name", NEW_IN_V1_7)
+def test_v5_timing_column_bounds(name):
+    column = COLUMNS_BY_NAME[name]
+    if name in SIGNED_V1_7:
+        assert (column.minimum, column.maximum) == (None, None)
+        assert check_value(column, -0.5) is None
+    elif name == "host_psi_avg10_change_since_run_start":
+        assert (column.minimum, column.maximum) == (-100, 100)
+    elif name in PERCENT_V1_7:
+        assert (column.minimum, column.maximum) == (0, 100)
+    else:
+        assert (column.minimum, column.maximum) == (0, None)
+        assert check_value(column, -1 if name in COUNT_V1_7 else -0.1) is not None
+
+
+def test_frozen_v1_5_contract_is_unchanged():
+    """steps-v1.5 releases are read with this file; v1.7 must never rewrite it."""
+    text = (CONTRACTS_DIR / "steps-v1.5.json").read_text(encoding="utf-8")
+    document = json.loads(text)
+    assert document["schema_version"] == "steps-v1.5"
+    assert len(document["columns"]) == 57
+    assert hashlib.sha256(text.encode()).hexdigest() == STEPS_V1_5_SHA256

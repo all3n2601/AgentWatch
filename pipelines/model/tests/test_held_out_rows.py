@@ -151,7 +151,8 @@ def test_held_out_rows_carry_the_step_features_v2_counter_features(sweep, tmp_pa
 
 def test_journals_without_counters_give_null_counter_features(sweep):
     rows, _, _, _ = held_out_rows([sweep["truth"]], sweep["root"])
-    assert all(row[name] is None for row in rows for name in feature_columns()[14:])
+    # The step-features-v2 and v3 columns; the v5 context columns read other readings.
+    assert all(row[name] is None for row in rows for name in feature_columns()[14:20])
 
 
 def test_a_timing_mismatch_refuses_only_that_step(sweep):

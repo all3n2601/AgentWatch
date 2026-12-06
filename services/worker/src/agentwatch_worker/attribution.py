@@ -8,8 +8,8 @@ does not establish a cause.
   passed as missing (NaN to the model, never 0) and listed in `missing_inputs`, as on the replay
   rows the pair was trained on. The row's feature version is the served pair's
   (`ServedModel.feature_version`: step-features-v2 for an 18-input pair, step-features-v3 for a
-  20-input one, ADR 0022), or step-features-v2 when no pair is served. A measured zero or a
-  `False` flag is a value, not a missing input.
+  20-input one, ADR 0022, step-features-v5 for a 57-input one, ADR 0025), or step-features-v2
+  when no pair is served. A measured zero or a `False` flag is a value, not a missing input.
 - The rules always give a verdict; they never abstain and carry no confidence.
 - The model scores only `completed` steps, the only kind it was trained on. `failed` and
   `cancelled` steps get outcome `not_scored_step_state`.
@@ -64,8 +64,9 @@ def model_input_row(row: FeatureRow) -> dict[str, object]:
     """The row's model inputs in its feature version's input order; inputs no live feature
     measures are None.
 
-    Only a step-features-v2 or -v3 row has every input of its version: a row of another feature
-    version (such as a step-features-v1 row, without the counter features) raises ValueError.
+    Only a step-features-v2, -v3 or -v5 row has every input of its version: a row of another
+    feature version (such as a step-features-v1 row, without the counter features) raises
+    ValueError.
     """
     inputs = INPUTS_BY_FEATURE_VERSION.get(row.feature_version)
     values: dict[str, object] = {**row.features.model_dump(), **dict.fromkeys(NOT_LIVE_INPUTS)}

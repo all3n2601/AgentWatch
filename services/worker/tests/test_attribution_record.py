@@ -11,18 +11,21 @@ from typing import get_args
 from uuid import UUID
 
 import pytest
-from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V3
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V3, MODEL_INPUTS_V5
 from agentwatch_attribution.rules import Rules, load_rules
 from agentwatch_attribution.served_model import ModelPrediction, ServedModel
 from agentwatch_features import (
     FEATURE_NAMES,
     FEATURE_NAMES_V2,
     FEATURE_NAMES_V3,
+    FEATURE_NAMES_V5,
     FeatureRow,
     FeatureRowV2,
     FeatureRowV3,
+    FeatureRowV5,
 )
 from agentwatch_features.live import TelemetryStatus as FeatureTelemetryStatus
+from agentwatch_features.live_v5 import MODEL_FEATURES, TIMING_FEATURES
 from agentwatch_sdk.attribution import AttributionRecord, ModelOutcome, StepState, TelemetryStatus
 from agentwatch_worker.attribution import (
     NOT_LIVE_INPUTS,
@@ -218,8 +221,8 @@ def test_model_input_row_has_every_input_and_passes_non_live_inputs_as_missing()
 
 
 def test_a_step_features_v1_row_is_refused_as_model_input() -> None:
-    """Served pairs take the 18 steps-v1.4 or 20 steps-v1.5 inputs; a v1 row lacks the four
-    counter inputs."""
+    """Served pairs take the 18 steps-v1.4, 20 steps-v1.5 or 57 steps-v1.7 inputs; a v1 row
+    lacks the four counter inputs."""
     v2 = feature_row().model_dump(mode="json")
     v1 = {key: value for key, value in v2.items() if key != "counter_sample_ids"}
     v1 |= {
@@ -282,6 +285,52 @@ def test_a_20_input_pair_scores_a_v3_row_and_lists_missing_server_readings(
     # An unread model server is missing, never a measured zero stall.
     assert unread["missing_inputs"] == [*NOT_LIVE_INPUTS, *FEATURE_NAMES_V3[-2:]]
     assert model_of(unread)["outcome"] in {"predicted", "abstained"}
+
+
+def v5_row(timed: bool = True) -> FeatureRowV5:
+    """v3_row() as a step-features-v5 model call row: with `timed`, its call's own timing gave
+    every model-call feature (invented values); the run's context gave none."""
+    v3 = v3_row().model_dump(mode="json")
+    timings = dict.fromkeys(TIMING_FEATURES)
+    if timed:
+        timings |= {name: 0.25 for name in MODEL_FEATURES} | {
+            "model_output_tokens": 40,
+            "model_prompt_tokens": 300,
+        }
+    return FeatureRowV5.model_validate(
+        v3
+        | {
+            "feature_version": "step-features-v5",
+            "features": v3["features"] | timings,
+            "context_sample_ids": [],
+            "history_step_ids": [],
+        }
+    )
+
+
+def test_a_step_features_v5_row_gives_the_57_inputs_in_order() -> None:
+    row = v5_row()
+    inputs = model_input_row(row)
+    assert list(inputs) == list(MODEL_INPUTS_V5)
+    assert {name: inputs[name] for name in FEATURE_NAMES_V5} == row.features.model_dump()
+    assert all(inputs[name] is None for name in NOT_LIVE_INPUTS)
+
+
+def test_a_57_input_pair_scores_a_v5_row_and_lists_the_timings_it_lacks(
+    rules: Rules, tmp_path: Path
+) -> None:
+    service = service_for(tmp_path, inputs=MODEL_INPUTS_V5)
+    assert service.served is not None and service.served.feature_version == "step-features-v5"
+    timed = record_for(v5_row(), "completed", rules, service)
+    assert timed["feature_version"] == "step-features-v5"
+    unmeasured = [name for name in TIMING_FEATURES if name not in MODEL_FEATURES]
+    assert timed["missing_inputs"] == [*NOT_LIVE_INPUTS, *unmeasured]
+    assert model_of(timed)["outcome"] in {"predicted", "abstained"}
+    # A call without a timing (recorded before agent-runner-v8) is missing every timing input,
+    # never a measured zero.
+    untimed = record_for(v5_row(timed=False), "completed", rules, service)
+    assert untimed["missing_inputs"] == [*NOT_LIVE_INPUTS, *TIMING_FEATURES]
+    assert model_of(untimed)["outcome"] in {"predicted", "abstained"}
 
 
 def test_completed_step_gets_rules_and_model(rules: Rules, unpromoted: ModelService) -> None:

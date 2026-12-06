@@ -4,9 +4,9 @@ docs/model-serving-contract.md ("Artifacts") lists the checks: both model files 
 `model_files` SHA-256 values in preprocessing.json and in calibration.json, the training
 versions agree, both files are `evaluated`, the calibration is `fitted`, the feature list is
 exactly one served feature version's inputs (`INPUTS_BY_FEATURE_VERSION`: the 18 of
-step-features-v2 or the 20 of step-features-v3), and the probability columns equal the class
-order in both files. Any failure
-raises ServedModelError naming the failed check, the file and the field.
+step-features-v2, the 20 of step-features-v3 or the 57 of step-features-v5), and the probability
+columns equal the class order in both files. Any failure raises ServedModelError naming the
+failed check, the file and the field.
 
 Each file is read once, at load: the hashes are of the bytes that are then parsed or loaded, so
 a file replaced after its check is never served under the checked identity, and the identity

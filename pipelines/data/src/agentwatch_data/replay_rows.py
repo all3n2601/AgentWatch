@@ -1,4 +1,4 @@
-"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v3.
+"""Release rows for one replay experiment: labels-v2 rows joined to step-features-v5.
 
 Each labeled step is joined, on (run_id, step_id), to the feature row computed from its own
 replay's `live-journal.jsonl`. The join is refused, rejecting only the affected steps, when the
@@ -8,6 +8,12 @@ timings differ from the `experiment.json` timings the label used: the label and 
 would then describe different windows. Readings the journal lacks stay null: a replay
 recorded before agent-runner-v6, or without a cgroup reader, has no model server readings, so
 its step-features-v3 model server features are null and its other values are step-features-v2's.
+
+A journal recorded before agent-runner-v8 carries no step timings (ADR 0024) on its terminal
+events; they are backfilled from the replay's `agent-evidence.json` with the mapping the runner
+uses (`agentwatch_data.timing_backfill`, ADR 0025) before the step-features-v5 rows are
+computed, so backfilled and carried timings go through one feature implementation. A step whose
+backfilled event the live contract refuses is rejected as `feature_row_missing`.
 
 A read defect is not tolerated per replay: when any labeled replay's journal or
 `agent-evidence.json` cannot be read (`feature_evidence_unreadable`) or its declared sampling
@@ -32,7 +38,14 @@ from itertools import groupby
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
-from agentwatch_features import FEATURE_VERSION_V3, FeatureRowV3, compute_feature_rows_v3
+from agentwatch_features import (
+    FEATURE_VERSION_V5,
+    FeatureRowsV5,
+    FeatureRowV5,
+    compute_feature_rows_v5,
+)
+from agentwatch_features.live_v5 import TIMING_FEATURES
+from agentwatch_sdk.live import ResourceSample, StepEvent
 
 from agentwatch_data.extract import Rejection, canonical_sha256, parse_json
 from agentwatch_data.files import file_sha256
@@ -49,6 +62,7 @@ from agentwatch_data.replay_evidence import (
 from agentwatch_data.replay_journal import read_journal
 from agentwatch_data.replay_labels import ReplayLabelConfig, label_experiment, load_replay_config
 from agentwatch_data.schema import SCHEMA_VERSION, SchemaError, validate_rows
+from agentwatch_data.timing_backfill import Backfill, backfill
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +97,15 @@ class ReplayFeatures:
 
     # Terminal feature rows by step_id. The journal's run is checked against the manifest's
     # before these are kept, so step_id alone is the (run_id, step_id) join key.
-    by_step: dict[str, FeatureRowV3]
+    by_step: dict[str, FeatureRowV5]
     declared_interval_seconds: float | None
     configuration_sha256: str | None
     recorded_at: datetime | None  # earliest observed_at of the replay's step events
     source_sha256: str
     # Terminal steps whose own evidence failed validation; only they are rejected.
     invalid_step_ids: frozenset[str] = frozenset()
+    # Terminal events whose step timings were backfilled from agent-evidence.json.
+    backfilled_timing_events: int = 0
 
 
 def replay_source_sha256(directory: Path, evidence_dir: str) -> str:
@@ -126,14 +142,23 @@ def evidence_dirs(directory: Path) -> dict[int, str]:
     return directories
 
 
-def declared_interval_seconds(replay_dir: Path) -> float | None:
-    """The replay's configured sampling interval, or None when it was not recorded."""
+def read_run_evidence(replay_dir: Path) -> object:
+    """The replay's parsed `agent-evidence.json`; FeatureJoinError when it cannot be read."""
     try:
-        evidence = parse_json(read_evidence_text(replay_dir / EVIDENCE_FILE))
+        return parse_json(read_evidence_text(replay_dir / EVIDENCE_FILE))
     except ValueError as error:  # ReplayEvidenceError is a ValueError too
         raise FeatureJoinError(
             FEATURE_EVIDENCE_UNREADABLE, f"{EVIDENCE_FILE} cannot be read: {error}"
         ) from error
+
+
+def declared_interval_seconds(replay_dir: Path, evidence: object = None) -> float | None:
+    """The replay's configured sampling interval, or None when it was not recorded.
+
+    `evidence` is the replay's parsed evidence when the caller has read it already.
+    """
+    if evidence is None:
+        evidence = read_run_evidence(replay_dir)
     configuration = evidence.get("configuration") if isinstance(evidence, dict) else None
     if configuration is None:
         return None
@@ -159,6 +184,27 @@ def declared_interval_seconds(replay_dir: Path) -> float | None:
     return float(value)
 
 
+def timed_feature_rows(
+    events: tuple[StepEvent, ...],
+    samples: tuple[ResourceSample, ...],
+    declared: float | None,
+    evidence: object,
+) -> tuple[FeatureRowsV5, Backfill]:
+    """One run's step-features-v5 rows, its pre-agent-runner-v8 step timings backfilled from
+    its evidence first; steps invalid under either are in `FeatureRowsV5.invalid_step_ids`.
+
+    ValueError when evidence every step shares, such as the run's samples, is invalid.
+    """
+    filled = backfill(events, evidence if isinstance(evidence, dict) else {})
+    computed = compute_feature_rows_v5(filled.events, samples, declared, isolate_invalid_steps=True)
+    invalid = sorted({*computed.invalid_step_ids, *filled.invalid_step_ids})
+    rows = [row for row in computed.rows if row.step_id not in filled.invalid_step_ids]
+    return (
+        FeatureRowsV5(rows, computed.incomplete_step_ids, invalid, computed.open_bracket_step_ids),
+        filled,
+    )
+
+
 def same_run(manifest_run_id: str, journal_run_id: UUID) -> bool:
     try:
         return UUID(manifest_run_id) == journal_run_id
@@ -173,7 +219,8 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
     experiment's labeled steps.
     """
     replay_dir = directory / evidence_dir
-    declared = declared_interval_seconds(replay_dir)
+    evidence = read_run_evidence(replay_dir)
+    declared = declared_interval_seconds(replay_dir, evidence)
     try:
         journal = read_journal(replay_dir / JOURNAL_FILE)
     except ValueError as error:  # ReplayEvidenceError is a ValueError too
@@ -188,9 +235,7 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
             f"{JOURNAL_FILE} records run_id {records[0].run_id}, the manifest names {run_id}",
         )
     try:
-        computed = compute_feature_rows_v3(
-            journal.events, journal.samples, declared, isolate_invalid_steps=True
-        )
+        computed, filled = timed_feature_rows(journal.events, journal.samples, declared, evidence)
     except ValueError as error:  # evidence every step shares, such as the run's samples
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
@@ -202,20 +247,21 @@ def replay_features(directory: Path, evidence_dir: str, run_id: str) -> ReplayFe
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=replay_source_sha256(directory, evidence_dir),
         invalid_step_ids=frozenset(computed.invalid_step_ids),
+        backfilled_timing_events=filled.filled_events,
     )
 
 
-def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV3:
+def joined_feature(label: dict, features: ReplayFeatures) -> FeatureRowV5:
     """The step's feature row, refused when its timings differ from the label's."""
     if label["step_id"] in features.invalid_step_ids:
         raise FeatureJoinError(
             FEATURE_ROW_MISSING,
-            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V3} validation",
+            f"{JOURNAL_FILE} evidence of this step fails {FEATURE_VERSION_V5} validation",
         )
     feature = features.by_step.get(label["step_id"])
     if feature is None:
         raise FeatureJoinError(
-            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION_V3} row"
+            FEATURE_ROW_MISSING, f"{JOURNAL_FILE} has no terminal {FEATURE_VERSION_V5} row"
         )
     for name in JOINED_TIMINGS:
         labeled, measured = label[name], getattr(feature.timings, name)
@@ -238,12 +284,13 @@ def counter_delta(value: float | None) -> int | float | None:
     return int(value) if value is not None and value.is_integer() else value
 
 
-def feature_values(feature: FeatureRowV3) -> dict[str, object]:
+def feature_values(feature: FeatureRowV5) -> dict[str, object]:
     """The steps feature columns of a release row; replay evidence lacks the workload ones.
 
     The step-features-v1 values keep their steps-v1.3 columns, the four step-features-v2
-    counter features fill the columns steps-v1.4 appended, and the two step-features-v3 model
-    server features fill the columns steps-v1.5 appended.
+    counter features fill the columns steps-v1.4 appended, the two step-features-v3 model
+    server features fill the columns steps-v1.5 appended, and the 37 step-features-v5 timing
+    features fill the columns steps-v1.7 appended, under their own names.
     """
     values = feature.features
     return {
@@ -267,11 +314,12 @@ def feature_values(feature: FeatureRowV3) -> dict[str, object]:
         "cpu_window_seconds": values.cpu_window_seconds,
         "model_server_psi_stall_fraction": values.model_server_psi_stall_fraction,
         "model_server_psi_full_stall_fraction": values.model_server_psi_full_stall_fraction,
+        **{name: getattr(values, name) for name in TIMING_FEATURES},
     }
 
 
 def release_row(
-    experiment: Experiment, label: dict, feature: FeatureRowV3, features: ReplayFeatures
+    experiment: Experiment, label: dict, feature: FeatureRowV5, features: ReplayFeatures
 ) -> dict:
     return {
         "run_id": label["run_id"],
@@ -300,7 +348,7 @@ def release_row(
         "label_version": label["label_version"],
         "schema_version": SCHEMA_VERSION,
         "source_sha256": features.source_sha256,
-        "feature_version": FEATURE_VERSION_V3,
+        "feature_version": FEATURE_VERSION_V5,
         "task_group": label["task_group"],
         "experiment": label["experiment"],
         "plan_sha256": label["plan_sha256"],
@@ -356,6 +404,18 @@ def experiment_rows(
                     reject(FEATURE_STAGE, label, reason)
                 return [], rejections
             computed[index] = error
+    backfilled = sum(
+        features.backfilled_timing_events
+        for features in computed.values()
+        if isinstance(features, ReplayFeatures)
+    )
+    if backfilled:
+        logger.info(
+            "Backfilled the step timings of %d terminal events of experiment %s from %s",
+            backfilled,
+            experiment.name,
+            EVIDENCE_FILE,
+        )
     rows = []
     for index, replay_labels in replays:
         features = computed[index]

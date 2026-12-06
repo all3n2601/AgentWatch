@@ -2,9 +2,11 @@
 
 `make sweep-truth` (`agentwatch_data.sweep_truth`) writes, per sweep, `truth.jsonl` (one record
 per recorded step, each naming its `run_folder` relative to the sweep folder) and `truth.json`
-(the summary). This module joins every judged truth record, on (run, step), to the `steps-v1.5`
-feature row (`step-features-v3`, whose model server inputs are null for sweeps recorded before
-agent-runner-v6) computed from that run's own `live-journal.jsonl`. A record
+(the summary). This module joins every judged truth record, on (run, step), to the `steps-v1.7`
+feature row (`step-features-v5`, whose model server inputs are null for sweeps recorded before
+agent-runner-v6, and whose step timings are backfilled from the run's `agent-evidence.json` for
+sweeps recorded before agent-runner-v8, as for replay rows) computed from that run's own
+`live-journal.jsonl`. A record
 whose three truths are all null is unjudged (a root step, or a step with no reference): it is
 returned apart and never feature-joined, so its missing journal is not a refusal. Sweep runs
 have no `experiment.json`, so the per-replay join of `agentwatch_data.replay_rows` is composed
@@ -46,10 +48,11 @@ from agentwatch_data.replay_rows import (
     declared_interval_seconds,
     feature_values,
     joined_feature,
+    read_run_evidence,
     same_run,
+    timed_feature_rows,
 )
 from agentwatch_data.sweep_truth import TRUTH_FILE, TRUTH_NAMES, TRUTH_SUMMARY_FILE
-from agentwatch_features import compute_feature_rows_v3
 
 # The `sweep-truth-v2` rule's label version: the rule's name plus the fingerprint of its values
 # and logic (`load_truth_rule().label_version`; a test keeps this equal to it). Truths labelled
@@ -249,7 +252,8 @@ def run_directory(sweep_dir: Path, run_folder: object) -> Path:
 def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
     """One run's features and the run its journal records, from its own two files."""
     try:
-        declared = declared_interval_seconds(run_dir)
+        evidence = read_run_evidence(run_dir)
+        declared = declared_interval_seconds(run_dir, evidence)
         journal = read_journal(run_dir / JOURNAL_FILE)
         source_sha256 = canonical_sha256(
             {
@@ -264,9 +268,7 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
             FEATURE_EVIDENCE_UNREADABLE, f"{run_dir.name}: evidence cannot be read: {error}"
         ) from error
     try:
-        computed = compute_feature_rows_v3(
-            journal.events, journal.samples, declared, isolate_invalid_steps=True
-        )
+        computed, filled = timed_feature_rows(journal.events, journal.samples, declared, evidence)
     except ValueError as error:
         raise FeatureJoinError(
             FEATURE_ROW_MISSING, f"features cannot be computed: {error}"
@@ -279,6 +281,7 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
         recorded_at=min((event.observed_at for event in journal.events), default=None),
         source_sha256=source_sha256,
         invalid_step_ids=frozenset(computed.invalid_step_ids),
+        backfilled_timing_events=filled.filled_events,
     )
     return features, records[0].run_id if records else None
 
