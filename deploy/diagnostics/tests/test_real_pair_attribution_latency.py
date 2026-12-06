@@ -132,6 +132,11 @@ def test_bad_arguments_exit_2_before_any_request(
         ("postgresql://agentwatch:agentwatch_dev@10.0.0.5/agentwatch_latency", "not '10.0.0.5'"),
         ("postgresql:///agentwatch_latency", "one loopback host"),
         ("postgresql://u:p@127.0.0.1,db.example.com/agentwatch_latency", "one loopback host"),
+        # urlsplit ends the URL at "#"; libpq reads the parameters after it.
+        (
+            "postgresql://agentwatch:agentwatch_dev@127.0.0.1:5432/agentwatch_latency#?host=10.0.0.5",
+            "must not contain '#'",
+        ),
         (
             "postgresql://u:p@127.0.0.1/agentwatch_latency?host=db.example.com",
             "without a host parameter",

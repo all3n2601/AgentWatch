@@ -7,7 +7,7 @@ exits 2 with the reason otherwise.
 
 The URL is parsed as libpq reads it: the name is the decoded path, and a query parameter that
 could choose another database or server (dbname, service, host, hostaddr) is refused rather
-than interpreted. The host must be loopback, so the measurement never writes runs into a
+than interpreted, and so is a "#", which urlsplit and libpq read differently. The host must be loopback, so the measurement never writes runs into a
 shared server. The database must hold no run yet, imported (`runs`) or live (`live_runs`), so
 the session's runs are the only ones in it and no one's history is mixed in.
 
@@ -51,6 +51,10 @@ def database_name(url_text: str) -> str:
             "Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database URL "
             "(see the runbook)"
         )
+    # urlsplit ends the query at "#", while libpq reads parameters after it too, so a host or
+    # hostaddr hidden behind one would pass the checks below and still reach the connection.
+    if "#" in url_text:
+        raise Refused("The database URL must not contain '#'; write it as %23 inside a password")
     chosen = sorted(
         {key for key, _ in parse_qsl(url.query, keep_blank_values=True)}
         & set(OVERRIDING_PARAMETERS)

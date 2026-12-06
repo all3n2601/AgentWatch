@@ -40,6 +40,10 @@ def test_a_dedicated_local_database_is_named(url: str) -> None:
         ("postgresql://u@127.0.0.1/agentwatch_latency?host=/tmp", "without a host parameter"),
         ("postgresql://u@127.0.0.1/agentwatch_latency?service=x", "without a service parameter"),
         ("postgresql://u@127.0.0.1/agentwatch_test", "not 'agentwatch_test'"),
+        # urlsplit ends the URL at "#", libpq does not: these reach libpq with a remote host.
+        ("postgresql://u:pw@127.0.0.1/db#?host=10.0.0.5", "must not contain '#'"),
+        ("postgresql://u:pw@127.0.0.1/db#?hostaddr=10.0.0.5", "must not contain '#'"),
+        ("postgresql://u:pw@127.0.0.1/db?host=10.0.0.5#", "must not contain '#'"),
         # libpq takes the host after the first "@" (db.example.com) and reads "," as a list;
         # urlsplit would take the last "@" and see 127.0.0.1.
         ("postgresql://u@db.example.com,x@127.0.0.1/agentwatch_latency", "one loopback host"),
