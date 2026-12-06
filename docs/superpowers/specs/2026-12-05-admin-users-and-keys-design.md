@@ -19,9 +19,10 @@ answer that across enterprises: **Users** and **SDK keys**. Both read existing w
   creator (email when the user is in the Users list, otherwise "Unknown"), created, last used ("Never
   used" when null), status; summary of active, never used, unused 30+ days, revoked. Revoking stays on
   the enterprise page (reuse the existing key table where it fits).
-- The sidebar lists the admin pages under an "Admin" group (Overview, Enterprises, Users, SDK keys, Data
-  quality, Controls, Customer health, Server load, Audit log) instead of one "Admin" item and a pill row
-  on each page. Data quality (`/quality`) and Controls (`/controls`) are the workspace's existing pages,
+- A signed-in admin's sidebar lists the admin pages under an "Admin" group (Overview, Enterprises, Users,
+  SDK keys, Data quality, Controls, Health, Audit log) and Settings, instead of one "Admin" item and a pill
+  row on each page. Health is one entry for the Customer health and Server load pages, which link to each
+  other. The workspace pages (Home, Runs, ...) are the members' sidebar, not the admin's. Data quality (`/quality`) and Controls (`/controls`) are the workspace's existing pages,
   unchanged, listed in the group.
 
 ## Non-goals

@@ -1,12 +1,16 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
 import { LoadBody } from "@/components/pages/admin/analysis/load-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
+import { Button } from "@/components/ui/button";
 import { UnavailableState } from "@/components/widgets/state-views";
 import { loadServerLoad } from "@/lib/admin-data-server";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
+import { ADMIN_PATHS } from "@/lib/routes";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +47,14 @@ export default async function ServerLoadPage({
           <PageHeader
             title="Server load"
             description="What reports arrive, when, from whom, and what they weigh"
+            actions={
+              <Button asChild variant="glass" size="pill">
+                <Link href={ADMIN_PATHS.health}>
+                  See customer health
+                  <ArrowRight aria-hidden />
+                </Link>
+              </Button>
+            }
             info="Counts of stored reports by the time the server received them, in UTC. Volume, not strain."
           />
         </div>

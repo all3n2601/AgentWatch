@@ -1,12 +1,16 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
 import { HealthBody } from "@/components/pages/admin/analysis/health-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
+import { Button } from "@/components/ui/button";
 import { UnavailableState } from "@/components/widgets/state-views";
 import { loadCustomerHealth } from "@/lib/admin-data-server";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
+import { ADMIN_PATHS } from "@/lib/routes";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +48,14 @@ export default async function CustomerHealthPage({
           <PageHeader
             title="Customer health"
             description="Who needs help, and where each company is in its journey"
+            actions={
+              <Button asChild variant="glass" size="pill">
+                <Link href={ADMIN_PATHS.load}>
+                  See server load
+                  <ArrowRight aria-hidden />
+                </Link>
+              </Button>
+            }
             info="Judged on the real calendar by fixed rules, listed under Why this status?. Runs record neither the person nor the key that sent them."
           />
         </div>

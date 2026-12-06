@@ -56,10 +56,15 @@ test("an admin creates an enterprise and invites a member whose link is shown on
     page.getByRole("link", { name: SEEDED_ENTERPRISE.name }),
   ).toBeVisible();
   const navigation = mainNavigation(page);
-  for (const name of ["Experiments", "Controls", "Enterprises", "Users"])
+  for (const name of ["Overview", "Enterprises", "Users", "Controls", "Health"])
     await expect(
       navigation.getByRole("link", { name, exact: true }),
     ).toBeVisible();
+  // The admin's sidebar is the admin pages only; the workspace pages are the members'.
+  for (const name of ["Home", "Runs", "Experiments"])
+    await expect(
+      navigation.getByRole("link", { name, exact: true }),
+    ).toHaveCount(0);
 
   await page.getByLabel("Name", { exact: true }).fill("Globex Labs");
   await page.getByLabel("Slug").fill("globex-labs");

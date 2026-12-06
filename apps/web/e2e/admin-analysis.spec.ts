@@ -18,7 +18,7 @@ test("an admin reads who needs help, each journey, activity and the rules", asyn
 }) => {
   await signInAsAdmin(page);
   await mainNavigation(page)
-    .getByRole("link", { name: "Customer health" })
+    .getByRole("link", { name: "Health", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Customer health" }),

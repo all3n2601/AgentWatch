@@ -24,20 +24,19 @@ const ADMIN_LABELS = [
   "SDK keys",
   "Data quality",
   "Controls",
-  "Customer health",
-  "Server load",
+  "Health",
   "Audit log",
 ];
 
-test("a platform admin sees the workspace pages and the Admin group, in order", () => {
+test("a signed-in platform admin sees the admin pages, in order, and Settings", () => {
   const items = navigationFor("platform_admin");
-  assert.deepEqual(
-    items.filter((item) => !item.group && !item.placement).map((i) => i.label),
-    ["Home", "Runs", "Analysis", "Experiments", "Compare", "Live"],
-  );
   assert.deepEqual(
     items.filter((item) => item.group === "admin").map((i) => i.label),
     ADMIN_LABELS,
+  );
+  assert.deepEqual(
+    items.filter((item) => !item.group && !item.placement),
+    [],
   );
   assert.deepEqual(
     items.filter((item) => item.placement === "footer").map((i) => i.label),
@@ -72,13 +71,16 @@ test("the Admin group lists each admin page once, and Enterprises stays active u
       SECTION_PATHS.quality,
       SECTION_PATHS.controls,
       ADMIN_PATHS.health,
-      ADMIN_PATHS.load,
       ADMIN_PATHS.audit,
     ],
   );
   const enterprises = admin.find((item) => item.label === "Enterprises");
   assert.equal(enterprises?.exact, true);
   assert.deepEqual(enterprises?.alsoActiveUnder, ["/admin/enterprises"]);
+  assert.deepEqual(
+    admin.find((item) => item.label === "Health")?.alsoActiveUnder,
+    [ADMIN_PATHS.load],
+  );
   for (const item of navigationFor("platform_admin"))
     assert.ok(!("roles" in item));
 });
@@ -100,8 +102,7 @@ test("with web auth off the sign-in admin pages and the Admin group are left out
     "Enterprises",
     "Users",
     "SDK keys",
-    "Customer health",
-    "Server load",
+    "Health",
     "Audit log",
   ])
     assert.ok(!labelsOff.includes(label), label);
@@ -124,10 +125,14 @@ test("with web auth off the sign-in admin pages and the Admin group are left out
   );
 });
 
-test("the Analysis item opens the analysis page for both roles", () => {
-  for (const role of ["platform_admin", "enterprise_member"] as const)
+test("the Analysis item opens the analysis page for a member and, with web auth off, for the admin", () => {
+  for (const [role, webAuth] of [
+    ["enterprise_member", "required"],
+    ["platform_admin", "off"],
+  ] as const)
     assert.equal(
-      navigationFor(role).find((item) => item.label === "Analysis")?.href,
+      navigationFor(role, webAuth).find((item) => item.label === "Analysis")
+        ?.href,
       SECTION_PATHS.analysis,
     );
 });

@@ -11,7 +11,6 @@ import {
   Play,
   RadioTower,
   ScrollText,
-  Server,
   Settings,
   ShieldCheck,
   Users,
@@ -100,8 +99,9 @@ const WORKSPACE_ITEMS: RoleNavItem[] = [
 
 /**
  * The platform admin's pages, in the order they are listed under "Admin" in the sidebar. Data
- * quality and Controls (workspace pages) join this group, between SDK keys and Customer health,
- * when there is a real sign-in.
+ * quality and Controls (workspace pages) join this group, between SDK keys and Health, when there
+ * is a real sign-in. A signed-in admin's sidebar is this group alone (plus Settings); the
+ * workspace pages are the enterprise members' sidebar.
  */
 const ADMIN_ITEMS: RoleNavItem[] = [
   {
@@ -136,18 +136,13 @@ const ADMIN_ITEMS: RoleNavItem[] = [
     needsSignIn: true,
   },
   {
+    // Customer health and Server load are one entry: the pages link to each other.
     href: ADMIN_PATHS.health,
-    label: "Customer health",
+    label: "Health",
     icon: <HeartPulse />,
     roles: ADMIN_ONLY,
     needsSignIn: true,
-  },
-  {
-    href: ADMIN_PATHS.load,
-    label: "Server load",
-    icon: <Server />,
-    roles: ADMIN_ONLY,
-    needsSignIn: true,
+    alsoActiveUnder: [ADMIN_PATHS.load],
   },
   {
     href: ADMIN_PATHS.audit,
@@ -160,7 +155,7 @@ const ADMIN_ITEMS: RoleNavItem[] = [
 
 /**
  * The sidebar items a user of `role` may open. With web auth `off` there is no account, so the
- * Admin area (which needs a real platform-admin sign-in) is left out.
+ * Admin area (which needs a real platform-admin sign-in) is left out and the workspace pages stay.
  */
 export function navigationFor(
   role: Role,
@@ -188,7 +183,7 @@ export function navigationFor(
   const moved = workspace.filter(grouped);
   const quality = moved.find((item) => item.href === SECTION_PATHS.quality);
   const controls = moved.find((item) => item.href === SECTION_PATHS.controls);
-  // Overview, Enterprises, Users, SDK keys, then the two workspace pages, then the analyses and log.
+  // Overview, Enterprises, Users, SDK keys, then the two workspace pages, then Health and the log.
   const admin = ADMIN_ITEMS.filter(allowed);
   const adminOrder = [
     ...admin.slice(0, 4),
@@ -196,7 +191,7 @@ export function navigationFor(
     ...admin.slice(4),
   ];
   return [
-    ...main.map((item) => toItem(item)),
+    ...(admin.length > 0 ? [] : main).map((item) => toItem(item)),
     ...adminOrder.map((item) => toItem(item, "admin")),
     ...footer.map((item) => toItem(item)),
   ];
