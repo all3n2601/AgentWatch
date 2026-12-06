@@ -363,7 +363,7 @@ test split (**Proposed**), a new test split is frozen from newly measured runs.
 
 No code enforces that cap, and a split that keeps earlier test tasks on the same evidence would
 restart a count kept per split name. So every recorded evaluation that scored a test split is
-declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v2`), and `make
+declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v3`), and `make
 train-candidates` and `make calibrate` put `test_split_uses` in every evaluated report
 (`agentwatch_model.evaluation_ledger`): the recorded evaluations on that split and on other
 splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.
