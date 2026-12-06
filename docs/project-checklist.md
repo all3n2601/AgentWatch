@@ -3657,6 +3657,16 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
   (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
   specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
+- [x] The Overview has richer charts (2026-12-06), drawn with Apache ECharts (ADR 0023, a new
+  dependency, loaded on demand): the weekly runs chart is now a tooltip chart, and two new cards,
+  "Activity by enterprise" (a heatmap of runs per week for the 12 busiest enterprises) and "How runs
+  ended" (finished, failed and not finished per week, all enterprises together), read the same
+  Customer health analysis. Each carries its numbers in a table under "Show the numbers". The Server
+  load and Customer health charts are unchanged: their keyboard readouts have no ECharts equivalent.
+  Verified by `tests/admin-chart-options.test.ts`, new grid and outcomes tests in
+  `tests/admin-overview-view.test.ts` (858 unit tests) and a new step in `e2e/admin-overview.spec.ts`;
+  `auth-chromium` and `auth-layout-*` for the Overview and layout specs 146 of 146 with the
+  accessibility scan. Not verified: the charts in dark mode in a browser, and with a screen reader.
 - [x] Health has two sections, Enterprises and Our stack (2026-12-06), design in
   `docs/superpowers/specs/2026-12-06-admin-health-stack-design.md`. Our stack (`/admin/load`) now
   leads with service checks measured by the web server when the page loads: the worker's `/healthz`

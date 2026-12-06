@@ -59,6 +59,42 @@ test("the weekly chart has a table that carries every value and no unassigned ca
   ).toBeVisible();
 });
 
+test("the weekly, activity and outcome charts are drawn, and their numbers are in tables", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/overview");
+
+  for (const name of [
+    "Runs per week by enterprise",
+    "Activity by enterprise",
+    "How runs ended",
+  ]) {
+    const region = page.getByRole("region", { name, exact: true });
+    const chart = region.getByRole("img").first();
+    await expect(chart).toHaveAttribute("data-chart-ready", "true");
+    await expect(chart.locator("svg")).toBeVisible();
+  }
+
+  const activity = page.getByRole("region", {
+    name: "Activity by enterprise",
+    exact: true,
+  });
+  await activity.getByText("Show the numbers").click();
+  // Cedar Works runs 21, 18, 25, 22 and 20 over the five weeks.
+  await expect(
+    activity.getByRole("row", { name: /Cedar Works/ }),
+  ).toContainText("106");
+
+  const outcomes = page.getByRole("region", {
+    name: "How runs ended",
+    exact: true,
+  });
+  await expect(outcomes).toContainText("of the runs that ended failed");
+  await outcomes.getByText("Show the numbers").click();
+  await expect(outcomes.getByRole("table")).toContainText("Failed share");
+});
+
 test("an empty platform shows empty states, not zeros or errors", async ({
   page,
   request,

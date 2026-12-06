@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  activityHeatmapOption,
+  outcomesOption,
+  weeklyRunsOption,
+} from "../lib/admin-chart-options";
+import type {
+  ActivityGrid,
+  RunOutcomes,
+  WeeklyRuns,
+} from "../lib/admin-overview-view";
+import { readChartTheme } from "../lib/chart-theme";
+
+const theme = readChartTheme(() => "", false);
+const labels = [
+  "Week ending 20 Nov",
+  "Week ending 27 Nov",
+  "Week ending 4 Dec",
+];
+
+// An ECharts option is a deeply nested, open-ended object; these tests read a few fields of it.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = Record<string, any>;
+
+test("the theme falls back to fixed colours when no token can be read, and carries reduced motion", () => {
+  assert.equal(theme.series.length, 6);
+  assert.equal(theme.reducedMotion, false);
+  const custom = readChartTheme(
+    (token) => (token === "--color-ink" ? " #111111 " : ""),
+    true,
+  );
+  assert.equal(custom.ink, "#111111");
+  assert.equal(custom.reducedMotion, true);
+});
+
+test("the weekly chart stacks one bar series per enterprise with Other in the neutral colour", () => {
+  const weekly: WeeklyRuns = {
+    weekLabels: labels,
+    weekDays: 7,
+    totalRuns: 9,
+    series: [
+      { id: "a", name: "Acme", weeks: [1, 2, 3], total: 6, share: 0.66 },
+      { id: "other", name: "Other", weeks: [1, 1, 1], total: 3, share: 0.33 },
+    ],
+  };
+  const option = weeklyRunsOption(weekly, theme) as Loose;
+  assert.deepEqual(option.xAxis.data, ["20 Nov", "27 Nov", "4 Dec"]);
+  assert.deepEqual(
+    option.series.map((s: Loose) => [s.name, s.stack, s.data]),
+    [
+      ["Acme", "runs", [1, 2, 3]],
+      ["Other", "runs", [1, 1, 1]],
+    ],
+  );
+  assert.equal(option.series[0].itemStyle.color, theme.series[0]);
+  assert.equal(option.series[1].itemStyle.color, theme.series[5]);
+  assert.equal(option.animation, true);
+});
+
+test("reduced motion turns the animation off", () => {
+  const still = readChartTheme(() => "", true);
+  const option = outcomesOption(
+    {
+      weekLabels: labels,
+      finished: [0, 0, 0],
+      failed: [0, 0, 0],
+      notFinished: [0, 0, 0],
+      totalRuns: 0,
+    },
+    still,
+  ) as Loose;
+  assert.equal(option.animation, false);
+});
+
+test("the heatmap plots every cell as week, row and runs and scales to the busiest cell", () => {
+  const grid: ActivityGrid = {
+    weekLabels: labels,
+    hiddenCount: 0,
+    totalRuns: 14,
+    rows: [
+      {
+        id: "a",
+        name: "Acme",
+        total: 12,
+        weeks: [
+          { runs: 0, finished: 0, failed: 0 },
+          { runs: 4, finished: 3, failed: 1 },
+          { runs: 8, finished: 8, failed: 0 },
+        ],
+      },
+      {
+        id: "b",
+        name: "Birch",
+        total: 2,
+        weeks: [
+          { runs: 2, finished: 1, failed: 0 },
+          { runs: 0, finished: 0, failed: 0 },
+          { runs: 0, finished: 0, failed: 0 },
+        ],
+      },
+    ],
+  };
+  const option = activityHeatmapOption(grid, theme) as Loose;
+  const data = option.series[0].data as Loose[];
+  assert.equal(data.length, 6);
+  assert.deepEqual(data[2].value, [2, 0, 8]);
+  assert.deepEqual(data[3].value, [0, 1, 2]);
+  assert.equal(option.visualMap.max, 8);
+  assert.deepEqual(option.yAxis.data, ["Acme", "Birch"]);
+  const tooltip = option.tooltip.formatter({ data: data[1] }) as string;
+  assert.match(tooltip, /Acme/);
+  assert.match(tooltip, /4 runs: 3 finished, 1 failed/);
+  assert.match(tooltip, /27 Nov/);
+  // Empty cells show no label; cells with runs show the number.
+  assert.equal(option.series[0].label.formatter({ data: data[0] }), "");
+  assert.equal(option.series[0].label.formatter({ data: data[2] }), "8");
+});
+
+test("an all-zero heatmap still has a scale of at least one", () => {
+  const grid: ActivityGrid = {
+    weekLabels: labels,
+    hiddenCount: 0,
+    totalRuns: 0,
+    rows: [
+      {
+        id: "a",
+        name: "Acme",
+        total: 0,
+        weeks: labels.map(() => ({ runs: 0, finished: 0, failed: 0 })),
+      },
+    ],
+  };
+  assert.equal((activityHeatmapOption(grid, theme) as Loose).visualMap.max, 1);
+});
+
+test("the outcomes chart stacks finished, failed and not finished in that order", () => {
+  const outcomes: RunOutcomes = {
+    weekLabels: labels,
+    finished: [5, 6, 7],
+    failed: [1, 0, 2],
+    notFinished: [0, 1, 0],
+    totalRuns: 22,
+  };
+  const option = outcomesOption(outcomes, theme) as Loose;
+  assert.deepEqual(
+    option.series.map((s: Loose) => [s.name, s.data]),
+    [
+      ["Finished", [5, 6, 7]],
+      ["Failed", [1, 0, 2]],
+      ["Not finished", [0, 1, 0]],
+    ],
+  );
+  assert.equal(option.series[1].itemStyle.color, theme.danger);
+});

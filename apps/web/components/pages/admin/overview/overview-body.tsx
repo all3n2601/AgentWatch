@@ -1,5 +1,6 @@
 import type { AdminOverviewData } from "@/lib/admin-data";
 import { activityView } from "@/lib/admin-activity-view";
+import { ActivityHeatmapPanel, RunOutcomesPanel } from "./activity-panels";
 import { NeedsAttention } from "./needs-attention";
 import { OverviewSummaryFigures } from "./overview-summary";
 import { RecentActivity } from "./recent-activity";
@@ -58,6 +59,14 @@ export function OverviewBody({
         <ShareOfRuns weekly={view?.weekly ?? null}>
           {healthDown?.("The shares of runs")}
         </ShareOfRuns>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <ActivityHeatmapPanel grid={view?.grid ?? null}>
+          {healthDown?.("The activity by enterprise")}
+        </ActivityHeatmapPanel>
+        <RunOutcomesPanel outcomes={view?.outcomes ?? null}>
+          {healthDown?.("The run outcomes")}
+        </RunOutcomesPanel>
       </div>
     </div>
   );
