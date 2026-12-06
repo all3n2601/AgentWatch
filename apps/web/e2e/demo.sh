@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Local demo of the admin console against the scripted fixture worker (synthetic data only).
-# `e2e/demo.sh start` serves the production build (run `pnpm build` first) on 127.0.0.1:3198 and
-# signs every browser in as the seeded admin, so there is no sign-in step: a small proxy
-# (e2e/demo-autologin-proxy.ts) in front of the web server sets the admin's session cookie.
-# `DEMO_AUTOLOGIN=0 e2e/demo.sh start` turns that off to try the sign-in page by hand
-# (admin@agentwatch.test / admin-password-TEST-1). `e2e/demo.sh stop` ends all three servers.
+# `e2e/demo.sh start` serves the app on 127.0.0.1:3198 with hot reload (`next dev`: save a file and
+# the page updates, no rebuild) and signs every browser in as the seeded admin, so there is no
+# sign-in step: a small proxy (e2e/demo-autologin-proxy.ts) in front of the web server sets the
+# admin's session cookie. Each of the three servers runs under a restart loop, so one that
+# crashes comes back within a second. `DEMO_MODE=prod e2e/demo.sh start` serves the production
+# build instead (run `pnpm build` first). `DEMO_AUTOLOGIN=0 e2e/demo.sh start` turns the
+# autologin off to try the sign-in page by hand (admin@agentwatch.test / admin-password-TEST-1).
+# `e2e/demo.sh stop` ends the restart loops and all three servers. The Playwright suite uses
+# other ports (e2e/fixture-control.ts), so running it does not disturb the demo; the fixture
+# worker keeps its data in memory, so a restart of it resets anything created by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 API_PORT=8198
@@ -12,12 +17,34 @@ WEB_PORT=3198
 # The web server itself; the proxy owns WEB_PORT.
 UPSTREAM_PORT=3298
 
+PID_FILE=/tmp/agentwatch-demo.pids
+
+# Runs a command again a second after it exits, until `stop` ends the loop recorded in PID_FILE.
+keep_alive() {
+  local log="$1"; shift
+  (
+    while :; do
+      "$@" >>"$log" 2>&1 || true
+      echo "[demo] $1 exited; restarting" >>"$log"
+      sleep 1
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  echo $! >>"$PID_FILE"
+}
+
 port_free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
 stop_servers() {
-  pkill -f "e2e/fixture-api.ts" || true
-  pkill -f "next start --port $UPSTREAM_PORT" || true
-  pkill -f "e2e/demo-autologin-proxy.ts" || true
+  # The restart loops first, or they would bring the servers straight back.
+  if [ -f "$PID_FILE" ]; then
+    while read -r loop; do kill "$loop" 2>/dev/null || true; done <"$PID_FILE"
+    rm -f "$PID_FILE"
+  fi
+  # Whatever listens on the demo's own ports, found by port: a renamed process (`next-server`)
+  # would not match a command-line pattern, and a pattern could match another project's server.
+  for port in $API_PORT $WEB_PORT $UPSTREAM_PORT; do
+    lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
+  done
   # Wait until both ports are free. A server of another run (the Playwright suite uses the same
   # ports) that is still shutting down would otherwise answer in place of the one started here.
   for _ in $(seq 1 40); do
@@ -31,18 +58,22 @@ stop_servers() {
 case "${1:-}" in
   start)
     stop_servers
+    : >/tmp/agentwatch-demo-api.log
+    : >/tmp/agentwatch-demo-web.log
+    : >/tmp/agentwatch-demo-proxy.log
     FIXTURE_API_PORT=$API_PORT FIXTURE_DEV_SESSION=1 \
-      nohup node --import tsx e2e/fixture-api.ts >/tmp/agentwatch-demo-api.log 2>&1 &
+      keep_alive /tmp/agentwatch-demo-api.log node --import tsx e2e/fixture-api.ts
     until curl -fs "http://127.0.0.1:$API_PORT/v1/live/runs" >/dev/null; do sleep 0.5; done
     # A production build refuses to write invite links without a trusted public origin.
+    if [ "${DEMO_MODE:-dev}" = "prod" ]; then web_command=start; else web_command=dev; fi
     AGENTWATCH_API_URL="http://127.0.0.1:$API_PORT" AGENTWATCH_WEB_AUTH=required \
       AGENTWATCH_WEB_PUBLIC_URL="http://127.0.0.1:$WEB_PORT" \
       AGENTWATCH_SERVICE_TOKEN= \
-      nohup pnpm exec next start --port $UPSTREAM_PORT --hostname 127.0.0.1 \
-      >/tmp/agentwatch-demo-web.log 2>&1 &
+      keep_alive /tmp/agentwatch-demo-web.log \
+      pnpm exec next $web_command --port $UPSTREAM_PORT --hostname 127.0.0.1
     until curl -fs -o /dev/null "http://127.0.0.1:$UPSTREAM_PORT/login"; do sleep 0.5; done
     PROXY_LISTEN_PORT=$WEB_PORT PROXY_UPSTREAM_PORT=$UPSTREAM_PORT \
-      nohup node --import tsx e2e/demo-autologin-proxy.ts >/tmp/agentwatch-demo-proxy.log 2>&1 &
+      keep_alive /tmp/agentwatch-demo-proxy.log node --import tsx e2e/demo-autologin-proxy.ts
     until curl -fs -o /dev/null "http://127.0.0.1:$WEB_PORT/login"; do sleep 0.5; done
     # The fixed admin session must be accepted, or this is not the server started above.
     curl -fs -H "Authorization: Bearer aw_sess_TEST_DEV_ADMIN" \
