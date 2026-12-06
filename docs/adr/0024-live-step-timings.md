@@ -68,14 +68,20 @@ from one live run's own readings.
   identical, it uses only what the runner knows when the step ends: server values only from an
   Ollama request timing (`ollama-request-timing-v1`), never the vLLM breakdown the runner joins
   from trace spans after the run (null for vLLM), and the client wall time from
-  `request_wall_seconds`. A value that is absent, not a number, negative or non-finite is null.
+  `request_wall_seconds`, except for a request the run stopped waiting for
+  (`abandoned_request`), whose wall and last chunk are null because the request may still have
+  been running. A value that is absent, not a number, negative or non-finite is null; a derived
+  difference below zero within the request timing's own 1 µs tolerance, which that timing
+  reports as consistent, is 0.
 - **Runner.** A model call's request timing is now computed before its terminal event (a pure
-  calculation on values already measured, microseconds), so the event carries it; a failed call
-  carries what the runner measured (its wall time and stream timing). `run_tests` and the
-  runner's verification carry `test_run_timing` on completion and on a failure that recorded
-  test evidence; `search_docs` carries `retrieval_timing`. Other tools and steps that never
-  started carry none. A test asserts every terminal event's timing equals the mapping applied
-  to the evidence the run wrote.
+  calculation on values already measured, microseconds), so the event carries it; the step's
+  finish tick is taken before that work, so building a timing never lengthens a step's
+  execution. A failed call carries what the runner measured (its wall time and stream timing).
+  `run_tests` and the runner's verification carry `test_run_timing` on completion and on a
+  failure that recorded test evidence, including one cut short by the run limit; `search_docs`
+  carries `retrieval_timing`. Other tools and steps that never started carry none. A test
+  asserts every terminal event's timing equals the mapping applied to the evidence the run
+  wrote.
 
 **Consequences.**
 
@@ -94,8 +100,11 @@ from one live run's own readings.
 
 - vLLM calls carry no server breakdown or token counts live (only client-side values); a vLLM
   breakdown would need the trace join to finish before the step's event, which it does not.
-- The derived differences cross two clocks (runner and server); they are estimates, and a
-  negative one is null, not clamped.
+  vLLM's streamed usage is known at the step's end, but its prompt count is the whole prompt,
+  not the tokens the server evaluated as Ollama's `prompt_eval_count` is, so it is not carried
+  under the same keys; it stays in the evidence (`metrics.vllm.usage`).
+- The derived differences cross two clocks (runner and server); they are estimates. One below
+  zero within the 1 µs tolerance is 0; one further below is null (inconsistent), not clamped.
 - `reported_test_seconds` is parsed from the redacted output tail; a framework other than
   unittest, or a tail that lost the summary line, gives null.
 - Not verified live: no agent-runner-v8 run has been recorded against a live worker yet; the

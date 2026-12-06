@@ -7,12 +7,14 @@ from uuid import uuid4
 
 import pytest
 from agentwatch_sdk.evidence_timings import (
+    DERIVED_TOLERANCE_SECONDS,
     model_call_timing,
     project_test_run_timing,
     reported_test_seconds,
     retrieval_timing,
 )
 from agentwatch_sdk.live import LiveBatch, StepEvent, StepEventSnapshot
+from agentwatch_worker.ollama import TIMING_TOLERANCE_SECONDS, request_timing
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from test_live_api import event, post, sample, snapshot
@@ -217,9 +219,12 @@ def test_ollama_call_evidence_maps_to_every_timing_value():
 
 def test_vllm_and_failed_calls_keep_unknown_server_values_null():
     # vLLM's server breakdown is joined from trace spans after the run, so a live event never
-    # has it; the backfill must not use it either.
+    # has it; the backfill must not use it either. Its usage counts the whole prompt, not the
+    # evaluated tokens Ollama counts, so it stays in the evidence only.
     vllm = OLLAMA_CALL | {
-        "metrics": {"vllm": {"id": "cmpl-1"}},
+        "metrics": {
+            "vllm": {"id": "cmpl-1", "usage": {"prompt_tokens": 412, "completion_tokens": 37}}
+        },
         "timing": {"method": "vllm-request-timing-v1", "server_total_seconds": 0.9},
     }
     timing = model_call_timing(vllm).model_dump()
@@ -231,6 +236,40 @@ def test_vllm_and_failed_calls_keep_unknown_server_values_null():
     assert timing["client_wall_seconds"] == 0.4
     assert [k for k, v in timing.items() if v is not None] == ["client_wall_seconds"]
     assert model_call_timing({}) is None
+
+
+def test_a_request_the_run_stopped_waiting_for_has_no_client_wall_or_last_chunk():
+    # The run deadline abandoned the request: the wait so far is a lower bound on the request,
+    # so the request's own wall and last chunk are unknown; what was observed stays.
+    for started in (True, False):
+        abandoned = {
+            "request_wall_seconds": 0.3,
+            "abandoned_request": started,
+            "stream_timing": OLLAMA_CALL["stream_timing"],
+        }
+        timing = model_call_timing(abandoned).model_dump()
+        assert timing["client_wall_seconds"] is None
+        assert timing["time_to_last_chunk_seconds"] is None
+        assert timing["time_to_first_output_seconds"] == 0.3
+        assert timing["request_tick_ns"] == 12
+
+
+def test_a_consistent_difference_within_the_tolerance_is_zero_not_missing():
+    assert DERIVED_TOLERANCE_SECONDS == TIMING_TOLERANCE_SECONDS
+    metrics = OLLAMA_CALL["metrics"] | {"total_duration": 960_000_000}  # load+prompt+eval
+    wall = 0.96 - TIMING_TOLERANCE_SECONDS / 2  # the server total exceeds it within tolerance
+    timing = request_timing(metrics, wall)
+    assert timing["status"] == "reported"
+    call = OLLAMA_CALL | {"metrics": metrics, "timing": timing, "request_wall_seconds": wall}
+    mapped = model_call_timing(call).model_dump()
+    assert mapped["client_outside_server_seconds"] == 0.0
+    assert mapped["server_unattributed_seconds"] == pytest.approx(0.0, abs=1e-12)
+    assert mapped["server_unattributed_seconds"] >= 0
+    # Beyond the tolerance the request timing reports it as inconsistent, and it stays missing.
+    beyond = request_timing(metrics, 0.96 - 2 * TIMING_TOLERANCE_SECONDS)
+    assert beyond["status"] == "inconsistent"
+    mapped = model_call_timing(call | {"timing": beyond}).model_dump()
+    assert mapped["client_outside_server_seconds"] is None
 
 
 @pytest.mark.parametrize("bad", [None, -1, True, "12", float("nan"), float("inf")])

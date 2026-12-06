@@ -245,10 +245,15 @@ at least 0, counts are whole numbers from 0 to 2^53 − 1, and ticks are on the 
 | `retrieval_timing` | `retrieval` | `service_wall_seconds`, `service_thread_cpu_seconds` (the search alone) |
 
 Server values come from Ollama's response; the vLLM backend reports its breakdown only after
-the run, from trace spans, so its server values and token counts are `null` here. The two
-differences are estimates across the runner's and the server's clocks; a negative difference
-is `null` (inconsistent), not clamped. Time to first output includes the server's queue and
-prefill and the network. None of these is a measured queue delay.
+the run, from trace spans, and its usage counts the whole prompt rather than the tokens the
+server evaluated, so its server values and token counts are `null` here (the usage stays in
+the run evidence). The two differences are estimates across the runner's and the server's
+clocks; one below zero within the request timing's 1 µs tolerance (rounding, reported as
+consistent) is 0, and one further below is `null` (inconsistent), not clamped. When the run
+stopped waiting for a request (its time limit), `client_wall_seconds` and
+`time_to_last_chunk_seconds` are `null`: the request may still have been running. Time to first
+output includes the server's queue and prefill and the network. None of these is a measured
+queue delay.
 
 A timing on a non-terminal or unexecuted event, on another step type, with a request tick
 outside the step's execution, or with a missing, extra or malformed key returns `422`, and the
@@ -258,8 +263,9 @@ timing is stored and returned exactly as before; payloads are JSONB, so no migra
 needed and existing history reads unchanged. Responses add the fields only where present. As
 with new metrics, an older service refuses events that carry them (strict bodies, `422`):
 deploy the service before agent-runner-v8 producers. `agentwatch_sdk.evidence_timings` builds
-the objects from the runner's evidence records; the dataset builder uses the same mapping to
-fill them from the evidence of runs recorded earlier.
+the objects from the runner's evidence records; the same mapping can fill them from the
+evidence of runs recorded earlier: the opt-in `steps-v1.7` build backfills them that way
+(`agentwatch_data.timing_backfill`, [ADR 0025](adr/0025-step-features-v5-live-step-timings.md)).
 
 ## Attribution
 
