@@ -475,12 +475,14 @@ These can be completed before adding an agent.
   2026-12-05: a development-evidence evaluation on `split-v7`, trained once on
   `split-v7+8f30a508bba3` at `a734b39` and calibrated at `9b3a1d0` with the accepted protocol v6
   verdicts and a real-pair latency report (vLLM, the cgroup reader on, 203 `step-features-v3`
-  steps, client p95 2.51 s against the 15 s limit, SHA-256 `c1f23133e2d1…`): all 11 gates pass,
-  macro F1 0.913 against the rules' 0.210, bias check passes. The reported, non-gating
+  steps, client p95 2.51 s against the 15 s limit, SHA-256 `c1f23133e2d1…`): the record said all 11
+  gates pass, but the final calibration file behind that claim has not been found (the
+  pre-latency calibration, `4e3a81a5…`, has `blocks_promotion: true`), so it is unverified until
+  that file is found or the model is recalibrated; macro F1 0.913 against the rules' 0.210, bias check passes. The reported, non-gating
   `cpu_sandbox_recall_by_model_server_reading` is 0.68 on 133 test steps with a reading and
   0.80 on 683 without; the test split differs from `split-v6`'s, so no improvement over the
-  `split-v6` model is claimed. Registered as champion v1 in its own local registry (it is not
-  compared with the `split-v6` model, which was scored on another split). Dataset v6 (the v5 store
+  `split-v6` model is claimed. Registered in its own local registry, which was new, so no comparison with the `split-v6`
+  or 2026-12-04 model ran: it is eligible and registered locally, not champion. Dataset v6 (the v5 store
   plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
   versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
   check passed (884 experiments, 8 releases, 9 splits).
@@ -1408,8 +1410,8 @@ frozen evaluation sets without tuning against them.
   real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
   reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
   (adds `fix-config-precedence`).
-  2026-12-04 (branch `feature/real-pair-attribution-latency`): every promotion gate passes for
-  the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
+  2026-12-04 (branch `feature/real-pair-attribution-latency`): the record said every promotion
+  gate passed for the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
   evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
   `within_budget` and accepted in `overhead-evidence-v5`
@@ -1419,8 +1421,8 @@ frozen evaluation sets without tuning against them.
   the operator's evidence because it holds host paths). The final `make calibrate` with that
   evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
   disparity 0.081 against 0.10). `register-model` registered it as version 1 of
-  `agentwatch-attribution`, eligible, and made it champion (MLflow's local registry stands in
-  for GCP). The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
+  repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
   `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
@@ -1475,10 +1477,13 @@ frozen evaluation sets without tuning against them.
     - The real-pair latency report (vLLM `cfg-default`, `eval-contract-v6`, code `ca295d4`) has
       p95 1.76 s over 203 steps, with no step never visible.
     - The overhead gate uses the three protocol v4 verdicts accepted in `overhead-evidence-v7`.
-    - The final calibration passes all 11 gates, so promotion is not blocked.
+    - The record said the final calibration passes all 11 gates; its file, with
+      `blocks_promotion: false` (`3d650642…`), is identified in the #139 discussion but not
+      committed.
   - **Registration.** Registered as `agentwatch-attribution` version 1 in the local registry
-    that stands in for GCP, as champion. That registry is new, so the model was not compared
-    with the 2026-12-04 model, which was judged under `eval-contract-v5`.
+    that stands in for GCP. That registry is new, so no comparison with the 2026-12-04 model,
+    which was judged under `eval-contract-v5`, ran: the model is eligible and registered
+    locally, not champion.
   - **Where the outputs are.** In the operator's
     `.data/eval-2-split-v6-ae8fa086c3b4/`, not committed.
   - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
