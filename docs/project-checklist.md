@@ -1424,6 +1424,27 @@ frozen evaluation sets without tuning against them.
   `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
   repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
+  2026-12-05 (`fix/restore-real-pair-latency-evidence`, local): #132's last nine commits
+  (`9e60ff3`..`f1a9f92`, after its reviewed head `b4aca54`) never reached main through #139 and
+  are restored. Evidence: redacted copies of the session
+  ([`2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md); the report is
+  now committed, original SHA-256 `43b32e1a4b63…`), the calibration, bias check and local
+  registration ([`model-evaluation/2026-12-04/`](model-evaluation/2026-12-04/README.md)), and
+  the protocol v2 overhead attempts, host checks and the four set-aside Ollama verdicts
+  ([`instrumentation-overhead/2026-12-04/`](instrumentation-overhead/2026-12-04/README.md)).
+  Findings recorded there: the latency session is deviated (the Windows Settings app was open
+  in both after checks); overhead measurement 2 ran out of order with attempts beyond the limit,
+  and measurement 3's attempt 2 ran while `OneDrive.Sync.Service` was running, so neither can
+  count under the strict rule. `overhead-evidence-v5.toml` is kept unchanged and still lists
+  them; whether `eval-contract-v5`'s declaration is corrected is open. Code: the latency gate is
+  `inconclusive` when `rows_without_terminal_sent` is not empty or `proxy.unparsed_bodies` is
+  above 0, and `not_evaluated` when either is missing or malformed; the session script passes
+  TERM, HUP and INT to the tool and waits for its report; `deploy/diagnostics/latency_database.py`
+  refuses a shared database name, a non-loopback host, URL parameters that choose another
+  database or server, and a database that already holds runs; only the first stop signal
+  interrupts the session and a completed report is not lost to a later one
+  (`test_agent_run_latency.py`, `test_latency_database.py`,
+  `test_real_pair_attribution_latency.py`, `test_evidence_gates.py`).
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
   `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
   before any run of the four second-set tasks

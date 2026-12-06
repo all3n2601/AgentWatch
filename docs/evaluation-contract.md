@@ -236,6 +236,9 @@ agent runs comes from `agentwatch_worker.agent_run_latency`, which records a `st
 `synthetic_workload: false`.
 The committed real-pair report and its evidence are in
 [`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md).
+That session is deviated (the Windows Settings app was opened during it), so under the strict
+rule it does not stand as promotion evidence, although the gate computes `pass` from the
+report: the report has no deviation field, and the gate judges only what the report records.
 
 **What the latency measures.** The contract's statistic is the time "from step completion to
 a visible attribution". The gate measures it from just before the tool's recording proxy first
@@ -271,7 +274,10 @@ adds it by the repository owner and sole CODEOWNER, Allen (all3n2601), and by th
 owner, Rohit (r7bb), and until both approve it is a proposal. The A07 verdicts recorded before
 protocol v2 do not qualify. Benoy listed the three protocol v2 verdicts measured on 2026-12-04
 for `eval-contract-v5` (`overhead-evidence-v5`;
-[evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
+[evidence](instrumentation-overhead/2026-12-04/README.md)). Measurements 2 and 3 of those do not meet protocol v2
+as written (measurement 2 ran out of order with attempts beyond the limit, and measurement 3's
+attempt 2 ran while a file-sync client was running); PR #132 withdrew them, but that correction
+did not reach main, and whether `overhead-evidence-v5` is corrected is open. The declaration is now
 `overhead-evidence-v7`, for `eval-contract-v6`. `overhead-evidence-v6` accepted nothing, because
 the v5 acceptances were for another contract. v7 lists the three verdicts measured on
 2026-12-05 under protocol v4 ([evidence](instrumentation-overhead/2026-12-05/README.md)).

@@ -154,7 +154,22 @@ proxy counters. It changes no promotion state.
 
 ## Results
 
-Measured on 2026-12-04 under `eval-contract-v5`, after the pair identity commit (`2b7879d`). The
-report holds host paths, so it is kept with the operator's evidence; its SHA-256 and summary are
-in the [project checklist](../project-checklist.md) (Milestone 5, 2026-12-04,
-`feature/real-pair-attribution-latency`).
+Added after the session; nothing above this section changed.
+
+- **One session**, 2026-12-04 23:28:04 to 23:29:35 UTC, under `eval-contract-v5`, from
+  `2b7879d`, the commit that added the pair's identity above. Its report is `completed`: 18 agent
+  runs (12 exited 0, 6 exited 1), 203 steps, nearest-rank p95 of client latency 1.768 s against
+  the 15.0 s limit, no step never visible, `model_states_seen` only `ready_not_promoted`, serving
+  key unchanged. Server-side p95 0.720 s. Report SHA-256
+  `43b32e1a4b63ae7cbfdd3f02a7964eda652568b9ba2d04eac78bfc3de15b8e8d`.
+- **Host conditions.** Both checks after the last run list the Windows Settings app open,
+  which the checks before the first run do not. Under "Host conditions" above, that is a
+  protocol deviation; the session is kept and not rerun. Under the strict rule (only evidence
+  measured within its protocol with no deviation counts) it does not stand as promotion
+  evidence, although the gate computes `pass` from the report, which has no deviation field.
+  This declaration never repeats a completed session, so new latency evidence needs a new
+  declaration.
+- **Conditions added at review (2026-12-05).** The gate now also requires an empty
+  `rows_without_terminal_sent` and `proxy.unparsed_bodies` of 0; this report has both.
+- Redacted evidence, the timeline and every file's SHA-256:
+  [`2026-12-04-real-pair/`](2026-12-04-real-pair/README.md).
