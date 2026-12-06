@@ -1,0 +1,10 @@
+Protocol instrumentation-overhead-acceptance-v3, 2026-12-05.
+
+Attempts 1 and 2 of measurement 1 (per-step) and of measurement 2 (ollama-v1) were started at
+2026-12-05T04:01Z to 04:04Z and did not run the measurement. The operator's attempt script had
+CRLF line endings, so bash stopped at its first lines (`set: pipefail: invalid option name`,
+then a syntax error). No overhead or sampling-overhead command started, and no output was
+written. These are infrastructure failures: they are reported here and use slots 1 and 2. The
+protocol allows two more attempts after infrastructure failures, so the measurements use
+attempts 3 and 4, and no further slot remains. Host checks before each attempt are in
+host-checks/. The console output is in the operator's night1.log.

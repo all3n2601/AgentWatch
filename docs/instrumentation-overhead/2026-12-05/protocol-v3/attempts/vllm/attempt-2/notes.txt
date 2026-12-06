@@ -1,0 +1,18 @@
+kind: vllm attempt: 2
+commit: 7b676d263009eebc72c36de92e8c67f86b309c2d dirty: 0
+start_utc: 2026-12-05T09:16:21Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 5624 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+    358 35.2 journalctl
+    361 17.6 systemd
+      1 17.1 systemd
+     44 11.9 systemd-journal
+     86  7.8 systemd-udevd
+    159  7.8 networkd-dispat
+    163  6.2 snapd
+    254  5.9 unattended-upgr
+model: Qwen/Qwen3-1.7B@70d244cc86cc on vLLM 127.0.0.1:8000 (cfg-default); dcgm http://127.0.0.1:9400/metrics; gpm-file <path>
+v3-check sampling-overhead.json: protocol resource-sampling-overhead-v2 (want resource-sampling-overhead-v2) runner agent-runner-v5 final_rounds 60
+end_utc: 2026-12-05T09:16:39Z exit: 0

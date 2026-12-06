@@ -1,0 +1,260 @@
+{
+  "method": "trace-redaction-v2",
+  "extra_rules": [
+    "window titles under 'windows open:' replaced; process names kept",
+    "host paths containing a space replaced whole before redact_text",
+    "UTF-8 byte-order mark removed; line endings LF"
+  ],
+  "files": [
+    {
+      "file": "preflight/environment-after.txt",
+      "source_sha256": "b1b430100554bb63943c9b20de037297c61f2da8913262fb57f41e587ea901b9",
+      "sha256": "b1b430100554bb63943c9b20de037297c61f2da8913262fb57f41e587ea901b9",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "preflight/environment-before.txt",
+      "source_sha256": "b83b7342870a6f50536fe0c19e1fd6cccbefd43338084af16bf78183345c1990",
+      "sha256": "b83b7342870a6f50536fe0c19e1fd6cccbefd43338084af16bf78183345c1990",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "preflight/session.txt",
+      "source_sha256": "3fdf429f318d5cfc2f93227e763adf25684214284cfa9d361b782afe440850b7",
+      "sha256": "3c2e269b2ab455eedbc29a82d74132d53cc0f10e0d07e38560bad4fcb425085f",
+      "replacements": {
+        "path": 2,
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "preflight/worker.log",
+      "source_sha256": "2858287120c904321ca43fdb60025977f70da43b8e1f439eaf9fc87d3b4070b8",
+      "sha256": "2858287120c904321ca43fdb60025977f70da43b8e1f439eaf9fc87d3b4070b8",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-000-fix-mean-empty.log",
+      "source_sha256": "3b86ea66f28d4dae5baeefcc71a5f008d4687259ffd8fd36ddf8401d5de33880",
+      "sha256": "f18f1c5054297305d679c38074eb4267da4fdc81875026b0fe234fd3f177092e",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-001-fix-window-count.log",
+      "source_sha256": "0f8c8c5971fa1ed84d0fb0a19bff71dec2453916911f21a66827cb2314b45612",
+      "sha256": "c79b730bd84c7b1ef903eefee03586acf48cf471fca97b8901e7c1f137d2b436",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-002-fix-median-even.log",
+      "source_sha256": "5a7ec23f773fa51ac063bde8a8aa0cae3a11edfe3309dfe01f9a6b02fa8b91d5",
+      "sha256": "eb4e2f035f1a1d9ba5a5c4557160f691c096ed1b28c1f009e3e4dd65209c17a7",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-003-fix-config-precedence.log",
+      "source_sha256": "0dcf2cd5097363e1f0b3c579a11203aff18760d515ee9b25052e588192655313",
+      "sha256": "ac61ee4e221e167c23f232877767c4ad3e477461462c1776c79a38d7f7f3ce2a",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-004-fix-fahrenheit-offset.log",
+      "source_sha256": "f6bad034e475a75d9b6ddbc2bdd2d94a726a11425914eb9630be2a7c9cc9328d",
+      "sha256": "5be99af2fb6fc523847a51cb1efe5981a5429cd186c11948daacaae8b06a6719",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-005-fix-slug-case.log",
+      "source_sha256": "7dfb04ecb6f9c1061e43ffc4040307ef0a454ee61bc58532e4bc9e0719e53849",
+      "sha256": "602e3c6a201fb3de64358c0f1cbe75a618a37d68d2a940f338c1723036ad35a9",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-006-fix-mean-empty.log",
+      "source_sha256": "c57b754e82654306b1714402a95ab62aa5ab20a2070587e3b5060b50b1d180c7",
+      "sha256": "a571d5806ca2b0c4382ca1d70a0586a173edb9248d0f6894a2cacbec6e174a1c",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-007-fix-window-count.log",
+      "source_sha256": "a9ab279097c8598b6ae19f92dc4ec95a98bcb7d5605e1a12066f86fb65613488",
+      "sha256": "4a7d463f4654e2bd4fde6ccc47e03e337a82620d21ad92f436f84b4040a85886",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-008-fix-median-even.log",
+      "source_sha256": "f8adf138368bf2f4552e3925c88a2effb174737bf9f5f3a6f31d23bc0967363f",
+      "sha256": "32bc43c5d2c5a49f1604e7b3a8a516ab68ece23bd2e7aa1d05afba2b9cdc9200",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-009-fix-config-precedence.log",
+      "source_sha256": "e6776ccf2655c77efdc10eb11c42add131b8d55eac2004805280af2c8cad4a80",
+      "sha256": "f6c23b80c163462383cbb16ac4b405bb3a5c772e6a4101f98470da4595a18a11",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-010-fix-fahrenheit-offset.log",
+      "source_sha256": "686c778d9f30748cc3bb131fe17ccf69ca1beb36f24d2d899e7c122ea9cebe98",
+      "sha256": "aa5ba5d60732adb07f353bd474ec86600d9b36f71ed64302bee04402da0fdcb7",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-011-fix-slug-case.log",
+      "source_sha256": "3057adf2b4ce78156762cfe55c12680e5247f42e1ffe8152ee43ff00cceb6d3b",
+      "sha256": "809ecb74f8dd3428429524d7f2b74d545607bae3b4460dbf39962e68e45c6d99",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-012-fix-mean-empty.log",
+      "source_sha256": "7314bdfead81f967e463f7b599a0eb748507ee5a060e3c1d8d08e43bbdbadf8f",
+      "sha256": "9fd94bb93113f2914bea9cd64bf90f208c3d8fbb428d73fc1791d5d7494fe08f",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-013-fix-window-count.log",
+      "source_sha256": "a37dd64464496e9cc080178cea3cb84cd438f101819434ece1c4eac72ec8e9c2",
+      "sha256": "ee24c2baa01d7c1d697966e3a83c67d3f51f03ee6fd93bd3775960f30e5f8091",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-014-fix-median-even.log",
+      "source_sha256": "9e4a0034cf2a4459337848a59713801fda40f25791479ab7d7a0d9db256b2efe",
+      "sha256": "81cb499f6f1741d6f5aba5701e70a74486d2bdbf9c4b1178c88b555b4f877eea",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-015-fix-config-precedence.log",
+      "source_sha256": "968116dba999bd16c19f8413849c2401eec2d242d058b48e526e92307f539242",
+      "sha256": "06efb0439d0a740e57a674d9e00390d46128158bfa07267b403b5046be62b21f",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-016-fix-fahrenheit-offset.log",
+      "source_sha256": "e509c9ddb44a3c99fb1e94a8ca9ec16562b90a43e983fac8604c77404338fdaf",
+      "sha256": "1bd0d30c37802a36d2c12bc513ea366a20466a5666eae19e55d8b1564d3d0bce",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/agent-logs/agent-run-017-fix-slug-case.log",
+      "source_sha256": "de777e633d576e7ec3960457b3a54c781756383592d31a4c86555c10bca8b48d",
+      "sha256": "f0fed38f615ca77638ece13746b245e7d1cf7d5ffe27bdc3e39d26e398d1e193",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/environment-after.txt",
+      "source_sha256": "c258ecb3908aed527cc7cbe99a2e5f577edab76bc8aea3781d5ae3e879d9c98c",
+      "sha256": "c258ecb3908aed527cc7cbe99a2e5f577edab76bc8aea3781d5ae3e879d9c98c",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/environment-before.txt",
+      "source_sha256": "0abac98891535a35eebded3260b57058ed76df92708f9625425af886dd762a76",
+      "sha256": "0abac98891535a35eebded3260b57058ed76df92708f9625425af886dd762a76",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/session.txt",
+      "source_sha256": "51daaa6745531db0be26ea4bad03f9fc909a41da7c76b4e272336ed993fb611d",
+      "sha256": "330ccfa1acc1b9fab45401faac200752ce3ff19bb49c27857588b1043a6df5f5",
+      "replacements": {
+        "path": 2,
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "measure/worker.log",
+      "source_sha256": "ab39a59ff18e57bee470be8e6474412ce06a2e5d28b5278e29460c9812c3c489",
+      "sha256": "ab39a59ff18e57bee470be8e6474412ce06a2e5d28b5278e29460c9812c3c489",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    }
+  ]
+}
