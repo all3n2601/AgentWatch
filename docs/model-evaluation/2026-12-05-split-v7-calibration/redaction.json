@@ -1,0 +1,66 @@
+{
+  "method": "trace-redaction-v2",
+  "source": "source",
+  "files": [
+    {
+      "path": "bias-report.json",
+      "source_sha256": "9baa2a5dbbaac78573eb8af8da62784ef0111177ba851dad97db11fef9cca0ab",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "calibration-report.json",
+      "source_sha256": "d48fa6536d0f5b5aadb4175ca4d86ecc0535a6117f3c122d2472bafba7345751",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "calibration-tracking.json",
+      "source_sha256": "72516e21577ea44affeb74efd405c728e3d3edb439f7da622a41c07f1e29c815",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "calibration.json",
+      "source_sha256": "4199519f7c62dd3220f7a5c1dbe36a11ee49abde16c4433219061c4c5a7a1d13",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "pre-latency/calibration-report.json",
+      "source_sha256": "39cf2ab190c720f28038836416ac0980919e4fd7c80dbebf7d93e351df7ffc49",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "pre-latency/calibration.json",
+      "source_sha256": "4e3a81a5582447d2022e914bcf87272ede791ef75a201856d29502709295405b",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "registration.json",
+      "source_sha256": "d2680d9ab3da49e2867ac8ef3ff82885d9e1d58d388d7b589371b6d2033931b9",
+      "replacements": {
+        "path": 1
+      },
+      "keys_redacted": 0
+    }
+  ],
+  "not_copied": [],
+  "totals": {
+    "path": 1
+  },
+  "limitations": [
+    "Pattern-based: an unlabeled random secret is indistinguishable from data",
+    "A number held under a secret name in JSON is kept, since counts share those names",
+    "A plural JSON name such as api_keys is not read as a secret name",
+    "A string under a name ending in token, such as a tokenizer's pad_token, is replaced",
+    "A path containing spaces is replaced only up to the first space; later folder names stay",
+    "Host names inside URLs are kept",
+    "An upper-case secret name followed by a colon and prose is redacted, as in .env output",
+    "A route whose first folder is one letter, then home or Users, is read as an MSYS drive path",
+    "Files other than .json and .jsonl are not copied",
+    "Review the copy before sharing"
+  ]
+}

@@ -498,6 +498,15 @@ These can be completed before adding an agent.
   copy in `docs/attribution-latency/2026-12-05-split-v7-pair/`. The pair had no declaration of
   its own with its identity committed before the session, so under the
   [evaluation contract](evaluation-contract.md) its report is not counted.
+  2026-12-05 (same branch): the final calibration was found on the operator's machine and is
+  committed byte for byte: `calibration.json`
+  `4199519f7c62dd3220f7a5c1dbe36a11ee49abde16c4433219061c4c5a7a1d13`, `blocks_promotion: false`,
+  all 11 gates `pass`, written 20:34:13Z at `9b3a1d0` with `overhead-evidence-v10` and latency
+  report `c1f23133e2d1…`. The pre-latency calibration
+  `4e3a81a5582447d2022e914bcf87272ede791ef75a201856d29502709295405b` (`blocks_promotion: true`)
+  is committed beside it. Its latency gate rests on a report that is not counted, so the pair
+  is not eligible for promotion on this file; a declared session and a new calibration are
+  needed ([calibrations](model-evaluation/2026-12-05-split-v7-calibration/README.md)).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
