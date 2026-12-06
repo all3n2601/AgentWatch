@@ -86,6 +86,14 @@ export const SEEDED_ENTERPRISE = {
 } as const;
 
 const SESSION_LIFETIME_MS = 60 * 60 * 1000;
+/**
+ * Local demos only (`FIXTURE_DEV_SESSION=1`, never set by the tests): the seeded admin always
+ * gets one fixed session token that lasts 30 days and is present again after the fixture
+ * restarts, so a browser that signed in once stays signed in. The token is synthetic.
+ */
+const DEV_SESSION = process.env.FIXTURE_DEV_SESSION === "1";
+const DEV_ADMIN_TOKEN = "aw_sess_TEST_DEV_ADMIN";
+const DEV_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const AUDIT_DEFAULT_LIMIT = 50;
 const KEY_PREFIX_LENGTH = 16;
@@ -210,8 +218,19 @@ export function createIdentityFixture() {
       invite: 0,
       reset: 0,
     };
-    addUser(SEEDED_ADMIN.email, SEEDED_ADMIN.password, "platform_admin", null);
+    const admin = addUser(
+      SEEDED_ADMIN.email,
+      SEEDED_ADMIN.password,
+      "platform_admin",
+      null,
+    );
     addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
+    if (DEV_SESSION)
+      sessions.set(DEV_ADMIN_TOKEN, {
+        user_id: admin.user_id,
+        expiresAtMs: Date.now() + DEV_SESSION_LIFETIME_MS,
+        expired: false,
+      });
   }
   reset();
 
@@ -229,9 +248,17 @@ export function createIdentityFixture() {
   const keyView = ({ ...key }: Key) => key;
 
   function newSession(user: User) {
+    const fixedAdmin =
+      DEV_SESSION &&
+      user.email === SEEDED_ADMIN.email &&
+      user.role === "platform_admin";
     counters.session += 1;
-    const token = `aw_sess_TEST_${String(counters.session).padStart(4, "0")}`;
-    const expiresAtMs = Date.now() + SESSION_LIFETIME_MS;
+    const token = fixedAdmin
+      ? DEV_ADMIN_TOKEN
+      : `aw_sess_TEST_${String(counters.session).padStart(4, "0")}`;
+    const expiresAtMs =
+      Date.now() +
+      (DEV_SESSION ? DEV_SESSION_LIFETIME_MS : SESSION_LIFETIME_MS);
     sessions.set(token, { user_id: user.user_id, expiresAtMs, expired: false });
     return {
       session_token: token,
