@@ -183,7 +183,9 @@ test("the admin analyses fit and pass the accessibility scan in every tab", asyn
   for (const [path, tabs] of views)
     for (const tab of tabs) {
       await page.goto(`${path}?view=${tab}`);
-      await expect(page.locator('[data-slot="analysis-answer"]')).toBeVisible();
+      await expect(
+        page.locator('[data-slot="analysis-answer"]').first(),
+      ).toBeVisible();
       await expectFits(page, `${path} ${tab}`);
     }
 });

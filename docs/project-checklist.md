@@ -3657,6 +3657,18 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
   (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
   specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
+- [x] Health has two sections, Enterprises and Our stack (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-admin-health-stack-design.md`. Our stack (`/admin/load`) now
+  leads with service checks measured by the web server when the page loads: the worker's `/healthz`
+  (with the elapsed time, monotonic clock, 3 s limit), `/readyz` (database reachable; a 503 is "Not
+  reachable", and an unanswered API leaves the database "Unknown"), and the time of the last stored
+  report (shown, not judged). The Server load views follow unchanged. The sidebar's Health item is now
+  also active on `/admin/load` (a path in `alsoActiveUnder` was ignored for non-exact items). Verified
+  by `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` (850 of 850 unit tests) and new
+  steps in `e2e/admin-analysis.spec.ts`; the scripted worker now answers `/healthz` and `/readyz`.
+- [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
+  no figures. They need a read-only Cloud Monitoring service account, a server route, declared
+  thresholds and an ADR. The Go control plane is not probed.
 - [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
   titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
   figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and

@@ -5,7 +5,11 @@ import {
   signUpMember,
   mainNavigation,
 } from "./auth-helpers";
-import { resetAuthFixture, setAnalysisMode } from "./identity-control";
+import {
+  resetAuthFixture,
+  setAnalysisMode,
+  takeAuthDatabaseDown,
+} from "./identity-control";
 
 // The platform-admin analyses (Customer health, Server load) against the scripted worker
 // (e2e/fixture-identity.ts) with web auth `required`. The companies, tasks and counts come from
@@ -21,7 +25,7 @@ test("an admin reads who needs help, each journey, activity and the rules", asyn
     .getByRole("link", { name: "Health", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Customer health" }),
+    page.getByRole("heading", { level: 1, name: "Health", exact: true }),
   ).toBeVisible();
   await expect(page.locator('[data-slot="analysis-answer"]')).toHaveText(
     "2 of 5 companies need help now: 1 is stuck before a first run, and Cedar Works is failing more than usual; 2 of 5 run every week.",
@@ -81,7 +85,7 @@ test("an admin reads server load by keyboard and sees the storage estimate label
   await signInAsAdmin(page);
   await page.goto("/admin/load");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Server load" }),
+    page.getByRole("heading", { level: 1, name: "Health", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText(
@@ -218,7 +222,10 @@ test("at 390 pixels the status table stacks and nothing scrolls sideways", async
   await signInAsAdmin(page);
   for (const path of ["/admin/health", "/admin/load?view=storage"]) {
     await page.goto(path);
-    await expect(page.locator('[data-slot="analysis-answer"]')).toBeVisible();
+    // The stack page has two answers: the checks' and the server load's.
+    await expect(
+      page.locator('[data-slot="analysis-answer"]').first(),
+    ).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
@@ -229,4 +236,73 @@ test("at 390 pixels the status table stacks and nothing scrolls sideways", async
     .getByRole("row", { name: /Birch Labs/ })
     .locator('td[data-label="Status"]');
   await expect(status).toHaveCSS("display", "block");
+});
+
+test("Health has two sections, Enterprises and Our stack, that link to each other", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/health");
+  const sections = page.getByRole("navigation", { name: "Health sections" });
+  await expect(
+    sections.getByRole("link", { name: "Enterprises" }),
+  ).toHaveAttribute("aria-current", "page");
+  await sections.getByRole("link", { name: "Our stack" }).click();
+  await expect(page).toHaveURL(/\/admin\/load$/);
+  await expect(
+    sections.getByRole("link", { name: "Our stack" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    mainNavigation(page).getByRole("link", { name: "Health", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await sections.getByRole("link", { name: "Enterprises" }).click();
+  await expect(page).toHaveURL(/\/admin\/health$/);
+});
+
+test("Our stack shows the measured checks and lists Google Cloud as not connected", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/load");
+
+  const checks = page.getByRole("region", { name: "Service checks" });
+  const api = checks.getByRole("listitem").filter({ hasText: "Ingestion API" });
+  await expect(api).toContainText("Answering");
+  await expect(api).toContainText(/\/healthz answered in \d+ ms/);
+  await expect(
+    checks.getByRole("listitem").filter({ hasText: "Database" }),
+  ).toContainText("Reachable");
+  await expect(
+    checks.getByRole("listitem").filter({ hasText: "Last report received" }),
+  ).toContainText("ago");
+  await expect(
+    page.getByText(/^The ingestion API and its database are answering\./),
+  ).toBeVisible();
+
+  const cloud = page.getByRole("region", { name: "Google Cloud" });
+  await expect(cloud).toContainText("Not connected yet");
+  await expect(cloud).toContainText("Cloud Run services");
+  await expect(cloud).toContainText("Cloud SQL database");
+  // The existing server-load views still follow the checks.
+  await expect(page.getByText(/This is volume, not strain/)).toBeVisible();
+});
+
+test("when the worker's database is unreachable Our stack says so and the page still loads", async ({
+  page,
+  request,
+}) => {
+  await takeAuthDatabaseDown(request);
+  await signInAsAdmin(page);
+  await page.goto("/admin/load");
+  const database = page
+    .getByRole("region", { name: "Service checks" })
+    .getByRole("listitem")
+    .filter({ hasText: "Database" });
+  await expect(database).toContainText("Not reachable");
+  await expect(database).toContainText("/readyz answered 503");
+  await expect(
+    page.getByText(
+      "The ingestion API is answering but cannot reach its database.",
+    ),
+  ).toBeVisible();
 });

@@ -33,12 +33,11 @@ function under(pathname: string, prefix: string) {
 
 function isActive(pathname: string, item: NavRailItem) {
   if (item.href === "/") return pathname === "/";
-  if (item.exact)
-    return (
-      pathname === item.href ||
-      (item.alsoActiveUnder ?? []).some((prefix) => under(pathname, prefix))
-    );
-  return under(pathname, item.href);
+  const alsoUnder = (item.alsoActiveUnder ?? []).some((prefix) =>
+    under(pathname, prefix),
+  );
+  if (item.exact) return pathname === item.href || alsoUnder;
+  return under(pathname, item.href) || alsoUnder;
 }
 
 function RailLink({

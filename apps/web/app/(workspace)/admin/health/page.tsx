@@ -1,21 +1,18 @@
-import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
+import { HealthSections } from "@/components/pages/admin/health-sections";
 import { HealthBody } from "@/components/pages/admin/analysis/health-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
-import { Button } from "@/components/ui/button";
 import { UnavailableState } from "@/components/widgets/state-views";
 import { loadCustomerHealth } from "@/lib/admin-data-server";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
-import { ADMIN_PATHS } from "@/lib/routes";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Customer health",
+  title: "Health: enterprises",
   description:
     "Where each company is in its journey and how its runs compare with its own usual",
 };
@@ -47,18 +44,11 @@ export default async function CustomerHealthPage({
         <div className="shrink-0 space-y-4">
           <PageHeader
             compact
-            title="Customer health"
-            description="Who needs help, and where each company is in its journey"
-            actions={
-              <Button asChild variant="glass" size="pill">
-                <Link href={ADMIN_PATHS.load}>
-                  See server load
-                  <ArrowRight aria-hidden />
-                </Link>
-              </Button>
-            }
+            title="Health"
+            description="How our customers are doing, and how our own stack is running"
             info="Judged on the real calendar by fixed rules, listed under Why this status?. Runs record neither the person nor the key that sent them."
           />
+          <HealthSections current="enterprises" />
         </div>
         <div className="min-w-0 fit:min-h-0 fit:flex-1">
           <Suspense

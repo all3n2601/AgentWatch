@@ -44,6 +44,8 @@ let savedHistoryDown = false;
 let liveListDown = false;
 /** While set, the live run state counts answer 503 (the list keeps working). */
 let liveCountsDown = false;
+// `/readyz` answers 503 like the worker does when PostgreSQL is not reachable.
+let databaseDown = false;
 /**
  * Scripted run analysis answers by kind, scope key, task and model server; anything not scripted
  * answers the worker's report for a scope with no runs.
@@ -250,6 +252,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       savedHistoryDown = false;
       liveListDown = false;
       liveCountsDown = false;
+      databaseDown = false;
       analyses.clear();
       return send(res, 204);
     }
@@ -279,6 +282,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     }
     if (req.method === "POST" && parts[1] === "saved-history-up") {
       savedHistoryDown = false;
+      return send(res, 204);
+    }
+    if (req.method === "POST" && parts[1] === "database-down") {
+      databaseDown = true;
+      return send(res, 204);
+    }
+    if (req.method === "POST" && parts[1] === "database-up") {
+      databaseDown = false;
       return send(res, 204);
     }
     if (req.method === "POST" && parts[1] === "live-list-down") {
@@ -365,6 +376,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       ? send(res, 200, saved)
       : send(res, 404, { detail: "Run not found" });
   }
+  if (req.method === "GET" && parts.join("/") === "healthz")
+    return send(res, 200, { status: "ok", service: "worker" });
+  if (req.method === "GET" && parts.join("/") === "readyz")
+    return databaseDown
+      ? send(res, 503, { detail: "Database unavailable" })
+      : send(res, 200, { status: "ready", storage: "postgresql" });
   if (parts.join("/") === "v1/live/runs") {
     if (liveListDown) return send(res, 503, { detail: "Database unavailable" });
     const scope = identity.liveScope(

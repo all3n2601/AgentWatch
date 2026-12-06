@@ -136,7 +136,7 @@ const ADMIN_ITEMS: RoleNavItem[] = [
     needsSignIn: true,
   },
   {
-    // Customer health and Server load are one entry: the pages link to each other.
+    // The enterprises half and the stack half (Server load) of Health are one entry.
     href: ADMIN_PATHS.health,
     label: "Health",
     icon: <HeartPulse />,
