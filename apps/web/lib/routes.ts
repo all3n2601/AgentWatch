@@ -44,6 +44,7 @@ export type Section = keyof typeof SECTION_PATHS;
  */
 export const ADMIN_PATHS = {
   admin: "/admin",
+  overview: "/admin/overview",
   health: "/admin/health",
   load: "/admin/load",
   audit: "/admin/audit",

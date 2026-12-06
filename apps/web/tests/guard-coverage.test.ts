@@ -45,8 +45,8 @@ test("every admin page requires a platform admin first", () => {
   const pages = files(path.join(APP, "(workspace)", "admin"), /^page\.tsx$/);
   assert.equal(
     pages.length,
-    5,
-    "admin, enterprise detail, customer health, server load and audit pages",
+    6,
+    "admin, enterprise detail, overview, customer health, server load and audit pages",
   );
   for (const page of pages) {
     const source = read(page);

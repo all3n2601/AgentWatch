@@ -161,6 +161,11 @@ test("the admin analyses fit and pass the accessibility scan in every tab", asyn
   page,
 }) => {
   await signInAsAdmin(page);
+  await page.goto("/admin/overview");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+  ).toBeVisible();
+  await expectFits(page, "admin overview");
   const views = [
     ["/admin/health", ["status", "journey", "activity", "rules"]],
     ["/admin/load", ["time", "senders", "storage"]],
