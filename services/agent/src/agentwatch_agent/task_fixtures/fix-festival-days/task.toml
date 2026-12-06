@@ -1,0 +1,29 @@
+name = "fix-festival-days"
+revision = 1
+title = "Make festival_days() list the documented festival days"
+instructions = """
+The test suite of this small festival-calendar project fails. Find out which days a festival
+lists, fix it by applying exactly one of the listed patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "include-first-and-last-day"
+description = "Count one more day so both the first and the last day are listed, so 3 July to 5 July lists 3, 4 and 5 July as documented"
+file = "festival.py"
+find = """
+    return [first_day + timedelta(days=offset) for offset in range(length)]
+"""
+replace = """
+    return [first_day + timedelta(days=offset) for offset in range(length + 1)]
+"""
+
+[[patches]]
+id = "skip-first-include-last-day"
+description = "Start from the day after the first day and stop at the last day, so 3 July to 5 July lists 4 and 5 July"
+file = "festival.py"
+find = """
+    return [first_day + timedelta(days=offset) for offset in range(length)]
+"""
+replace = """
+    return [first_day + timedelta(days=offset) for offset in range(1, length + 1)]
+"""

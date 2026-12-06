@@ -1,0 +1,41 @@
+name = "fix-timeout-units"
+revision = 1
+title = "Make timeout_seconds() convert the documented units"
+instructions = """
+The test suite of this small web-crawler project fails. Find out how the timeout setting is
+converted to seconds, fix it by applying exactly one of the listed patches, and confirm that
+the tests pass.
+"""
+
+[[patches]]
+id = "divide-keep-fraction"
+description = "Divide the milliseconds by 1000 and keep the fraction, so 2500 ms is 2.5 seconds as documented"
+file = "timeouts.py"
+find = """
+    return settings["timeout_ms"] * MILLISECONDS_PER_SECOND
+"""
+replace = """
+    return settings["timeout_ms"] / MILLISECONDS_PER_SECOND
+"""
+
+[[patches]]
+id = "divide-drop-fraction"
+description = "Divide the milliseconds by 1000 and drop the fraction, so 2500 ms is 2 seconds"
+file = "timeouts.py"
+find = """
+    return settings["timeout_ms"] * MILLISECONDS_PER_SECOND
+"""
+replace = """
+    return settings["timeout_ms"] // MILLISECONDS_PER_SECOND
+"""
+
+[[patches]]
+id = "divide-round-whole-seconds"
+description = "Divide the milliseconds by 1000 and round to whole seconds, so 2500 ms is 2 seconds"
+file = "timeouts.py"
+find = """
+    return settings["timeout_ms"] * MILLISECONDS_PER_SECOND
+"""
+replace = """
+    return round(settings["timeout_ms"] / MILLISECONDS_PER_SECOND)
+"""

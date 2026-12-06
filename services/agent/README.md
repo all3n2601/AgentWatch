@@ -153,8 +153,23 @@ the documented behaviour (found through retrieval) makes the tests pass.
 | `fix-export-separator` | 3 | 2 | 3 |
 | `fix-rank-ties` | 2 | 2 | 3 |
 | `fix-tag-spaces` | 2 | 1 | 3 |
+| `fix-festival-days` | 2 | 2 | 2 |
+| `fix-title-sort` | 2 | 1 | 3 |
+| `fix-basket-default` | 2 | 2 | 3 |
+| `fix-phone-digits` | 3 | 1 | 3 |
+| `fix-timeout-units` | 3 | 2 | 3 |
 
-The last eight (added 2026-12-04) widen the task variety for the next replay collection: an
+The last five (added 2026-12-06) are new task groups for a fresh test split: a date range that
+leaves out its documented last day, titles sorted case-sensitively where the document ignores
+case, a falsy check that replaces a caller's empty basket where only a missing one should be
+replaced, phone numbers keeping dots, spaces and brackets, and milliseconds multiplied instead
+of divided into seconds. In `fix-phone-digits` the patch changes a file other than the one that
+holds the function under test. None has been run by a model yet: their solvability on
+`qwen3:1.7b` is not measured, and their split assignment is declared separately.
+`fix-title-sort` and `fix-phone-digits` have only one document, so their title-search test
+shows only that the contract is found.
+
+The eight before them (added 2026-12-04) widen the task variety for the next replay collection: an
 off-by-one page start, cent rounding, a missing duration unit, a bad option default, an
 exclusive length bound where the documented minimum is inclusive, a wrong default separator,
 tied scores listed in the wrong name order, and inner spaces left uncollapsed. In

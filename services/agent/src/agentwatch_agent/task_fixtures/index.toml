@@ -70,3 +70,28 @@ content_sha256 = "3298181021f6f59d15d981b0431a47029ac1c63e4297137bd94b6019a5d656
 name = "fix-tag-spaces"
 revision = 1
 content_sha256 = "0a1b12b3af1ff3fe2725f150cdb1f9da743a7a595a97a23ba4bf9dc16ea402bd"
+
+[[task]]
+name = "fix-festival-days"
+revision = 1
+content_sha256 = "fc405ec9bc021c2234146d7376cfd8eb04cea29f8b05b6ac58809d06f4a04062"
+
+[[task]]
+name = "fix-title-sort"
+revision = 1
+content_sha256 = "ccae392cc63aa061b94e2c77e03dfa2252111295333275c7102abcb31ed880bd"
+
+[[task]]
+name = "fix-basket-default"
+revision = 1
+content_sha256 = "43d50b3163a0051d8201f6e7dfc13b14a00eabdfb03aec67cffde0091345ec20"
+
+[[task]]
+name = "fix-phone-digits"
+revision = 1
+content_sha256 = "5676696c15cd3867a8ffdde5f162f17373ed9f5569991a0a9b4b56c6fcd52fb8"
+
+[[task]]
+name = "fix-timeout-units"
+revision = 1
+content_sha256 = "ef74e993f0a1de8212075c227d0127392e7e6720d0459e69d2ac24ef94c2ee0f"

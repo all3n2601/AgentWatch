@@ -1191,6 +1191,15 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
   recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
   vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
+  2026-12-06 (local, `feature/cpu-contention-live-timings`): five more tasks, revision 1, as new
+  task groups for a fresh test split: `fix-festival-days` (inclusive date range missing its last
+  day), `fix-title-sort` (titles sorted case-sensitively instead of ignoring case),
+  `fix-basket-default` (a caller's empty basket replaced because the check is falsy, not
+  `is None`), `fix-phone-digits` (dots, spaces and brackets kept, fixed in the format file) and
+  `fix-timeout-units` (milliseconds multiplied by 1000 instead of divided). Fixture tests fail
+  unpatched and pass only with the documented patch, and searching each task's title ranks its
+  contract document first (`services/agent/tests/test_tasks.py`). Open: no model has run them,
+  so solvability on `qwen3:1.7b` is not measured, and their split assignment is not declared.
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.

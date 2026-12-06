@@ -1,0 +1,45 @@
+name = "fix-basket-default"
+revision = 1
+title = "Make add_item() use the documented default basket"
+instructions = """
+The test suite of this small grocery-checkout project fails. Find out which basket an item is
+added to, with and without a basket given, fix it by applying exactly one of the listed
+patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "new-basket-only-when-none-given"
+description = "Start a new empty basket only when no basket is given (basket is None), so a caller's basket, even an empty one, is changed in place as documented"
+file = "basket.py"
+find = """
+    if not basket:
+        basket = []
+"""
+replace = """
+    if basket is None:
+        basket = []
+"""
+
+[[patches]]
+id = "always-new-basket"
+description = "Always start a new empty basket, so a caller's basket is never used"
+file = "basket.py"
+find = """
+    if not basket:
+        basket = []
+"""
+replace = """
+    basket = []
+"""
+
+[[patches]]
+id = "copy-every-basket"
+description = "Copy the given basket, or start a new one, before adding the item, so a caller's basket is never changed"
+file = "basket.py"
+find = """
+    if not basket:
+        basket = []
+"""
+replace = """
+    basket = list(basket or [])
+"""

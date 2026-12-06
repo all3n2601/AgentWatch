@@ -1,0 +1,40 @@
+name = "fix-phone-digits"
+revision = 1
+title = "Make normalize_phone() store the documented form"
+instructions = """
+The test suite of this small address-book project fails. Find out how a phone number must be
+stored, fix it by applying exactly one of the listed patches, and confirm that the tests pass.
+"""
+
+[[patches]]
+id = "remove-spaces-dashes-dots-brackets"
+description = "Remove spaces, dashes, dots and brackets and keep the +, so '+1 (555) 123-4567' becomes '+15551234567' as documented"
+file = "phone_format.py"
+find = """
+REMOVED_CHARACTERS = "-"
+"""
+replace = """
+REMOVED_CHARACTERS = " -.()"
+"""
+
+[[patches]]
+id = "remove-spaces-and-dashes"
+description = "Remove spaces and dashes only, so '+1 (555) 123-4567' becomes '+1(555)1234567'"
+file = "phone_format.py"
+find = """
+REMOVED_CHARACTERS = "-"
+"""
+replace = """
+REMOVED_CHARACTERS = " -"
+"""
+
+[[patches]]
+id = "remove-everything-but-digits"
+description = "Remove spaces, dashes, dots, brackets and the +, so '+1 (555) 123-4567' becomes '15551234567'"
+file = "phone_format.py"
+find = """
+REMOVED_CHARACTERS = "-"
+"""
+replace = """
+REMOVED_CHARACTERS = " -.()+"
+"""
