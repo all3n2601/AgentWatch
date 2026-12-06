@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AdminPageMarker } from "@/components/shell/admin-page-marker";
 import {
   QualityPage,
   type QualityPageState,
@@ -28,9 +29,12 @@ export default async function Page({
   await requirePageAdmin();
   const { view } = await searchParams;
   return (
-    <QualityPage
-      state={await qualityState()}
-      initialTab={typeof view === "string" ? view : undefined}
-    />
+    <>
+      <AdminPageMarker />
+      <QualityPage
+        state={await qualityState()}
+        initialTab={typeof view === "string" ? view : undefined}
+      />
+    </>
   );
 }

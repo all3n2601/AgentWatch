@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AccountPanel } from "@/components/pages/settings/account-panel";
+import { AdminPageMarker } from "@/components/shell/admin-page-marker";
 import { ChangePasswordForm } from "@/components/pages/settings/change-password-form";
 import {
   KeyManager,
@@ -111,11 +112,14 @@ export default async function Page({
   const initialTab = typeof view === "string" ? view : undefined;
   if (session.user.role === "platform_admin")
     return (
-      <SettingsPage
-        connection={await loadConnection()}
-        initialTab={initialTab}
-        adminAreaAvailable={webAuthMode() === "required"}
-      />
+      <>
+        <AdminPageMarker />
+        <SettingsPage
+          connection={await loadConnection()}
+          initialTab={initialTab}
+          adminAreaAvailable={webAuthMode() === "required"}
+        />
+      </>
     );
   // A member sees no API URL, readiness or model: those describe platform infrastructure.
   return (

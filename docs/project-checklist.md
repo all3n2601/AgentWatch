@@ -3766,5 +3766,10 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
 - [ ] Not verified: the new charts have no Playwright assertions of their own (the existing specs only prove
   the pages still fit and pass the accessibility scan); the Home rail was checked by screenshot at
   1440 x 900 only.
+- [x] Data quality, Controls, Experiments and an admin's Settings are drawn at the admin scale like the
+  `/admin` pages (2026-12-06): they live outside `/admin`, so each renders `AdminPageMarker`; a member's
+  Settings is not scaled. Verified by screenshot at 1440 x 900 and by `e2e/concurrency-controls.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/auth-layout.spec.ts`, `e2e/responsive.spec.ts`, `e2e/keyboard.spec.ts`,
+  `e2e/long-labels.spec.ts`, `e2e/admin.spec.ts`, `e2e/auth.spec.ts`, `e2e/sdk.spec.ts` (121 of 121).
 - [ ] Not built yet: the Live feed page, Analysis and Compare charts, and a Members page (needs a worker route
   that lists the caller's own enterprise's members).

@@ -1,14 +1,11 @@
 import type { ReactNode } from "react";
+import { AdminPageMarker } from "@/components/shell/admin-page-marker";
 
-/**
- * Marks every platform-admin page. The stylesheet (app/globals.css) shrinks the spacing, type
- * scale and radii of any screen that contains this marker, shell included. It is hidden and holds
- * no content, so it changes nothing else.
- */
+/** Marks every page under `/admin` as a platform-admin page, so it is drawn at the admin scale. */
 export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
     <>
-      <span data-admin-page hidden />
+      <AdminPageMarker />
       {children}
     </>
   );
