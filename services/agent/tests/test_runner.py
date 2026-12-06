@@ -14,6 +14,11 @@ from agentwatch_agent.delivery import COMPLETION_REFUSED, RetryPolicy, replay_jo
 from agentwatch_agent.errors import RunNotStarted
 from agentwatch_agent.runner import NO_TOOL_CALL_OR_ANSWER, AgentRunner, is_agent_decision_failure
 from agentwatch_agent.workspace import Workspace
+from agentwatch_sdk.evidence_timings import (
+    model_call_timing,
+    project_test_run_timing,
+    retrieval_timing,
+)
 
 NO_SLEEP = RetryPolicy(attempts=2, initial_backoff_seconds=0, max_backoff_seconds=0)
 
@@ -895,3 +900,53 @@ def test_model_calls_record_a_timing_breakdown(mean_task, server, tmp_path):
         assert timing["observed_queue_availability"] == "unavailable"
         assert timing["server_unattributed_seconds"] == pytest.approx(1e-9)
         assert timing["client_outside_server_seconds"] > 0
+
+
+def test_terminal_events_carry_the_timings_the_evidence_records(mean_task, server, tmp_path):
+    """agent-runner-v8 (ADR 0024): each timed step's terminal event carries exactly what the
+    shared evidence mapping gives for its evidence record, so a backfilled row matches."""
+    reported = {
+        "total_duration": 4,
+        "load_duration": 1,
+        "prompt_eval_count": 11,
+        "prompt_eval_duration": 1,
+        "eval_duration": 1,
+    }
+    model = ScriptedModel([response | reported for response in SOLVE_MEAN])
+    outcome = make_runner(mean_task, server, model, tmp_path).run()
+    run, saved = server.only_run(), evidence(outcome)
+    assert saved["configuration"]["runner_version"] == "agent-runner-v8"
+    for call in saved["model_calls"]:
+        timing = run.steps[call["step_id"]].model_call_timing
+        assert timing == model_call_timing(call)
+        assert (timing.prompt_tokens, timing.output_tokens) == (11, 7)
+        assert timing.server_total_seconds == 4e-9
+        assert timing.client_wall_seconds == call["request_wall_seconds"]
+        assert timing.time_to_first_output_seconds is not None
+    tools = {call["step_id"]: call for call in saved["tool_calls"]}
+    search = run.steps["tool-1-search_docs"].retrieval_timing
+    assert search == retrieval_timing(tools["tool-1-search_docs"]["evidence"])
+    assert search.service_wall_seconds is not None
+    tests = run.steps["tool-4-run_tests"].test_run_timing
+    assert tests == project_test_run_timing(tools["tool-4-run_tests"]["evidence"])
+    assert tests.subprocess_wall_seconds > 0 and tests.reported_test_seconds is not None
+    verify = run.steps["verify-tests"].test_run_timing
+    assert verify == project_test_run_timing(saved["verification"])
+    for step_id in ("tool-2-read_file", "tool-3-apply_patch", "agent-run"):
+        event = run.steps[step_id]
+        assert (event.model_call_timing, event.test_run_timing, event.retrieval_timing) == (
+            None,
+            None,
+            None,
+        )
+
+
+def test_a_failed_model_call_carries_only_the_runners_own_timing(mean_task, server, tmp_path):
+    model = ScriptedModel([URLError("connection refused")])
+    outcome = make_runner(mean_task, server, model, tmp_path).run()
+    assert outcome.state == "failed"
+    call = evidence(outcome)["model_calls"][0]
+    timing = server.only_run().steps["model-call-1"].model_call_timing
+    assert timing == model_call_timing(call)
+    assert timing.client_wall_seconds == call["request_wall_seconds"]
+    assert timing.server_total_seconds is None and timing.output_tokens is None

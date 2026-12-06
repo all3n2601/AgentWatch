@@ -95,6 +95,7 @@ In addition to common fields:
 | `cpu_seconds` | number or null | Measured process CPU, never estimated from wall time |
 | `cpu_scope` | enum or null | `process` or `process_and_children`; required iff CPU time exists |
 | `reason` | string or null | Redacted failure/cancellation reason |
+| `model_call_timing`, `test_run_timing`, `retrieval_timing` | object, optional | A terminal executed step's timings, one per step type ([live ingestion](live-ingestion.md#optional-step-timings-agent-runner-v8), ADR 0024); absent on older events |
 
 Allowed transitions are queued → running → completed/failed/cancelled, or queued →
 failed/cancelled. Running requires a start and no finish. Completed requires start/finish

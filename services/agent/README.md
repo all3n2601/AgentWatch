@@ -289,9 +289,16 @@ URLs are excluded: the same configuration can run on different hosts.
   reason. If the tests cannot finish (a timeout, or the run limit), the run fails with that
   cause instead, never as a test failure.
 
-Model metrics (token counts and Ollama's nanosecond durations) cannot be carried by
-`StepEvent`, which rejects extra fields. They are in `agent-evidence.json` under `model_calls`,
-keyed by `step_id` and `span_id`.
+Model metrics (token counts and Ollama's nanosecond durations) are in `agent-evidence.json`
+under `model_calls`, keyed by `step_id` and `span_id`. From agent-runner-v8
+([ADR 0024](../../docs/adr/0024-live-step-timings.md)) each executed step's terminal event also
+carries its timings live: a model call's `model_call_timing` (token counts, Ollama's durations
+in seconds, the two derived differences, the runner's request wall time, the request tick and
+the stream offsets; Ollama values are null for vLLM calls), a `run_tests` or `verify-tests`
+step's `test_run_timing` (test subprocess wall time and unittest's own elapsed time) and a
+`search_docs` step's `retrieval_timing` (service wall and thread CPU time). They are built by
+`agentwatch_sdk.evidence_timings` from the same evidence records written above, so the two
+always agree; a value not reported is null, never 0.
 
 ## Failure, cancellation and delivery
 

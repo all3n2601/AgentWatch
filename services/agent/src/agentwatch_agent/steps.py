@@ -11,7 +11,13 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID, uuid4
 
-from agentwatch_sdk.live import ResourceRegistration, StepEvent
+from agentwatch_sdk.live import (
+    ModelCallTiming,
+    ProjectTestRunTiming,
+    ResourceRegistration,
+    RetrievalTiming,
+    StepEvent,
+)
 
 from agentwatch_agent.clock import MonotonicClock
 from agentwatch_agent.config import CONTRACT_VERSION
@@ -20,6 +26,14 @@ from agentwatch_agent.redaction import redact_reason
 StepType = Literal["model_call", "tool", "retrieval", "other"]
 CpuScope = Literal["process", "process_and_children"]
 TERMINAL = {"completed", "failed", "cancelled"}
+# A terminal event's optional timing (ADR 0024, agent-runner-v8); the contract allows each kind
+# only on its own step type.
+StepTiming = ModelCallTiming | ProjectTestRunTiming | RetrievalTiming
+TIMING_FIELDS = {
+    ModelCallTiming: "model_call_timing",
+    ProjectTestRunTiming: "test_run_timing",
+    RetrievalTiming: "retrieval_timing",
+}
 
 
 def _nonzero_hex(byte_count: int) -> str:
@@ -114,7 +128,12 @@ class StepRecorder:
         )
 
     def complete(
-        self, step: Step, *, cpu_seconds: float | None = None, cpu_scope: CpuScope | None = None
+        self,
+        step: Step,
+        *,
+        cpu_seconds: float | None = None,
+        cpu_scope: CpuScope | None = None,
+        timing: StepTiming | None = None,
     ) -> None:
         self._require(step, {"running"})
         self._emit(
@@ -124,6 +143,7 @@ class StepRecorder:
             cpu_seconds=cpu_seconds,
             cpu_scope=cpu_scope,
             reason=None,
+            timing=timing,
         )
 
     def fail(
@@ -133,11 +153,12 @@ class StepRecorder:
         *,
         cpu_seconds: float | None = None,
         cpu_scope: CpuScope | None = None,
+        timing: StepTiming | None = None,
     ) -> None:
-        self._end(step, "failed", reason, cpu_seconds, cpu_scope)
+        self._end(step, "failed", reason, cpu_seconds, cpu_scope, timing)
 
     def cancel(self, step: Step, reason: str) -> None:
-        self._end(step, "cancelled", reason, None, None)
+        self._end(step, "cancelled", reason, None, None, None)
 
     def unfinished(self) -> list[Step]:
         """Unfinished steps, children before parents, for orderly cancellation."""
@@ -150,11 +171,12 @@ class StepRecorder:
         reason: str,
         cpu_seconds: float | None,
         cpu_scope: CpuScope | None,
+        timing: StepTiming | None,
     ) -> None:
         self._require(step, {"queued", "running"})
         if step.started_tick_ns is None:
-            # Nothing executed, so no CPU time can belong to this step.
-            cpu_seconds = cpu_scope = None
+            # Nothing executed, so no CPU time or timing can belong to this step.
+            cpu_seconds = cpu_scope = timing = None
         self._emit(
             step,
             state,
@@ -162,6 +184,7 @@ class StepRecorder:
             cpu_seconds=cpu_seconds,
             cpu_scope=cpu_scope,
             reason=redact_reason(reason),
+            timing=timing,
         )
 
     @staticmethod
@@ -179,8 +202,10 @@ class StepRecorder:
         cpu_scope: CpuScope | None,
         reason: str | None,
         started: int | None = None,
+        timing: StepTiming | None = None,
     ) -> None:
         sequence = 0 if state == "queued" else step.sequence + 1
+        timings = {} if timing is None else {TIMING_FIELDS[type(timing)]: timing}
         started = started if started is not None else step.started_tick_ns
         event = StepEvent(
             contract_version=CONTRACT_VERSION,
@@ -205,6 +230,7 @@ class StepRecorder:
             cpu_seconds=cpu_seconds,
             cpu_scope=cpu_scope,
             reason=reason,
+            **timings,
         )
         # Update local state only after the event validated, so a rejected event cannot
         # leave the recorder believing a transition happened.

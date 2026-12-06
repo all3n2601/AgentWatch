@@ -230,6 +230,37 @@ coverage are defined in [shared step features](step-features.md); `step-features
 CPU counters need a new feature version. No predictions or host-saturation diagnosis are
 produced here; [Attribution](#attribution) serves step verdicts and model predictions.
 
+### Optional step timings (agent-runner-v8)
+
+A terminal StepEvent of an executed step (a start tick and state `completed`, `failed` or
+`cancelled`) may carry one optional timing object, chosen by its step type
+([ADR 0024](adr/0024-live-step-timings.md)). Each object is strict: every key is present, and
+a value the runner or model server did not report is `null`, never 0. Seconds are finite and
+at least 0, counts are whole numbers from 0 to 2^53 − 1, and ticks are on the step's clock.
+
+| Field | Step type | Keys |
+| --- | --- | --- |
+| `model_call_timing` | `model_call` | `prompt_tokens`, `output_tokens`; `prompt_eval_seconds`, `output_eval_seconds`, `server_load_seconds`, `server_total_seconds` (the server's own report); `server_unattributed_seconds` (server total minus load, prompt and output evaluation); `client_wall_seconds` (the runner's wall time around the request); `client_outside_server_seconds` (that wall minus the server total); `request_tick_ns` (when the request was sent, within the step's execution); `time_to_first_output_seconds`, `time_to_last_chunk_seconds` (runner-clock offsets from the request) |
+| `test_run_timing` | `tool` | `subprocess_wall_seconds` (the runner's wall time around the test subprocess); `reported_test_seconds` (the elapsed time unittest printed, `Ran N tests in Xs`) |
+| `retrieval_timing` | `retrieval` | `service_wall_seconds`, `service_thread_cpu_seconds` (the search alone) |
+
+Server values come from Ollama's response; the vLLM backend reports its breakdown only after
+the run, from trace spans, so its server values and token counts are `null` here. The two
+differences are estimates across the runner's and the server's clocks; a negative difference
+is `null` (inconsistent), not clamped. Time to first output includes the server's queue and
+prefill and the network. None of these is a measured queue delay.
+
+A timing on a non-terminal or unexecuted event, on another step type, with a request tick
+outside the step's execution, or with a missing, extra or malformed key returns `422`, and the
+whole batch is rolled back. The fields are part of the record: an exact retry is idempotent,
+and the same `event_id` with another timing (or without it) returns `409`. An event without a
+timing is stored and returned exactly as before; payloads are JSONB, so no migration was
+needed and existing history reads unchanged. Responses add the fields only where present. As
+with new metrics, an older service refuses events that carry them (strict bodies, `422`):
+deploy the service before agent-runner-v8 producers. `agentwatch_sdk.evidence_timings` builds
+the objects from the runner's evidence records; the dataset builder uses the same mapping to
+fill them from the evidence of runs recorded earlier.
+
 ## Attribution
 
 B03 serves one attribution per terminal step of a live run
