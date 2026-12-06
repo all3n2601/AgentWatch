@@ -1,0 +1,860 @@
+{
+  "calibration": {
+    "abstention_threshold": 0.481752965998632,
+    "fitted": true,
+    "method": "temperature_scaling",
+    "reason": null,
+    "temperature": 1.0099787196598018,
+    "temperature_at_bound": false,
+    "version": "calibration-v1+08119e78"
+  },
+  "candidates": {
+    "predictions_sha256": "25d1043eca630c95edebed772cfcca2a56254aeb4350d86f91f3f66063086aa5",
+    "report_sha256": "402e6863e04814c51e07a53380876f1f9ff8da964fd079f1608f2c5b1c20afd4",
+    "run_id": "3dbeaf7cc77e4f3eab2ed6ed1d910913"
+  },
+  "contract": {
+    "hash": "90a68610",
+    "status": "accepted",
+    "version": "eval-contract-v7"
+  },
+  "dataset_version": "steps-v1.5+6e19097f890b",
+  "evaluation": true,
+  "fit": {
+    "early_stopping_on_fit_split": true,
+    "limitation": "The validation split also chose the classifier's early-stopping iteration, so a calibration fitted on it is slightly optimistic; the test-split ECE gate is the check.",
+    "split": "validation",
+    "steps": 14638,
+    "threshold_selection": {
+      "max_abstention_rate": 0.2,
+      "threshold": 0.481752965998632,
+      "validation_abstention_rate": 0.0022660166174551946,
+      "validation_macro_f1_defined_classes": 0.9119107971710094,
+      "validation_mixed_abstention_rate": 0.02925531914893617
+    },
+    "usable_steps": 14187
+  },
+  "gates": {
+    "abstention": {
+      "outcome": "pass",
+      "scopes": {
+        "mixed_contention": {
+          "abstained": 19,
+          "rate": 0.02454780361757106,
+          "steps": 774
+        },
+        "overall": {
+          "abstained": 53,
+          "rate": 0.0017405582922824302,
+          "steps": 30450
+        },
+        "per_true_class": {
+          "cpu_sandbox": {
+            "abstained": 13,
+            "rate": 0.015931372549019607,
+            "steps": 816
+          },
+          "inference": {
+            "abstained": 0,
+            "rate": 0.0,
+            "steps": 1412
+          },
+          "none": {
+            "abstained": 8,
+            "rate": 0.0003165934544303297,
+            "steps": 25269
+          },
+          "retrieval": {
+            "abstained": 13,
+            "rate": 0.005966039467645709,
+            "steps": 2179
+          }
+        }
+      },
+      "threshold": 0.2,
+      "value": 0.0017405582922824302
+    },
+    "attribution_latency": {
+      "expected_model": {
+        "calibration_version": "calibration-v1+08119e78",
+        "classifier_sha256": "6b91c4b564b63451742728095d8df1b3f9c6e110fab269e1a48de45e2c9fe373",
+        "regressor_sha256": "b7f63006e06b80133954e7c994dc3076f0544073c2653c33256d06e6c9894bd6",
+        "training_version": "training-v3+71c4dd58"
+      },
+      "min_steps": 30,
+      "outcome": "pass",
+      "report": {
+        "code_revision": {
+          "dirty": false,
+          "dirty_scope": "tracked files",
+          "git_sha": "9b3a1d0d84b91937ecedd5ae1b3f042c944fec8e"
+        },
+        "file": "latency-report.json",
+        "limit_source": "pipelines/model/evaluation-contract.toml (eval-contract-v7) [overhead] max_attribution_latency_p95_seconds",
+        "machine": {
+          "cpu_count": 16,
+          "machine": "x86_64",
+          "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+          "python": "3.13.16"
+        },
+        "poll_interval_seconds": 2.0,
+        "report_version": "attribution-latency-v1",
+        "sha256": "c1f23133e2d1f74308ed816ee9834dd5b26ed8c70caa7adfce92c456d86c67f3",
+        "started_at": "2026-12-05T20:18:19.255043+00:00",
+        "status": "completed",
+        "steps": 203,
+        "synthetic_workload": false
+      },
+      "statistic": "nearest-rank p95 of client_latency_seconds",
+      "steps_measured": 203,
+      "threshold_seconds": 15.0,
+      "value_seconds": 2.5080854069965426
+    },
+    "baseline_and_clean_none_rate": {
+      "clean_steps": 9287,
+      "min_clean_steps": 100,
+      "outcome": "pass",
+      "steps": 21472,
+      "threshold": 0.95,
+      "value": 0.9993479880774963
+    },
+    "calibration": {
+      "bins": 10,
+      "calibrated": true,
+      "outcome": "pass",
+      "threshold": 0.05,
+      "value": 0.0013731217542121577
+    },
+    "clean_none_rate": {
+      "clean_steps": 9287,
+      "min_clean_steps": 100,
+      "outcome": "pass",
+      "steps": 9287,
+      "threshold": 0.95,
+      "value": 0.9993539356089157
+    },
+    "gain_over_rules": {
+      "min_gain": 0.0,
+      "model": 0.9121518682203923,
+      "outcome": "pass",
+      "rules": 0.21019581170339477
+    },
+    "held_out_injection_method": {
+      "counted": [
+        "prefill-flood-openai-chat-v1"
+      ],
+      "methods": {
+        "prefill-flood-openai-chat-v1": {
+          "contended_classes": [
+            "inference"
+          ],
+          "counts": true,
+          "metrics": {
+            "model": {
+              "macro_f1_all_classes": null,
+              "macro_f1_defined_classes": 0.987012987012987,
+              "recall": {
+                "inference": 0.9642857142857143,
+                "none": 1.0
+              }
+            },
+            "rules": {
+              "macro_f1_all_classes": null,
+              "macro_f1_defined_classes": 0.24863387978142076,
+              "recall": {
+                "inference": 0.0,
+                "none": 0.47643979057591623
+              }
+            },
+            "single_class_steps": 275,
+            "steps": 275,
+            "support": {
+              "inference": 84,
+              "none": 191
+            }
+          },
+          "reason": null
+        }
+      },
+      "metrics_note": "Reported, not gated: the contract sets no per-group or per-method threshold. Single-class steps only; joint-only mixed steps are never scored.",
+      "only_in_test": [
+        "prefill-flood-openai-chat-v1"
+      ],
+      "outcome": "pass",
+      "required": 1,
+      "source": "M03 candidates report: the outcome is decided by the split's rows, which calibration does not change; the per-group and per-method metrics are predictions before abstention",
+      "test_methods": [
+        "competing-ollama-generate-v1",
+        "cpu-spin-processes-v1",
+        "in-process-index-query-flood-v1",
+        "prefill-flood-openai-chat-v1"
+      ],
+      "train_and_validation_methods": [
+        "competing-ollama-generate-v1",
+        "cpu-spin-processes-v1",
+        "in-process-index-query-flood-v1"
+      ],
+      "trained_contended_classes": [
+        "cpu_sandbox",
+        "inference",
+        "retrieval"
+      ]
+    },
+    "instrumentation_overhead": {
+      "declaration": {
+        "acceptance_protocol": "instrumentation-overhead-acceptance-v6",
+        "evaluation_contract": "eval-contract-v7",
+        "required": [
+          {
+            "host_label": "rtx5070-laptop-wsl2",
+            "protocol": "agent-overhead-v1"
+          },
+          {
+            "host_label": "rtx5070-laptop-wsl2",
+            "protocol": "resource-sampling-overhead-v3"
+          },
+          {
+            "host_label": "rtx5070-laptop-wsl2",
+            "protocol": "resource-sampling-overhead-v4"
+          }
+        ],
+        "sha256": "66b488bc",
+        "version": "overhead-evidence-v10"
+      },
+      "missing": [],
+      "outcome": "pass",
+      "threshold": 0.05,
+      "undeclared_files": [],
+      "unreadable_files": [],
+      "verdicts": [
+        {
+          "accepted_because": "Protocol v6 measurement 1, per-step instrumentation: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Protocol v5's measurement 1 was inconclusive (attempt 1's baseline CV 0.168 above 0.15) with no attempt left; it is reported, not accepted, and v6 was declared before this measurement.",
+          "attempts": [
+            {
+              "attempt": 1,
+              "interval": [
+                -0.005217085013332845,
+                0.0005015510337822437
+              ],
+              "pairs": 30,
+              "relative_increase": -0.002633732281452472,
+              "status": "completed",
+              "verdict": "within_budget"
+            },
+            {
+              "attempt": 2,
+              "interval": [
+                -0.0029840947290820097,
+                0.0030108298218691765
+              ],
+              "pairs": 30,
+              "relative_increase": -0.0009618638366601928,
+              "status": "completed",
+              "verdict": "within_budget"
+            }
+          ],
+          "budget": 0.05,
+          "contract": {
+            "sha256": "0981612d",
+            "version": "opt-contract-v2"
+          },
+          "file": "per-step-overhead-verdict.json",
+          "host_label": "rtx5070-laptop-wsl2",
+          "outcome": "pass",
+          "protocol": "agent-overhead-v1",
+          "reason": "agent-overhead-v1 verdict within_budget on rtx5070-laptop-wsl2",
+          "sha256": "4e45dae2e7448858b0b71d118400061c46f56b585448877684043c50c496bb42",
+          "verdict": "within_budget"
+        },
+        {
+          "accepted_because": "Protocol v6 measurement 2, GPU Ollama with the model server cgroup reader and no DCGM URL or GPM file: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads.",
+          "attempts": [
+            {
+              "attempt": 1,
+              "interval": [
+                -0.02287187697237525,
+                0.030957445868549982
+              ],
+              "pairs": 30,
+              "relative_increase": -0.006707529529481171,
+              "status": "completed",
+              "verdict": "within_budget"
+            },
+            {
+              "attempt": 2,
+              "interval": [
+                -0.038812738607370334,
+                0.021484936925761033
+              ],
+              "pairs": 30,
+              "relative_increase": -0.01170554211513719,
+              "status": "completed",
+              "verdict": "within_budget"
+            }
+          ],
+          "budget": 0.05,
+          "contract": {
+            "sha256": "0981612d",
+            "version": "opt-contract-v2"
+          },
+          "file": "ollama-v3-overhead-verdict.json",
+          "host_label": "rtx5070-laptop-wsl2",
+          "outcome": "pass",
+          "protocol": "resource-sampling-overhead-v3",
+          "reason": "resource-sampling-overhead-v3 verdict within_budget on rtx5070-laptop-wsl2",
+          "sha256": "e9e383952154e8245d3c35ac0a54836c24943e854dfd217a5597c14a44369932",
+          "verdict": "within_budget"
+        },
+        {
+          "accepted_because": "Protocol v6 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes and the model server cgroup reader: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads.",
+          "attempts": [
+            {
+              "attempt": 1,
+              "interval": [
+                0.009254850322944819,
+                0.019604355281970243
+              ],
+              "pairs": 30,
+              "relative_increase": 0.01351190826788451,
+              "status": "completed",
+              "verdict": "within_budget"
+            },
+            {
+              "attempt": 2,
+              "interval": [
+                0.00623366758464261,
+                0.020519171333251096
+              ],
+              "pairs": 30,
+              "relative_increase": 0.01281764889825876,
+              "status": "completed",
+              "verdict": "within_budget"
+            }
+          ],
+          "budget": 0.05,
+          "contract": {
+            "sha256": "0981612d",
+            "version": "opt-contract-v2"
+          },
+          "file": "vllm-overhead-verdict.json",
+          "host_label": "rtx5070-laptop-wsl2",
+          "outcome": "pass",
+          "protocol": "resource-sampling-overhead-v4",
+          "reason": "resource-sampling-overhead-v4 verdict within_budget on rtx5070-laptop-wsl2",
+          "sha256": "5cb294f24399ec1552893cb8227d309998cf5778a45b7393bae992a7768bd345",
+          "verdict": "within_budget"
+        }
+      ]
+    },
+    "mixed_contention_gain": {
+      "min_gain": 0.1,
+      "min_steps": 30,
+      "model": 0.49700284751791574,
+      "outcome": "pass",
+      "resources": [
+        "cpu_sandbox",
+        "inference",
+        "retrieval"
+      ],
+      "rules": 0.035021888680425266,
+      "steps": 774
+    },
+    "regression_error": {
+      "constant_references": [
+        0.21669350166886478,
+        0.1764280462783665
+      ],
+      "outcome": "pass",
+      "source": "M03 candidates report; calibration does not change this result",
+      "threshold": 0.1,
+      "value": 0.06995727309155451
+    },
+    "unseen_tasks": {
+      "group_source": "task_group, or task_id for a row without one",
+      "metrics_note": "Reported, not gated: the contract sets no per-group or per-method threshold. Single-class steps only; joint-only mixed steps are never scored.",
+      "min_task_groups_per_split": 2,
+      "outcome": "pass",
+      "per_test_task_group": {
+        "fix-config-precedence": {
+          "model": {
+            "macro_f1_all_classes": 0.9170128531580672,
+            "macro_f1_defined_classes": 0.9170128531580672,
+            "recall": {
+              "cpu_sandbox": 0.780952380952381,
+              "inference": 0.9613095238095238,
+              "none": 0.9817411627227578,
+              "retrieval": 0.953103448275862
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.2021486448515292,
+            "macro_f1_defined_classes": 0.2021486448515292,
+            "recall": {
+              "cpu_sandbox": 0.05714285714285714,
+              "inference": 0.0,
+              "none": 0.7731522056675431,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 8117,
+          "steps": 8331,
+          "support": {
+            "cpu_sandbox": 210,
+            "inference": 336,
+            "none": 6846,
+            "retrieval": 725
+          }
+        },
+        "fix-duration-hours": {
+          "model": {
+            "macro_f1_all_classes": 0.9100960512625447,
+            "macro_f1_defined_classes": 0.9100960512625447,
+            "recall": {
+              "cpu_sandbox": 0.7487684729064039,
+              "inference": 0.9767441860465116,
+              "none": 0.9844332738770877,
+              "retrieval": 0.931899641577061
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.21418784107109892,
+            "macro_f1_defined_classes": 0.21418784107109892,
+            "recall": {
+              "cpu_sandbox": 0.019704433497536946,
+              "inference": 0.0,
+              "none": 0.8667099075725636,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 7272,
+          "steps": 7489,
+          "support": {
+            "cpu_sandbox": 203,
+            "inference": 344,
+            "none": 6167,
+            "retrieval": 558
+          }
+        },
+        "fix-median-even": {
+          "model": {
+            "macro_f1_all_classes": 0.9060749090975161,
+            "macro_f1_defined_classes": 0.9060749090975161,
+            "recall": {
+              "cpu_sandbox": 0.6285714285714286,
+              "inference": 0.9752066115702479,
+              "none": 0.9950153374233128,
+              "retrieval": 0.975609756097561
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.20920487526018,
+            "macro_f1_defined_classes": 0.20920487526018,
+            "recall": {
+              "cpu_sandbox": 0.02857142857142857,
+              "inference": 0.0,
+              "none": 0.7787576687116564,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 2846,
+          "steps": 2878,
+          "support": {
+            "cpu_sandbox": 35,
+            "inference": 121,
+            "none": 2608,
+            "retrieval": 82
+          }
+        },
+        "fix-page-offset": {
+          "model": {
+            "macro_f1_all_classes": 0.9278419960290991,
+            "macro_f1_defined_classes": 0.9278419960290991,
+            "recall": {
+              "cpu_sandbox": 0.8375634517766497,
+              "inference": 1.0,
+              "none": 0.9831291067305985,
+              "retrieval": 0.9260700389105059
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.21594780839403802,
+            "macro_f1_defined_classes": 0.21594780839403802,
+            "recall": {
+              "cpu_sandbox": 0.025380710659898477,
+              "inference": 0.0,
+              "none": 0.8767536849582668,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 6667,
+          "steps": 6849,
+          "support": {
+            "cpu_sandbox": 197,
+            "inference": 325,
+            "none": 5631,
+            "retrieval": 514
+          }
+        },
+        "fix-window-count": {
+          "model": {
+            "macro_f1_all_classes": 0.8899376224330733,
+            "macro_f1_defined_classes": 0.8899376224330733,
+            "recall": {
+              "cpu_sandbox": 0.8245614035087719,
+              "inference": 0.9755244755244755,
+              "none": 0.9626587005227782,
+              "retrieval": 0.9766666666666667
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.20655331254159437,
+            "macro_f1_defined_classes": 0.20655331254159437,
+            "recall": {
+              "cpu_sandbox": 0.14035087719298245,
+              "inference": 0.0,
+              "none": 0.7607667413492656,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 4774,
+          "steps": 4903,
+          "support": {
+            "cpu_sandbox": 171,
+            "inference": 286,
+            "none": 4017,
+            "retrieval": 300
+          }
+        }
+      },
+      "shared_with_training": [],
+      "source": "M03 candidates report: the outcome is decided by the split's rows, which calibration does not change; the per-group and per-method metrics are predictions before abstention",
+      "test_task_groups": [
+        "fix-config-precedence",
+        "fix-duration-hours",
+        "fix-median-even",
+        "fix-page-offset",
+        "fix-window-count"
+      ],
+      "train_task_groups": [
+        "fix-export-separator",
+        "fix-fahrenheit-offset",
+        "fix-limit-default",
+        "fix-mean-empty",
+        "fix-password-minimum",
+        "fix-price-rounding",
+        "fix-slug-case",
+        "fix-tag-spaces"
+      ],
+      "validation_task_groups": [
+        "fix-export-separator",
+        "fix-fahrenheit-offset",
+        "fix-limit-default",
+        "fix-mean-empty",
+        "fix-password-minimum",
+        "fix-price-rounding",
+        "fix-rank-ties",
+        "fix-slug-case",
+        "fix-tag-spaces"
+      ]
+    }
+  },
+  "joint_only_steps_not_scored": 165,
+  "metrics": {
+    "calibration": {
+      "accuracy_before_abstention": 0.9730706075533662,
+      "bins": 10,
+      "ece_calibrated": 0.0013731217542121577,
+      "ece_uncalibrated": 0.0014649042804751721,
+      "mean_confidence_calibrated": 0.9732762775448833,
+      "mean_confidence_uncalibrated": 0.973582377156285
+    },
+    "model": {
+      "abstention": {
+        "mixed_contention": {
+          "abstained": 19,
+          "rate": 0.02454780361757106,
+          "steps": 774
+        },
+        "overall": {
+          "abstained": 53,
+          "rate": 0.0017405582922824302,
+          "steps": 30450
+        },
+        "per_true_class": {
+          "cpu_sandbox": {
+            "abstained": 13,
+            "rate": 0.015931372549019607,
+            "steps": 816
+          },
+          "inference": {
+            "abstained": 0,
+            "rate": 0.0,
+            "steps": 1412
+          },
+          "none": {
+            "abstained": 8,
+            "rate": 0.0003165934544303297,
+            "steps": 25269
+          },
+          "retrieval": {
+            "abstained": 13,
+            "rate": 0.005966039467645709,
+            "steps": 2179
+          }
+        }
+      },
+      "class_scores": {
+        "cpu_sandbox": {
+          "f1": 0.7684906794948888,
+          "precision": 0.7544273907910272,
+          "predicted": 847,
+          "recall": 0.7830882352941176,
+          "support": 816
+        },
+        "inference": {
+          "f1": 0.9881932021466906,
+          "precision": 0.9985538684020245,
+          "predicted": 1383,
+          "recall": 0.9780453257790368,
+          "support": 1412
+        },
+        "none": {
+          "f1": 0.9848800937791817,
+          "precision": 0.9889474104221531,
+          "predicted": 25062,
+          "recall": 0.980846096006965,
+          "support": 25269
+        },
+        "retrieval": {
+          "f1": 0.9070434974608081,
+          "precision": 0.8740425531914894,
+          "predicted": 2350,
+          "recall": 0.942634235888022,
+          "support": 2179
+        }
+      },
+      "macro_f1": {
+        "abstention_scoring": "incorrect",
+        "all_classes": 0.9121518682203923,
+        "classes_below_minimum": [],
+        "defined_classes": 0.9121518682203923
+      }
+    },
+    "reported": {
+      "cpu_sandbox_recall_by_model_server_reading": {
+        "class": "cpu_sandbox",
+        "reading": "model_server_psi_stall_fraction",
+        "scope": "single-class test steps labeled cpu_sandbox; abstentions count as misses",
+        "status": "report_only",
+        "with_reading": {
+          "recall": 0.6766917293233082,
+          "recalled": 90,
+          "steps": 133
+        },
+        "without_reading": {
+          "recall": 0.8038067349926794,
+          "recalled": 549,
+          "steps": 683
+        }
+      }
+    },
+    "rules": {
+      "macro_f1": {
+        "all_classes": 0.21019581170339477,
+        "defined_classes": 0.21019581170339477
+      }
+    },
+    "slices": {
+      "by_condition": {
+        "baseline": {
+          "abstention_rate": 0.00016413623307345098,
+          "accuracy_before_abstention": 0.9994255231842429,
+          "ece_calibrated": 0.002884052461593927,
+          "ece_uncalibrated": 0.0028339316089411952,
+          "steps": 12185
+        },
+        "clean": {
+          "abstention_rate": 0.0,
+          "accuracy_before_abstention": 0.9993539356089157,
+          "ece_calibrated": 0.002869141129269982,
+          "ece_uncalibrated": 0.002772195251007495,
+          "steps": 9287
+        },
+        "contended": {
+          "abstention_rate": 0.005680552461572733,
+          "accuracy_before_abstention": 0.9101136110492315,
+          "ece_calibrated": 0.009328100601296064,
+          "ece_uncalibrated": 0.010624802953503747,
+          "steps": 8978
+        }
+      },
+      "missing_features": {
+        "complete": {
+          "abstention_rate": null,
+          "accuracy_before_abstention": null,
+          "ece_calibrated": null,
+          "ece_uncalibrated": null,
+          "steps": 0
+        },
+        "missing_any": {
+          "abstention_rate": 0.0017405582922824302,
+          "accuracy_before_abstention": 0.9730706075533662,
+          "ece_calibrated": 0.0013731217542121577,
+          "ece_uncalibrated": 0.0014649042804751721,
+          "steps": 30450
+        },
+        "steps_missing_each_feature": {
+          "cgroup_available": 0,
+          "cgroup_cpu_usage_rate": 2097,
+          "cgroup_psi_stall_fraction": 2097,
+          "cgroup_throttled_usec_delta": 30410,
+          "cpu_pressure_available": 0,
+          "cpu_pressure_max_avg10": 28609,
+          "cpu_psi_stall_fraction": 2097,
+          "cpu_seconds": 25402,
+          "cpu_window_seconds": 2097,
+          "duration_seconds": 0,
+          "execution_seconds": 0,
+          "model_server_psi_full_stall_fraction": 27665,
+          "model_server_psi_stall_fraction": 27665,
+          "queue_fraction": 0,
+          "queue_seconds": 0,
+          "telemetry_coverage": 30313,
+          "telemetry_sample_count": 0,
+          "tests_per_step": 30450,
+          "worker_capacity": 30450,
+          "workload_iterations": 30450
+        }
+      },
+      "mixed_contention": {
+        "abstention_rate": 0.02454780361757106,
+        "ece_calibrated": 0.05494169516216962,
+        "ece_uncalibrated": 0.05417181172037774,
+        "hit_rate": 0.9612403100775194,
+        "joint_only": {
+          "abstained": 6,
+          "named_a_member": 132,
+          "scored": false,
+          "steps": 165
+        },
+        "macro_f1": 0.49700284751791574,
+        "macro_f1_resources": [
+          "cpu_sandbox",
+          "inference",
+          "retrieval"
+        ],
+        "min_steps": 30,
+        "per_resource": {
+          "cpu_sandbox": {
+            "f1": 0.2764505119453925,
+            "precision": 1.0,
+            "predicted": 81,
+            "recall": 0.1603960396039604,
+            "support": 505
+          },
+          "inference": {
+            "f1": 0.9850498338870433,
+            "precision": 1.0,
+            "predicted": 593,
+            "recall": 0.9705400981996727,
+            "support": 611
+          },
+          "none": {
+            "f1": null,
+            "precision": 0.0,
+            "predicted": 11,
+            "recall": null,
+            "support": 0
+          },
+          "retrieval": {
+            "f1": 0.22950819672131148,
+            "precision": 1.0,
+            "predicted": 70,
+            "recall": 0.12962962962962962,
+            "support": 540
+          }
+        },
+        "scoring": "mixed-scoring-v1",
+        "status": "reported",
+        "steps": 774
+      }
+    }
+  },
+  "model": {
+    "best_iterations": {
+      "classifier": 86,
+      "regressor": 300
+    },
+    "class_order": [
+      "none",
+      "cpu_sandbox",
+      "inference",
+      "retrieval"
+    ],
+    "classes_absent_from_train": [],
+    "early_stopping": "validation",
+    "feature_versions": [
+      "step-features-v3"
+    ],
+    "label_version": "labels-v2+d803a9c6",
+    "label_versions": [
+      "labels-v2+d803a9c6"
+    ],
+    "lightgbm_version": "4.7.0",
+    "numpy_version": "2.5.4",
+    "regressor_early_stopping": "validation",
+    "settings": {
+      "classifier": {
+        "feature_fraction": 0.8,
+        "lambda_l2": 5.0,
+        "learning_rate": 0.1,
+        "min_data_in_leaf": 5,
+        "num_leaves": 31
+      },
+      "early_stopping_rounds": 30,
+      "num_boost_round": 300,
+      "regressor": {
+        "feature_fraction": 1.0,
+        "lambda_l2": 0.0,
+        "learning_rate": 0.03,
+        "min_data_in_leaf": 10,
+        "num_leaves": 15
+      },
+      "weight_by": "condition"
+    },
+    "train_rows_not_classified": 1620,
+    "validation_rows_dropped": 451,
+    "version": "training-v3+71c4dd58"
+  },
+  "predictions": {
+    "file": "predictions.jsonl",
+    "sha256": "0a07f1f3a7d8c1f9eaa12bfd13effe4be2a1a551b1e27212fc747d0e3b0705eb"
+  },
+  "rules": {
+    "covered_classes": [
+      "none",
+      "cpu_sandbox"
+    ],
+    "uncovered_classes": [
+      "inference",
+      "retrieval"
+    ],
+    "version": "rules-v1+1bf54c19"
+  },
+  "scored_split": "test",
+  "scored_steps": 30450,
+  "split": {
+    "file": "split-v7+8f30a508bba3.json",
+    "sha256": "6f8668577881c71822ef7f05f38536c396e811ff93cf20f50d7ac9cd294f0381"
+  },
+  "status": "evaluated",
+  "summary": {
+    "blocks_promotion": false,
+    "outcomes": {
+      "fail": 0,
+      "inconclusive": 0,
+      "not_evaluated": 0,
+      "pass": 11
+    }
+  }
+}

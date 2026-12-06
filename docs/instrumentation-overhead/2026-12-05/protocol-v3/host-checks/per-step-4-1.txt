@@ -1,0 +1,24 @@
+== host check per-step-4
+utc: 2026-12-05T04:24:39Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 16.1% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  logioptionsplus_agent [202004] 1.8%
+  powershell [193736] 1.79%
+  LogiPluginService [201252] 1.75%
+  explorer [13348] 0.44%
+  Code [204732] 0.37%
+  claude [124640] 0.32%
+  Code [195788] 0.25%
+  Code [125400] 0.19%
+  com.docker.backend [50024] 0.16%
+  explorer [187048] 0.11%
+windows open:
+  Code: <window title>
+  TextInputHost: <window title>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  Code [125400] 0.18
+  dwm [2132] 0.05
+RESULT: PASS
