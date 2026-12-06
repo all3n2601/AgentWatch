@@ -38,7 +38,15 @@ task groups, so results on it are development evidence under the same count. No 
 promoted under it before agent-runner-v8's instrumentation overhead is measured and an overhead
 declaration names it. `eval-contract-v8` is the name of an unmerged change and is not used.
 Until it is accepted, `eval-contract-v7` stays the default contract; `split-v9` work passes
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml`.
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml`. Its evidence declarations,
+proposed on 2026-12-06 before any `split-v9` test evaluation: `overhead-evidence-v11`
+(`pipelines/model/overhead-evidence-v11.toml`, pass it as `OVERHEAD_EVIDENCE`) lists the three
+protocol v8 verdicts measured that day
+([evidence](instrumentation-overhead/2026-12-06-protocol-v8/README.md)), and the first
+`step-features-v5` pair's latency session is declared in
+[its own declaration](attribution-latency/step-features-v5-pair-declaration.md). For that pair
+Benoy also set a [real-run check](real-run-checks/2026-12-06-step-features-v5/declaration.md) as
+an additional pre-promotion requirement; it is not a gate of this contract.
 
 `eval-contract-v6` (2026-12-05) is kept unchanged as `pipelines/model/evaluation-contract-v6.toml`.
 It was proposed by Benoy Joseph on 2026-12-05, before any run of the new tasks was recorded, and
