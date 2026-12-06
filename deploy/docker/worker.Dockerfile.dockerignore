@@ -1,0 +1,25 @@
+# Build context for deploy/docker/worker.Dockerfile (BuildKit reads this file for that Dockerfile).
+# The model pair under ./model stays in; local data, results, environments and caches stay out.
+.git
+**/.git
+.data
+data
+docs
+apps
+3d
+.venv
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+.dvc
+# Secrets and local tool state never enter the image (AGENTS.md); .env.example is a template.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+.claude
+.playwright*
+*.pem

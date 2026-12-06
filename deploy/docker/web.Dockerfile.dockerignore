@@ -1,0 +1,25 @@
+# Build context for deploy/docker/web.Dockerfile (BuildKit reads this file for that Dockerfile).
+.git
+**/.git
+.data
+data
+docs
+services
+pipelines
+deploy
+3d
+.venv
+**/.venv
+**/node_modules
+**/.next
+**/__pycache__
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+.claude
+.playwright*
+**/playwright-report
+**/test-results
+*.pem

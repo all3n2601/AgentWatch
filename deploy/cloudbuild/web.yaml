@@ -1,0 +1,13 @@
+# Builds the web image for linux/amd64.
+#   gcloud builds submit --config deploy/cloudbuild/web.yaml \
+#     --substitutions=_IMAGE=us-central1-docker.pkg.dev/<project>/agentwatch-images/web .
+substitutions:
+  _IMAGE: ""
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"]
+    args: ["build", "-f", "deploy/docker/web.Dockerfile", "-t", "$_IMAGE:$BUILD_ID", "-t", "$_IMAGE:latest", "."]
+images: ["$_IMAGE:$BUILD_ID", "$_IMAGE:latest"]
+options:
+  logging: CLOUD_LOGGING_ONLY
