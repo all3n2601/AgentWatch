@@ -129,7 +129,7 @@ keeps the deviation in the attempt notes.
 
 Written on 2026-12-05 (12:47 to 12:52 UTC, commits `4c01cd9`, `f6f52f2` and `05575a9`), after
 review and after the v2 measurements. v2 was measured on 2026-12-04, 23:14 to 23:25 UTC. Its
-results, with the full attempt record, were committed and accepted by Benoy on PR #132 in
+results, with the full attempt record, were committed, and proposed for acceptance by Benoy, on PR #132 in
 `01d4071` (2026-12-04, 23:32 UTC). So every clarification in this section was written after
 those results were seen; the sections below say which ones. They add detail and loosen nothing:
 the budget, decision rule, CV limit, coverage limits, 30-pair rule, attempt limits and

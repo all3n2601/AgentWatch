@@ -114,7 +114,13 @@ def test_labeled_steps_get_features_from_their_own_replay(tmp_path, config):
     directory = experiment(tmp_path)
     rows, rejections = experiment_rows(directory, config)
 
-    assert rows and all(r["feature_version"] == "step-features-v2" for r in rows)
+    assert rows and all(r["feature_version"] == "step-features-v3" for r in rows)
+    # These replays carry no model server readings: the step-features-v3 columns stay null.
+    assert all(
+        r["model_server_psi_stall_fraction"] is None
+        and r["model_server_psi_full_stall_fraction"] is None
+        for r in rows
+    )
     assert {r["kind"] for r in rows} == {"agent_replay"}
     assert [(r["replay_index"], r["step_id"]) for r in rows] == [
         (index, step_id) for index in LABELED_REPLAYS for step_id in LEAF_STEPS
@@ -303,7 +309,7 @@ def test_an_overflowing_counter_rejects_only_the_step_it_brackets(tmp_path, conf
     (rejection,) = rejections["replay_features"]
     assert rejection.origin == origin(CONTENDED, "tool-call-1")
     assert rejection.reason.startswith("feature_row_missing:")
-    assert "step-features-v2 validation" in rejection.reason
+    assert "step-features-v3 validation" in rejection.reason
 
 
 def test_swapped_journals_never_attribute_features_to_the_wrong_replay(tmp_path, config):

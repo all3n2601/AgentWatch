@@ -41,13 +41,17 @@ class ModelIdentityView(ResponseModel):
 class ModelStatusView(ResponseModel):
     """The serving model's status. `identity` is set whenever a pair was loaded, refused ones
     included; `not_promoted` is None when none was. `serving_key` identifies the rules version
-    and model configuration that rows written now carry."""
+    and model configuration that rows written now carry, and `feature_version` the feature
+    definition they are computed with: the served pair's, or step-features-v2 when none is
+    served. A worker from before step-features-v3 omits `feature_version`; absent or None means
+    step-features-v2."""
 
     state: ModelState
     reason: str | None
     identity: ModelIdentityView | None
     not_promoted: bool | None
     serving_key: str
+    feature_version: str | None = None
 
 
 # A terminal step state; only `completed` steps are scored by the model.
@@ -97,10 +101,12 @@ class AttributionRecord(ResponseModel):
     """One terminal step's attribution record, as the worker built and stored it.
 
     `feature_row` is the stored FeatureRow of `feature_version` (docs/step-features.md) and is
-    left untyped here: `step-features-v2` (`agentwatch_features.FeatureRowV2`) since steps-v1.4,
-    `step-features-v1` in rows stored before. `missing_inputs` lists the model inputs passed as
-    missing (NaN, never 0). A record attributes the resource a step likely waited on; it does
-    not establish a cause.
+    left untyped here: `step-features-v3` (`agentwatch_features.FeatureRowV3`) when the served
+    pair was trained on steps-v1.5 or no pair is served, `step-features-v2`
+    (`agentwatch_features.FeatureRowV2`) when it was trained on steps-v1.4, and
+    `step-features-v1` in rows stored before steps-v1.4. `missing_inputs` lists the model inputs
+    passed as missing (NaN, never 0). A record attributes the resource a step likely waited on;
+    it does not establish a cause.
     """
 
     run_id: UUID

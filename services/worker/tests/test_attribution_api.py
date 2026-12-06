@@ -476,6 +476,22 @@ def test_published_attribution_contracts_match_router() -> None:
     }
 
 
+def test_a_model_status_without_a_feature_version_parses_as_an_older_workers() -> None:
+    # A worker from before step-features-v3 omits the field; absent or null means v2.
+    older = {
+        "state": "not_configured",
+        "reason": None,
+        "identity": None,
+        "not_promoted": None,
+        "serving_key": "a" * 64,
+    }
+    assert ModelStatusView.model_validate(older).feature_version is None
+    assert ModelStatusView.model_validate(older | {"feature_version": None}).feature_version is None
+    schema = attribution_openapi_document()["components"]["schemas"]["ModelStatusView"]
+    assert "feature_version" in schema["properties"]
+    assert "feature_version" not in schema["required"]
+
+
 def test_attribution_typescript_declares_only_new_schemas() -> None:
     text = attribution_typescript_document(attribution_openapi_document(), openapi_document())
     assert "export interface AttributionPage {" in text

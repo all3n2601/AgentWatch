@@ -89,7 +89,7 @@ def test_the_launch_arguments_are_parsed_from_the_container(style):
     assert launch["running"] is True and launch["executable"] == "docker"
     # Bounded, list arguments, never a shell.
     ((command, kwargs),) = calls
-    assert command == ["docker", "inspect", "--type", "container", DEFAULT_VLLM_CONTAINER]
+    assert command == ["docker", "inspect", "--type", "container", "--", DEFAULT_VLLM_CONTAINER]
     assert kwargs["timeout"] == DOCKER_INSPECT_TIMEOUT_SECONDS
     assert kwargs.get("shell", False) is False
     assert kwargs["check"] is True

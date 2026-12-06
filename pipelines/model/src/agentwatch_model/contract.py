@@ -47,6 +47,9 @@ class Contract:
     # Declared, not enforced by any check: reports carry it beside the recorded evaluations of
     # their test tasks (`test_split_uses`).
     max_promotion_evaluations_per_test_split: int
+    # eval-contract-v7 [reported]: report cpu_sandbox recall with and without a measured model
+    # server reading. Never a gate; False for contracts that do not declare it.
+    cpu_sandbox_recall_by_model_server_reading: bool = False
 
 
 def section(parsed: dict, name: str) -> dict:
@@ -129,6 +132,30 @@ def classes(parsed: dict) -> tuple[str, ...]:
     return tuple(value)
 
 
+# Every [reported] flag a contract may declare; a misspelled flag must fail, not read as false.
+REPORTED_FLAGS = frozenset({"cpu_sandbox_recall_by_model_server_reading"})
+
+
+def reported_flag(parsed: dict, key: str) -> bool:
+    """A [reported] flag; False when the contract has no [reported] table or no such key.
+
+    Any key in [reported] other than `REPORTED_FLAGS` is rejected.
+    """
+    table = parsed.get("reported", {})
+    if not isinstance(table, dict):
+        raise ContractError("Evaluation contract [reported] must be a table")
+    unknown = sorted(set(table) - REPORTED_FLAGS)
+    if unknown:
+        raise ContractError(
+            f"Evaluation contract [reported] has unknown keys {unknown}; "
+            f"use only {sorted(REPORTED_FLAGS)}"
+        )
+    value = table.get(key, False)
+    if not isinstance(value, bool):
+        raise ContractError(f"Evaluation contract [reported] {key} must be true or false")
+    return value
+
+
 def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
     parsed = tomllib.loads(path.read_text())
     for key in ("version", "status"):
@@ -162,5 +189,8 @@ def load_contract(path: Path = DEFAULT_CONTRACT) -> Contract:
         ),
         max_promotion_evaluations_per_test_split=positive_count(
             parsed, "promotion", "max_promotion_evaluations_per_test_split"
+        ),
+        cpu_sandbox_recall_by_model_server_reading=reported_flag(
+            parsed, "cpu_sandbox_recall_by_model_server_reading"
         ),
     )

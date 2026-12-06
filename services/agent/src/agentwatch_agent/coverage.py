@@ -1,6 +1,6 @@
 """Report how one run's resource samples cover its steps, from what the runner journaled.
 
-This is producer-side evidence for checking sampling (method `coverage-v6`), not the
+This is producer-side evidence for checking sampling (method `coverage-v7`), not the
 service's window join (B02). It reads `live-journal.jsonl` and `agent-evidence.json` and
 applies the live contracts' rules:
 
@@ -35,6 +35,16 @@ which keys the evidence holds: `expected` from agent-runner-v5 (a run that faile
 sampler was built still has none), `not_expected` for earlier runners, which took none, and
 `unknown` when no runner version is recorded.
 
+From agent-runner-v6 (ADR 0022), a run with a cgroup reader configured also reads the model
+server container's cgroup PSI totals just before and just after every model call. Those
+readings are not sampling rounds: they are left out of `sampling`, the cadence limits and every
+step window, and each model call reports them under `model_server_cpu`, matched by the exact
+ticks its evidence records (`model_calls[].model_server_cpu`): each metric's availability at
+both edges, its increase when both were measured and the counter did not decrease, and its
+stall fraction (increase over the ticks' span, in microseconds), or the reason it is null: an
+unmeasured reading or read duration, a reset, reads longer together than 10% of the span, or a
+fraction above 1.05 (`model_server_cgroup.stall_fraction`, ADR 0022).
+
 Each executed step also reports its queue (submission to start, runner side), split into the
 runner-process admission wait (O03, from the run's admission evidence on the same clock) and
 the remaining dispatch, apart from service time where one was measured: Ollama's reported
@@ -55,16 +65,24 @@ from agentwatch_sdk.live import ResourceSample, StepEvent
 from pydantic import ValidationError
 
 from agentwatch_agent.admission import ADMITTED_TOOLS
+from agentwatch_agent.model_server_cgroup import (
+    MODEL_CALL_COUNTER_METRICS,
+    MODEL_CALL_METRIC_NAMES,
+    READ_SECONDS_METRIC,
+    stall_fraction,
+)
 from agentwatch_agent.resources import COUNTER_METRICS, interval_summary
 from agentwatch_agent.sampling_limits import judge_sampling, short_steps
 from agentwatch_agent.service_probes import SERVICE_COUNTER_METRICS
 
-# v6 excludes each sampler's final round (agent-runner-v5) from the interval statistics and
-# reports it; v5 judges the run's sampling against the declared coverage limits (A07) and
-# counts short steps; v4 splits each step's queue into admission wait and dispatch (O03); v3 lists `sampling` and
-# `context` as entries carrying their full identity, and v2 keyed them by resource ID alone.
+# v7 keeps the model-call bracket readings (agent-runner-v6) out of the sampling cadence and
+# step windows and reports them per model call; v6 excludes each sampler's final round
+# (agent-runner-v5) from the interval statistics and reports it; v5 judges the run's sampling
+# against the declared coverage limits (A07) and counts short steps; v4 splits each step's
+# queue into admission wait and dispatch (O03); v3 lists `sampling` and `context` as entries
+# carrying their full identity, and v2 keyed them by resource ID alone.
 # The method names the output shape, so recorded documents stay readable.
-COVERAGE_METHOD = "coverage-v6"
+COVERAGE_METHOD = "coverage-v7"
 SAMPLING_SUMMARIES = ("resource_sampling", "service_sampling")
 RUNNER_VERSION_PATTERN = re.compile(r"agent-runner-v(\d+)")
 # The first runner whose samplers take a final round when they stop.
@@ -172,6 +190,87 @@ def _final_round_ticks(evidence: dict) -> set[FinalTick]:
             if all(isinstance(value, str) for value in identity) and type(tick) is int:
                 ticks.add((*identity, tick))
     return ticks
+
+
+BracketKey = tuple[str, str, str, int]  # (resource_id, service_id, clock_id, tick_ns)
+
+
+def _bracket_ticks(evidence: dict) -> tuple[str, dict[str, tuple[int | None, int | None]]]:
+    """Whether model-call readings were configured, and each call's start and end ticks."""
+    summary = evidence.get("model_server_cpu")
+    if not isinstance(summary, dict):
+        return "not_recorded", {}
+    if summary.get("status") != "configured":
+        return "not_configured", {}
+    ticks = {}
+    for call in evidence.get("model_calls") or []:
+        edges = call.get("model_server_cpu") if isinstance(call, dict) else None
+        if not isinstance(edges, dict) or not isinstance(call.get("step_id"), str):
+            continue
+        ticks[call["step_id"]] = tuple(
+            edge.get("tick_ns")
+            if isinstance(edge, dict) and type(edge.get("tick_ns")) is int
+            else None
+            for edge in (edges.get("start"), edges.get("end"))
+        )
+    return "configured", ticks
+
+
+def _model_server_cpu(
+    event: dict,
+    status: str,
+    ticks: dict[str, tuple[int | None, int | None]],
+    readings: dict[BracketKey, dict[str, dict]],
+) -> dict | None:
+    """The model server cgroup readings at one model call's edges, as its evidence names them."""
+    if event["step_type"] != "model_call":
+        return None
+    if status != "configured":
+        return {"status": status}
+    start_tick, end_tick = ticks.get(event["step_id"], (None, None))
+    target = (event.get("resource_id"), event.get("service_id"), event["clock_id"])
+    start = readings.get((*target, start_tick), {}) if start_tick is not None else {}
+    end = readings.get((*target, end_tick), {}) if end_tick is not None else {}
+    if not start:
+        # The call never started, or its start reading is not in the journal.
+        return {"status": "missing", "start_tick_ns": start_tick, "end_tick_ns": end_tick}
+    span_ns = end_tick - start_tick if end and end_tick is not None else None
+    reads = tuple(_measured(edge.get(READ_SECONDS_METRIC[0])) for edge in (start, end))
+    metrics = {}
+    for metric, _unit in MODEL_CALL_COUNTER_METRICS:
+        first, last = start.get(metric), end.get(metric)
+        values = (_measured(first), _measured(last))
+        increase = fraction = None
+        if not end:
+            reason = "no end reading"
+        elif None in values:
+            reason = "an edge reading was not measured"
+        elif None in reads:
+            reason = "an edge read's duration was not measured"
+        else:
+            fraction, increase, reason = stall_fraction(*values, span_ns, reads)
+        metrics[metric] = {
+            "start_availability": first["availability"] if first else None,
+            "end_availability": last["availability"] if last else None,
+            "increase_usec": increase,
+            "stall_fraction": fraction,
+            "stall_fraction_null_reason": reason,
+        }
+    return {
+        # No end reading: a call ended by cancellation is closed after the run stops.
+        "status": "present" if end else "incomplete",
+        "start_tick_ns": start_tick,
+        "end_tick_ns": end_tick if end else None,
+        "span_seconds": span_ns / 1e9 if span_ns is not None else None,
+        "read_seconds": {"start": reads[0], "end": reads[1]},
+        "metrics": metrics,
+    }
+
+
+def _measured(reading: dict | None) -> float | None:
+    if reading is None or reading.get("availability") != "measured":
+        return None
+    return reading["value"]
 
 
 def _final_round_expectation(evidence: dict) -> str:
@@ -389,6 +488,7 @@ def _step_coverage(
     declared: float,
     call_timing: dict | None,
     admissions: Admissions,
+    model_server_cpu: dict | None,
 ) -> dict:
     started, finished = event.get("started_tick_ns"), event.get("finished_tick_ns")
     base = {
@@ -397,6 +497,8 @@ def _step_coverage(
         "state": event["state"],
         "resource_id": event.get("resource_id"),
     }
+    if model_server_cpu is not None:
+        base["model_server_cpu"] = model_server_cpu
     if started is None or finished is None:
         return base | {"window": None, "status": "missing", "own": {"status": "missing"}}
     # Integer nanoseconds: float floor division would expect 2 rounds in 0.3 s at 0.1 s.
@@ -463,10 +565,22 @@ def coverage_report(run_dir: Path) -> dict:
     records = [record for record in records if record["clock_id"] in clocks]
 
     rounds: dict[Target, Rounds] = defaultdict(lambda: defaultdict(list))
+    # Model-call bracket readings (agent-runner-v6) are not rounds of any sampler.
+    brackets: dict[BracketKey, dict[str, dict]] = defaultdict(dict)
     for record in records:
-        if record.get("record_type") == "resource_sample":
-            target = (record["resource_id"], record["service_id"])
-            rounds[target][(record["clock_id"], record["tick_ns"])].append(record)
+        if record.get("record_type") != "resource_sample":
+            continue
+        if record["metric"] in MODEL_CALL_METRIC_NAMES:
+            key = (
+                record["resource_id"],
+                record["service_id"],
+                record["clock_id"],
+                record["tick_ns"],
+            )
+            brackets[key][record["metric"]] = record
+            continue
+        target = (record["resource_id"], record["service_id"])
+        rounds[target][(record["clock_id"], record["tick_ns"])].append(record)
     # Scope describes what the resource measures, so every service of a resource shares it.
     # These are also the resources the run configured for sampling: one without any sample
     # makes the coverage verdict `not_met`.
@@ -496,8 +610,17 @@ def coverage_report(run_dir: Path) -> dict:
             )
     timings = _call_timings(evidence)
     admissions = Admissions(evidence)
+    bracket_status, bracket_ticks = _bracket_ticks(evidence)
     steps = [
-        _step_coverage(event, rounds, scopes, declared, timings.get(event["step_id"]), admissions)
+        _step_coverage(
+            event,
+            rounds,
+            scopes,
+            declared,
+            timings.get(event["step_id"]),
+            admissions,
+            _model_server_cpu(event, bracket_status, bracket_ticks, brackets),
+        )
         for event in sorted(_latest_events(records).values(), key=lambda e: e["submitted_tick_ns"])
     ]
     return {
@@ -515,6 +638,7 @@ def coverage_report(run_dir: Path) -> dict:
         ],
         "sampling": sampling,
         "final_round_evidence": _final_round_expectation(evidence),
+        "model_call_readings": bracket_status,
         "sampling_limits": judge_sampling(
             sampling, declared, set(scopes) - {entry["resource_id"] for entry in sampling}
         ),

@@ -192,6 +192,38 @@ def slices(contract: Contract, scored: Scored, scorable: Scored) -> dict:
     }
 
 
+# eval-contract-v7 [reported] (ADR 0022): the input whose presence splits the recall below.
+MODEL_SERVER_READING = "model_server_psi_stall_fraction"
+CPU_SANDBOX = "cpu_sandbox"
+
+
+def cpu_sandbox_recall_by_reading(scorable: Scored) -> dict:
+    """Report-only: cpu_sandbox recall on single-class test steps, with and without a measured
+    model server reading.
+
+    A step labeled cpu_sandbox is recalled when its kept prediction names cpu_sandbox; an
+    abstention is a miss. A row without the column (a release before steps-v1.5) has no
+    reading. Never a gate: it shows whether the input helps where it exists.
+    """
+    kept = scorable.abstained_predictions()
+    groups: dict[str, list[bool]] = {"with_reading": [], "without_reading": []}
+    for row, prediction in zip(scorable.rows, kept, strict=True):
+        if is_mixed(row) or row["label_resource"] != CPU_SANDBOX:
+            continue
+        key = "with_reading" if row.get(MODEL_SERVER_READING) is not None else "without_reading"
+        groups[key].append(prediction == CPU_SANDBOX)
+    return {
+        "status": "report_only",
+        "class": CPU_SANDBOX,
+        "reading": MODEL_SERVER_READING,
+        "scope": "single-class test steps labeled cpu_sandbox; abstentions count as misses",
+        **{
+            key: {"steps": len(hits), "recalled": sum(hits), "recall": share(sum(hits), len(hits))}
+            for key, hits in groups.items()
+        },
+    }
+
+
 def below_minimum_reason(below: list[str]) -> str:
     return f"Classes below the contract's minimum test steps: {', '.join(below)}"
 
@@ -398,6 +430,13 @@ def build_calibration_report(
             "rules": {"macro_f1": {"all_classes": rules_macro, "defined_classes": macro_f1(rules)}},
             "calibration": metrics,
             "slices": slices(contract, full, scorable),
+            **(
+                {"reported": {"cpu_sandbox_recall_by_model_server_reading": (
+                    cpu_sandbox_recall_by_reading(scorable)
+                )}}
+                if contract.cpu_sandbox_recall_by_model_server_reading
+                else {}
+            ),
         },
         "gates": gates,
         "summary": summary(gates),

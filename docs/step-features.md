@@ -10,7 +10,8 @@ model results is B03.
 | --- | --- | --- | --- | --- |
 | `steps-v1.2` | `agentwatch_features.legacy` | Completed-run sampler rows | Submission to finish, both inclusive | `pipelines/data` flattening; CPU and coding rows of released datasets |
 | `step-features-v1` | `agentwatch_features.live` | Applied live StepEvents and ResourceSamples | `[started_tick_ns, finished_tick_ns)` in the step's clock domain | Agent replay rows of `steps-v1.3` (D03 dataset v1 to v3); worker serving until `step-features-v2` |
-| `step-features-v2` | `agentwatch_features.live_v2` | As `step-features-v1` | v1's window, plus each counter's readings bracketing it | Worker join (`agentwatch_worker.live_features`); B03 serving; agent replay rows of `steps-v1.4`; held-out sweep rows |
+| `step-features-v2` | `agentwatch_features.live_v2` | As `step-features-v1` | v1's window, plus each counter's readings bracketing it | Worker join (`agentwatch_worker.live_features`); B03 serving for 18-input pairs, and the rows written when no pair is served; agent replay rows of `steps-v1.4`; held-out sweep rows |
+| `step-features-v3` | `agentwatch_features.live_v3` | As `step-features-v1` | v2's, plus the model server cgroup readings at each model call's edges | Agent replay rows of `steps-v1.5` (`split-v7`, `eval-contract-v7`); worker join and B03 serving for 20-input pairs; held-out sweep rows ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) |
 
 `steps-v1.2` definitions are unchanged; see the [data card](data-card.md). The two versions use
 different windows and inputs, so their values are not interchangeable. `step-features-v1` has
@@ -38,6 +39,21 @@ features from the readings that bracket each step (see
 [Counter brackets](#counter-brackets-step-features-v2)). A `steps-v1.4` release carries them in
 four appended FEATURE columns; its replay rows are `step-features-v2` and its run rows leave the
 four null. No `steps-v1.4` release has been built yet (2026-12-04).
+
+**`step-features-v3` ([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).** Every
+`step-features-v2` feature, computed by the v2 code and unchanged, then two model server stall
+features for model calls (see [Model server brackets](#model-server-brackets-step-features-v3)).
+A `steps-v1.5` release carries them in two appended nullable FEATURE columns (0 to 1.05); its
+replay rows are `step-features-v3`, and run rows, steps that are not model calls and replays
+recorded before `agent-runner-v6` or without the reader leave the two null. `split-v7`
+(`split-assignment-v7.toml`, `eval-contract-v7`) is `split-v6` with `feature_versions =
+["step-features-v3"]`. The model pipeline trains these 20 inputs (`MODEL_INPUTS_V3`) unless
+`AGENTWATCH_MODEL_FEATURE_VERSION` names `step-features-v2` (18 inputs). The worker computes and
+stores rows of the served pair's feature version, `step-features-v2` when no pair is served (the
+rules read no v3 input), and keeps serving 18-input pairs with `step-features-v2` rows
+([serving contract](model-serving-contract.md)). The first `steps-v1.5` release,
+`steps-v1.5+6e19097f890b` (2026-12-05), passed the TFDV gate, and its schema
+(`steps-v1.5.pbtxt`) was re-frozen from that release.
 
 ## Using it
 
@@ -171,6 +187,45 @@ interval, wait until the run closes. A step stored after the limit keeps its cou
 even if the reading arrives later; offline, the whole journal would give it a bracket, so live
 and training rows can differ for such a step.
 
+## Model server brackets (`step-features-v3`)
+
+`agentwatch_features.live_v3` reads two cumulative counters that `agent-runner-v6` records,
+with a cgroup reader configured, just before each model call starts and just after it ends, on
+the call's own inference resource: `inference.server_cgroup.cpu.psi.some.total_usec.v1` and
+`inference.server_cgroup.cpu.psi.full.total_usec.v1`, the PSI `some` and `full` totals of the
+model server container's own cgroup, in microseconds. During a model call the runner's cgroup
+is idle, so v2's counters cannot see the server waiting for CPU; these can.
+
+| Feature | Unit | Definition |
+| --- | --- | --- |
+| `model_server_psi_stall_fraction` | ratio | Model server cgroup PSI `some` gain ÷ the call's bracket length in µs |
+| `model_server_psi_full_stall_fraction` | ratio | The same for the `full` total |
+
+For each metric, the bracket is found with v2's rule (`bracket_stream`), but only among
+readings of the step's own resource, service and clock, and then tied to this call: the start
+reading must not precede the step's submission, and neither reading may be more than 1 s
+(`MAX_EDGE_GAP_NS`) from the edge it bounds. Each reading's tick is its read's midpoint, and
+the runner records the read's duration (`inference.server_cgroup.read_seconds.v1`) at the same
+tick. Declared before any reading was recorded (ADR 0022): both durations must be measured and
+together at most 10% of the bracket span (`MAX_READ_SHARE_OF_SPAN`), and a fraction above 1.05
+(`1 + STALL_FRACTION_TOLERANCE`) is null rather than kept. A value is null, never zero, for every step that is
+not a model call, for model calls in journals without these readings (every run before
+`agent-runner-v6`, and runs without a reader), and when a bracketing reading is absent, not
+measured (an unreachable reader, a container restarted during the call, a kernel without
+`full`), decreasing, too far from its edge, read too slowly against the span, or the bracket
+has zero length. So every step with a v2 row has a v3 row. Values are finite, at least 0 and at
+most 1.05; a measured zero gain stays `0.0`. A row carries no reason for a null; the agent's
+coverage report does.
+
+`FeatureRowV3` keeps every v2 envelope field and meaning and adds `model_server_sample_ids`:
+the start and end reading of each model server feature with a value, in the metric order above,
+then the reads' durations they used.
+It rejects these features on any step other than an executed model call, and a feature without
+its two readings. `compute_feature_rows_v3` lists a model call whose end reading has not
+arrived in `open_bracket_step_ids`, beside v2's waiting steps (a call that never started never
+waits); a call ended by cancellation
+never gets one, so a live scorer would wait for it until the run closes.
+
 ## Verification and limitations
 
 - `packages/features/tests/test_live_features.py`: 55 synthetic, test-only cases for measured
@@ -185,6 +240,13 @@ and training rows can differ for such a step.
   several clocks, ambiguous sources, envelope validation, v1 values equal to the v1 rows, and
   the bounded wait for a closing reading (a stopped stream, an ambiguous stream, no interval);
   `fixtures/step-features-v1-golden.json` freezes v1 output written before v2 existed.
+- `packages/features/tests/test_live_features_v3.py`: synthetic cases for a model call's own
+  edge readings, journals without them (rows with null inputs), other step types, readings of
+  another call or too far from an edge, unmeasured and `full`-less readings, resets, measured
+  zero, other clocks and servers, waiting calls, row validation, v2 values equal to the v2 rows,
+  and v2 rows unchanged by the readings. `tests/contract/test_model_server_cpu_features.py`
+  runs the agent runner with test doubles and a fake reader and computes v3 rows from its
+  journal. No real journal with these readings exists yet (2026-12-05).
 - 2026-12-04, read-only on the recorded replay evidence (756 journals, 8,568 steps): every v1
   value of the v2 rows equals `step-features-v1`'s; the counter features are present on 3,547
   of 3,780 model calls, all 756 retrievals and 2,044 of 3,276 tool steps (504 never started, 728

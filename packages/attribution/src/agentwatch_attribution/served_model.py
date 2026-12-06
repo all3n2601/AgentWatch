@@ -3,7 +3,9 @@
 docs/model-serving-contract.md ("Artifacts") lists the checks: both model files hash to the
 `model_files` SHA-256 values in preprocessing.json and in calibration.json, the training
 versions agree, both files are `evaluated`, the calibration is `fitted`, the feature list is
-MODEL_INPUTS, and the probability columns equal the class order in both files. Any failure
+exactly one served feature version's inputs (`INPUTS_BY_FEATURE_VERSION`: the 18 of
+step-features-v2 or the 20 of step-features-v3), and the probability columns equal the class
+order in both files. Any failure
 raises ServedModelError naming the failed check, the file and the field.
 
 Each file is read once, at load: the hashes are of the bytes that are then parsed or loaded, so
@@ -28,7 +30,11 @@ import numpy as np
 
 from agentwatch_attribution.calibration import scale
 from agentwatch_attribution.classes import is_number
-from agentwatch_attribution.inputs import MODEL_INPUTS, feature_matrix
+from agentwatch_attribution.inputs import (
+    INPUTS_BY_FEATURE_VERSION,
+    feature_matrix,
+    feature_version_of,
+)
 
 if TYPE_CHECKING:
     import lightgbm
@@ -97,20 +103,28 @@ class ModelPrediction:
 
 @dataclass(frozen=True, eq=False)
 class ServedModel:
-    """A checked pair: both boosters, their identity and the excess-fraction clip range."""
+    """A checked pair: both boosters, their identity, the excess-fraction clip range, and the
+    feature version whose rows it scores with its input list.
+
+    The feature version is not part of `identity`: it follows from the checked files, and
+    keeping it out leaves the identity (and so the worker's serving key) of an 18-input pair
+    what it was before step-features-v3 existed.
+    """
 
     identity: ModelIdentity
     classifier: "lightgbm.Booster"
     regressor: "lightgbm.Booster"
     excess_fraction_low: float
     excess_fraction_high: float
+    feature_version: str = "step-features-v2"
+    inputs: tuple[str, ...] = INPUTS_BY_FEATURE_VERSION["step-features-v2"]
 
     def predict(self, rows: Sequence[Mapping[str, object]]) -> list[ModelPrediction]:
         """One prediction per row; a missing reading (None) reaches the models as NaN, and a
-        row lacking a MODEL_INPUTS column raises FeatureError."""
+        row lacking one of the pair's inputs raises FeatureError."""
         if not rows:
             return []
-        features = feature_matrix(rows)
+        features = feature_matrix(rows, self.inputs)
         # No num_iteration: a booster loaded from text has no best iteration, so every tree is
         # used, and M03 saved only the trees up to its best iteration.
         raw = np.asarray(self.classifier.predict(features), dtype=np.float64)
@@ -258,19 +272,21 @@ def import_lightgbm() -> ModuleType:
     return lightgbm
 
 
-def load_booster(library: ModuleType, model: Artifact, classes: int) -> "lightgbm.Booster":
-    """The booster from the hashed bytes, refused unless it takes MODEL_INPUTS and has one
-    output per class."""
+def load_booster(
+    library: ModuleType, model: Artifact, classes: int, inputs: tuple[str, ...]
+) -> "lightgbm.Booster":
+    """The booster from the hashed bytes, refused unless it takes `inputs` and has one output
+    per class."""
     try:
         booster = library.Booster(model_str=model.content.decode("utf-8"))
     # ValueError covers text that is not UTF-8 and a malformed `pandas_categorical:` last line,
     # which LightGBM parses with json.loads and so fails as a JSONDecodeError.
     except (ValueError, library.basic.LightGBMError) as error:
         raise ServedModelError("model_load_failed", f"Cannot load {model.path}: {error}") from error
-    if booster.num_feature() != len(MODEL_INPUTS):
+    if booster.num_feature() != len(inputs):
         raise ServedModelError(
             "model_load_failed",
-            f"{model.path} takes {booster.num_feature()} features, expected {len(MODEL_INPUTS)}",
+            f"{model.path} takes {booster.num_feature()} features, expected {len(inputs)}",
         )
     if booster.num_model_per_iteration() != classes:
         raise ServedModelError(
@@ -306,11 +322,18 @@ def load_served_model(candidates_dir: Path, calibration_dir: Path) -> ServedMode
     calibration_version = text_field(calibration, "version", cal_path)
 
     features = field(preprocessing, "features", where=pre_path)
-    if features != list(MODEL_INPUTS):
+    feature_version = (
+        feature_version_of(features)
+        if isinstance(features, list) and all(isinstance(name, str) for name in features)
+        else None
+    )
+    if feature_version is None:
+        served = {version: list(names) for version, names in INPUTS_BY_FEATURE_VERSION.items()}
         raise ServedModelError(
             "features_mismatch",
-            f"{pre_path} features {features!r} do not equal MODEL_INPUTS {list(MODEL_INPUTS)!r}",
+            f"{pre_path} features {features!r} equal no served feature version's inputs {served!r}",
         )
+    inputs = INPUTS_BY_FEATURE_VERSION[feature_version]
     classes = class_order(preprocessing, pre_path)
     columns = field(preprocessing, "probability_columns", where=pre_path)
     if columns != list(classes):
@@ -346,8 +369,8 @@ def load_served_model(candidates_dir: Path, calibration_dir: Path) -> ServedMode
     for key, model in models.items():
         require_model_hash(model, key, preprocessing, pre_path)
         require_model_hash(model, key, calibration, cal_path)
-    classifier = load_booster(library, models["classifier"], len(classes))
-    regressor = load_booster(library, models["regressor"], 1)
+    classifier = load_booster(library, models["classifier"], len(classes), inputs)
+    regressor = load_booster(library, models["regressor"], 1, inputs)
 
     identity = ModelIdentity(
         training_version=training_version,
@@ -361,4 +384,6 @@ def load_served_model(candidates_dir: Path, calibration_dir: Path) -> ServedMode
         class_order=classes,
         blocks_promotion=blocks_promotion,
     )
-    return ServedModel(identity, classifier, regressor, clip_low, clip_high)
+    return ServedModel(
+        identity, classifier, regressor, clip_low, clip_high, feature_version, inputs
+    )

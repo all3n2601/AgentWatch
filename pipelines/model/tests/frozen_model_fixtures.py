@@ -4,8 +4,8 @@ Everything here is made up: a small LightGBM candidate trained on training_fixtu
 reports and a calibration written to match it. It is not recorded evidence and is never a
 substitute for the files `make train-candidates` and `make calibrate` write.
 
-By default the pair is trained on the current 18 inputs (`step-features-v2`), as
-`make train-candidates` trains. `write_frozen_pair(..., feature_version="step-features-v1")`
+By default the pair is trained on the current inputs (FEATURES: the 20 of `step-features-v3`
+unless the environment names an earlier version), as `make train-candidates` trains. `write_frozen_pair(..., feature_version="step-features-v1")`
 instead writes a pair shaped like the real frozen one: a classifier trained on the 14
 `step-features-v1` inputs, with validation and test rows that have no step-features-v2 column,
 as dataset v1's rows have none.
@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from agentwatch_attribution.inputs import feature_version_of
 from agentwatch_data.files import file_sha256, json_text
-from agentwatch_features import FEATURE_VERSION_V2
 from agentwatch_model.calibration import scale
 from agentwatch_model.candidates import (
     DEFAULT_TRAINING,
@@ -27,7 +27,7 @@ from agentwatch_model.candidates import (
     load_training_config,
     predict,
 )
-from agentwatch_model.features import INPUTS_BY_FEATURE_VERSION, feature_matrix
+from agentwatch_model.features import FEATURES, INPUTS_BY_FEATURE_VERSION, feature_matrix
 from agentwatch_model.held_out_model import FrozenVersions
 from agentwatch_model.metrics import CLASSES
 from agentwatch_model.rule_baseline import split_identity
@@ -137,7 +137,7 @@ def calibrated_records(
 
 def without_columns(rows: list[dict], inputs: tuple[str, ...]) -> list[dict]:
     """The rows with only the given feature columns, as a release of that definition holds."""
-    dropped = set(INPUTS_BY_FEATURE_VERSION[FEATURE_VERSION_V2]) - set(inputs)
+    dropped = set(FEATURES) - set(inputs)
     return [{key: value for key, value in row.items() if key not in dropped} for row in rows]
 
 
@@ -158,8 +158,11 @@ def fit_v1_classifier(train: list[dict], inputs: tuple[str, ...], path: Path):
     return lightgbm.Booster(model_file=str(path)), class_order
 
 
+CURRENT_FEATURE_VERSION = feature_version_of(FEATURES)
+
+
 def write_frozen_pair(
-    directory: Path, split: Path, feature_version: str = FEATURE_VERSION_V2
+    directory: Path, split: Path, feature_version: str = CURRENT_FEATURE_VERSION
 ) -> FrozenPair:
     """Write a matching candidates folder and calibration folder under directory.
 
@@ -176,7 +179,7 @@ def write_frozen_pair(
         for rows in (dataset(30, "train"), dataset(8, "valid"), dataset(4, "test"))
     )
     training_version = load_training_config(FROZEN_TRAINING).version
-    if feature_version == FEATURE_VERSION_V2:
+    if inputs == FEATURES:
         candidate = fit_candidate(train, validation, load_training_config(FROZEN_TRAINING))
         hashes = save_models(candidate, candidates_dir)
         class_order = candidate.class_order

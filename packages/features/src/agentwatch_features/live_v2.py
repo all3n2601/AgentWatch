@@ -195,23 +195,36 @@ class CounterIndex:
         key = (clock_id, metric)
         if key not in self.streams:
             return None
-        ticks, stream = self.ticks[key], self.streams[key]
-        before = bisect_right(ticks, started_tick_ns) - 1
-        after = bisect_left(ticks, finished_tick_ns)
-        if before < 0 or after == len(ticks):
-            return None
-        readings = stream[before : after + 1]
-        values = [
-            reading.value
-            for reading in readings
-            if reading.availability == "measured" and reading.value is not None
-        ]
-        if len(values) != len(readings):
-            return None
-        if any(later < earlier for earlier, later in pairwise(values)):
-            return None
-        bracket = CounterBracket(readings[0], readings[-1], values[-1] - values[0])
-        return bracket if bracket.window_ns > 0 else None
+        return bracket_stream(self.ticks[key], self.streams[key], started_tick_ns, finished_tick_ns)
+
+
+def bracket_stream(
+    ticks: list[int],
+    stream: list[ResourceSampleFields],
+    started_tick_ns: int,
+    finished_tick_ns: int,
+) -> CounterBracket | None:
+    """The bracket of `[started, finished]` in one counter's readings, sorted by unique tick.
+
+    The latest reading at or before the start and the earliest at or after the finish, with
+    the null rules of `CounterIndex.bracket`.
+    """
+    before = bisect_right(ticks, started_tick_ns) - 1
+    after = bisect_left(ticks, finished_tick_ns)
+    if before < 0 or after == len(ticks):
+        return None
+    readings = stream[before : after + 1]
+    values = [
+        reading.value
+        for reading in readings
+        if reading.availability == "measured" and reading.value is not None
+    ]
+    if len(values) != len(readings):
+        return None
+    if any(later < earlier for earlier, later in pairwise(values)):
+        return None
+    bracket = CounterBracket(readings[0], readings[-1], values[-1] - values[0])
+    return bracket if bracket.window_ns > 0 else None
 
 
 def extend_row(row: FeatureRow, index: CounterIndex) -> FeatureRowV2:

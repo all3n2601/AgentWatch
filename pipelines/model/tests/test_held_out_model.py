@@ -6,6 +6,7 @@ import pytest
 from frozen_model_fixtures import (
     CALIBRATED_PREDICTIONS,
     CALIBRATION,
+    CURRENT_FEATURE_VERSION,
     SYNTHETIC_VERSIONS,
     TEMPERATURE,
     THRESHOLD,
@@ -111,11 +112,11 @@ def test_a_matching_pair_loads_and_records_its_identity(pair, split):
     check_reproduces_validation(model, pair.validation_rows, pair.candidates_dir)
 
 
-def test_a_current_pair_is_scored_with_the_18_current_inputs(pair, split):
+def test_a_current_pair_is_scored_with_the_current_inputs(pair, split):
     model = load(pair, split)
 
-    assert model.inputs == FEATURES and len(FEATURES) == 18
-    assert model.identity["feature_versions"] == [FEATURE_VERSION_V2]
+    assert model.inputs == FEATURES and len(FEATURES) == 20
+    assert model.identity["feature_versions"] == [CURRENT_FEATURE_VERSION]
     assert model.identity["inputs"] == list(FEATURES)
 
 

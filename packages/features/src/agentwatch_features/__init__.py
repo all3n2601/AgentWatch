@@ -18,21 +18,35 @@ from agentwatch_features.live_v2 import (
     compute_feature_row_v2,
     compute_feature_rows_v2,
 )
+from agentwatch_features.live_v3 import (
+    FEATURE_NAMES_V3,
+    FEATURE_VERSION_V3,
+    FeatureRowsV3,
+    FeatureRowV3,
+    compute_feature_row_v3,
+    compute_feature_rows_v3,
+)
 
 __all__ = [
     "FEATURE_NAMES",
     "FEATURE_NAMES_V2",
+    "FEATURE_NAMES_V3",
     "FEATURE_VERSION",
     "FEATURE_VERSION_V2",
+    "FEATURE_VERSION_V3",
     "LEGACY_FEATURE_VERSION",
     "FeatureRow",
     "FeatureRowV2",
+    "FeatureRowV3",
     "FeatureRows",
     "FeatureRowsV2",
+    "FeatureRowsV3",
     "IncompleteStepError",
     "compute_feature_row",
     "compute_feature_row_v2",
+    "compute_feature_row_v3",
     "compute_feature_rows",
     "compute_feature_rows_v2",
+    "compute_feature_rows_v3",
     "window_readings",
 ]

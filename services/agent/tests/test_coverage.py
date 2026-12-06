@@ -521,7 +521,7 @@ def test_report_covers_a_test_double_runner_run(mean_task, server, tmp_path):
         open_gpu=FakeGpu,
     ).run()
     report = coverage_report(outcome.evidence_path.parent)
-    assert report["method"] == "coverage-v6"
+    assert report["method"] == "coverage-v7"
     assert report["run_id"] == str(outcome.run_id)
     # Every sampled resource's final round comes at or after the last step's finish.
     assert report["final_round_evidence"] == "expected"
@@ -600,7 +600,7 @@ def test_sampling_is_judged_against_the_declared_coverage_limits(tmp_path):
         *on_cadence,
     ]
     report = coverage_report(write_run(tmp_path, records, interval=0.1))
-    assert report["method"] == "coverage-v6"
+    assert report["method"] == "coverage-v7"
     limits = report["sampling_limits"]
     assert limits["verdict"] == "met"
     assert limits["samplers"] == len(report["sampling"]) == 2

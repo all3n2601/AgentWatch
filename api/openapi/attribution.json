@@ -362,7 +362,7 @@
           "model"
         ],
         "title": "AttributionRecord",
-        "description": "One terminal step's attribution record, as the worker built and stored it.\n\n`feature_row` is the stored FeatureRow of `feature_version` (docs/step-features.md) and is\nleft untyped here: `step-features-v2` (`agentwatch_features.FeatureRowV2`) since steps-v1.4,\n`step-features-v1` in rows stored before. `missing_inputs` lists the model inputs passed as\nmissing (NaN, never 0). A record attributes the resource a step likely waited on; it does\nnot establish a cause."
+        "description": "One terminal step's attribution record, as the worker built and stored it.\n\n`feature_row` is the stored FeatureRow of `feature_version` (docs/step-features.md) and is\nleft untyped here: `step-features-v3` (`agentwatch_features.FeatureRowV3`) when the served\npair was trained on steps-v1.5 or no pair is served, `step-features-v2`\n(`agentwatch_features.FeatureRowV2`) when it was trained on steps-v1.4, and\n`step-features-v1` in rows stored before steps-v1.4. `missing_inputs` lists the model inputs\npassed as missing (NaN, never 0). A record attributes the resource a step likely waited on;\nit does not establish a cause."
       },
       "ErrorResponse": {
         "properties": {
@@ -652,6 +652,17 @@
           "serving_key": {
             "type": "string",
             "title": "Serving Key"
+          },
+          "feature_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feature Version"
           }
         },
         "type": "object",
@@ -663,7 +674,7 @@
           "serving_key"
         ],
         "title": "ModelStatusView",
-        "description": "The serving model's status. `identity` is set whenever a pair was loaded, refused ones\nincluded; `not_promoted` is None when none was. `serving_key` identifies the rules version\nand model configuration that rows written now carry."
+        "description": "The serving model's status. `identity` is set whenever a pair was loaded, refused ones\nincluded; `not_promoted` is None when none was. `serving_key` identifies the rules version\nand model configuration that rows written now carry, and `feature_version` the feature\ndefinition they are computed with: the served pair's, or step-features-v2 when none is\nserved. A worker from before step-features-v3 omits `feature_version`; absent or None means\nstep-features-v2."
       },
       "RulesVerdictView": {
         "properties": {

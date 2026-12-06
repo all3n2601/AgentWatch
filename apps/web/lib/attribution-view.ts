@@ -3,13 +3,16 @@ import {
   attributionItemSchema,
   FEATURE_VERSION,
   FEATURE_VERSION_V1,
+  FEATURE_VERSION_V2,
   featureRowV1Schema,
   featureRowV2Schema,
+  featureRowV3Schema,
   READABLE_FEATURE_VERSIONS,
   type AttributionItemData,
   type AttributionRecordData,
   type FeatureRow,
   type FeatureRowV2,
+  type FeatureRowV3,
   type ModelOutcome,
   type ModelState,
   type ModelStatus,
@@ -119,7 +122,7 @@ export type ValidRow = {
   stepId: string;
   stepState: AttributionRecordData["step_state"];
   featureVersion: string;
-  /** Computed with the feature definition the worker serves now (`FEATURE_VERSION`). */
+  /** Computed with the feature definition the worker serves now (the model status's). */
   currentFeatures: boolean;
   rules: AttributionRecordData["rules"];
   model: AttributionRecordData["model"];
@@ -281,8 +284,10 @@ function featureContradictions(
     (features.cgroup_throttled_usec_delta !== null)
   )
     reasons.push("cgroup availability contradicts its value.");
-  if (feature.feature_version === FEATURE_VERSION)
+  if (feature.feature_version !== FEATURE_VERSION_V1)
     reasons.push(...counterContradictions(feature));
+  if (feature.feature_version === FEATURE_VERSION)
+    reasons.push(...modelServerContradictions(feature));
   reasons.push(...telemetryContradictions(telemetry));
   const expectedFraction = expectedQueueFraction(
     features.queue_seconds,
@@ -306,7 +311,7 @@ const COUNTER_FEATURES = [
 ] as const;
 
 /** `StepFeaturesV2` and `FeatureRowV2` checks in packages/features `live_v2.py`. */
-function counterContradictions(feature: FeatureRowV2): string[] {
+function counterContradictions(feature: FeatureRowV2 | FeatureRowV3): string[] {
   const reasons: string[] = [];
   const { features, counter_sample_ids: ids } = feature;
   if (
@@ -325,6 +330,35 @@ function counterContradictions(feature: FeatureRowV2): string[] {
     reasons.push("Counter lineage IDs repeat.");
   if (feature.window.started_tick_ns === null && measured > 0)
     reasons.push("A step that never started has counter features.");
+  return reasons;
+}
+
+const MODEL_SERVER_FEATURES = [
+  "model_server_psi_stall_fraction",
+  "model_server_psi_full_stall_fraction",
+] as const;
+
+/** `FeatureRowV3.model_server_lineage` in packages/features `live_v3.py`. */
+function modelServerContradictions(feature: FeatureRowV3): string[] {
+  const reasons: string[] = [];
+  const { features, model_server_sample_ids: ids } = feature;
+  const measured = MODEL_SERVER_FEATURES.filter(
+    (name) => features[name] !== null,
+  ).length;
+  // Two readings per feature, then the two (or, when the brackets differ, four) reads.
+  const allowed =
+    measured === 0 ? [0] : measured === 1 ? [4] : [6, 7, 8];
+  if (!allowed.includes(ids.length))
+    reasons.push(
+      "Each model server feature needs its two readings and their reads in model_server_sample_ids.",
+    );
+  if (new Set(ids).size !== ids.length)
+    reasons.push("Model server lineage IDs repeat.");
+  if (
+    measured > 0 &&
+    (feature.step_type !== "model_call" || feature.window.started_tick_ns === null)
+  )
+    reasons.push("Only an executed model call has model server features.");
   return reasons;
 }
 
@@ -406,6 +440,7 @@ export function attributionRow(
   item: ReceivedItem,
   runId: string,
   currentServingKey: string,
+  currentFeatureVersion: string = FEATURE_VERSION,
 ): AttributionRow {
   const parsed = attributionItemSchema.safeParse(item);
   if (!parsed.success) {
@@ -419,13 +454,14 @@ export function attributionRow(
       reasons: issueText("Field", parsed.error.issues),
     };
   }
-  return validatedRow(parsed.data, runId, currentServingKey);
+  return validatedRow(parsed.data, runId, currentServingKey, currentFeatureVersion);
 }
 
 function validatedRow(
   item: AttributionItemData,
   runId: string,
   currentServingKey: string,
+  currentFeatureVersion: string,
 ): AttributionRow {
   const { record } = item;
   const malformed = (reasons: string[]): MalformedRow => ({
@@ -442,17 +478,44 @@ function validatedRow(
     const v1 = featureRowV1Schema.safeParse(record.feature_row);
     if (!v1.success)
       return malformed(issueText("Feature row", v1.error.issues));
-    return checkedRow(item, record, v1.data, malformed, currentServingKey);
+    return checkedRow(
+      item,
+      record,
+      v1.data,
+      malformed,
+      currentServingKey,
+      currentFeatureVersion,
+    );
+  }
+  if (record.feature_version === FEATURE_VERSION_V2) {
+    const v2 = featureRowV2Schema.safeParse(record.feature_row);
+    if (!v2.success)
+      return malformed(issueText("Feature row", v2.error.issues));
+    return checkedRow(
+      item,
+      record,
+      v2.data,
+      malformed,
+      currentServingKey,
+      currentFeatureVersion,
+    );
   }
   if (record.feature_version !== FEATURE_VERSION)
     return malformed([
       `Feature version ${record.feature_version} is not one this view reads ` +
         `(${READABLE_FEATURE_VERSIONS.join(", ")}).`,
     ]);
-  const feature = featureRowV2Schema.safeParse(record.feature_row);
+  const feature = featureRowV3Schema.safeParse(record.feature_row);
   if (!feature.success)
     return malformed(issueText("Feature row", feature.error.issues));
-  return checkedRow(item, record, feature.data, malformed, currentServingKey);
+  return checkedRow(
+    item,
+    record,
+    feature.data,
+    malformed,
+    currentServingKey,
+    currentFeatureVersion,
+  );
 }
 
 function checkedRow(
@@ -461,6 +524,7 @@ function checkedRow(
   feature: FeatureRow,
   malformed: (reasons: string[]) => MalformedRow,
   currentServingKey: string,
+  currentFeatureVersion: string,
 ): AttributionRow {
   const reasons = [
     ...featureContradictions(record, feature),
@@ -476,7 +540,7 @@ function checkedRow(
     stepId: record.step_id,
     stepState: record.step_state,
     featureVersion: record.feature_version,
-    currentFeatures: record.feature_version === FEATURE_VERSION,
+    currentFeatures: record.feature_version === currentFeatureVersion,
     rules: record.rules,
     model: record.model,
     missingInputs: record.missing_inputs,
@@ -579,6 +643,23 @@ export const formatProbability = (value: number) => value.toFixed(3);
  * A duration in seconds for `Measurement`: milliseconds below one second (so a measured
  * 0.3 ms never reads as zero), seconds above. Null stays null.
  */
+/**
+ * The model server's cgroup CPU stall during a model call (step-features-v3, ADR 0022), or null
+ * for a row of an earlier feature definition, which never measured it. Within a v3 row a null
+ * value means not measured (another step type, no reading, or a refused bracket), never zero.
+ */
+export function modelServerStall(
+  feature: FeatureRow,
+): { some: number | null; full: number | null } | null {
+  // `feature_version` discriminates the FeatureRow union, so this narrows to FeatureRowV3.
+  if (feature.feature_version !== FEATURE_VERSION) return null;
+  const { features } = feature;
+  return {
+    some: features.model_server_psi_stall_fraction,
+    full: features.model_server_psi_full_stall_fraction,
+  };
+}
+
 export function secondsReading(seconds: number | null): {
   value: number | null;
   unit: MeasurementUnit;

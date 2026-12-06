@@ -9,6 +9,13 @@ arriving after it was scored), only `evidence_changed` is set. A row
 written before its run closed is audited once after the close (`evidence_audited`): by the
 pass that follows the close or, if that pass failed, by the next read.
 
+The feature version is the served pair's (step-features-v2 for an 18-input pair, step-features-v3
+for a 20-input one, ADR 0022), or step-features-v2 when no pair is served. The rules read no v3
+input, and the rules-only serving key does not name a feature version: v2 keeps the rows stored
+before v3 current, so they are not recomputed and duplicated, and a step whose only fault is
+invalid model server evidence still gets its rules verdict. A pair change that changes the
+feature version appends rows under the new version; rows of the old one stay.
+
 Both stored timestamps come from the database clock: `step_terminal_received_at` is when the
 step's terminal event was received, `committed_at` when the attribution row was written.
 """
@@ -67,12 +74,18 @@ class StoredRow:
     # The step-features-v2 bracketing counter readings (empty in a row stored without them).
     counter_sample_ids: frozenset[str]
     evidence_audited: bool
+    # The step-features-v3 model server readings (empty in a v2 row or a row without them).
+    model_server_sample_ids: frozenset[str] = frozenset()
 
     def same_evidence(self, row: FeatureRowV2) -> bool:
-        """Whether the row was computed from the same window samples and counter brackets."""
-        return {str(sample) for sample in row.source_sample_ids} == self.sample_ids and {
-            str(sample) for sample in row.counter_sample_ids
-        } == self.counter_sample_ids
+        """Whether the row was computed from the same window samples, counter brackets and
+        model server readings."""
+        model_server = getattr(row, "model_server_sample_ids", [])
+        return (
+            {str(sample) for sample in row.source_sample_ids} == self.sample_ids
+            and {str(sample) for sample in row.counter_sample_ids} == self.counter_sample_ids
+            and {str(sample) for sample in model_server} == self.model_server_sample_ids
+        )
 
 
 class AttributionStore:
@@ -81,6 +94,10 @@ class AttributionStore:
         self.live = LiveStore(store)
         self.rules = rules
         self.model = model
+        # The served pair's feature version; step-features-v2 when none is served (see above).
+        self.feature_version = (
+            model.served.feature_version if model.served is not None else FEATURE_VERSION_V2
+        )
         identity = model.status.identity
         # Through JSON so tuples (class_order) are lists, as they are when read back.
         self.identity: dict[str, object] | None = (
@@ -101,7 +118,8 @@ class AttributionStore:
         """The serving model's status, as every attribution response reports it.
 
         `serving_key` is the key this store writes: rows carrying another key were served by a
-        superseded rules version or model pair.
+        superseded rules version or model pair. `feature_version` is the definition rows written
+        now are computed with.
         """
         identity = self.model.status.identity
         return {
@@ -110,6 +128,7 @@ class AttributionStore:
             "identity": None if self.identity is None else dict(self.identity),
             "not_promoted": None if identity is None else identity.blocks_promotion,
             "serving_key": self.serving_key,
+            "feature_version": self.feature_version,
         }
 
     def attribute_run(self, run_id: UUID) -> int:
@@ -160,6 +179,7 @@ class AttributionStore:
                 step_ids=wanted,
                 lock=False,
                 isolate_invalid_steps=True,
+                feature_version=self.feature_version,
             )
             if features.invalid_step_ids:
                 logger.warning(
@@ -245,12 +265,12 @@ class AttributionStore:
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION_V2,
+                    self.feature_version,
                     self.serving_key,
                     run_id,
                     STEP_TERMINAL_STATES,
                     run_id,
-                    FEATURE_VERSION_V2,
+                    self.feature_version,
                     self.serving_key,
                 ),
             ).fetchone()
@@ -346,13 +366,17 @@ class AttributionStore:
         rows = conn.execute(
             "SELECT step_id,evidence_audited,"
             "record->'feature_row'->'source_sample_ids' AS samples,"
-            "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters "
+            "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters,"
+            "COALESCE(record->'feature_row'->'model_server_sample_ids','[]'::jsonb) AS servers "
             "FROM live_step_attributions WHERE run_id=%s AND serving_key=%s AND feature_version=%s",
-            (run_id, self.serving_key, FEATURE_VERSION_V2),
+            (run_id, self.serving_key, self.feature_version),
         ).fetchall()
         return {
             row["step_id"]: StoredRow(
-                frozenset(row["samples"]), frozenset(row["counters"]), row["evidence_audited"]
+                frozenset(row["samples"]),
+                frozenset(row["counters"]),
+                row["evidence_audited"],
+                frozenset(row["servers"]),
             )
             for row in rows
         }
@@ -368,7 +392,7 @@ class AttributionStore:
             "UPDATE live_step_attributions SET evidence_audited=true,"
             "evidence_changed=evidence_changed OR step_id=ANY(%s) WHERE run_id=%s "
             "AND step_id=ANY(%s) AND feature_version=%s AND serving_key=%s",
-            (changed, run_id, [*changed, *unchanged], FEATURE_VERSION_V2, self.serving_key),
+            (changed, run_id, [*changed, *unchanged], self.feature_version, self.serving_key),
         )
 
     def insert(

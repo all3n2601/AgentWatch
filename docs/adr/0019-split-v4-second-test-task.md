@@ -15,7 +15,7 @@ experiments on three new tasks (`fix-config-precedence`, `fix-fahrenheit-offset`
 (0.721) whole in validation and the other two in train. None reaches test.
 
 **Decision.** split-v4 keeps every split-v3 rule and changes only `test_task_groups`, adding
-`fix-config-precedence`. Benoy decided this on 2026-12-04. Training then holds three task groups
+`fix-config-precedence`. Benoy proposed this on 2026-12-04. Training then holds three task groups
 (`fix-mean-empty`, `fix-fahrenheit-offset`, `fix-slug-case`) and test two (`fix-window-count`,
 `fix-config-precedence`); `fix-median-even` stays declared and unseen.
 

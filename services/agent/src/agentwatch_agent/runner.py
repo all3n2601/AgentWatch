@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -38,6 +39,7 @@ from agentwatch_agent.config import (
     DEFAULT_SAMPLING_INTERVAL_SECONDS,
     RunConfiguration,
     RunLimits,
+    model_call_records,
     validate_sample_budget,
 )
 from agentwatch_agent.delivery import (
@@ -50,6 +52,7 @@ from agentwatch_agent.delivery import (
     RetryPolicy,
     is_retryable,
 )
+from agentwatch_agent.docker_inspect import Runner
 from agentwatch_agent.errors import RunCancelled, RunFailure, RunNotStarted
 from agentwatch_agent.model import (
     ChatModel,
@@ -61,6 +64,16 @@ from agentwatch_agent.model import (
     joined_vllm_timing,
     parse_reply,
     wait_interruptibly,
+)
+from agentwatch_agent.model_server_cgroup import (
+    MODEL_CALL_METRIC_NAMES,
+    NOT_CONFIGURED,
+    EdgeReading,
+    ModelServerCgroupSettings,
+    ModelServerCpuProbe,
+    PressureReading,
+    fetch_pressure,
+    resolve_container,
 )
 from agentwatch_agent.prompts import SYSTEM_PROMPT, task_message
 from agentwatch_agent.redaction import redact_reason
@@ -145,6 +158,12 @@ LIMITATIONS = (
         "Time to first output is observed by the runner on its own clock; it includes the "
         "server's queue, prefill and the local network, and is not a server-measured phase"
     ),
+)
+MODEL_SERVER_CGROUP_LIMITATION = (
+    "Model server cgroup PSI is read just before and just after each model call, so its "
+    "increase also covers the reads themselves and any competing request the server handled; "
+    "it is the container's stall, not the call's exclusive cause, and a call ended by "
+    "cancellation has no end reading"
 )
 ADMISSION_LIMITATION = (
     "Admission limits count this runner process's model requests and test jobs only; other "
@@ -269,6 +288,9 @@ class AgentRunner:
         vllm_traces_file: Path | None = None,
         trace_wait_seconds: float = DEFAULT_TRACE_WAIT_SECONDS,
         admission: RunnerAdmission | None = None,
+        model_server_cgroup: ModelServerCgroupSettings | None = None,
+        docker_run: Runner = subprocess.run,
+        fetch_cgroup_pressure: Callable[[str, str, float], PressureReading] = fetch_pressure,
     ):
         # Without open_gpu no GPU resource is registered or sampled; without a DCGM exporter
         # URL, no DCGM resource. A vLLM model server is always sampled through its /metrics.
@@ -276,6 +298,10 @@ class AgentRunner:
         self.dcgm_metrics_url = dcgm_metrics_url
         # The Windows-side GPM exporter's file (ADR 0008); no GPM resource without it.
         self.gpm_file = gpm_file
+        # Where the model server container's cgroup is read (ADR 0022); not read without it.
+        self.model_server_cgroup = model_server_cgroup
+        self.docker_run = docker_run
+        self.fetch_cgroup_pressure = fetch_cgroup_pressure
         self.model = model
         if (
             admission is not None
@@ -288,10 +314,12 @@ class AgentRunner:
         # Shared by every run of this process; None runs without admission limits.
         self.admission = admission
         # Validated before anything is created, so invalid settings leave nothing behind.
+        checked = limits or RunLimits()
         validate_sample_budget(
-            (limits or RunLimits()).run_timeout_seconds,
+            checked.run_timeout_seconds,
             sampling_interval_seconds,
             len(self._sampled_metrics()),
+            model_call_records(checked.max_model_calls, len(self._model_call_metrics())),
         )
         self.task = task
         self.vllm_traces_file = vllm_traces_file
@@ -314,6 +342,9 @@ class AgentRunner:
         # This run's permits by their index in evidence["admissions"], refreshed at closure:
         # an abandoned request may return its permit after its step ended.
         self._permits: list[tuple[int, Permit]] = []
+        # The model server container this run reads, resolved during setup (ADR 0022).
+        self._model_server_identity: dict | None = None
+        self._model_server_cpu: ModelServerCpuProbe | None = None
 
     def request_cancel(self, source: str, reason: str) -> None:
         """Thread-safe: stop at the next checkpoint and clean up."""
@@ -330,6 +361,8 @@ class AgentRunner:
         evidence_path = self.output_dir / EVIDENCE_FILE
         journal_path = self.output_dir / JOURNAL_FILE
         self._permits = []
+        self._model_server_identity = None
+        self._model_server_cpu = None
         try:
             self.output_dir.mkdir(parents=True, exist_ok=True)
             journal = Journal(journal_path)
@@ -358,6 +391,7 @@ class AgentRunner:
                 MODEL_QUEUE_LIMITATIONS[self.model.backend],
                 *LIMITATIONS,
                 *([ADMISSION_LIMITATION] if self.admission is not None else []),
+                *([MODEL_SERVER_CGROUP_LIMITATION] if self.model_server_cgroup is not None else []),
             ],
         }
         with closing(journal):
@@ -379,6 +413,14 @@ class AgentRunner:
                 dispatcher = ToolDispatcher(self.task, workspace, index, self.limits)
                 self._tools = dispatcher.definitions()
                 resources = self._resources()
+                # Before registration, so `docker inspect` never lengthens the run itself.
+                self._model_server_identity = (
+                    resolve_container(
+                        self.model_server_cgroup, self.model.endpoint, self.docker_run
+                    )
+                    if self.model_server_cgroup is not None
+                    else None
+                )
                 configuration = self._configuration()
                 self.evidence |= {
                     "configuration": configuration.as_dict(),
@@ -443,6 +485,20 @@ class AgentRunner:
         state, reason, task_passed = "failed", None, False
         errors: list[BaseException] = []
         self._background = ()
+        self._model_server_cpu = (
+            ModelServerCpuProbe(
+                resource=resources["inference"],
+                settings=self.model_server_cgroup,
+                identity=self._model_server_identity,
+                emit=delivery.emit,
+                run_id=session.run_id,
+                task_id=self.task.task_id,
+                clock=self.clock,
+                fetch=self.fetch_cgroup_pressure,
+            )
+            if self.model_server_cgroup is not None and self._model_server_identity is not None
+            else None
+        )
         sampler: ResourceSampler | None = None
         service_sampler: ResourceSampler | None = None
         watcher: CancellationWatcher | None = None
@@ -540,6 +596,11 @@ class AgentRunner:
             self.evidence["service_sampling"] = (
                 service_sampler.summary() if service_sampler is not None else None
             )
+            self.evidence["model_server_cpu"] = (
+                self._model_server_cpu.summary()
+                if self._model_server_cpu is not None
+                else NOT_CONFIGURED
+            )
             write_json_atomic(evidence_path, self.evidence)
         if errors:
             raise errors[0]
@@ -622,6 +683,7 @@ class AgentRunner:
             admission=(
                 self.admission.controller.configuration() if self.admission is not None else None
             ),
+            model_call_metrics=self._model_call_metrics(),
         )
 
     def _attempt[Result](
@@ -782,6 +844,9 @@ class AgentRunner:
                 else {}
             )
         )
+
+    def _model_call_metrics(self) -> tuple[str, ...]:
+        return MODEL_CALL_METRIC_NAMES if self.model_server_cgroup is not None else ()
 
     def _sampled_metrics(self) -> tuple[str, ...]:
         return sampled_metric_names(
@@ -1076,6 +1141,10 @@ class AgentRunner:
                     if permit is not None:
                         permit.release()
 
+            # After any admission wait and before the start tick: the reading opens the call.
+            cpu_start = self._model_server_cpu.start() if self._model_server_cpu else None
+            if cpu_start is not None:
+                record["model_server_cpu"] = {"start": cpu_start.as_dict(), "end": None}
             steps.start(step)
             started = time.monotonic()
             failure: RunFailure | None = None
@@ -1106,17 +1175,29 @@ class AgentRunner:
                 record["stream_timing"] = timer.summary()
         if failure is not None:
             steps.fail(step, failure.reason)
+            self._close_model_server_bracket(record, cpu_start)
             if failure.reason != self._run_limit_reason():
                 # Where the model was when its request failed helps diagnose the failure.
                 record["model_placement"] = self._observe_placement(context.deadline_monotonic)
             raise failure
         steps.complete(step)
+        self._close_model_server_bracket(record, cpu_start)
         record["metrics"] = reply.metrics
         record["timing"] = self.model.request_timing(reply.metrics, record["request_wall_seconds"])
         record["requested_tool_calls"] = len(reply.calls)
         # Read after the step closed so the extra request is not timed as inference.
         record["model_placement"] = self._observe_placement(context.deadline_monotonic)
         return reply
+
+    def _close_model_server_bracket(self, record: dict, start: EdgeReading | None) -> None:
+        """Read the model server's cgroup just after the call's step ended (ADR 0022).
+
+        Called right after the terminal event, before any placement read, so the bracket ends
+        with the call. A call ended by cancellation is closed later and gets no end reading.
+        """
+        if self._model_server_cpu is None or start is None:
+            return
+        record["model_server_cpu"]["end"] = self._model_server_cpu.end(start).as_dict()
 
     def _observe_placement(self, deadline_monotonic: float) -> dict | None:
         """Read optional model placement without delaying cancellation or the run deadline.

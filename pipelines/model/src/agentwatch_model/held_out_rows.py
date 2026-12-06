@@ -2,8 +2,9 @@
 
 `make sweep-truth` (`agentwatch_data.sweep_truth`) writes, per sweep, `truth.jsonl` (one record
 per recorded step, each naming its `run_folder` relative to the sweep folder) and `truth.json`
-(the summary). This module joins every judged truth record, on (run, step), to the `steps-v1.4`
-feature row (`step-features-v2`) computed from that run's own `live-journal.jsonl`. A record
+(the summary). This module joins every judged truth record, on (run, step), to the `steps-v1.5`
+feature row (`step-features-v3`, whose model server inputs are null for sweeps recorded before
+agent-runner-v6) computed from that run's own `live-journal.jsonl`. A record
 whose three truths are all null is unjudged (a root step, or a step with no reference): it is
 returned apart and never feature-joined, so its missing journal is not a refusal. Sweep runs
 have no `experiment.json`, so the per-replay join of `agentwatch_data.replay_rows` is composed
@@ -48,7 +49,7 @@ from agentwatch_data.replay_rows import (
     same_run,
 )
 from agentwatch_data.sweep_truth import TRUTH_FILE, TRUTH_NAMES, TRUTH_SUMMARY_FILE
-from agentwatch_features import compute_feature_rows_v2
+from agentwatch_features import compute_feature_rows_v3
 
 # The `sweep-truth-v2` rule's label version: the rule's name plus the fingerprint of its values
 # and logic (`load_truth_rule().label_version`; a test keeps this equal to it). Truths labelled
@@ -263,7 +264,7 @@ def run_features(run_dir: Path) -> tuple[ReplayFeatures, UUID | None]:
             FEATURE_EVIDENCE_UNREADABLE, f"{run_dir.name}: evidence cannot be read: {error}"
         ) from error
     try:
-        computed = compute_feature_rows_v2(
+        computed = compute_feature_rows_v3(
             journal.events, journal.samples, declared, isolate_invalid_steps=True
         )
     except ValueError as error:

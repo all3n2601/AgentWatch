@@ -77,6 +77,41 @@ and DRAM activity, FP32/FP16 pipes, PCIe) are sampled on a `gpu-gpm-*` resource.
 new exporter window records them `unavailable`, never the previous window again, and so does a
 run's first round, whose window is only a baseline (the file may be left by a stopped exporter).
 
+### Model server CPU stall at each model call
+
+During a model call the runner's cgroup is idle; a CPU-starved model server shows only in its
+own container's cgroup, which another WSL2 distribution's cgroup namespace hides from the
+runner. A loopback reader in the host cgroup namespace returns it
+([ADR 0022](../../docs/adr/0022-step-features-v3-model-server-cpu-stall.md)):
+
+```bash
+make cgroup-reader-up   # on Windows: the Compose service, 127.0.0.1:18090, read-only, no capabilities
+```
+
+Then pass `--model-server-cgroup-reader http://127.0.0.1:18090` (or
+`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL`) to `run`, `batch`, `experiment`, `capacity-sweep`,
+`optimization-plan`, `optimization-run` or `sampling-overhead`. The value must be an `http://`
+URL with a host, a nonzero port if one is given, and no path, query or fragment;
+`make cgroup-reader-down` stops the reader. `--model-server-container` (or
+`AGENTWATCH_MODEL_SERVER_CONTAINER`) names the container, by default `agentwatch-ollama-1` or
+`agentwatch-vllm-1` for the backend; a blank name or one starting with `-` is refused. During
+setup the runner resolves it once with `docker inspect` (`docker`, then `docker.exe`): its full
+ID, that it is running, and that it publishes the model endpoint's port on loopback. A model
+endpoint on another host is never resolved. Just before each model call starts and just after it
+ends, the runner reads the container's `cpu.pressure` (0.2 s timeout) and records the PSI `some`
+and `full` totals as `inference.server_cgroup.cpu.psi.{some,full}.total_usec.v1`, and the read's
+duration as `inference.server_cgroup.read_seconds.v1`, on the call's own `model-server-*`
+resource at the read's midpoint tick (agent-runner-v6). These readings are off the sampling
+cadence and cover a call of any length. A reading that cannot be measured is still recorded,
+with its reason: `unavailable` (container unresolved, reader not answering, cgroup gone, or a
+cgroup that changed during the call), `unsupported` (no `cpu.pressure` or no `full` line), or
+`malformed`; a truncated or failed reply never fails the run. `model_calls[].model_server_cpu`
+keeps each call's start and end reading; `model_server_cpu` keeps the container's identity,
+availability counts, `read_latency` (reads, timeouts, median, p95 and maximum read seconds, to
+report the null rate per condition) and the reads' cost, or `not_configured`. The
+configuration's `model_call_metrics` names the three metrics when a reader is configured, so
+such runs have their own digest. Without the reader nothing is read.
+
 The same exit codes apply to `run`, `batch`, `overhead` and `resend`; `batch` exits with the most
 severe of its runs' codes, in the order 3, 5, 4, 1, 0:
 
@@ -478,7 +513,7 @@ as a tokenizer's `pad_token`, is a finding.
 ## Sampling evidence
 
 `uv run --package agentwatch-agent python -m agentwatch_agent coverage <run dir>` prints a
-`coverage-v6` report from the run's journal and evidence. It refuses records of another run
+`coverage-v7` report from the run's journal and evidence. It refuses records of another run
 and conflicting records under one identity, and excludes (and counts) records in a clock
 domain the run never registered. Each step joins only its own registered resource and
 service (`own`); other sampled resources are labeled `context`. Statuses follow the
@@ -510,6 +545,16 @@ version, not which keys the evidence holds: `expected` from agent-runner-v5 (a r
 before its sampler was built has no final round even so), `not_expected` for earlier runners,
 which took none, and `unknown` without a recorded runner version.
 
+Model server cgroup readings (agent-runner-v6, above) are not sampling rounds: they are left out
+of `sampling`, `sampling_limits` and every step window. `model_call_readings` says whether the
+run configured them (`configured`, `not_configured`, or `not_recorded` for earlier runners), and
+each model call reports `model_server_cpu`: its readings, matched by the ticks its evidence
+records, both reads' durations, each metric's availability at both edges, its increase, and its
+stall fraction (increase over the readings' span in microseconds) or
+`stall_fraction_null_reason`: an unmeasured reading or read duration, a reset, reads together
+longer than 10% of the span, or a fraction above 1.05 (bounds declared in ADR 0022 before any
+data). A call ended by cancellation has no end reading (`incomplete`).
+
 `sampling_limits` judges the run's `sampling` entries against the A07 coverage limits
 (`instrumentation-overhead-acceptance-v1`, in `sampling_limits.py`): the median of the entries'
 median gaps within ±10% of the declared interval, no gap above twice the interval, and missed
@@ -531,7 +576,22 @@ request's samplers also take their final round after the request; `sampling.roun
 per-round cost include it, `sampling.final_rounds` counts it, and `sampling_coverage` leaves it
 out of the intervals. The protocol string is unchanged, so the output records `runner_version`
 (agent-runner-v5 and later take the final round); earlier outputs have neither `runner_version`
-nor `final_rounds`. The command
+nor `final_rounds`. With service probes (the vLLM backend, `--dcgm-url` or `--gpm-file`) the
+protocol is `resource-sampling-overhead-v2`.
+
+With `--model-server-cgroup-reader` (and optionally `--model-server-container`, as in a run;
+[ADR 0022](../../docs/adr/0022-step-features-v3-model-server-cpu-stall.md)), the protocol is
+`resource-sampling-overhead-v3`, or `-v4` with service probes: each sampled request is also
+bracketed by the two model server cgroup readings a run takes around every model call, inside
+its timed wall, so their time counts as overhead; unsampled requests take none. The container is
+resolved once before any request; if it is not resolved, the command prints the reason and exits
+2 without measuring. Each sampled measurement keeps its `edge_readings` (start and end), and
+`model_server_cpu` keeps the identity, availability counts, read latency and read cost. These are
+the model request measurements of overhead protocol v5
+([`instrumentation-overhead-acceptance-v5`](../../docs/instrumentation-overhead-protocol-v5.md)) and
+of v6 ([`instrumentation-overhead-acceptance-v6`](../../docs/instrumentation-overhead-protocol-v6.md)),
+which re-measures v5 under its rules.
+The command
 applies no threshold; `make overhead-verdict` judges its saved output (below). A failed or interrupted measurement keeps what it measured, with
 its status and error, and exits 1.
 
@@ -562,11 +622,11 @@ ACCEPTANCE_PROTOCOL=<protocol>` judges saved attempts from one host against the 
 overhead budget in `pipelines/model/optimization-contract.toml`
 (`agentwatch_data.overhead_verdict`). `ACCEPTANCE_PROTOCOL` (`--acceptance-protocol`) is required
 and names the acceptance protocol the attempts were measured under,
-`instrumentation-overhead-acceptance-v2` for new measurements or `-v1` to re-judge v1 results; both
-apply the same rule, and the report records which. An attempt that broke the protocol's host
+`instrumentation-overhead-acceptance-v4` for new measurements, or `-v3`/`-v2`/`-v1` to re-judge results
+measured under those; all apply the same rule, and the report records which. An attempt that broke the protocol's host
 conditions is marked with `--deviated <attempt number>=<reason>` (run the module directly): it is
-judged as usual, its entry records the reason, and its group is marked `deviated`, which protocol v2
-never accepts as evidence. It pairs each uninstrumented repetition with the instrumented one after
+judged as usual, its entry records the reason, and its group is marked `deviated`, which protocols v2
+to v4 never accept as evidence. It pairs each uninstrumented repetition with the instrumented one after
 it and bootstraps the relative median increase with a recorded seed. An attempt needs 30 pairs;
 attempts are combined only when their recorded settings, probe metrics and the host label match; the
 same file given twice is refused. Failed attempts and attempts without per-repetition walls are kept

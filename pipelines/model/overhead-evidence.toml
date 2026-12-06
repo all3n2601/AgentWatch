@@ -4,29 +4,49 @@
 # Rule (2026-12-04, before any model was scored for promotion): strict. Only a verdict measured
 # within its protocol, with no deviation (no attempt beyond the protocol's limit, no new series
 # after host conditions changed, and no other application on the measured GPU), counts.
-# Proposed by Benoy Joseph (benoyj20). Accepted only through approval of PR #127 by the
-# repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check owner,
-# Rohit (r7bb). Until both approve, this is a proposal.
-# None of the A07 verdicts recorded so far qualifies: the three within_budget ones (GPU vLLM
-# sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond the attempt limit, and
-# per-step series 2 on the M2 container beyond the attempt limit) each carry a deviation, and the
-# rest are inconclusive. So nothing is accepted, the gate reports not_evaluated, and no model can
-# be promoted until a clean measurement is declared and recorded.
-# Bump `version` with every change to a declared value, and record why each verdict counts.
+# Proposed by Benoy Joseph (benoyj20). Each version, and each verdict it accepts, is accepted
+# only through approval of the pull request that adds it by the repository owner and sole
+# CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb); until both
+# approve, it is a proposal. None of the A07 verdicts recorded so far qualifies: the three
+# within_budget ones (GPU vLLM sampling 2026-11-20 with browsers open, its 2026-11-24 rerun beyond
+# the attempt limit, and per-step series 2 on the M2 container beyond the attempt limit) each
+# carry a deviation, and the rest are inconclusive. None of them is accepted. Protocol v2
+# (docs/instrumentation-overhead-protocol-v2.md) was declared for a clean measurement; its three
+# required verdicts, measured on 2026-12-04, were accepted for eval-contract-v5 (v5 below).
+# Bump `version` with every change to this file, and record why each verdict counts.
+# v1 declared the strict, empty selection for eval-contract-v3, v2 for eval-contract-v4 and v3 for
+# eval-contract-v5. v4 (2026-12-04, before any verdict was accepted) keeps it empty for
+# eval-contract-v5 and names the acceptance protocol and the three measurements protocol v2
+# requires (docs/instrumentation-overhead-protocol-v2.md). v5 (2026-12-04, proposed by Benoy) lists the
+# three protocol v2 verdicts measured that day for eval-contract-v5; it is kept unchanged as
+# overhead-evidence-v5.toml, so a calibration under evaluation-contract-v5.toml still counts them
+# (`--overhead-evidence`). v6 (2026-12-05) is for eval-contract-v6, the live contract (ADR 0021):
+# those acceptances were for eval-contract-v5, so it accepts none yet and requires the same three
+# measurements. v7 (2026-12-05, proposed by Benoy) lists the three verdicts measured that day under protocol
+# v4 (docs/instrumentation-overhead-protocol-v4.md), the first with the final sample at run close
+# (docs/instrumentation-overhead/2026-12-05/README.md); it keeps v6's required measurements and is
+# kept unchanged as overhead-evidence-v7.toml, so a calibration under evaluation-contract-v6.toml
+# still counts them (`--overhead-evidence`). v8 (2026-12-05, before any measurement under
+# protocol v5) is for eval-contract-v7 (ADR 0022): models trained on step-features-v3 data use
+# agent-runner-v6, whose model server edge readings no earlier verdict measured, so it accepts
+# none yet and requires the three protocol v5 measurements
+# (docs/instrumentation-overhead-protocol-v5.md). v9 (2026-12-05, proposed by Benoy, before any measurement
+# under protocol v6) replaces v8, which accepted no verdict: protocol v5's measurement 1 ended
+# inconclusive with no attempt left, so v9 requires the same three measurements under protocol v6
+# (docs/instrumentation-overhead-protocol-v6.md) and accepts none yet. v10 (2026-12-05, proposed by Benoy)
+# lists the three verdicts measured that day under protocol v6
+# (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md); it keeps v9's required
+# measurements.
+version = "overhead-evidence-v10"
 # Comments are not part of the declaration (its hash is of the parsed values), so rewording them
 # keeps the version.
-# History: v1 required and accepted nothing; v2 (2026-12-04, before any verdict was accepted)
-# names the acceptance protocol and the three measurements protocol v2 requires
-# (docs/instrumentation-overhead-protocol-v2.md); v3 (2026-12-05) rebinds the same declaration to
-# eval-contract-v4, the contract split-v4 made live; v4 (2026-12-05) rebinds it to
-# eval-contract-v5, the contract split-v5 makes live. Neither changes anything else: still no
-# accepted verdict, the same required measurements and the same acceptance protocol.
-version = "overhead-evidence-v4"
 # The evaluation contract these verdicts are accepted for; another contract version needs its
 # own declaration.
-evaluation_contract = "eval-contract-v5"
+evaluation_contract = "eval-contract-v7"
 # The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
-acceptance_protocol = "instrumentation-overhead-acceptance-v2"
+# Protocol v6 re-measures protocol v5's instrumentation, with the model server cgroup's edge
+# readings, under v5's rules.
+acceptance_protocol = "instrumentation-overhead-acceptance-v6"
 # The gate passes only when each of these has an accepted verdict, given to `make calibrate`,
 # that is within_budget with no deviated attempt; any over_budget one fails it, and a missing
 # one keeps it not_evaluated. Each accepted verdict must be for one of these, at most one each.
@@ -35,14 +55,36 @@ acceptance_protocol = "instrumentation-overhead-acceptance-v2"
 # protocol and host under the acceptance protocol, or name each attempt or rerun it leaves out
 # and why that one does not count.
 required = [
-  # 1. Per-step instrumentation, in WSL Ubuntu on the laptop.
+  # 1. Per-step instrumentation (agent-runner-v6), in WSL Ubuntu on the laptop.
   { protocol = "agent-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
-  # 2. Sustained sampling against the pinned GPU Ollama.
-  { protocol = "resource-sampling-overhead-v1", host_label = "rtx5070-laptop-wsl2" },
-  # 3. Sustained sampling against vLLM at its cfg-default settings.
-  { protocol = "resource-sampling-overhead-v2", host_label = "rtx5070-laptop-wsl2" },
+  # 2. Sustained sampling and edge readings against the pinned GPU Ollama.
+  { protocol = "resource-sampling-overhead-v3", host_label = "rtx5070-laptop-wsl2" },
+  # 3. Sustained sampling and edge readings against vLLM at its cfg-default settings.
+  { protocol = "resource-sampling-overhead-v4", host_label = "rtx5070-laptop-wsl2" },
 ]
-accepted = []
+[[accepted]]
+sha256 = "4e45dae2e7448858b0b71d118400061c46f56b585448877684043c50c496bb42"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "agent-overhead-v1"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 1, per-step instrumentation: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Protocol v5's measurement 1 was inconclusive (attempt 1's baseline CV 0.168 above 0.15) with no attempt left; it is reported, not accepted, and v6 was declared before this measurement."
+
+[[accepted]]
+sha256 = "e9e383952154e8245d3c35ac0a54836c24943e854dfd217a5597c14a44369932"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v3"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 2, GPU Ollama with the model server cgroup reader and no DCGM URL or GPM file: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads."
+
+[[accepted]]
+sha256 = "5cb294f24399ec1552893cb8227d309998cf5778a45b7393bae992a7768bd345"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v4"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v6 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes and the model server cgroup reader: measured 2026-12-05 under instrumentation-overhead-acceptance-v6 on the RTX 5070 Laptop (WSL2), from a clean clone at a734b39 with the model server edge readings (agent-runner-v6); two planned attempts, both within_budget; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md). Every attempt shows a resolved model server identity and 60 reads."
 
 # Each accepted verdict group replaces `accepted = []` with one table like this:
 # [[accepted]]

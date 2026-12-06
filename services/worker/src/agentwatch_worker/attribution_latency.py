@@ -8,11 +8,12 @@ One `time.monotonic()` clock times each step, from just before the request that 
 terminal record to the poll response that contains its attribution. The first poll is sent one
 poll interval after that request starts, as for a dashboard whose previous poll had just
 returned, so the figure includes a whole poll interval. That figure's nearest-rank p95 is
-compared with eval-contract-v5's limit. The server-side figure, `committed_at -
-step_terminal_received_at`, comes from the database clock and is reported separately; client
-and server clocks are never compared. A step that never becomes visible within the declared
-timeout is a failure and makes the gate inconclusive (`null`), never a pass. The report does not
-change any promotion state.
+compared with the evaluation contract's limit (`load_latency_limit`: the live contract unless
+`--contract` names a kept one, which the report's `limit_source` then names). The server-side
+figure, `committed_at - step_terminal_received_at`, comes from the database clock and is reported
+separately; client and server clocks are never compared. A step that never becomes visible
+within the declared timeout is a failure and makes the gate inconclusive (`null`), never a pass.
+The report does not change any promotion state.
 
 A run that stops on a failed request is still recorded: `measure` raises `MeasurementAborted`
 carrying a report with `status: "failed"`, the error and every step completed before it, and
@@ -26,11 +27,13 @@ import json
 import math
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
+import tomllib
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,12 +61,14 @@ from agentwatch_sdk.live import (
 from pydantic import ValidationError
 
 REPORT_VERSION = "attribution-latency-v1"
-# eval-contract-v5, [overhead] max_attribution_latency_p95_seconds; a test pins the two equal.
-LIMIT_P95_SECONDS = 15.0
-LIMIT_SOURCE = (
-    "pipelines/model/evaluation-contract.toml (eval-contract-v5) "
-    "[overhead] max_attribution_latency_p95_seconds"
-)
+# The repository checkout the tools run from, and its live evaluation contract. The
+# attribution_latency promotion gate counts a report only if its limit_source names the contract
+# the pair is evaluated under, so a pair calibrated under a kept contract (such as
+# evaluation-contract-v5.toml) is measured with `--contract` naming that file.
+REPOSITORY = Path(__file__).resolve().parents[4]
+DEFAULT_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+CONTRACT_VERSION = re.compile(r"eval-contract-v[1-9][0-9]*")
+LIMIT_KEY = "max_attribution_latency_p95_seconds"
 LIMIT_PERCENT = 95
 MEDIAN_PERCENT = 50
 MAX_STEPS = 1000  # The live API's steps-per-run bound.
@@ -83,7 +88,7 @@ SYNTHETIC_PRESSURE_PERCENT = 5.0
 SYNTHETIC_THROTTLED_USEC_PER_SAMPLE = 100
 NOTE = (
     "Synthetic workload through the real live API on one machine. This report is one input to "
-    "the eval-contract-v5 attribution-latency gate and does not change any promotion state; "
+    "the {contract_version} attribution-latency gate and does not change any promotion state; "
     "model_status is copied as the worker reported it."
 )
 FAILED_NOTE = (
@@ -163,12 +168,53 @@ def summarize(latencies_seconds: list[float]) -> Statistics:
     }
 
 
-def p95_within_limit(client_latency: Statistics, never_visible: int) -> bool | None:
+def p95_within_limit(
+    client_latency: Statistics, never_visible: int, *, limit_seconds: float
+) -> bool | None:
     """True or false against the declared limit (inclusive); None when inconclusive."""
     p95 = client_latency["p95"]
     if never_visible or p95 is None:
         return None
-    return p95 <= LIMIT_P95_SECONDS
+    return p95 <= limit_seconds
+
+
+@dataclass(frozen=True)
+class LatencyLimit:
+    """The evaluation contract a report names and that contract's attribution-latency limit."""
+
+    contract_version: str
+    p95_seconds: float
+    source: str  # the report's limit_source: "<contract path> (<version>) [overhead] <key>"
+
+
+def contract_label(path: Path) -> str:
+    """The contract's path as reports name it: repository-relative inside the checkout."""
+    resolved = path.resolve()
+    if resolved.is_relative_to(REPOSITORY):
+        return resolved.relative_to(REPOSITORY).as_posix()
+    return str(path)
+
+
+def load_latency_limit(path: Path = DEFAULT_CONTRACT) -> LatencyLimit:
+    """The version and [overhead] latency limit of an evaluation contract file."""
+    try:
+        parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"Evaluation contract {path} cannot be read: {error}") from error
+    version = parsed.get("version")
+    if not isinstance(version, str) or not CONTRACT_VERSION.fullmatch(version):
+        raise ValueError(f"Evaluation contract {path} has no eval-contract-v<N> version")
+    overhead = parsed.get("overhead")
+    limit = overhead.get(LIMIT_KEY) if isinstance(overhead, dict) else None
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int | float)
+        or not math.isfinite(limit)
+        or limit <= 0
+    ):
+        raise ValueError(f"Evaluation contract {path} has no positive [overhead] {LIMIT_KEY}")
+    source = f"{contract_label(path)} ({version}) [overhead] {LIMIT_KEY}"
+    return LatencyLimit(version, float(limit), source)
 
 
 def code_revision() -> dict[str, object]:
@@ -203,6 +249,15 @@ def machine() -> dict[str, object]:
     }
 
 
+def check_base_url(base_url: str) -> None:
+    """An http(s) URL without credentials, so reports and error messages may name it."""
+    parts = urlsplit(base_url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("base_url must be an http(s) URL")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("base_url must not carry credentials")
+
+
 def validate_settings(
     base_url: str,
     steps: int,
@@ -210,11 +265,7 @@ def validate_settings(
     step_duration_seconds: float,
     visible_timeout_seconds: float,
 ) -> None:
-    parts = urlsplit(base_url)
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
-        raise ValueError("base_url must be an http(s) URL")
-    if parts.username is not None or parts.password is not None:
-        raise ValueError("base_url must not carry credentials")
+    check_base_url(base_url)
     if type(steps) is not int or not 1 <= steps <= MAX_STEPS:
         raise ValueError(f"steps must be an integer from 1 to {MAX_STEPS}")
     for name, value in (
@@ -454,25 +505,22 @@ class LatencyRun:
 
     def drain(self, step_id: str) -> float | None:
         """Read every new page; return when the response holding `step_id`'s row arrived."""
+        if self.run_id is None:
+            raise RuntimeError("The run is not registered")
         visible_at: float | None = None
-        while True:
-            path = self.path(f"/attributions?after={self.cursor}&limit={PAGE_LIMIT}")
-            page = AttributionPage.model_validate_json(self.api("GET", path, None))
-            received = self.clock()
-            if page.run_id != self.run_id:
-                raise ValueError("Attribution page is for another run")
+        for received, page, cursor in iter_new_pages(
+            self.api, self.run_id, self.cursor, self.clock
+        ):
+            self.cursor = cursor
             self.model_states_seen.add(page.model.state)
             self.serving_keys_seen.add(page.model.serving_key)
             for item in page.attributions:
-                self.cursor = max(self.cursor, item.sequence)
                 item_step = item.record.step_id
                 if item_step not in self.seen:
                     self.seen[item_step] = item
                     if item_step == step_id and visible_at is None:
                         visible_at = received
-            if page.next_cursor is None:
-                return visible_at
-            self.cursor = max(self.cursor, page.next_cursor)
+        return visible_at
 
     def abort(self, error: Exception) -> None:
         """Cancel the run after a failed request, so it is not left running."""
@@ -484,7 +532,7 @@ class LatencyRun:
             error.add_note(f"Cancelling the run also failed: {type(cancel_error).__name__}")
 
 
-def error_summary(error: Exception) -> dict[str, object]:
+def error_summary(error: BaseException) -> dict[str, object]:
     """The error's type and a bounded message that never quotes a response body.
 
     A validation message quotes the offending input, here the worker's response, so only each
@@ -505,6 +553,29 @@ def error_summary(error: Exception) -> dict[str, object]:
     }
 
 
+def iter_new_pages(
+    api: Transport, run_id: UUID, cursor: int, clock: Callable[[], float]
+) -> Iterator[tuple[float, AttributionPage, int]]:
+    """Each attributions page of the run after `cursor`, following `next_cursor`: the clock
+    reading when its response arrived, the page, and the cursor after it.
+
+    A generator, so a caller keeps the pages already read when a later page's request fails.
+    """
+    while True:
+        path = f"/v1/live/runs/{run_id}/attributions?after={cursor}&limit={PAGE_LIMIT}"
+        page = AttributionPage.model_validate_json(api("GET", path, None))
+        received = clock()
+        if page.run_id != run_id:
+            raise ValueError("Attribution page is for another run")
+        for item in page.attributions:
+            cursor = max(cursor, item.sequence)
+        if page.next_cursor is not None:
+            cursor = max(cursor, page.next_cursor)
+        yield received, page, cursor
+        if page.next_cursor is None:
+            return
+
+
 def server_side_seconds(item: AttributionItem) -> float:
     return (item.committed_at - item.step_terminal_received_at).total_seconds()
 
@@ -520,11 +591,16 @@ def measure(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     revision: Callable[[], dict[str, object]] = code_revision,
+    limit: LatencyLimit | None = None,
 ) -> dict[str, object]:
-    """Drive `steps` synthetic steps through the live API and report their visible latency."""
+    """Drive `steps` synthetic steps through the live API and report their visible latency.
+
+    `limit` is the contract the report names; None reads the live contract.
+    """
     validate_settings(
         base_url, steps, poll_interval_seconds, step_duration_seconds, visible_timeout_seconds
     )
+    limit = load_latency_limit() if limit is None else limit
     api = transport if transport is not None else HttpTransport(base_url)
     started_at = datetime.now(UTC)
     run = LatencyRun(
@@ -567,8 +643,8 @@ def measure(
             "machine": machine(),
             "code_revision": revision(),
             "started_at": started_at.isoformat(),
-            "limit_p95_seconds": LIMIT_P95_SECONDS,
-            "limit_source": LIMIT_SOURCE,
+            "limit_p95_seconds": limit.p95_seconds,
+            "limit_source": limit.source,
         }
 
     try:
@@ -612,7 +688,9 @@ def measure(
             "poll response holding the step's attribution, poll interval included"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(client, len(never_visible)),
+        "p95_within_limit": p95_within_limit(
+            client, len(never_visible), limit_seconds=limit.p95_seconds
+        ),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -627,7 +705,7 @@ def measure(
         ],
         "model_outcomes": dict(sorted(outcomes.items())),
         "per_step": [step.as_report() for step in per_step],
-        "note": NOTE,
+        "note": NOTE.format(contract_version=limit.contract_version),
     }
 
 
@@ -642,6 +720,12 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--step-duration-seconds", type=float, required=True)
     parser.add_argument("--visible-timeout-seconds", type=float, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--contract",
+        type=Path,
+        default=DEFAULT_CONTRACT,
+        help="Evaluation contract whose latency limit the report names (default: the live one)",
+    )
     return parser.parse_args(argv)
 
 
@@ -669,6 +753,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             arguments.poll_interval_seconds,
             arguments.step_duration_seconds,
             arguments.visible_timeout_seconds,
+            limit=load_latency_limit(arguments.contract),
         )
     except MeasurementAborted as aborted:
         print(f"Latency measurement failed: {aborted}", file=sys.stderr)

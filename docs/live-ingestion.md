@@ -191,6 +191,8 @@ The metric registry (`METRICS` in `agentwatch_sdk.live`) accepts:
 | `gpu.dcgm.prof.{sm_active,sm_occupancy,tensor_active,dram_active}.v1` | `inference` | fraction 0–1 | DCGM profiling ratios, where the device supports them |
 | `gpu.gpm.{graphics_active,sm_util,sm_occupancy,tensor_active,dram_bw_util,fp32_util,fp16_util}.v1` | `inference` | percent 0–100 | NVML GPM activity over the Windows-side exporter's latest window |
 | `gpu.gpm.pcie_tx.v1`, `gpu.gpm.pcie_rx.v1` | `inference` | mebibytes_per_second ≥ 0 | PCIe throughput over that window |
+| `inference.server_cgroup.cpu.psi.some.total_usec.v1`, `….psi.full.total_usec.v1` | `inference` | microseconds ≥ 0 | Cumulative PSI `some` and `full` stall time of the model server container's own cgroup, read at each model call's edges |
+| `inference.server_cgroup.read_seconds.v1` | `inference` | seconds ≥ 0 | How long that edge reading's read took, between the ticks around it |
 
 The three cumulative CPU counters (A04, [ADR 0005](adr/0005-cpu-counters-retrieval-timing-and-step-correlation.md))
 measure a window by their increase across it; any decrease is a reset with no delta. Host PSI
@@ -206,9 +208,16 @@ span in local evidence. DCGM entries are whole-device and sit on their own `nvid
 resource; on the GPU laptop the profiling ratios are always `unavailable`. GPM entries (M2,
 [ADR 0008](adr/0008-windows-gpm-exporter-for-wsl2.md)) are the same kind of activity read on the
 Windows host for WSL2 runs, on their own `nvidia-nvml-gpm` resource; each describes the
-exporter's latest window, ending before the sample's tick, and a window is never sent twice. New signals (for
+exporter's latest window, ending before the sample's tick, and a window is never sent twice.
+Model server cgroup entries (agent-runner-v6,
+[ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)) are not sampled on the
+cadence: the runner reads them just before each model call starts and just after it ends, on
+the call's own inference resource, at the midpoint tick of each read, with the read's duration,
+so their increase between a call's two readings covers that call; they include any competing
+request the server handled. New signals (for
 example retrieval) need new versioned names; a definition never changes meaning in place. The change is additive, but an older
-service refuses metrics it does not define, and **every** agent `run` sends all of them: it
+service refuses metrics it does not define, and **every** agent `run` sends all of them
+(the model server cgroup entries only with a cgroup reader configured): it
 always registers the GPU and reports it as `unsupported` where NVML is missing (macOS,
 CPU-only hosts), and a CPU counter a host lacks as `unsupported` or `unavailable`. Deploy the
 service first; a runner reporting to an older service ends every run with refused records
@@ -258,7 +267,9 @@ Rows are append-only and never rewritten. Each carries the `serving_key` (rules 
 model state, reason and identity) that produced it. After the worker restarts with other
 rules or another model pair, the next read appends rows for the new key beside the old ones;
 a page can therefore hold rows of more than one key, and the current one is
-`model.serving_key`. `committed_at` (row written) and `step_terminal_received_at` (terminal
+`model.serving_key`. `model.feature_version` names the feature definition rows are written with
+now: the served pair's, or `step-features-v2` when no pair is served; it is optional, and a
+status without it (an older worker) means `step-features-v2`. `committed_at` (row written) and `step_terminal_received_at` (terminal
 event received) are both database-clock times. A step's feature row is computed once; when a
 later pass would compute a different one (a sample inside the step's window arriving late),
 the stored row keeps its record and `evidence_changed` becomes `true`. Background passes run

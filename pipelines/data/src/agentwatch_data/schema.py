@@ -18,6 +18,12 @@ of step-features-v2 (ADR 0020): CPU counter rates over the samples bracketing ea
 Replay rows now follow step-features-v2, whose other features are step-features-v1's, unchanged;
 run rows leave the four columns null.
 
+steps-v1.5 keeps every steps-v1.4 column name, type and role and appends two FEATURE columns of
+step-features-v3 (ADR 0022): the model server container's cgroup CPU stall over each model
+call's edge readings. Replay rows now follow step-features-v3, whose other features are
+step-features-v2's, unchanged; rows of replays recorded before agent-runner-v6 (or without a
+cgroup reader), steps that are not model calls, and run rows leave the two columns null.
+
 REPLAY_LABEL_COLUMNS describes the rows of replay-experiment labels (replay_labels.py), before
 features are joined and they become release rows.
 """
@@ -28,9 +34,10 @@ from datetime import datetime
 from enum import StrEnum
 
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_features import FEATURE_VERSION_V2, LEGACY_FEATURE_VERSION
+from agentwatch_features import FEATURE_VERSION_V3, LEGACY_FEATURE_VERSION
+from agentwatch_features.live_v3 import STALL_FRACTION_TOLERANCE
 
-SCHEMA_VERSION = "steps-v1.4"
+SCHEMA_VERSION = "steps-v1.5"
 
 SOURCES = ("measured", "simulated", "rcaeval")
 KINDS = ("cpu", "coding", "agent_replay")
@@ -63,9 +70,9 @@ REPLAY_LABEL_BASES = (
 )
 # A release mixes both rule sets, so label_basis allows either one's bases.
 RELEASE_LABEL_BASES = tuple(dict.fromkeys(LABEL_BASES + REPLAY_LABEL_BASES))
-# Run rows follow the steps-v1.2 window; replay rows follow step-features-v2 (steps-v1.3 replay
-# rows followed step-features-v1, which steps-v1.4 does not hold).
-FEATURE_VERSIONS = (LEGACY_FEATURE_VERSION, FEATURE_VERSION_V2)
+# Run rows follow the steps-v1.2 window; replay rows follow step-features-v3 (steps-v1.4 replay
+# rows followed step-features-v2 and steps-v1.3's step-features-v1; steps-v1.5 holds neither).
+FEATURE_VERSIONS = (LEGACY_FEATURE_VERSION, FEATURE_VERSION_V3)
 INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
 FLOAT64_EXACT_INTEGER = 2**53
 
@@ -362,6 +369,26 @@ COLUMNS = (
         "Length of the host PSI bracket; null exactly when cpu_psi_stall_fraction is null",
         True,
         minimum=0,
+    ),
+    # steps-v1.5: step-features-v3 model server features (docs/step-features.md); null except on
+    # model calls with both edge readings measured, read quickly and consistent (ADR 0022)
+    Column(
+        "model_server_psi_stall_fraction",
+        "float64",
+        Role.FEATURE,
+        "Model server cgroup PSI some stall / wall time between the call's edge readings",
+        True,
+        minimum=0,
+        maximum=1 + STALL_FRACTION_TOLERANCE,
+    ),
+    Column(
+        "model_server_psi_full_stall_fraction",
+        "float64",
+        Role.FEATURE,
+        "Model server cgroup PSI full stall / wall time between the call's edge readings",
+        True,
+        minimum=0,
+        maximum=1 + STALL_FRACTION_TOLERANCE,
     ),
 )
 

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -62,7 +62,7 @@ add-evidence: ## Validate recorded run directories or replay experiment director
 dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential)
 	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)
 
-VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.4.pbtxt
+VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.5.pbtxt
 LATEST_RELEASE = $(DATA).releases --output $(DATASET_OUTPUT)
 
 validate-dataset: ## Check the newest published release with the TFDV quality gate (Python 3.13; exits 1 on anomalies)
@@ -164,15 +164,18 @@ CALIBRATION_OUTPUT ?= .data/calibration
 # Evidence for the overhead and latency gates (docs/evaluation-contract.md): OVERHEAD_VERDICTS is a
 # space-separated list of overhead-verdict.json files the overhead-evidence.toml declaration accepts;
 # it is split on spaces, so give relative paths without spaces (for other paths, run the module with
-# --overhead-verdict). LATENCY_REPORT and LATENCY_SHA256 name an attribution-latency report of the
-# calibrated pair; each is passed only when set, so giving one without the other exits 2.
+# --overhead-verdict). OVERHEAD_EVIDENCE is the declaration, which must be for EVALUATION_CONTRACT
+# (overhead-evidence-v5.toml for evaluation-contract-v5.toml). LATENCY_REPORT and LATENCY_SHA256
+# name an attribution-latency report of the calibrated pair; each is passed only when set, so
+# giving one without the other exits 2.
+OVERHEAD_EVIDENCE ?= pipelines/model/overhead-evidence.toml
 OVERHEAD_VERDICTS ?=
 LATENCY_REPORT ?=
 LATENCY_SHA256 ?=
 
 calibrate: ## Calibrate the trained candidates on validation and score abstention on test (SPLIT=the split train-candidates used; blocked runs exit 1)
 	@test -n "$(SPLIT)" || { echo "Set SPLIT to the split train-candidates used: make calibrate SPLIT=<split.json>" >&2; exit 2; }
-	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)") $(if $(LATENCY_SHA256),--attribution-latency-sha256 "$(LATENCY_SHA256)")
+	uv run --package agentwatch-model python -m agentwatch_model.calibrate --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(CALIBRATION_OUTPUT) --overhead-evidence $(OVERHEAD_EVIDENCE) $(foreach verdict,$(OVERHEAD_VERDICTS),--overhead-verdict "$(verdict)") $(if $(LATENCY_REPORT),--attribution-latency-report "$(LATENCY_REPORT)") $(if $(LATENCY_SHA256),--attribution-latency-sha256 "$(LATENCY_SHA256)")
 
 HELD_OUT_SCORES_OUTPUT ?= .data/a06-scoring/scores
 SWEEP_ROOT ?= data/held-out/a06-20261111/capacity-sweeps
@@ -292,6 +295,12 @@ dcgm-up: ## Start dcgm-exporter on 127.0.0.1:9400 (NVIDIA GPU); runs sample it w
 
 dcgm-down: ## Stop dcgm-exporter
 	docker compose -f deploy/compose/compose.yaml stop dcgm-exporter
+
+cgroup-reader-up: ## Start the model server cgroup reader on 127.0.0.1:18090; runs read it with --model-server-cgroup-reader
+	docker compose -f deploy/compose/compose.yaml --profile cgroup-reader up -d model-server-cgroup-reader
+
+cgroup-reader-down: ## Stop the model server cgroup reader
+	docker compose -f deploy/compose/compose.yaml stop model-server-cgroup-reader
 
 gpm-exporter: ## On Windows: write NVML GPM windows to .data/gpm/gpm.prom for WSL runs (--gpm-file); Ctrl-C stops
 	uv run --package agentwatch-worker python -m agentwatch_worker.gpm_exporter --output .data/gpm/gpm.prom

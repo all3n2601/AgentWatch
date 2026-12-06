@@ -11,10 +11,17 @@ from typing import get_args
 from uuid import UUID
 
 import pytest
-from agentwatch_attribution.inputs import MODEL_INPUTS
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2, MODEL_INPUTS_V3
 from agentwatch_attribution.rules import Rules, load_rules
 from agentwatch_attribution.served_model import ModelPrediction, ServedModel
-from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FeatureRow, FeatureRowV2
+from agentwatch_features import (
+    FEATURE_NAMES,
+    FEATURE_NAMES_V2,
+    FEATURE_NAMES_V3,
+    FeatureRow,
+    FeatureRowV2,
+    FeatureRowV3,
+)
 from agentwatch_features.live import TelemetryStatus as FeatureTelemetryStatus
 from agentwatch_sdk.attribution import AttributionRecord, ModelOutcome, StepState, TelemetryStatus
 from agentwatch_worker.attribution import (
@@ -155,9 +162,15 @@ def service_for(
     allow_unpromoted: bool = True,
     blocks_promotion: bool = True,
     abstention_threshold: float = 0.6,
+    inputs: tuple[str, ...] = MODEL_INPUTS_V2,
 ) -> ModelService:
+    """A served synthetic pair; 18 inputs by default, the pair that scores feature_row()'s
+    step-features-v2 rows."""
     candidates, calibration = write_synthetic_pair(
-        root, abstention_threshold=abstention_threshold, blocks_promotion=blocks_promotion
+        root,
+        abstention_threshold=abstention_threshold,
+        blocks_promotion=blocks_promotion,
+        inputs=inputs,
     )
     environ = {CANDIDATES: str(candidates), CALIBRATION_DIR: str(calibration)}
     if allow_unpromoted:
@@ -197,22 +210,23 @@ def model_of(record: dict[str, object]) -> dict[str, object]:
 def test_model_input_row_has_every_input_and_passes_non_live_inputs_as_missing() -> None:
     row = feature_row()
     inputs = model_input_row(row)
-    assert set(inputs) == set(MODEL_INPUTS)
+    assert set(inputs) == set(MODEL_INPUTS_V2)
     assert NOT_LIVE_INPUTS == ("workload_iterations", "tests_per_step", "worker_capacity")
     assert all(inputs[name] is None for name in NOT_LIVE_INPUTS)
     assert {name: inputs[name] for name in FEATURE_NAMES_V2} == row.features.model_dump()
-    assert list(inputs) == list(MODEL_INPUTS)
+    assert list(inputs) == list(MODEL_INPUTS_V2)
 
 
 def test_a_step_features_v1_row_is_refused_as_model_input() -> None:
-    """Served pairs take the 18 steps-v1.4 inputs; a v1 row lacks the four counter inputs."""
+    """Served pairs take the 18 steps-v1.4 or 20 steps-v1.5 inputs; a v1 row lacks the four
+    counter inputs."""
     v2 = feature_row().model_dump(mode="json")
     v1 = {key: value for key, value in v2.items() if key != "counter_sample_ids"}
     v1 |= {
         "feature_version": "step-features-v1",
         "features": {name: v2["features"][name] for name in FEATURE_NAMES},
     }
-    with pytest.raises(ValueError, match="do not equal MODEL_INPUTS"):
+    with pytest.raises(ValueError, match="are no served feature version's inputs"):
         model_input_row(FeatureRow.model_validate(v1))
 
 
@@ -222,6 +236,52 @@ def test_missing_counter_brackets_are_listed_missing(
     record = record_for(feature_row(counters=False), "completed", rules, unpromoted)
     assert record["missing_inputs"] == [*NOT_LIVE_INPUTS, *FEATURE_NAMES_V2[-4:]]
     assert model_of(record)["outcome"] in {"predicted", "abstained"}
+
+
+def v3_row(stall: float | None = 0.3, full_stall: float | None = 0.1) -> FeatureRowV3:
+    """feature_row() as a model call's step-features-v3 row with the given server readings."""
+    v2 = feature_row().model_dump(mode="json")
+    measured = sum(value is not None for value in (stall, full_stall))
+    # Two readings per measured feature, then the start and end reads' durations.
+    lineage = 2 * measured + 2 if measured else 0
+    return FeatureRowV3.model_validate(
+        v2
+        | {
+            "feature_version": "step-features-v3",
+            "step_type": "model_call",
+            "features": v2["features"]
+            | {
+                "model_server_psi_stall_fraction": stall,
+                "model_server_psi_full_stall_fraction": full_stall,
+            },
+            "model_server_sample_ids": [
+                f"00000000-0000-4000-8000-00000000070{n}" for n in range(lineage)
+            ],
+        }
+    )
+
+
+def test_a_step_features_v3_row_gives_the_20_inputs_in_order() -> None:
+    row = v3_row()
+    inputs = model_input_row(row)
+    assert list(inputs) == list(MODEL_INPUTS_V3)
+    assert {name: inputs[name] for name in FEATURE_NAMES_V3} == row.features.model_dump()
+    assert all(inputs[name] is None for name in NOT_LIVE_INPUTS)
+
+
+def test_a_20_input_pair_scores_a_v3_row_and_lists_missing_server_readings(
+    rules: Rules, tmp_path: Path
+) -> None:
+    service = service_for(tmp_path, inputs=MODEL_INPUTS_V3)
+    assert service.served is not None and service.served.feature_version == "step-features-v3"
+    measured = record_for(v3_row(), "completed", rules, service)
+    assert measured["feature_version"] == "step-features-v3"
+    assert measured["missing_inputs"] == list(NOT_LIVE_INPUTS)
+    assert model_of(measured)["outcome"] in {"predicted", "abstained"}
+    unread = record_for(v3_row(None, None), "completed", rules, service)
+    # An unread model server is missing, never a measured zero stall.
+    assert unread["missing_inputs"] == [*NOT_LIVE_INPUTS, *FEATURE_NAMES_V3[-2:]]
+    assert model_of(unread)["outcome"] in {"predicted", "abstained"}
 
 
 def test_completed_step_gets_rules_and_model(rules: Rules, unpromoted: ModelService) -> None:

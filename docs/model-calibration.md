@@ -49,9 +49,10 @@ make calibrate SPLIT=data/datasets/splits/<release>/<split>.json
   `preprocessing.json` columns (validation records are checked even when too few to fit);
 - a split row fails the rule-baseline row checks (missing field, unknown label, mixed release);
 - the overhead evidence declaration (`pipelines/model/overhead-evidence.toml`, or
-  `--overhead-evidence`) is malformed, or `--attribution-latency-report` is given without
-  `--attribution-latency-sha256` (or the reverse; `LATENCY_REPORT` and `LATENCY_SHA256` the
-  same).
+  `--overhead-evidence`, `OVERHEAD_EVIDENCE` for `make calibrate`; the kept
+  `overhead-evidence-v5.toml` goes with `evaluation-contract-v5.toml`) is malformed, or
+  `--attribution-latency-report` is given without `--attribution-latency-sha256` (or the reverse;
+  `LATENCY_REPORT` and `LATENCY_SHA256` the same).
 
 The instrumentation-overhead and attribution-latency gates are judged from evidence given on the
 command line (from 2026-12-04, PR #127):

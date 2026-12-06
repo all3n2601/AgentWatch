@@ -19,8 +19,16 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from agentwatch_attribution.inputs import MODEL_INPUTS_V2
 from agentwatch_attribution.rules import Rules, load_rules
-from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FEATURE_VERSION_V2, FeatureRow
+from agentwatch_features import (
+    FEATURE_NAMES,
+    FEATURE_NAMES_V2,
+    FEATURE_VERSION_V2,
+    FEATURE_VERSION_V3,
+    FeatureRow,
+    live_v3,
+)
 from agentwatch_features import live as features_live
 from agentwatch_worker import attribution_store, live_api
 from agentwatch_worker.attribution_model import ModelService
@@ -114,6 +122,23 @@ def ready(tmp_path: Path) -> ModelService:
     return service
 
 
+@pytest.fixture
+def ready_v2(tmp_path: Path) -> ModelService:
+    """An 18-input pair, trained on steps-v1.4 (step-features-v2) rows."""
+    candidates, calibration = write_synthetic_pair(
+        tmp_path / "v2", blocks_promotion=True, inputs=MODEL_INPUTS_V2
+    )
+    service = ModelService.from_environ(
+        {
+            "AGENTWATCH_MODEL_CANDIDATES_DIR": str(candidates),
+            "AGENTWATCH_MODEL_CALIBRATION_DIR": str(calibration),
+            "AGENTWATCH_ALLOW_UNPROMOTED_MODEL": "1",
+        }
+    )
+    assert service.status.state == "ready_not_promoted"
+    return service
+
+
 def store_of(client: TestClient) -> RunStore:
     store = client.app.state.store
     assert isinstance(store, RunStore)
@@ -181,6 +206,7 @@ def test_terminal_step_gets_one_row_with_rules_and_unavailable_model(
 
     [row] = stored(client, live)
     assert row["step_id"] == "tool-1"
+    # No pair is served: the rules read no v3 input, so rows stay step-features-v2.
     assert row["feature_version"] == FEATURE_VERSION_V2
     assert row["serving_key"] == attribution.serving_key
     assert row["evidence_changed"] is False
@@ -443,6 +469,99 @@ def test_new_serving_configuration_appends_a_new_row_and_keeps_the_old(
         assert [a["sequence"] for a in current] == [current_row["sequence"]]
 
 
+def test_the_feature_version_is_the_served_pairs_or_step_features_v2_without_a_pair(
+    client: TestClient,
+    rules: Rules,
+    unavailable: ModelService,
+    ready: ModelService,
+    ready_v2: ModelService,
+) -> None:
+    by_model = {
+        "none": attribution_for(client, rules, unavailable),
+        "20 inputs": attribution_for(client, rules, ready),
+        "18 inputs": attribution_for(client, rules, ready_v2),
+    }
+    assert {name: store.feature_version for name, store in by_model.items()} == {
+        "none": FEATURE_VERSION_V2,
+        "20 inputs": FEATURE_VERSION_V3,
+        "18 inputs": FEATURE_VERSION_V2,
+    }
+    for store in by_model.values():
+        assert store.model_status()["feature_version"] == store.feature_version
+
+
+def test_a_20_input_pair_appends_step_features_v3_rows_beside_the_rules_only_rows(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService, ready: ModelService
+) -> None:
+    finish_step(client, live)
+    assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 1
+    served = attribution_for(client, rules, ready)
+    assert served.attribute_run(UUID(live)) == 1
+
+    rules_only, scored = stored(client, live)
+    assert (rules_only["feature_version"], scored["feature_version"]) == (
+        FEATURE_VERSION_V2,
+        FEATURE_VERSION_V3,
+    )
+    assert scored["serving_key"] == served.serving_key != rules_only["serving_key"]
+    assert scored["record"]["feature_version"] == FEATURE_VERSION_V3
+    assert model_of(scored["record"])["outcome"] in {"predicted", "abstained"}
+    # A second pass under the same pair writes nothing new.
+    assert served.attribute_run(UUID(live)) == 0
+
+
+def test_rules_only_serving_over_an_already_attributed_run_appends_nothing(
+    client: TestClient, live: str, rules: Rules, unavailable: ModelService
+) -> None:
+    for step_id in ("tool-1", "tool-2"):
+        finish_step(client, live, step_id)
+    # The rows a rules-only worker stored before step-features-v3 existed.
+    pre_v3 = attribution_for(client, rules, unavailable)
+    pre_v3.feature_version = FEATURE_VERSION_V2
+    assert pre_v3.attribute_run(UUID(live)) == 2
+    before = stored(client, live)
+    assert {row["feature_version"] for row in before} == {FEATURE_VERSION_V2}
+
+    # The rules-only serving key names no feature version, so a restarted rules-only worker
+    # must find these rows current rather than recompute and append a second row per step.
+    restarted = attribution_for(client, rules, unavailable)
+    assert restarted.serving_key == before[0]["serving_key"]
+    assert not restarted.has_attribution_work(UUID(live))
+    assert restarted.attribute_run(UUID(live)) == 0
+    assert stored(client, live) == before
+
+
+def test_invalid_model_server_evidence_still_gets_a_rules_verdict_without_a_pair(
+    client: TestClient,
+    live: str,
+    rules: Rules,
+    unavailable: ModelService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finish_step(client, live)
+
+    def refuse_server_evidence(*args: object) -> object:
+        raise ValueError("synthetic invalid model server evidence")
+
+    # Only the v3 extension fails: every v2 input of the step is valid.
+    monkeypatch.setattr(live_v3, "extend_row", refuse_server_evidence)
+    v3 = live_feature_rows(
+        store_of(client),
+        UUID(live),
+        INTERVAL_SECONDS,
+        isolate_invalid_steps=True,
+        feature_version=FEATURE_VERSION_V3,
+    )
+    assert v3.invalid_step_ids == ["tool-1"]
+
+    assert attribution_for(client, rules, unavailable).attribute_run(UUID(live)) == 1
+
+    [row] = stored(client, live)
+    assert (row["step_id"], row["feature_version"]) == ("tool-1", FEATURE_VERSION_V2)
+    assert row["record"]["rules"] == {"version": rules.version, "verdict": "cpu_sandbox"}
+    assert model_of(row["record"])["outcome"] == "unavailable"
+
+
 def store_step_features_v1_row(
     client: TestClient, run_id: str, attribution: AttributionStore, *, audited: bool
 ) -> dict:
@@ -542,6 +661,7 @@ def test_page_cursor_and_limit(
         "identity": None,
         "not_promoted": None,
         "serving_key": attribution.serving_key,
+        "feature_version": FEATURE_VERSION_V2,
     }
     assert [a["sequence"] for a in first["attributions"]] == sequences[:2]
     assert all(set(a) == ATTRIBUTION_KEYS for a in first["attributions"])
@@ -1057,7 +1177,9 @@ def test_evidence_flag_takes_no_lock_on_the_run_row_but_an_insert_does(
     finish_step(client, live, "tool-2")
     attribution = attribution_for(client, rules, unavailable)
     store = store_of(client)
-    tool_1, tool_2 = live_feature_rows(store, UUID(live), None).rows
+    tool_1, tool_2 = live_feature_rows(
+        store, UUID(live), None, feature_version=attribution.feature_version
+    ).rows
     record = attribution_store.build_attribution(
         tool_1, "completed", rules, unavailable.status, unavailable.served
     )

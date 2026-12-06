@@ -16,6 +16,14 @@ make llm-up
 make agent-run
 ```
 
+Optional: to record the model server container's CPU stall at each model call, start the
+read-only cgroup reader with `make cgroup-reader-up` (Compose profile `cgroup-reader`,
+`127.0.0.1:18090`; `make cgroup-reader-down` stops it) and pass the runner
+`--model-server-cgroup-reader http://127.0.0.1:18090` or set
+`AGENTWATCH_MODEL_SERVER_CGROUP_READER_URL` (see the
+[agent README](../services/agent/README.md#model-server-cpu-stall-at-each-model-call) and
+[ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)). Without it nothing is read.
+
 ### Optional NVIDIA GPU and port
 
 `AGENTWATCH_LLM_GPU=1 make llm-up` adds `deploy/compose/compose.gpu.yaml`, which reserves the

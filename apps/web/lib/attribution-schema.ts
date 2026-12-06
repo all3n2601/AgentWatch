@@ -47,14 +47,19 @@ export const TELEMETRY_STATUSES = [
 export type TelemetryStatus = (typeof TELEMETRY_STATUSES)[number];
 
 /**
- * The feature definition the worker serves now (ADR 0020): rows it writes from steps-v1.4 on
- * are `step-features-v2`. Rows stored before then are `step-features-v1`; they stay readable
- * and are shown in their own feature-version group. Any other version is malformed.
+ * The latest feature definition (ADR 0022): the worker writes `step-features-v3` rows when it
+ * serves a pair trained on steps-v1.5, and `step-features-v2` rows (ADR 0020) for a pair
+ * trained on steps-v1.4 or when no pair is served; the model status names which
+ * (`feature_version`, absent from an older worker's status, which means v2). Rows stored
+ * before steps-v1.4 are `step-features-v1`. All three stay readable and are shown in their own
+ * feature-version group. Any other version is malformed.
  */
-export const FEATURE_VERSION = "step-features-v2";
+export const FEATURE_VERSION = "step-features-v3";
+export const FEATURE_VERSION_V2 = "step-features-v2";
 export const FEATURE_VERSION_V1 = "step-features-v1";
 export const READABLE_FEATURE_VERSIONS = [
   FEATURE_VERSION_V1,
+  FEATURE_VERSION_V2,
   FEATURE_VERSION,
 ] as const;
 
@@ -77,6 +82,12 @@ export const modelStatusSchema = z.looseObject({
   identity: modelIdentitySchema.nullable(),
   not_promoted: z.boolean().nullable(),
   serving_key: z.string().min(1),
+  // Optional for workers from before step-features-v3, which wrote only v2 rows.
+  feature_version: z
+    .string()
+    .min(1)
+    .nullish()
+    .transform((version) => version ?? FEATURE_VERSION_V2),
 }) satisfies z.ZodType<ModelStatusView>;
 
 const rulesVerdictSchema = z.looseObject({
@@ -152,21 +163,48 @@ export const featureRowV1Schema = z.looseObject({
  * the v1 row plus the CPU counter features and their bracketing readings. The counter rates
  * have no upper bound: a CPU usage rate counts cores, and a stall fraction is kept as measured.
  */
+const v2Features = {
+  ...v1Features,
+  cpu_psi_stall_fraction: finite.min(0).nullable(),
+  cgroup_psi_stall_fraction: finite.min(0).nullable(),
+  cgroup_cpu_usage_rate: finite.min(0).nullable(),
+  cpu_window_seconds: finite.positive().nullable(),
+};
 export const featureRowV2Schema = z.looseObject({
   ...featureRowEnvelope,
+  feature_version: z.literal(FEATURE_VERSION_V2),
+  features: z.looseObject(v2Features),
+  counter_sample_ids: z.array(z.uuid()),
+});
+
+/** Above this, a model server stall fraction is null in step-features-v3 (ADR 0022). */
+export const MAX_MODEL_SERVER_STALL_FRACTION = 1.05;
+const modelServerFraction = finite
+  .min(0)
+  .max(MAX_MODEL_SERVER_STALL_FRACTION)
+  .nullable();
+
+/**
+ * The web app's copy of a `step-features-v3` FeatureRow (packages/features, `live_v3.py`): the
+ * v2 row plus the model server's cgroup CPU stall over a model call's edge readings and the
+ * readings it used. Only an executed model call has those values.
+ */
+export const featureRowV3Schema = z.looseObject({
+  ...featureRowEnvelope,
+  step_type: z.string().min(1),
   feature_version: z.literal(FEATURE_VERSION),
   features: z.looseObject({
-    ...v1Features,
-    cpu_psi_stall_fraction: finite.min(0).nullable(),
-    cgroup_psi_stall_fraction: finite.min(0).nullable(),
-    cgroup_cpu_usage_rate: finite.min(0).nullable(),
-    cpu_window_seconds: finite.positive().nullable(),
+    ...v2Features,
+    model_server_psi_stall_fraction: modelServerFraction,
+    model_server_psi_full_stall_fraction: modelServerFraction,
   }),
   counter_sample_ids: z.array(z.uuid()),
+  model_server_sample_ids: z.array(z.uuid()),
 });
 export type FeatureRowV1 = z.infer<typeof featureRowV1Schema>;
 export type FeatureRowV2 = z.infer<typeof featureRowV2Schema>;
-export type FeatureRow = FeatureRowV1 | FeatureRowV2;
+export type FeatureRowV3 = z.infer<typeof featureRowV3Schema>;
+export type FeatureRow = FeatureRowV1 | FeatureRowV2 | FeatureRowV3;
 
 export const attributionRecordSchema = z.looseObject({
   run_id: z.uuid(),

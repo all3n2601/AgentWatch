@@ -399,6 +399,93 @@ These can be completed before adding an agent.
   `instrumentation-overhead-acceptance-v4` (declared in PR #137, accepted in PR #138), which
   that PR reports as within budget. Open: those protocol PRs are not merged, so this is not yet
   promotion evidence.
+- [x] Measure the model server's CPU stall during each model call. 2026-12-05 (branch
+  `feature/model-server-cpu-stall`, local, not pushed; reviewed by an agent;
+  [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)): on split-v6 validation
+  (`steps-v1.4+5b53b93abed8`), CPU-slowed model calls whose sandbox cgroup stall reads below
+  0.01 are 44 steps at recall 0.27, 32 of 77 `cpu_sandbox` misses; no v2 input sees the model
+  server's container. Feasibility, measured on the laptop without model requests or load: WSL
+  Ubuntu cannot read Docker Desktop containers' cgroups (separate cgroup and PID namespaces), but a
+  reader in the host cgroup namespace answers from Ubuntu over loopback in 0.75 ms median (p95
+  1.16 ms, 200 reads of the Postgres container's cgroup through the runner's client); `docker
+  inspect` through `docker.exe` resolves a container in 0.22 s. Added: the Compose service
+  `model-server-cgroup-reader` (`make cgroup-reader-up`, read-only, no capabilities, loopback);
+  `agent-runner-v6` reads the model server container's cgroup PSI `some` and `full` totals just
+  before each model call starts and just after it ends (`--model-server-cgroup-reader`), as two
+  new registered metrics on the call's inference resource, recording unmeasured readings with
+  their reasons; `coverage-v7` keeps them out of the cadence and reports them per call;
+  `step-features-v3` (`agentwatch_features.live_v3`) adds `model_server_psi_stall_fraction` and
+  `model_server_psi_full_stall_fraction` for model calls, null for every other step and for
+  journals without the readings, with `step-features-v2` unchanged. Tests (synthetic fixtures
+  only): `services/agent/tests/test_model_server_cgroup.py` (reader, client, resolution, probe,
+  runner and coverage), `packages/features/tests/test_live_features_v3.py`,
+  `tests/contract/test_model_server_cpu_features.py`; the full suite in WSL Ubuntu with the
+  PostgreSQL test database: 4,533 passed, 32 skipped (28 Docker sandbox isolation tests without
+  `AGENTWATCH_TEST_DOCKER`, 4 frozen held-out checks whose DVC data was not in the copy); Ruff
+  check clean and the touched files formatted. Open: no model call has been
+  recorded with the reader, so it is not yet shown that the readings rise under CPU contention
+  during model calls (a short GPU check); the instrumentation overhead must be re-measured with
+  the edge readings in a model request's sampled condition (a new protocol version) before a
+  model trained on `agent-runner-v6` data can be promoted; and nothing uses `step-features-v3`
+  yet: it needs `steps-v1.5`, a `split-v7`, `eval-contract-v7`, 20 `MODEL_INPUTS` and v3
+  serving (ADR 0022).
+  2026-12-05 (same branch, review fixes, local): each edge reading's tick is its read's
+  midpoint and the read's duration is a third registered metric
+  (`inference.server_cgroup.read_seconds.v1`); declared before any data, a bracket whose two
+  reads together exceed 10% of its span, or whose stall fraction exceeds 1.05, gives null in
+  `step-features-v3` and a reason in `coverage-v7`. A truncated or broken reader reply is an
+  `unavailable` reading, never a runner error; a non-loopback model endpoint is never tied to a
+  local container; container IDs must be 64 lowercase hex characters and container names are
+  passed after `--`; `model_server_cpu.read_latency` reports reads, timeouts and read-time
+  percentiles, because missing readings may cluster on contended runs (the pilot must report the
+  null rate per condition). Full suite in WSL Ubuntu: 4,564 passed, 32 skipped (the same 28
+  Docker sandbox and 4 DVC-data skips); Ruff check clean and the touched files formatted.
+  2026-12-05 (same branch, `step-features-v3` cascade, local, not pushed): dataset schema
+  `steps-v1.5` appends `model_server_psi_stall_fraction` and
+  `model_server_psi_full_stall_fraction` (nullable, 0 to 1.05) with replay rows built by
+  `compute_feature_rows_v3`; `split-v7` (`split-assignment-v7.toml`) is `split-v6` splitting
+  `step-features-v3` rows; `eval-contract-v7` pins `steps-v1.5`, keeps every threshold and
+  reports, never gates, `cpu_sandbox_recall_by_model_server_reading`; `overhead-evidence-v9`
+  required protocol v6's three measurements and accepted none (v10 accepts them, below); overhead protocol v5 is declared,
+  with `sampling-overhead --model-server-cgroup-reader` running `resource-sampling-overhead-v3`
+  (or `-v4` with service probes); the attribution package serves 20-input pairs on
+  `step-features-v3` rows beside 18-input pairs on `step-features-v2` rows, the worker and web
+  view handle v3 rows, and `AGENTWATCH_MODEL_FEATURE_VERSION` selects the pipeline's inputs
+  (`run_pipeline.sh` pins `step-features-v2` to reproduce the evaluated model). Promotion budget:
+  results on `split-v7` are development evidence; `test-split-uses.toml` records ten evaluations
+  that scored its test tasks. Full suite at `8941f3e`: 4,623 passed, 32 skipped.
+  2026-12-05: the first `steps-v1.5` release, `steps-v1.5+6e19097f890b` (94,990 rows, 7,020
+  with model server readings), passed the TFDV gate under the hand-written schema and under
+  `steps-v1.5.pbtxt` re-frozen from it (only the header comment changed), and
+  `split-v7+8f30a508bba3` froze with leakage, class balance and independence passing. Both are in
+  a scratch store, not yet versioned. The CI `data-validation` tests passed in Docker (86).
+  2026-12-05: protocol v5 was measured from a clean clone at `a3b554d` with a passing host check
+  before every attempt: `agent-overhead-v1` inconclusive (attempt 1's baseline CV 0.168 above
+  0.15; attempt 2 +0.31%), `resource-sampling-overhead-v3` within budget (+0.21%, -0.87%) and
+  `-v4` within budget (+1.62%, +1.42%). Benoy proposed protocol v6, which re-measures all three
+  under v5's rules (`docs/instrumentation-overhead-protocol-v6.md`).
+  2026-12-05: protocol v6 was measured (19:52 to 19:58 UTC) from a clean clone at `a734b39`
+  with a passing host check before every attempt and no deviated attempt: `agent-overhead-v1`
+  within budget (-0.26%, -0.10%), `resource-sampling-overhead-v3` within budget (-0.67%,
+  -1.17%) and `-v4` within budget (+1.35%, +1.28%), each sampling attempt with a resolved model
+  server identity and 60 reads. Benoy proposed the three verdicts; `overhead-evidence-v10`
+  lists them by SHA-256 (`4e45dae2e744…`, `e9e383952154…`, `5cb294f24399…`;
+  `docs/instrumentation-overhead/2026-12-05-protocol-v6/README.md`,
+  `pipelines/model/tests/test_evidence_gates.py`).
+  2026-12-05: a development-evidence evaluation on `split-v7`, trained once on
+  `split-v7+8f30a508bba3` at `a734b39` and calibrated at `9b3a1d0` with the accepted protocol v6
+  verdicts and a real-pair latency report (vLLM, the cgroup reader on, 203 `step-features-v3`
+  steps, client p95 2.51 s against the 15 s limit, SHA-256 `c1f23133e2d1…`): the record said all 11
+  gates pass, but the final calibration file behind that claim has not been found (the
+  pre-latency calibration, `4e3a81a5…`, has `blocks_promotion: true`), so it is unverified until
+  that file is found or the model is recalibrated; macro F1 0.913 against the rules' 0.210, bias check passes. The reported, non-gating
+  `cpu_sandbox_recall_by_model_server_reading` is 0.68 on 133 test steps with a reading and
+  0.80 on 683 without; the test split differs from `split-v6`'s, so no improvement over the
+  `split-v6` model is claimed. Registered in its own local registry, which was new, so no comparison with the `split-v6`
+  or 2026-12-04 model ran: it is eligible and registered locally, not champion. Dataset v6 (the v5 store
+  plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
+  versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
+  check passed (884 experiments, 8 releases, 9 splits).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -481,7 +568,7 @@ These can be completed before adding an agent.
   sampling on the laptop to all be `within_budget`, restarts the attempt count, and declares
   the host conditions; a deviated attempt cannot count. `overhead_verdict` now records the
   acceptance protocol. Measured later the same day: v2 ran on 2026-12-04, 23:14 to 23:25 UTC,
-  and its results were committed and accepted by Benoy on PR #132 (`01d4071`), not here.
+  and its results were committed, and proposed for acceptance by Benoy, on PR #132 (`01d4071`), not here.
   2026-12-04 (same branch, review fixes): `--acceptance-protocol` (`make overhead-verdict
   ACCEPTANCE_PROTOCOL=...`) is required with no default, so re-judging v1 attempts never labels
   them v2; `--deviated <attempt>=<reason>` records each deviated attempt's reason and marks its
@@ -498,6 +585,28 @@ These can be completed before adding an agent.
   (`test_overhead_verdict.py`, 71 passed in WSL Ubuntu). These clarifications were written after
   the v2 measurements and their acceptance on #132, and the doc now says so, with the dates, and
   that under the attempt-counting rule v2's measurement 2 went beyond the attempt limit.
+  2026-12-05 (branch `feature/overhead-protocol-v3`, stacked on `feature/overhead-protocol-v2`):
+  [protocol `instrumentation-overhead-acceptance-v3`](instrumentation-overhead-protocol-v3.md),
+  declared before any measurement under it. It keeps v2's rule, gate rule, attempts and host
+  conditions, and restarts the attempt count. It measures the instrumentation with the final sample
+  at run close (`feature/final-sample-at-run-close`), and it states measurement 2's arguments
+  exactly: GPU Ollama with no `--dcgm-url` and no `--gpm-file` (`resource-sampling-overhead-v1`).
+  v2's wording ("with GPU device arguments") contradicted its protocol and led to four Ollama
+  attempts on 2026-12-04 that v2's wording did not count (its 2026-12-05 clarification counts them). `overhead_verdict` accepts v3 and still re-judges v1 and v2.
+  v3 was measured on 2026-12-05 on the RTX 5070 Laptop (`rtx5070-laptop-wsl2`), from a clean clone
+  of the recording commit with the final sample (`agent-runner-v5`). Results:
+  - Measurement 1, per-step: `within_budget` (-0.05% and +0.16%).
+  - Measurement 2, GPU Ollama: `inconclusive`. Attempt 4 measured +1.79%, but its interval
+    reached +5.35%. Attempts 1 and 2 were infrastructure failures: the script had Windows line
+    endings and measured nothing. So no v3 attempt is left.
+  - Measurement 3, GPU vLLM with DCGM and GPM: `within_budget` (+1.12% and +1.10%).
+
+  None of these is accepted. After the inconclusive result, Benoy proposed
+  [protocol `instrumentation-overhead-acceptance-v4`](instrumentation-overhead-protocol-v4.md),
+  which needs the repository owner's written acceptance of the attempt-count restart. It
+  is v3 word for word, except for a line-ending check, with a fresh attempt count and re-measures all three measurements, because
+  the gate accepts verdicts of one protocol only. `overhead_verdict` accepts v4 and still
+  re-judges v1 to v3; the protocol is always named, with no default.
 - [ ] Repeat experiments across more workload sizes and host loads; establish false-positive rates.
 - [ ] Verify task timeout/cancellation cleans up worker and child processes under failure.
 
@@ -1033,9 +1142,9 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   then: their train or test assignment would get `split-v4`, approved by Rohit and the owner,
   before any batch was recorded. That is not what happened: `replay-batch-20261115`,
   `replay-batch-20261117` and `prefill-batch-20261204` were recorded first, and `split-v4` was
-  decided by Benoy, the owner, on 2026-12-04, after them. Rohit's approval was not obtained.
+  proposed by Benoy on 2026-12-04, after them. Rohit's approval was not obtained.
   2026-12-04 (branch `feature/dataset-v2-split-v4`, local, not pushed): `split-v4` and
-  `eval-contract-v4`, decided by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
+  `eval-contract-v4`, proposed by Benoy ([ADR 0019](adr/0019-split-v4-second-test-task.md)),
   keep every `split-v3` rule and add `fix-config-precedence` as a second test task.
   `eval-contract-v3` is kept as `evaluation-contract-v3.toml` (`1cab0cbe`). Dataset v2
   (`steps-v1.3+ad7d56dd4344`) adds the 270 experiments of `replay-batch-20261115` and
@@ -1280,6 +1389,106 @@ frozen evaluation sets without tuning against them.
   `split-v5+c98bdd1fd1b1`: train 19,045, validation 4,173, test 12,740 rows; leakage, class
   balance and independence passed; held-out methods `not_met` because no test row holds
   `worker_queue_blocker` (the contract's one held-out method is met by prefill-flood rows).
+  2026-12-04 (branch `feature/evaluate-promotion-gates`, local, review fixes): the declaration is `overhead-evidence-v2`. It
+  names the acceptance protocol verdicts must record (`instrumentation-overhead-acceptance-v2`,
+  written by `feature/overhead-protocol-v2`) and `required`, protocol v2's three measurements on
+  `rtx5070-laptop-wsl2`; the gate passes only when each has an accepted verdict that is
+  `within_budget` with no deviated attempt, fails on any `over_budget`, and lists what is
+  missing otherwise; a declaration that requires nothing never passes. The latency gate is
+  `inconclusive` below `MIN_LATENCY_STEPS` = 30 measured steps (decided 2026-12-04 before any
+  real-pair measurement; `bias-v1`'s minimum slice size) and requires `model_states_seen` to be
+  exactly the final ready state. Malformed `groups`, `model_states_seen`, `serving_key_changed`
+  or never-visible counts (including `false`) give `not_evaluated` with the reason instead of a
+  crash; `held_out_injection_methods` must be at least 1; a `not_evaluated` generalization gate
+  is carried without the metrics note (`pipelines/model/tests`, 652 passed in WSL Ubuntu; Ruff
+  clean). Open: the overhead verdicts themselves (and where those files live), measured under
+  protocol v2.
+  Combined with `feature/step-features-v2`, it is declared as `overhead-evidence-v4`, for
+  `eval-contract-v5`.
+  2026-12-04 (branch `feature/real-pair-attribution-latency`, before any real-pair
+  measurement): the latency gate counts only a report with `synthetic_workload: false`, so only
+  real agent runs (`agentwatch_worker.agent_run_latency`) count, and the committed synthetic-pair
+  reports count for no pair. `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v5.toml`
+  (adds `fix-config-precedence`).
+  2026-12-04 (branch `feature/real-pair-attribution-latency`): the record said every promotion
+  gate passed for the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
+  `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
+  evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
+  `within_budget` and accepted in `overhead-evidence-v5`
+  ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
+  under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
+  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
+  the operator's evidence because it holds host paths). The final `make calibrate` with that
+  evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
+  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
+  `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
+  repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  `feature/step-features-v2`.
+  2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
+  `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
+  before any run of the four second-set tasks
+  was recorded. The four were sorted by `sha256("split-v6:" + name)`; the first two,
+  `fix-duration-hours` and `fix-page-offset`, join `split-v5`'s three test task groups, and
+  `fix-price-rounding` and `fix-limit-default` train. Every other rule and threshold is unchanged;
+  `eval-contract-v5` is kept as `evaluation-contract-v5.toml` (`53d7fd29`), and
+  `run_pipeline.sh` passes it to keep reproducing the evaluated model. The overhead declaration is
+  `overhead-evidence-v6`, for `eval-contract-v6`, with no accepted verdict; the worker's latency
+  reports name `eval-contract-v6` by default;
+  `PREFILL_TEST_TASK_GROUPS` follows `split-assignment-v6.toml`. A release without the new tasks
+  is placed exactly as `split-v5` places it (`test_split_v6.py`; `test_dataset_splits.py` makes
+  and reads splits end to end under both contracts). Verified in WSL Ubuntu with synthetic
+  fixtures: `pipelines/data/tests`, `pipelines/model/tests`, the worker latency tests and
+  `services/agent/tests/test_experiment.py` 2,218 passed, none skipped; Ruff check and format
+  clean. Open: no run of the four new tasks is recorded, so no `split-v6` dataset exists;
+  evaluations on `split-v6` share `split-v5`'s test tasks, so their count is not restarted
+  (`test-split-uses.toml` says how many evaluations those tasks have had); overhead verdicts must be accepted for
+  `eval-contract-v6` (protocol v3 when measured).
+  2026-12-05 (same branch, review fixes, local): the budget is shared, not restarted; the latency
+  tools take `--contract` (default the live contract), so a split-v5 pair is measured naming
+  `eval-contract-v5` (`AGENTWATCH_LATENCY_CONTRACT` in the session script); `overhead-evidence-v5`
+  is kept as `overhead-evidence-v5.toml` (`8abcd9b6`) and still passes its three verdicts under
+  `evaluation-contract-v5.toml` (`test_evidence_gates.py`); `make calibrate` takes
+  `OVERHEAD_EVIDENCE`, and `run_pipeline.sh` passes the v5 file. Verified in WSL Ubuntu
+  with synthetic fixtures: the same targeted tests plus the worker's agent-run latency tests and
+  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py`, 2,245 passed, none skipped;
+  Ruff check and format clean.
+
+  **2026-12-05, first `split-v6` model (development evidence; see `test-split-uses.toml`).**
+
+  - **Recording.** `replay-batch-20261205` used the 8 second-set tasks, 4 rounds and 384
+    experiments on GPU Ollama `qwen3:1.7b`, with `agent-runner-v5` (final sample at run close).
+    - It was declared before recording, with a count-only stop rule.
+    - All 384 ran their 14 replays. 363 passed every check.
+    - 21 failed only `stable_baseline` (16 of them with 16 CPU workers). They were kept and are
+      rejected by the build.
+  - **Dataset v5.** Release `steps-v1.4+5b53b93abed8` has 79,416 rows and 1,268 rejections, from
+    778 evidence entries (384 new).
+    - The TFDV gate passed, and a second build was identical.
+    - Every new source run recorded a final sampling round.
+    - The split is `split-v6+ae8fa086c3b4`: train 41,899 rows, validation 12,857, test 24,310 in
+      5 task groups. Leakage, class balance and independence passed.
+  - **Model.** `training-v3+71c4dd58` with `calibration-v1+08119e78`.
+    - Macro F1 0.908 on test, against 0.209 for the rules.
+    - F1 on unseen test tasks ranged from 0.881 to 0.984. The two new test tasks scored 0.930
+      (`fix-page-offset`) and 0.911 (`fix-duration-hours`).
+    - Recall on the held-out prefill flood was 0.96. No bias slice was flagged.
+    - Its weakest class is `cpu_sandbox`, with recall 0.74 to 0.86 per test task.
+  - **Evidence and promotion.**
+    - The real-pair latency report (vLLM `cfg-default`, `eval-contract-v6`, code `ca295d4`) has
+      p95 1.76 s over 203 steps, with no step never visible.
+    - The overhead gate uses the three protocol v4 verdicts accepted in `overhead-evidence-v7`.
+    - The record said the final calibration passes all 11 gates; its file, with
+      `blocks_promotion: false` (`3d650642…`), is identified in the #139 discussion but not
+      committed.
+  - **Registration.** Registered as `agentwatch-attribution` version 1 in the local registry
+    that stands in for GCP. That registry is new, so no comparison with the 2026-12-04 model,
+    which was judged under `eval-contract-v5`, ran: the model is eligible and registered
+    locally, not champion.
+  - **Where the outputs are.** In the operator's
+    `.data/eval-2-split-v6-ae8fa086c3b4/`, not committed.
+  - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
+    entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
+    `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
   2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
   evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
   evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
@@ -1508,6 +1717,26 @@ frozen evaluation sets without tuning against them.
   permanent `prediction_failed` row. Tests in `test_attribution_store.py` (failed audit
   retried, invalid step isolated, deferred prediction) and `test_live_features.py`. Synthetic
   fixtures only; the audit still misses a sample that arrives after a row was audited.
+  2026-12-04 (branch `test/real-pair-attribution-latency`, local, not pushed): the real-pair
+  latency measurement is prepared, not run. The workload, acceptance and stop rule are declared
+  first in [the real-pair declaration](attribution-latency/real-pair-declaration.md) (18 real
+  vLLM agent runs, six tasks in three rounds, 2.0 s fixed-rate poll, p95 client latency at most
+  15.0 s, server-side p95 reported, one session, failures kept); the pair's identity is committed
+  there after the pre-flight, before the session. `agentwatch_worker.agent_run_latency` times
+  real agent runs through a recording proxy and checks that the worker serves the given pair
+  folders; `deploy/diagnostics/real-pair-attribution-latency.sh` starts the worker with the pair
+  and records host checks. The latency reports now name `eval-contract-v5`, which
+  `feature/step-features-v2` (merged into this branch) pins. Verified with synthetic fixtures only in
+  WSL Ubuntu: `services/worker/tests/test_{agent_run,attribution}_latency.py`,
+  `deploy/diagnostics/tests/test_real_pair_attribution_latency.py` and
+  `pipelines/model/tests/test_evidence_gates.py` (114 passed, 1 skipped for no test database),
+  including the gate passing a completed real-run report only for the measured pair; Ruff
+  passed. Review fixes (same day, branch renamed `feature/real-pair-attribution-latency`, with
+  `feature/step-features-v2` merged in): an agent exit 0 or 1 counts only when the proxy saw the
+  run's close accepted and every terminal event applied; cut-off responses, SIGTERM and SIGHUP
+  end in a failed report; the pre-flight takes 18-input pairs and refuses 14-input ones; the
+  script parses the database URL, passes the model explicitly and unsets DCGM and GPM sampling.
+  Open: the pair itself (`step-features-v2`), the pre-flight and the session on an idle laptop.
 - [ ] Show model version, telemetry coverage, and estimated attribution in the dashboard.
   2026-11-12: what the dashboard must show (model identity and promotion state, abstention as
   its own state, missing telemetry beside the prediction, the excess fraction as an estimate)

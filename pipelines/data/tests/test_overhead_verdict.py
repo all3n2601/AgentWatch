@@ -1,4 +1,4 @@
-"""Overhead verdicts (instrumentation-overhead-acceptance-v1 and -v2, which share one decision
+"""Overhead verdicts (instrumentation-overhead-acceptance-v1 to -v6, which share one decision
 rule) from saved overhead commands.
 
 Every attempt document here is a synthetic fixture shaped like the `overhead` and
@@ -25,6 +25,10 @@ from optimization_fixtures import CONTRACT_PATH
 CONTRACT = load_optimization_contract(CONTRACT_PATH)
 HOST = "test-host"
 V1, V2 = "instrumentation-overhead-acceptance-v1", "instrumentation-overhead-acceptance-v2"
+V3 = "instrumentation-overhead-acceptance-v3"
+V4 = "instrumentation-overhead-acceptance-v4"
+V5 = "instrumentation-overhead-acceptance-v5"
+V6 = "instrumentation-overhead-acceptance-v6"
 # --acceptance-protocol has no default, so every command line here names one.
 ACCEPTANCE = ["--acceptance-protocol", V2]
 ATTEMPT_SECONDS = itertools.count()
@@ -542,23 +546,26 @@ def stable_attempts(tmp_path):
 
 
 def test_evaluate_records_the_acceptance_protocol_it_is_given(tmp_path):
-    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V2)
-    assert report["protocol"] == V2
+    report = evaluate(stable_attempts(tmp_path), CONTRACT, HOST, protocol=V4)
+    assert report["protocol"] == V4
+    assert evaluate(stable_attempts(tmp_path / "v5"), CONTRACT, HOST, protocol=V5)["protocol"] == V5
+    assert evaluate(stable_attempts(tmp_path / "v6"), CONTRACT, HOST, protocol=V6)["protocol"] == V6
 
 
 def test_evaluate_requires_the_acceptance_protocol(tmp_path):
-    # No default, as on the command line: a library caller cannot label v1 results v2 by omission.
+    # No default, as on the command line: a library caller cannot label earlier results by omission.
     with pytest.raises(TypeError, match="protocol"):
         evaluate(stable_attempts(tmp_path), CONTRACT, HOST)
 
 
-def test_v1_results_are_rejudged_under_v1_by_the_same_rule(tmp_path):
+@pytest.mark.parametrize("earlier", [V1, V2, V3, V4, V5])
+def test_earlier_results_keep_their_protocol_under_the_same_rule(tmp_path, earlier):
     paths = stable_attempts(tmp_path)
-    v1 = evaluate(paths, CONTRACT, HOST, protocol=V1)
-    v2 = evaluate(paths, CONTRACT, HOST, protocol=V2)
-    assert v1["protocol"] == "instrumentation-overhead-acceptance-v1"
-    # Only the protocol name differs: v2 keeps v1's budget and decision rule.
-    assert {**v1, "protocol": None} == {**v2, "protocol": None}
+    old = evaluate(paths, CONTRACT, HOST, protocol=earlier)
+    new = evaluate(paths, CONTRACT, HOST, protocol=V6)
+    assert old["protocol"] == earlier
+    # Only the protocol name differs: v6 keeps v5's (and so every earlier) budget and decision rule.
+    assert {**old, "protocol": None} == {**new, "protocol": None}
 
 
 def test_an_unknown_acceptance_protocol_is_refused(tmp_path):
@@ -634,3 +641,49 @@ def test_a_deviation_must_name_one_given_attempt_once(tmp_path, capsys, deviated
     assert main([*arguments, *flags]) == 1
     assert message in capsys.readouterr().err
     assert not (tmp_path / "r").exists()
+
+
+@pytest.mark.parametrize(
+    "protocol", ["resource-sampling-overhead-v3", "resource-sampling-overhead-v4"]
+)
+def test_measurements_with_edge_readings_are_judged_as_sampling_measurements(tmp_path, protocol):
+    # v3 and v4 add the model server cgroup's edge readings (ADR 0022) to v1's and v2's probes.
+    paths = [
+        write(tmp_path / f"{name}/sampling-overhead.json", attempt_document(STABLE, scaled(1.01), protocol))
+        for name in ("first", "second")
+    ]
+    (group,) = evaluate(paths, CONTRACT, HOST, protocol=V5)["groups"]
+    assert group["settings"]["protocol"] == protocol
+    assert group["verdict"] == "within_budget"
+    assert group["budget"] == CONTRACT.max_median_instrumentation_overhead
+
+
+def test_a_measurement_with_and_one_without_edge_readings_are_never_combined(tmp_path):
+    paths = [
+        write(tmp_path / "v1/sampling-overhead.json", attempt_document(STABLE, scaled(1.01), "resource-sampling-overhead-v1")),
+        write(tmp_path / "v3/sampling-overhead.json", attempt_document(STABLE, scaled(1.01), "resource-sampling-overhead-v3")),
+    ]
+    groups = evaluate(paths, CONTRACT, HOST, protocol=V5)["groups"]
+    assert sorted(group["settings"]["protocol"] for group in groups) == [
+        "resource-sampling-overhead-v1",
+        "resource-sampling-overhead-v3",
+    ]
+    assert all(len(group["attempts"]) == 1 for group in groups)
+
+
+def test_the_main_command_accepts_protocol_v5(tmp_path):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    assert main([*arguments, "--acceptance-protocol", V5]) == 0
+    report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
+    assert report["protocol"] == V5
+
+
+def test_the_main_command_accepts_protocol_v6(tmp_path):
+    output = tmp_path / "report"
+    arguments = [*map(str, stable_attempts(tmp_path)), "--contract", str(CONTRACT_PATH)]
+    arguments += ["--host-label", HOST, "--output", str(output)]
+    assert main([*arguments, "--acceptance-protocol", V6]) == 0
+    report = json.loads((output / "overhead-verdict.json").read_text(encoding="utf-8"))
+    assert report["protocol"] == V6

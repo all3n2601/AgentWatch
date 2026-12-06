@@ -19,11 +19,30 @@ failure:
    public DVC remote (no login).
 2. Rebuild `split-v5` from the release under `eval-contract-v5` and check its SHA-256 against
    the evaluated split (`5d8287dc…`); a different file stops the run. The model's 18 inputs
-   include the `step-features-v2` counter features, which only `steps-v1.4` releases hold;
-   until this change the pipeline trained on dataset v1's `split-v3`.
+   include the `step-features-v2` counter features, which only `steps-v1.4` and later releases
+   hold; before dataset v4 the pipeline trained on dataset v1's `split-v3`.
 3. `make train-candidates`, `make calibrate`, `make bias-check`, `make model-analysis` on that
    split, with the packaged settings (`training.toml`, `calibration.toml`, `bias.toml`).
 4. `make register-model`: push the model to the registry.
+
+Every step passes the kept `pipelines/model/evaluation-contract-v5.toml` (`--contract` for the
+split, `EVALUATION_CONTRACT` for the make targets) and the frozen `steps-v1.4.pbtxt` schema
+(`--frozen-schema`, `VALIDATION_SCHEMA`), not the live contract and schema, and `make calibrate`
+also gets the kept `overhead-evidence-v5.toml` (`OVERHEAD_EVIDENCE`). The script also exports
+`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2`: the pipeline trains and scores the inputs
+that variable names, by default the current `step-features-v3` (20 inputs), and the evaluated
+model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns.
+
+The live contract is `eval-contract-v7` (`split-v7` of `steps-v1.5`,
+[ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)); `eval-contract-v6` (`split-v6`,
+[ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)) is kept beside it. A `split-v5` file read
+with either is refused. The pipeline keeps reproducing the evaluated model this way until a
+`steps-v1.5` release and its `split-v7` exist (2026-12-05: neither is built); then it moves to
+that dataset, its `split-v7`, 20 inputs, the live contract and the live overhead declaration
+(`overhead-evidence-v10`, which accepts the three protocol v6 verdicts). Under
+`eval-contract-v7`, `make calibrate` also reports
+`metrics.reported.cpu_sandbox_recall_by_model_server_reading`, which is never a gate
+([evaluation contract](evaluation-contract.md)).
 
 The image is `ghcr.io/astral-sh/uv:python3.13-bookworm` pinned by digest, with `libgomp1` for
 LightGBM and `make`; the locked environments are installed at build time (`uv sync --frozen`),

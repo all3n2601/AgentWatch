@@ -7,7 +7,10 @@ drift affects both conditions equally. A sampled request runs the run's CPU and 
 on their own thread at the run's interval, writing every record to a journal exactly as a
 live run does; live delivery is excluded (agent-overhead-v1 measures it). Each sampled
 request starts its own sampler, which reads once immediately and once more when it stops
-after the request, so sampling is denser around the request than in a long run.
+after the request, so sampling is denser around the request than in a long run. With a model
+server cgroup reader (`resource-sampling-overhead-v3`, or `-v4` with service probes), each
+sampled request is also bracketed by the two edge readings a run takes around every model call
+(agent-runner-v6, ADR 0022), inside its timed wall.
 
 Reported per condition: median and 90th-percentile runner wall time and Ollama's reported
 total, prompt-evaluation and generation durations, the generated token counts (identical
@@ -38,6 +41,12 @@ from agentwatch_agent.config import (
 )
 from agentwatch_agent.delivery import Journal
 from agentwatch_agent.model import chat_payload
+from agentwatch_agent.model_server_cgroup import (
+    ModelServerCgroupSettings,
+    ModelServerCpuProbe,
+    PressureReading,
+    fetch_pressure,
+)
 from agentwatch_agent.overhead import merged_availability
 from agentwatch_agent.prompts import SYSTEM_PROMPT, task_message
 from agentwatch_agent.resources import CpuProbe, GpuProbe, Probe, ResourceSampler
@@ -65,6 +74,22 @@ PROTOCOL_WITH_SERVICES = PROTOCOL | {
         "journaled records, no live delivery"
     ),
     "statistics": "median and p90 of runner wall and server durations; sampler round cost",
+}
+# v3 and v4 (ADR 0022, agent-runner-v6) are v1 and v2 plus the model server cgroup's edge
+# readings: each sampled request is bracketed by a reading just before and just after it, as a
+# run brackets every model call. Both reads are inside the sampled request's timed wall, so
+# their own time counts as overhead; unsampled requests take none.
+EDGE_READINGS = (
+    "; the model server container's cgroup cpu.pressure read just before and just after each "
+    "sampled request, inside its timed wall"
+)
+PROTOCOL_WITH_EDGE_READINGS = PROTOCOL | {
+    "version": "resource-sampling-overhead-v3",
+    "sampled": PROTOCOL["sampled"] + EDGE_READINGS,
+}
+PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS = PROTOCOL_WITH_SERVICES | {
+    "version": "resource-sampling-overhead-v4",
+    "sampled": PROTOCOL_WITH_SERVICES["sampled"] + EDGE_READINGS,
 }
 CONDITIONS = ("unsampled", "sampled")
 # Ollama's reported durations compared between conditions, in nanoseconds.
@@ -108,6 +133,13 @@ def generated_tokens(response: dict) -> object:
     return usage.get("completion_tokens")
 
 
+def protocol_for(*, services: bool, edge_readings: bool) -> dict:
+    """The measurement protocol a probe set records: v1 to v4."""
+    if edge_readings:
+        return PROTOCOL_WITH_SERVICES_AND_EDGE_READINGS if services else PROTOCOL_WITH_EDGE_READINGS
+    return PROTOCOL_WITH_SERVICES if services else PROTOCOL
+
+
 def measure_sampling_overhead(
     task: Task,
     model: str,
@@ -121,8 +153,17 @@ def measure_sampling_overhead(
     proc: Path = Path("/proc"),
     cgroup_root: Path = Path("/sys/fs/cgroup"),
     service_probes: Callable[[ResourceRegistration], list[Probe]] | None = None,
+    model_server_cgroup: ModelServerCgroupSettings | None = None,
+    model_server_identity: dict | None = None,
+    fetch_cgroup_pressure: Callable[[str, str, float], PressureReading] = fetch_pressure,
 ) -> dict:
-    """Run the protocol; `service_probes` builds a run's HTTP probes for its model server."""
+    """Run the protocol; `service_probes` builds a run's HTTP probes for its model server.
+
+    With `model_server_cgroup` (and the container identity `resolve_container` returned), each
+    sampled request also takes the model server cgroup's edge readings (v3, or v4 with services).
+    """
+    if (model_server_cgroup is None) != (model_server_identity is None):
+        raise ValueError("model server cgroup settings and identity go together")
     if repetitions < 1 or warmup < 0:
         raise ValueError("repetitions must be positive and warmup nonnegative")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -142,17 +183,36 @@ def measure_sampling_overhead(
         service_id="agentwatch-sampling-overhead",
         resource_class="inference",
     )
-    protocol = PROTOCOL if service_probes is None else PROTOCOL_WITH_SERVICES
+    protocol = protocol_for(
+        services=service_probes is not None, edge_readings=model_server_cgroup is not None
+    )
     measurements: list[dict] = []
     sampling: list[dict] = []
     journal = Journal(output_dir / "sampling-journal.jsonl")
     run_id = uuid4()  # identifies journaled records only; nothing is registered live
+    # One probe for the whole measurement, as one runner has one per run.
+    edges = (
+        ModelServerCpuProbe(
+            resource=server,
+            settings=model_server_cgroup,
+            identity=model_server_identity,
+            emit=lambda record: journal.write("record", record),
+            run_id=run_id,
+            task_id=task.task_id,
+            clock=clock,
+            fetch=fetch_cgroup_pressure,
+        )
+        if model_server_cgroup is not None
+        else None
+    )
 
-    def timed(condition: str, index: int) -> dict:
+    def timed(condition: str, index: int, probe: ModelServerCpuProbe | None = None) -> dict:
         started = time.monotonic_ns()
+        start = probe.start() if probe is not None else None
         response = chat(payload)
+        end = probe.end(start) if probe is not None else None
         wall = (time.monotonic_ns() - started) / 1e9
-        return {
+        measured = {
             "index": index,
             "condition": condition,
             "wall_seconds": wall,
@@ -161,6 +221,9 @@ def measure_sampling_overhead(
             "eval_count": generated_tokens(response),
             "reply_digest": reply_digest(response),
         }
+        if start is not None and end is not None:
+            measured["edge_readings"] = {"start": start.as_dict(), "end": end.as_dict()}
+        return measured
 
     def sampler_for(probes: list[Probe]) -> ResourceSampler:
         return ResourceSampler(
@@ -182,7 +245,7 @@ def measure_sampling_overhead(
         with ExitStack() as running:
             for sampler in samplers:
                 running.enter_context(sampler)
-            measurement = timed("sampled", index)
+            measurement = timed("sampled", index, edges)
         for sampler in samplers:
             # A dead sampler would silently remove the work being measured.
             if sampler.error is not None:
@@ -209,7 +272,17 @@ def measure_sampling_overhead(
         journal.close()
     report = _report(
         task, model, payload, warmups, measurements, sampling, sampling_interval_seconds
-    ) | {"protocol": protocol, "status": status, "error": error}
+    ) | {
+        "protocol": protocol,
+        "status": status,
+        "error": error,
+        "model_server_cpu": edges.summary() if edges is not None else None,
+    }
+    if edges is not None:
+        report["limitations"].append(
+            "Each sampled request's wall includes its two model server cgroup reads, so their "
+            "time counts as overhead; a read's cost on the model server itself is not separated"
+        )
     if service_probes is not None:
         report["limitations"].append(
             "Sampling rounds and per-round thread CPU combine the host and service samplers' "

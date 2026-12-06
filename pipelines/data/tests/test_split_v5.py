@@ -18,13 +18,16 @@ from test_split_v4 import TRAINING_TASKS, v4_text
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGED_V4 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v4.toml"
 PACKAGED_V5 = ROOT / "pipelines/data/src/agentwatch_data/split-assignment-v5.toml"
-LIVE_CONTRACT = ROOT / "pipelines/model/evaluation-contract.toml"
+# eval-contract-v5 is kept beside the live eval-contract-v6 (ADR 0021).
+V5_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v5.toml"
 V4_CONTRACT = ROOT / "pipelines/model/evaluation-contract-v4.toml"
-OVERHEAD_EVIDENCE = ROOT / "pipelines/model/overhead-evidence.toml"
 V1, V2 = "step-features-v1", "step-features-v2"
 # The identifier of eval-contract-v4 (canonical hash of the parsed file), which evaluation 1 on
 # dataset v3 recorded; the kept file must keep it.
 V4_SHA256 = "cea1ed2a"
+# The identifier of eval-contract-v5, which split-v5+c98bdd1fd1b1 (dataset v4) and the evaluated
+# step-features-v2 pair record; the kept file must keep it.
+V5_SHA256 = "53d7fd29"
 
 
 def v5_text(**overrides) -> str:
@@ -56,19 +59,19 @@ def test_the_packaged_v5_assignment_is_v4_for_step_features_v2():
     assert parsed_v5 == parsed_v4
 
 
-def test_the_live_contract_selects_split_v5_and_keeps_v4_beside_it():
-    live, v4 = load_contract(LIVE_CONTRACT), load_contract(V4_CONTRACT)
-    assert (live.version, live.status, live.method) == ("eval-contract-v5", "accepted", "split-v5")
+def test_the_v5_contract_selects_split_v5_and_keeps_v4_beside_it():
+    v5, v4 = load_contract(V5_CONTRACT), load_contract(V4_CONTRACT)
+    assert (v5.version, v5.status, v5.method) == ("eval-contract-v5", "accepted", "split-v5")
     assert (v4.version, v4.method) == ("eval-contract-v4", "split-v4")
-    assert v4.sha256 == V4_SHA256
-    assert (v4.schema_version, live.schema_version) == ("steps-v1.3", "steps-v1.4")
-    assert live.assignment == PACKAGED_V5.resolve()
+    assert (v4.sha256, v5.sha256) == (V4_SHA256, V5_SHA256)
+    assert (v4.schema_version, v5.schema_version) == ("steps-v1.3", "steps-v1.4")
+    assert v5.assignment == PACKAGED_V5.resolve()
     assert v4.assignment == PACKAGED_V4.resolve()
 
 
 def test_v5_changes_only_the_split_selection_and_its_schema():
     v4 = tomllib.loads(V4_CONTRACT.read_text(encoding="utf-8"))
-    v5 = tomllib.loads(LIVE_CONTRACT.read_text(encoding="utf-8"))
+    v5 = tomllib.loads(V5_CONTRACT.read_text(encoding="utf-8"))
     changed = {
         ("version",): ("eval-contract-v4", "eval-contract-v5"),
         ("dataset", "schema_version"): ("steps-v1.3", "steps-v1.4"),
@@ -86,24 +89,6 @@ def test_v5_changes_only_the_split_selection_and_its_schema():
     assert v5 == v4
 
 
-def test_the_overhead_evidence_is_declared_for_eval_contract_v5_and_stays_empty():
-    declaration = tomllib.loads(OVERHEAD_EVIDENCE.read_text(encoding="utf-8"))
-    assert declaration == {
-        "version": "overhead-evidence-v4",
-        "evaluation_contract": "eval-contract-v5",
-        "acceptance_protocol": "instrumentation-overhead-acceptance-v2",
-        "required": [
-            {"protocol": protocol, "host_label": "rtx5070-laptop-wsl2"}
-            for protocol in (
-                "agent-overhead-v1",
-                "resource-sampling-overhead-v1",
-                "resource-sampling-overhead-v2",
-            )
-        ],
-        "accepted": [],
-    }
-
-
 def test_split_v5_is_partitioned_with_split_v3_rules():
     assert "split-v5" in METHODS
     assert PARTITIONS["split-v5"] is partition_v3
@@ -117,7 +102,7 @@ def test_split_v5_is_partitioned_with_split_v3_rules():
         v5_text(feature_versions="[]"),
         v5_text(extra="1"),
         v5_text().split("[held_out_protocol]")[0],
-        v5_text(version='"split-v6"'),
+        v5_text(version='"split-v8"'),
     ],
 )
 def test_an_invalid_v5_assignment_is_rejected(tmp_path, text):

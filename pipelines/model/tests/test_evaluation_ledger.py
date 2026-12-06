@@ -49,22 +49,35 @@ def test_every_kept_contract_caps_promotion_evaluations_per_test_split_at_five()
 
 
 def test_the_committed_ledger_counts_split_v5_as_development_evidence():
-    """split-v5's test tasks were scored by six recorded evaluations on split-v3 and split-v4,
-    and twice on split-v5 itself; the ledger declares split-v5 not independent of the design."""
+    """split-v5's test tasks were scored by six recorded evaluations on split-v3 and split-v4, two
+    on split-v6 and split-v7 (which keep them), and twice on split-v5 itself; the ledger declares
+    split-v5 not independent of the design."""
     ledger = load_ledger()
     uses = recorded_uses(ledger, Path("split-v5+c98bdd1fd1b1.json"), rows(*SPLIT_V5_TASKS), 5)
 
     assert uses["split"] == "split-v5+c98bdd1fd1b1"
     assert uses["test_task_groups"] == list(SPLIT_V5_TASKS)
     assert uses["recorded_on_this_split"] == 2
-    assert uses["recorded_on_other_splits_sharing_test_tasks"] == 6
+    assert uses["recorded_on_other_splits_sharing_test_tasks"] == 8
     assert uses["max_promotion_evaluations_per_test_split"] == 5
     assert uses["cap_enforced"] is False
     assert uses["evidence"] == DEVELOPMENT
     assert "first seen on split-v4's test rows" in uses["reasons"][0]
-    assert uses["reasons"][1].startswith("6 recorded evaluations on other splits")
+    assert uses["reasons"][1].startswith("8 recorded evaluations on other splits")
     assert [entry["split"] for entry in uses["recorded"]].count("split-v3+932b2df410a7") == 5
     assert uses["ledger"]["version"] == ledger.version
+
+
+def test_split_v7_is_development_evidence_because_its_tasks_were_already_scored():
+    tasks = (*SPLIT_V5_TASKS, "fix-duration-hours", "fix-page-offset")
+    uses = recorded_uses(load_ledger(), Path("split-v7+8f30a508bba3.json"), rows(*tasks), 5)
+
+    assert uses["recorded_on_this_split"] == 1
+    assert uses["recorded_on_other_splits_sharing_test_tasks"] == 9
+    assert uses["evidence"] == DEVELOPMENT
+    assert any(
+        reason.startswith("9 recorded evaluations on other splits") for reason in uses["reasons"]
+    )
 
 
 def test_a_split_of_new_tasks_with_no_recorded_evaluation_is_held_out():

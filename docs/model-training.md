@@ -43,11 +43,11 @@ reproducible on the same LightGBM version and platform; both versions are record
   trained classes, with the rest counted in `validation_rows_dropped`) and
   `regressor_early_stopping` for the regressor (every validation row). A model without
   validation rows to stop on runs the fixed number of rounds, recorded as `not_used`.
-- Inputs are exactly the schema's feature columns. Missing readings (null in the dataset) go to
-  LightGBM as NaN and are never imputed. A NaN or infinite value already stored in a feature is
-  not treated as missing: it is a `FeatureError` and the attempt fails, since recorded data keeps
-  missing readings null; booleans become 1.0 and 0.0. The only learned preprocessing is the class order
-  from the training split.
+- Inputs are exactly the selected feature version's FEATURE columns (see Running it). Missing
+  readings (null in the dataset) go to LightGBM as NaN and are never imputed. A NaN or infinite
+  value already stored in a feature is not treated as missing: it is a `FeatureError` and the
+  attempt fails, since recorded data keeps missing readings null; booleans become 1.0 and 0.0.
+  The only learned preprocessing is the class order from the training split.
 - A training split with fewer than two classes fails the run rather than producing a model.
 
 ## Running it
@@ -56,11 +56,31 @@ reproducible on the same LightGBM version and platform; both versions are record
 make train-candidates SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
-The defaults are the current contract (`eval-contract-v5`, which makes `split-v5` splits) and
-frozen schema (`steps-v1.4.pbtxt`). A split made under another contract is refused with the
-contract to pass, and a release checked against another frozen schema is refused by name.
+The defaults are the current contract (`eval-contract-v7`, which makes `split-v7` splits of
+`step-features-v3` rows), frozen schema (`steps-v1.5.pbtxt`) and inputs (`step-features-v3`'s
+20: the 18 of `step-features-v2`, then `model_server_psi_stall_fraction` and
+`model_server_psi_full_stall_fraction`;
+[ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).
+`AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs to reproduce a
+model trained on it (`step-features-v2`, 18 inputs); an unknown version stops the command, and a
+row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
+`steps-v1.5+6e19097f890b`, was built on 2026-12-05 and is not yet versioned; `steps-v1.5.pbtxt`
+was re-frozen from it, and it passed the TFDV gate. A split made under another contract is refused with the contract to pass, and a release
+checked against another frozen schema is refused by name. The evaluated
+`step-features-v2` model is on `split-v5+c98bdd1fd1b1`, made under `eval-contract-v5`, so its
+commands pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v5.toml`,
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.4.pbtxt` and
+`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2`, as `run_pipeline.sh` does; `split-v4`
+splits of dataset v2 and v3 pass `evaluation-contract-v4.toml` and `steps-v1.3.pbtxt`. The
+frozen M03/M04 pair and the dataset v1 results below are on
+`split-v3+932b2df410a7`, made under `eval-contract-v3`, so their commands pass
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v3.toml`. To rerun on a `split-v2`
+split, pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; on a `steps-v1.2`
+split, pass the files it was made with: `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
+VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
 
-**Archival commands.** The models train on the 18 `step-features-v2` inputs. A `steps-v1.3`
+**Archival commands.** The models train on the 20 `step-features-v3` inputs by default, or on the
+18 `step-features-v2` inputs when `AGENTWATCH_MODEL_FEATURE_VERSION` names them. A `steps-v1.3`
 release (datasets v1 to v3) has no counter feature, so training, tuning, the bias check and the
 figures on its splits fail here (`FeatureError`), and `make calibrate` refuses an M03 attempt
 trained on other inputs, naming them. Where each older result rebuilds:
@@ -72,14 +92,21 @@ trained on other inputs, naming them. Where each older result rebuilds:
   `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`, and for a `steps-v1.2`
   split `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
   VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
-- **Evaluation 1 on dataset v3 (`split-v4+4191d0481638`, `eval-contract-v4`):** no `main`
-  commit rebuilds it yet. `split-v4` and `eval-contract-v4` arrive with #130 (and the gates it
-  reports with #127). It becomes rebuildable at the `main` commit that squash-merges #127 and
-  #130, before this pull request; that commit is to be named here at merge
+- **Evaluation 1 on dataset v3 (`split-v4+4191d0481638`, `eval-contract-v4`):** at the `main`
+  commit that squash-merged #130, `8ebf13d`, which holds `split-v4`, `eval-contract-v4` and the
+  gates of #127 and still trains on the 14 `step-features-v1` inputs
   (`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v4.toml` there).
 
 The pair the dataset v1 commands wrote is still scored by this code
 ([Held-out A06 scoring](#held-out-a06-scoring)).
+
+Under `eval-contract-v7`, `make calibrate` also writes one reported metric that is never a gate,
+`metrics.reported.cpu_sandbox_recall_by_model_server_reading`: `cpu_sandbox` recall on the
+single-class test steps labeled `cpu_sandbox` (abstentions are misses), separately for rows with
+and without a measured `model_server_psi_stall_fraction`, with each group's step count
+([evaluation contract](evaluation-contract.md)). Results on `split-v7` are development evidence:
+`test-split-uses.toml` records ten evaluations that scored its test tasks, so the count of five
+is already exceeded and a promotion claim needs a test split of new test tasks.
 
 **Mixed steps.** The model and the rules are scored on them alike, by the rule in
 [the rule baseline](rule-baseline.md) (`mixed-scoring-v1`). A mixed step has no single class to

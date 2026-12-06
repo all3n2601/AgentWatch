@@ -1,21 +1,59 @@
 # AgentWatch evaluation contract
 
-Status: `eval-contract-v5`. Proposed by Benoy Joseph
-(benoyj20). Accepted only through approval of PR #133 by the repository owner and sole
-CODEOWNER, Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both
-approve, this is a proposal. The `step-features-v2` design was fixed before any model was
-trained or scored on `step-features-v2` rows, but after the `cpu_sandbox` weakness was seen on
-`split-v4`'s test rows, which `split-v5` keeps: results on `split-v5`'s test split are
-development evidence, not independent held-out evidence (see
-[Test-split uses](#test-split-uses)). `status = "accepted"` is set in that pull request so the
-identifier that results record does not move at merge. It changes the split and pins the schema
-it reads:
-`[dataset]` `schema_version` is `steps-v1.4`, and `[splits]` selects `split-v5` and
-its assignment file `split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting
-`step-features-v2` rows (`steps-v1.4`) instead of `step-features-v1` rows
-([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). Every threshold and every
-other value is `eval-contract-v4`'s, and so `eval-contract-v2`'s. Thresholds live in
+Status: `eval-contract-v7`. Proposed by Benoy Joseph (benoyj20) on 2026-12-05, before any model
+was trained or scored on `step-features-v3` rows, and accepted only through approval of the pull
+request that adds it by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the
+promotion-check owner, Rohit (r7bb); until both approve, it is a proposal. It pins `steps-v1.5`, selects `split-v7` and
+`split-assignment-v7.toml` (`split-v6`'s assignment with `feature_versions` naming
+`step-features-v3`), and adds one reported metric that is never a gate (`[reported]`, below)
+([ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)). Every threshold is
+`eval-contract-v6`'s, and so `eval-contract-v2`'s. A model under it takes 20 inputs.
+
+**Promotion budget under `split-v7`: development evidence.** `split-v7`'s test task groups are
+`split-v6`'s, and its test rows mix runs recorded before `agent-runner-v6` (the rows `split-v5`
+and `split-v6` tested on, with the new inputs null) and new ones. A new split name does not
+restart the count of evaluations on the same test tasks, and no code enforces the cap of five. The
+evaluations that scored these tasks are declared in `pipelines/model/test-split-uses.toml` (see
+[Test-split uses](#test-split-uses)), and every evaluated report carries its count and
+`evidence`: `held_out` only when no earlier evaluation scored any of its test task groups. For
+`split-v7` that is `development`, so a result on it is not held-out evidence and a promotion
+claim needs a test split of new test tasks.
+
+**Reported, not gated: `cpu_sandbox` recall by model server reading.** Declared before any
+`step-features-v3` row existed. Every calibration under `eval-contract-v7` reports
+`metrics.reported.cpu_sandbox_recall_by_model_server_reading`: recall of `cpu_sandbox` on the
+single-class test steps labeled `cpu_sandbox`, separately for rows whose
+`model_server_psi_stall_fraction` was measured and rows where it is null, with each group's step
+count. Abstentions count as misses. It shows whether the new input helps where it exists, without
+the rows that lack it hiding the difference; it never blocks or allows promotion.
+
+`eval-contract-v6` (2026-12-05) is kept unchanged as `pipelines/model/evaluation-contract-v6.toml`.
+It was proposed by Benoy Joseph on 2026-12-05, before any run of the new tasks was recorded, and
+is accepted only through approval of the pull request that adds it by the repository owner and
+the promotion-check owner; `status = "accepted"` is set in that pull request, so the identifier
+that results record does not move at merge. It changes only the split: `[splits]` selects `split-v6` and its assignment
+file `split-assignment-v6.toml`, which is `split-assignment-v5.toml` with two more test task
+groups, `fix-duration-hours` and `fix-page-offset`, chosen by a fixed hash rule
+([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)). Every threshold and every other value is
+`eval-contract-v5`'s, and so `eval-contract-v2`'s. Thresholds live in
 `pipelines/model/evaluation-contract.toml`.
+
+`eval-contract-v5` (identifier `53d7fd29`) is kept unchanged as
+`pipelines/model/evaluation-contract-v5.toml`. Benoy decided it on 2026-12-04, with the
+`step-features-v2` design fixed before evaluation 2 and before any model was trained or scored on
+`step-features-v2` rows. It pins `steps-v1.4` and selects `split-v5` and
+`split-assignment-v5.toml`, which is `split-assignment-v4.toml` splitting `step-features-v2`
+rows instead of `step-features-v1` rows
+([ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). The first
+`step-features-v2` model was trained, calibrated and evaluated under it on
+`split-v5+c98bdd1fd1b1` (development evidence: see [Test-split uses](#test-split-uses)); `run_pipeline.sh` passes this file
+and the kept `overhead-evidence-v5.toml`
+to reproduce it. Dataset v4 has no rows of the new tasks, so `split-v6` places its rows as
+`split-v5` does, and evaluations on `split-v6` share `split-v5`'s promotion budget
+(`max_promotion_evaluations_per_test_split`): evaluation 1 (2026-12-04, on `split-v5`) is already
+used and 4 remain, until a test split exists whose rows come only from newly measured runs.
+Results under `eval-contract-v5` and `eval-contract-v6` stop being comparable once the new tasks
+are recorded.
 
 `eval-contract-v4` (identifier `cea1ed2a`) is kept unchanged as
 `pipelines/model/evaluation-contract-v4.toml`. Benoy decided it on 2026-12-04. It selects
@@ -53,16 +91,18 @@ Uses `steps-v1.4` or a later compatible minor version (`steps-v1.x`, which only 
 `eval-contract-v4` and earlier name `steps-v1.3`),
 the label rules `labels-v1.1` and `labels-v2` (a release is accepted when every label version it
 holds is listed), the classes `none`, `cpu_sandbox`, `inference`, and `retrieval`, and the
-`split-v5` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
-assignment file `split-assignment-v5.toml` declaring the test task groups (`fix-window-count`,
-`fix-median-even` and `fix-config-precedence`), the held-out injection
+`split-v6` split from [the data card](data-card.md): grouped by `task_group`, with the frozen
+assignment file `split-assignment-v6.toml` declaring the test task groups (`fix-window-count`,
+`fix-median-even`, `fix-config-precedence`, `fix-duration-hours` and `fix-page-offset`; a declared
+group with no rows places nothing), the held-out injection
 methods, the feature definition split (`step-features-v2`, so `steps-v1.4` or later in
 practice) and the natural-overload sweeps held out of every split; other groups keep their
 `split-v1` hash position under the 70/15/15 fractions, and whole experiments of a training task
-go to validation by their `split-v3` hash position, kept under `split-v4` and `split-v5`
+go to validation by their `split-v3` hash position, kept under `split-v4` to `split-v6`
 ([ADR 0012](adr/0012-split-v3-held-out-a06-evidence-and-validation.md),
 [ADR 0019](adr/0019-split-v4-second-test-task.md),
-[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)). `mixed`
+[ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md),
+[ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)). `mixed`
 is a `labels-v2` label value outside the four prediction classes. The test split contains
 `measured` runs only and is frozen, with its hash recorded, before any tuning. Label versions do
 not follow the schema's compatible-minor rule: any other label version needs a contract change.
@@ -185,8 +225,9 @@ value it records. With at least 30 steps, a p95 of at most 15.0 s passes and abo
 Because the calibration version is fixed by `calibration.toml`, the report can be measured on
 the calibrated pair and `make calibrate` run again with it. The committed reports in
 `docs/attribution-latency/` measured the synthetic test pair on a synthetic workload, so they
-never count, and `make measure-attribution-latency` writes synthetic reports, so no tool in
-this repository yet writes a report that can pass the gate.
+never count, and `make measure-attribution-latency` writes synthetic reports. A report of real
+agent runs comes from `agentwatch_worker.agent_run_latency`, which records a `status` and
+`synthetic_workload: false`.
 
 **Minimum steps:** a report with fewer than `MIN_LATENCY_STEPS` = 30 measured steps is
 `inconclusive`, whatever its p95. The floor was declared on 2026-12-04, before any report of a
@@ -200,21 +241,45 @@ the limit can land on either side, and a margin or interval would need a new con
 
 The calibration report records the latency report's file name and SHA-256 with the gate, and is
 logged to MLflow. Nothing records how many latency runs were measured before the one given, so
-a rerun could be given in place of an earlier one; a committed latency declaration, like the
-overhead one, is not in place yet. It is deferred because no report of real agent runs exists
-on this branch to declare, and which run counts belongs with the real-pair measurement
-(PR #132).
+a rerun could be given in place of an earlier one. The real-pair session is declared for the
+first pair only (`docs/attribution-latency/2026-12-04-real-pair/README.md`); a later pair needs
+its own declaration, with its identity committed before the session and the report's SHA-256 and
+UTC times recorded, before its report is counted.
 
 ### Instrumentation-overhead evidence
 
-Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule,
-dated 2026-12-04 before any model was scored for promotion, is strict: only a verdict measured
-within its protocol, with no deviation, counts. Proposed by Benoy Joseph (benoyj20). Accepted
-only through approval of PR #127 by the repository owner and sole CODEOWNER, Allen
-(all3n2601), and by the promotion-check owner, Rohit (r7bb). Until both approve, this is a
-proposal. No A07 verdict recorded so far qualifies, so the file accepts none and the gate is
-`not_evaluated`. The declaration (`overhead-evidence-v4`, for `eval-contract-v5`; v3 was for
-`eval-contract-v4`) names:
+Which A07 verdicts count is declared in `pipelines/model/overhead-evidence.toml`. The rule, dated
+2026-12-04 before any model was scored for promotion, is strict: only a verdict measured within
+its protocol, with no deviation, counts. It was proposed by Benoy Joseph (benoyj20); a declaration
+version, and each verdict it lists, is accepted only through approval of the pull request that
+adds it by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check
+owner, Rohit (r7bb), and until both approve it is a proposal. The A07 verdicts recorded before
+protocol v2 do not qualify. Benoy listed the three protocol v2 verdicts measured on 2026-12-04
+for `eval-contract-v5` (`overhead-evidence-v5`;
+[evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
+`overhead-evidence-v7`, for `eval-contract-v6`. `overhead-evidence-v6` accepted nothing, because
+the v5 acceptances were for another contract. v7 lists the three verdicts measured on
+2026-12-05 under protocol v4 ([evidence](instrumentation-overhead/2026-12-05/README.md)).
+`overhead-evidence-v5` is kept unchanged as `pipelines/model/overhead-evidence-v5.toml`
+(identifier `8abcd9b6`); pass it with `--overhead-evidence` (`OVERHEAD_EVIDENCE` for `make
+calibrate`) when calibrating under `evaluation-contract-v5.toml`. The v7 declaration's acceptance
+protocol is `instrumentation-overhead-acceptance-v4`. That protocol measures the final sample at
+run close (`feature/overhead-protocol-v3`). It replaced protocol v3, whose Ollama measurement was
+inconclusive with no attempt left. (v1 was for `eval-contract-v3`, v2 for `eval-contract-v4`, v3
+and v4 for `eval-contract-v5` before any verdict was accepted, v5 for `eval-contract-v5` with the
+three verdicts, v6 for `eval-contract-v6` with none, and v7 for `eval-contract-v6` with the three
+protocol v4 verdicts.) The live declaration is `overhead-evidence-v10` (2026-12-05), for
+`eval-contract-v7`: models trained on `step-features-v3` data use `agent-runner-v6`, whose model
+server edge readings no earlier verdict measured. It requires the three measurements of protocol
+v6 ([`instrumentation-overhead-acceptance-v6`](instrumentation-overhead-protocol-v6.md)), which
+re-measures protocol v5 under its rules after v5's measurement 1 ended inconclusive:
+`agent-overhead-v1`, `resource-sampling-overhead-v3` (GPU Ollama with the reader) and
+`resource-sampling-overhead-v4` (vLLM with DCGM, GPM and the reader). v10 lists the three
+verdicts measured on 2026-12-05 under protocol v6
+([evidence](instrumentation-overhead/2026-12-05-protocol-v6/README.md)). v8 required v5's measurements and v9 protocol v6's; both accepted none. `overhead-evidence-v7` is
+kept as `pipelines/model/overhead-evidence-v7.toml` for calibrations under
+`evaluation-contract-v6.toml`. The declaration
+names:
 
 - the evaluation contract it is for; another contract version needs a new declaration;
 - `acceptance_protocol`, the acceptance protocol every accepted verdict must record
@@ -277,7 +342,7 @@ test split (**Proposed**), a new test split is frozen from newly measured runs.
 
 No code enforces that cap, and a split that keeps earlier test tasks on the same evidence would
 restart a count kept per split name. So every recorded evaluation that scored a test split is
-declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v1`), and `make
+declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v2`), and `make
 train-candidates` and `make calibrate` put `test_split_uses` in every evaluated report
 (`agentwatch_model.evaluation_ledger`): the recorded evaluations on that split and on other
 splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.
