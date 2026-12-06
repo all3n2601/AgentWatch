@@ -9,6 +9,21 @@ import type { ChartTheme } from "./chart-theme";
 
 const OTHER_ID = "other";
 
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/**
+ * A tooltip formatter that returns a string is parsed as HTML, and enterprise names are typed by
+ * people, so every interpolated string is escaped before it goes into one.
+ */
+export const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+
 /** Axis, grid and tooltip settings shared by every chart. */
 function base(t: ChartTheme) {
   const axis = {
@@ -120,7 +135,7 @@ export function activityHeatmapOption(
         };
         const [x, y, runs] = data.value;
         const unfinished = runs - data.finished - data.failed;
-        return `<b>${grid.rows[y].name}</b><br/>Week ending ${weeks[x]}<br/>${runs} ${runs === 1 ? "run" : "runs"}: ${data.finished} finished, ${data.failed} failed${unfinished > 0 ? `, ${unfinished} not finished` : ""}`;
+        return `<b>${escapeHtml(grid.rows[y].name)}</b><br/>Week ending ${escapeHtml(weeks[x])}<br/>${runs} ${runs === 1 ? "run" : "runs"}: ${data.finished} finished, ${data.failed} failed${unfinished > 0 ? `, ${unfinished} not finished` : ""}`;
       },
     },
     xAxis: {

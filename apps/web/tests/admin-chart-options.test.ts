@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activityHeatmapOption,
+  escapeHtml,
   outcomesOption,
   weeklyRunsOption,
 } from "../lib/admin-chart-options";
@@ -152,4 +153,32 @@ test("the outcomes chart stacks finished, failed and not finished in that order"
     ],
   );
   assert.equal(option.series[1].itemStyle.color, theme.danger);
+});
+
+test("the heatmap tooltip escapes an enterprise name and a week label, so markup in a name is shown as text", () => {
+  const hostile = `<img src=x onerror="alert(1)">&'`;
+  const grid: ActivityGrid = {
+    weekLabels: ["Week ending <b>4 Dec</b>"],
+    hiddenCount: 0,
+    totalRuns: 1,
+    rows: [
+      {
+        id: "a",
+        name: hostile,
+        total: 1,
+        weeks: [{ runs: 1, finished: 1, failed: 0 }],
+      },
+    ],
+  };
+  const option = activityHeatmapOption(grid, theme) as Loose;
+  const html = option.tooltip.formatter({
+    data: option.series[0].data[0],
+  }) as string;
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(html, /<b>4 Dec/);
+  assert.match(
+    html,
+    /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;&amp;&#39;/,
+  );
+  assert.equal(escapeHtml("a<b>&\"'"), "a&lt;b&gt;&amp;&quot;&#39;");
 });
