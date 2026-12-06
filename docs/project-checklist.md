@@ -3606,3 +3606,30 @@ health analysis and the first audit page only, so there is no worker or API chan
 - [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
   fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
 - [ ] Still open: CI and review. The full Playwright suite was not run on this branch.
+
+### Platform-admin Users and SDK keys pages — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stacked on the Overview page
+(`feature/admin-overview`), so it merges after it. No worker, API or database change.
+
+- [x] `/admin/users`: every user from `GET /v1/admin/users` with enterprise, role, status and creation
+  time; search and enterprise, role and status filters; read only (deactivate and password reset stay
+  on the enterprise page, linked as Manage). `/admin/keys`: every key from the per-enterprise keys
+  endpoint, read once per enterprise with at most 6 in flight; prefix only, creator email, last used
+  ("Never used" when null), stale rule (active and never used or unused 30+ days); an enterprise whose
+  keys cannot be read is listed and kept out of the totals, never counted as having zero keys.
+- [x] The admin sub-navigation gained Users, SDK keys, Data quality (`/quality`) and Controls
+  (`/controls`); the last two are the workspace's existing pages, unchanged. Home, Runs, Analysis and
+  the other workspace pages are untouched.
+- [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
+  `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
+  `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%
+  zoom with the accessibility scan. Local: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 819 of 819; the five admin Playwright specs 32 of 32 and the admin layout specs 12 of 12.
+- [ ] Not verified: the "users unavailable" and "one enterprise's keys unavailable" states in the browser
+  (the scripted worker has no control to fail them; unit-tested only); the 30-day idle key path in the
+  browser (the scripted worker never records a key as used); SDK keys' table is 59 px wider than its
+  scroll region at 1280 px, so its last column scrolls inside the labelled region.
+- [ ] Not built, no backend yet: Model and DVC registry, Reports and feedback, tenant-scoped Controls,
+  Experiments and roles. Each needs its own design.
+- [ ] Still open: CI and review.
