@@ -29,6 +29,7 @@ from agentwatch_worker.identity_api import (
 from agentwatch_worker.identity_limits import AUTH_HASH_CONCURRENCY, IDENTITY_API_PREFIXES
 from agentwatch_worker.identity_store import IdentityError, IdentityStore
 from agentwatch_worker.live_api import router as live_router
+from agentwatch_worker.live_api import whoami_router
 from agentwatch_worker.live_limits import LiveBodyLimit
 from agentwatch_worker.policy_api import router as policy_router
 from agentwatch_worker.run_analysis_api import router as analysis_router
@@ -63,6 +64,7 @@ LIVE_API_PREFIXES = ("/v1/live/", "/v1/policies/", *IDENTITY_API_PREFIXES)
 
 app = FastAPI(title="AgentWatch Ingestion API", version="0.3.0", lifespan=lifespan)
 app.include_router(live_router)
+app.include_router(whoami_router)
 app.include_router(policy_router)
 app.include_router(attribution_router)
 app.include_router(analysis_router)

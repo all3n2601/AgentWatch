@@ -290,3 +290,21 @@ export interface ValidationIssue {
   msg: string;
   type: string;
 }
+
+export interface WhoAmI {
+  kind: "sdk_key" | "platform_service" | "platform_admin" | "member";
+  enterprise: WhoAmIEnterprise | null;
+  key: WhoAmIKey | null;
+}
+
+export interface WhoAmIEnterprise {
+  enterprise_id: string;
+  name: string;
+  status: "active" | "suspended";
+}
+
+export interface WhoAmIKey {
+  key_id: string;
+  name: string;
+  visible_prefix: string;
+}
