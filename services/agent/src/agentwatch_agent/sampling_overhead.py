@@ -299,19 +299,24 @@ def measure_sampling_overhead(
                 record["stream_timing"] = timer.summary()
             reply = parse_reply(response)
         except BaseException as error:
+            finished = steps.finish_tick()
             try:
                 steps.fail(
                     step,
                     f"Sampled request failed ({type(error).__name__})",
                     timing=model_call_timing(record),
+                    finished_tick_ns=finished,
                 )
             # Attached to the request's own error, which is what ends the measurement.
             except Exception as end_error:  # noqa: BLE001
                 error.add_note(f"The step could not be ended: {end_error!r}")
             raise
+        # As the runner does: the finish tick first, then the request timing and the step
+        # timing, which stay outside the step's window but inside this request's timed wall.
+        finished = steps.finish_tick()
         record["metrics"] = reply.metrics
         record["timing"] = request_timing(reply.metrics, record["request_wall_seconds"])
-        steps.complete(step, timing=model_call_timing(record))
+        steps.complete(step, timing=model_call_timing(record), finished_tick_ns=finished)
         return response
 
     def send(step: Step | None) -> dict:

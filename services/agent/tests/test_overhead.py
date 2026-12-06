@@ -339,9 +339,7 @@ def test_protocol_v3_ends_instrumented_steps_with_the_test_run_timing(mean_task,
     json.dumps(report)
 
 
-def test_protocol_v3_times_the_step_window_and_keeps_the_subprocess_wall(
-    mean_task, server, tmp_path
-):
+def test_protocol_v3_times_the_step_through_its_terminal_event(mean_task, server, tmp_path):
     report = measure(mean_task, server, tmp_path, step_timings=True)
     steps = server.only_run().steps
     for measurement in report["measurements"]:
@@ -350,7 +348,9 @@ def test_protocol_v3_times_the_step_window_and_keeps_the_subprocess_wall(
         if measurement["condition"] == "instrumented":
             step = steps[f"overhead-{measurement['index']}"]
             window = (step.finished_tick_ns - step.started_tick_ns) / 1e9
-            assert measurement["wall_seconds"] == pytest.approx(window, abs=1e-9)
+            # The timed wall holds the step's whole execution window, and more: the timing is
+            # built and the terminal event recorded after the finish tick, as in a run.
+            assert measurement["wall_seconds"] > window
             assert step.test_run_timing.subprocess_wall_seconds == pytest.approx(
                 measurement["test_wall_seconds"]
             )
@@ -359,7 +359,7 @@ def test_protocol_v3_times_the_step_window_and_keeps_the_subprocess_wall(
             m["test_wall_seconds"] for m in report["measurements"] if m["condition"] == condition
         ]
         assert report["test_wall_seconds"][condition] == summarize(walls)
-    assert any("step's execution window" in text for text in report["limitations"])
+    assert any("terminal event was recorded" in text for text in report["limitations"])
 
 
 def test_protocol_v1_carries_no_step_timing(mean_task, server, tmp_path):

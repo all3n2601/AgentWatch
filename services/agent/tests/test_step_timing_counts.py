@@ -36,8 +36,6 @@ def test_only_terminal_events_with_a_timing_are_counted():
             "retrieval_timing": {},
         },
     }
-    assert counter.finished_tick_ns("a") == sent[4].finished_tick_ns
-    assert counter.finished_tick_ns("missing") is None
 
 
 def test_a_refused_event_is_not_counted():

@@ -63,9 +63,11 @@ measurement protocol names, when given `--step-timings`:
 - `overhead --step-timings` runs `agent-overhead-v3`. Each instrumented repetition ends its
   `tool` step as `agent-runner-v8` ends a `run_tests` step: the terminal event carries the test
   run's process CPU time and its `test_run_timing`, built by the runner's own mapping from the
-  test run's subprocess wall and output tail. v3 times the step's execution window, from its
-  start tick to its finish tick, where a run builds the timing; uninstrumented repetitions time
-  the workload call alone and record no step. Each repetition also keeps its test subprocess
+  test run's subprocess wall and output tail. As in a run, the step's finish tick is taken when
+  the test run ends and the timing is built after it, so neither the step's window nor the
+  subprocess wall contains that work. v3 therefore times the whole path in the runner's thread,
+  from just before the step's start (its running event) to just after its terminal event was
+  recorded; uninstrumented repetitions time the workload call alone and record no step. Each repetition also keeps its test subprocess
   wall (`test_wall_seconds`). The step events are delivered live to the ingestion API, which
   validates the new fields as a production worker does.
 - `sampling-overhead --model-server-cgroup-reader --step-timings` runs
@@ -73,8 +75,8 @@ measurement protocol names, when given `--step-timings`:
   `resource-sampling-overhead-v8` (v4's probes plus the timings). Every request, in both
   conditions, is sent as a run sends it: streamed, on a request thread. Inside its edge readings,
   each sampled request runs as a run's model call step: the step starts, a `StreamTimer` observes
-  every chunk, and the step completes after the request timing is computed, its terminal event
-  carrying `model_call_timing`. Its three events are journaled. All of it is inside the
+  every chunk, the finish tick is taken once the reply is parsed, and the step completes after
+  the request timing is computed, its terminal event carrying `model_call_timing`. Its three events are journaled. All of it is inside the
   request's timed wall. Unsampled requests stream to a callback that records nothing and take no
   step. Without a cgroup reader URL the flag exits 2 without measuring.
 
@@ -182,12 +184,12 @@ evaluation contract that uses `step-features-v5` (`eval-contract-v9`, proposed o
 
 These are v6's limitations, and so v5's. In addition:
 
-- `agent-overhead-v3` times the step's execution window, so its instrumented wall also includes
-  journaling the step's running event and building the timing. `agent-overhead-v1` timed only
+- `agent-overhead-v3`'s instrumented wall runs from just before the step's start to just after
+  its terminal event was recorded, so it includes journaling the running event, building the
+  timing, and validating and journaling the larger terminal event. `agent-overhead-v1` timed only
   the test subprocess, so their verdicts are not comparable; `test_wall_seconds` keeps the
-  subprocess wall of both conditions. As in a run, the terminal event is journaled after its
-  finish tick, so its larger payload shows in runner CPU per repetition and in live delivery, not
-  in the timed wall.
+  subprocess wall of both conditions. Live delivery runs on the flusher thread, so its cost (a
+  larger batch body) shows in runner CPU per repetition, not in the timed wall.
 - `resource-sampling-overhead-v7` and `-v8` stream every request on a request thread, as a run
   does. v1 to v4 sent requests unstreamed on the measuring thread, so their walls are not
   comparable. Inside its timed wall, the sampled request's step also journals its three events and

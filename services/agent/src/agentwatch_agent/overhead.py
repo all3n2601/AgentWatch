@@ -11,12 +11,14 @@ flush interval, and the step's three events. Uninstrumented repetitions run the 
 (`STEP_TIMINGS_PROTOCOL`, `step_timings=True`) ends each instrumented step as agent-runner-v8
 ends a `run_tests` step (ADR 0024): its terminal event carries the test run's process CPU time
 and its `test_run_timing`, built from the test run's evidence by the runner's own mapping
-(`agentwatch_sdk.evidence_timings`). A run builds that timing inside the step's execution
-window, after the test subprocess, so v3 times that window: from the step's start tick to its
-finish tick for instrumented repetitions, and the workload call alone for uninstrumented ones,
-which build nothing. Each repetition also keeps its test subprocess wall (`test_wall_seconds`),
-and `step_timings` counts the terminal events that carried the timing. (`agent-overhead-v2`
-is taken by agent-runner-v7's step-task readings on another branch.)
+(`agentwatch_sdk.evidence_timings`). A run takes the step's finish tick when the test run ends
+and builds the timing after it, so neither the step's window nor the subprocess wall would see
+that work. v3 therefore times the whole path a run adds around the tool's work in the runner's
+own thread: from just before the step's start (its running event) to just after its terminal
+event was recorded, for instrumented repetitions; uninstrumented ones time the workload call
+alone and build nothing. Each repetition also keeps its test subprocess wall
+(`test_wall_seconds`), and `step_timings` counts the terminal events that carried the timing.
+(`agent-overhead-v2` is taken by agent-runner-v7's step-task readings on another branch.)
 
 Reported per condition: median and 90th-percentile timed wall and the runner process's own
 CPU time (the workload runs in a child process, so runner CPU is the instrumentation plus
@@ -75,7 +77,8 @@ PROTOCOL = {
     "threshold": None,
 }
 # v3 (agent-runner-v8, ADR 0024) is v1 with each instrumented step ended as a run ends its
-# run_tests step, timed over the step's execution window where a run builds the timing.
+# run_tests step, timed from the step's start through its terminal event, where a run builds and
+# records the timing.
 STEP_TIMINGS_PROTOCOL = PROTOCOL | {
     "version": "agent-overhead-v3",
     "instrumented": (
@@ -85,9 +88,9 @@ STEP_TIMINGS_PROTOCOL = PROTOCOL | {
     ),
     "uninstrumented": "the workload alone; no step, no timing",
     "statistics": (
-        "median and p90 timed wall: the step's start to finish tick for instrumented "
-        "repetitions, the workload call for uninstrumented ones; runner process CPU per "
-        "repetition"
+        "median and p90 timed wall: from just before the step's start to just after its "
+        "terminal event was recorded for instrumented repetitions, the workload call for "
+        "uninstrumented ones; runner process CPU per repetition"
     ),
 }
 FLUSH_INTERVAL_SECONDS = 0.5
@@ -290,7 +293,7 @@ def measure_overhead(
             f"{type(error).__name__}: {error}", "registration", closure_journaled=unconfirmed
         ) from error
     delivery = LiveDelivery(transport, session.run_id, journal, retry=retry)
-    # Counts the terminal events that carried a step timing, and keeps each one's finish tick.
+    # Counts the terminal events that carried a step timing.
     timings = StepTimingCounter(delivery.emit)
     recorder = StepRecorder(
         run_id=session.run_id,
@@ -336,11 +339,15 @@ def measure_overhead(
             "subprocess_wall_seconds": result.wall_seconds,
             "output_tail": result.output_tail,
         }
+        # The finish tick is taken first, as the runner takes it, so the timing's construction
+        # stays outside the step's execution window (it is inside v3's timed wall).
+        finished = recorder.finish_tick()
         recorder.complete(
             step,
             cpu_seconds=result.cpu_seconds,
             cpu_scope="process_and_children" if result.cpu_seconds is not None else None,
             timing=project_test_run_timing(evidence),
+            finished_tick_ns=finished,
         )
 
     def instrumented(index: int) -> tuple[float, float]:
@@ -360,9 +367,11 @@ def measure_overhead(
                 f"overhead-{index}", "tool", parent=None, resource=host
             )
             try:
+                started = clock.tick()
                 recorder.start(step)
                 result = workload()
                 end_step(step, result)
+                ended = clock.tick()
             except BaseException as error:
                 # Ended before the sampler stops, so its final round follows the step's end.
                 _end_after_error(recorder, step, error)
@@ -375,8 +384,7 @@ def measure_overhead(
                 raise component.error
         sampling.append(sampler.summary())
         if step_timings:
-            finished = timings.finished_tick_ns(step.step_id)
-            return (finished - step.started_tick_ns) / 1e9, result.wall_seconds
+            return (ended - started) / 1e9, result.wall_seconds
         return result.wall_seconds, result.wall_seconds
 
     try:
@@ -439,11 +447,12 @@ def measure_overhead(
     ]
     if step_timings:
         limitations.append(
-            "The instrumented timed wall is the step's execution window, so it also holds the "
-            "running event's journaling and the timing's construction, which agent-overhead-v1's "
-            "subprocess wall left out; test_wall_seconds keeps the subprocess wall of both "
-            "conditions. The terminal event is journaled after the finish tick, so its larger "
-            "payload's cost shows in runner CPU and delivery, not in the timed wall"
+            "The instrumented timed wall runs from just before the step's start to just after its "
+            "terminal event was recorded, so it holds the running event's journaling, the "
+            "timing's construction and the terminal event's validation and journaling, which "
+            "agent-overhead-v1's subprocess wall left out; test_wall_seconds keeps the "
+            "subprocess wall of both conditions. Live delivery runs on the flusher thread, so "
+            "its cost shows in runner CPU, not in the timed wall"
         )
     return {
         "protocol": protocol,
