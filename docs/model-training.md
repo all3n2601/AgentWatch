@@ -57,19 +57,17 @@ make train-candidates SPLIT=data/datasets/splits/<release>/<split>.json
 ```
 
 The defaults are the current contract (`eval-contract-v7`, which makes `split-v7` splits of
-`step-features-v3` rows of `steps-v1.5`), frozen schema (`steps-v1.7.pbtxt`, frozen on
-2026-12-06 from the first local `steps-v1.7` release) and inputs (`step-features-v5`'s 57: the 20
-of `step-features-v3`, then the 37 step timing and run context features;
-[ADR 0025](adr/0025-step-features-v5-live-step-timings.md)). The defaults do not fit together:
-`eval-contract-v7` refuses a `steps-v1.7` split, so a `split-v9` split of `steps-v1.7` passes
-`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml` (proposed), and a `split-v7`
-split of `steps-v1.5` passes `VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.5.pbtxt` and
-`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v3` (20 inputs: the 18 of `step-features-v2`, then
-`model_server_psi_stall_fraction` and `model_server_psi_full_stall_fraction`;
+`step-features-v3` rows), frozen schema (`steps-v1.5.pbtxt`) and inputs (`step-features-v3`'s
+20: the 18 of `step-features-v2`, then `model_server_psi_stall_fraction` and
+`model_server_psi_full_stall_fraction`;
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).
-`AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs to reproduce a
-model trained on it (`step-features-v3`, 20 inputs, or `step-features-v2`, 18); an unknown
-version stops the command, and a row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
+`AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs: an earlier one
+to reproduce a model trained on it (`step-features-v2`, 18 inputs), or the opt-in
+`step-features-v5` (57 inputs; [ADR 0025](adr/0025-step-features-v5-live-step-timings.md)),
+which needs a `split-v9` split of a `steps-v1.7` release made with
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml` (proposed) and
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.7.pbtxt`. An unknown version stops the
+command, and a row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
 `steps-v1.5+6e19097f890b`, was built on 2026-12-05 and is not yet versioned; `steps-v1.5.pbtxt`
 was re-frozen from it, and it passed the TFDV gate. A split made under another contract is refused with the contract to pass, and a release
 checked against another frozen schema is refused by name. The evaluated
@@ -85,9 +83,8 @@ split, pass `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v2.toml`; o
 split, pass the files it was made with: `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v1.toml
 VALIDATION_SCHEMA=pipelines/validation/schema/steps.pbtxt`.
 
-**Archival commands.** The models train on the 57 `step-features-v5` inputs by default, or on the
-20 `step-features-v3` or 18 `step-features-v2` inputs when `AGENTWATCH_MODEL_FEATURE_VERSION`
-names them. A `steps-v1.3`
+**Archival commands.** The models train on the 20 `step-features-v3` inputs by default, or on the
+18 `step-features-v2` inputs when `AGENTWATCH_MODEL_FEATURE_VERSION` names them. A `steps-v1.3`
 release (datasets v1 to v3) has no counter feature, so training, tuning, the bias check and the
 figures on its splits fail here (`FeatureError`), and `make calibrate` refuses an M03 attempt
 trained on other inputs, naming them. Where each older result rebuilds:

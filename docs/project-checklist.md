@@ -3639,18 +3639,27 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
 - [x] `agentwatch_features.live_v5`: `step-features-v3` unchanged plus the 37 `ALL_noC` inputs of
   the 2026-12-06 study (model server 11, GPU 5, previous-step gap 1, test and retrieval
   sub-timings 8, host PSI 5, within-run ratios 7), null never zero for missing operands, zero
-  denominators, inapplicable step types and zero medians; `context_sample_ids` and
-  `history_step_ids` lineage and two live waits (`open_bracket_step_ids`). No input excluded.
-  Tests: `packages/features/tests/test_live_features_v5.py`.
+  denominators, inapplicable step types and zero medians; no v5 value, context wait or history
+  for unexecuted and `other` steps; per-clock histories; bounded lineage (`context_sample_ids`,
+  `history_step_count`, `history_sha256`); live waits (`open_bracket_step_ids`, the host PSI
+  total stream strictly past the window); only wanted rows extended in a live pass. No input
+  excluded. Tests: `packages/features/tests/test_live_features_v5.py`.
 - [x] Serving: `MODEL_INPUTS_V5` (57) in `INPUTS_BY_FEATURE_VERSION`; a 57-input pair loads and
   is served with v5 rows, 18- and 20-input pairs unchanged; the worker reads the whole run's step
   events for v5 and audits the new lineage (`test_inputs.py`, `test_served_model_load.py`,
   `test_live_feature_join.py`, `test_attribution_store.py`, `test_attribution_record.py`). The
-  web attribution view reads v5 records (`attribution-view.test.ts`).
+  web attribution view reads v5 records and refuses a v5 value or lineage on an unexecuted or
+  `other` step (`attribution-view.test.ts`). The close audit flags a row whose history changed
+  (an earlier submission ingested late, which agent-runner never sends; `test_attribution_store.py`).
+  Held-out scoring joins rows of the scored pair's feature version (`test_held_out_rows.py`).
 - [x] Dataset `steps-v1.7` (37 appended nullable FEATURE columns) with step timings backfilled
   from `agent-evidence.json` by the runner's own mapping (`agentwatch_data.timing_backfill`),
-  labelled in each manifest's `step_timings`; carried timings are never overwritten
-  (`test_replay_rows.py`, `test_dataset_schema.py`). `tests/contract/test_step_timing_features.py`
+  labelled in each manifest's `step_timings`; decided by `configuration.runner_version`
+  (agent-runner-v8 or later used as recorded, never overwritten; contradicting timings
+  rejected); a refused backfilled step is left out of the history (`test_replay_rows.py`,
+  `test_dataset_schema.py`). Opt-in: the defaults stay `steps-v1.5`, `step-features-v3` and
+  `eval-contract-v7` (`make dataset DATASET_SCHEMA=steps-v1.7`; a test asserts the defaults
+  belong together, `pipelines/model/tests/test_features.py`). `tests/contract/test_step_timing_features.py`
   shows backfilled and carried timings give the same v5 rows, and the worker computes the same
   rows and model inputs as the dataset builder.
 - [x] `split-v9` (`split-assignment-v9.toml`) and `eval-contract-v9` (proposed; thresholds of
@@ -3673,6 +3682,21 @@ Local branch `feature/step-features-live-timings` (not pushed), on top of
   `pipelines/validation/tests` 86 passed (TFDV 1.21.0); `pipelines/orchestration/tests` 95
   passed. Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 756 of 759
   (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Review fixes, 2026-12-06 (ADR 0025, "Review fixes and value check"): defaults restored
+  and v1.7/v5/v9 opt-in; held-out rows by the pair's feature version; strict host PSI total
+  wait; per-clock history and bounded lineage; no v5 value or wait for unexecuted and `other`
+  steps; only wanted rows extended (bisect peak stall, set of used readings); refused
+  backfilled steps out of the history; backfill decided by `runner_version`; the web view
+  refuses v5 values on unexecuted or `other` steps. Value check: `steps-v1.7` rebuilt from the
+  same evidence with the changed code is the same `steps-v1.7+66d9c40a59b0` (same
+  `rows_sha256`, 1,537 rejections); all 94,990 rows, 64,025 of them train and validation,
+  equal NaN-aware in every column, so the release, split, candidate and validation table were
+  not rebuilt. Checks: `uv run ruff check .` clean, `ruff format --check` on the 41 changed
+  Python files clean; full `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,552
+  passed, 2 failed, 32 skipped (the same two environment-only failures and the same skips as
+  above); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 758 of 761 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures).
 - [ ] Open: test evaluation (no test row opened or scored; the `split-v5`/`v6`/`v7` test
   lineage `split-v9` keeps has two evaluations left, the owner decides); instrumentation
   overhead of `agent-runner-v8` under a declared protocol before any promotion (needs GPU runs

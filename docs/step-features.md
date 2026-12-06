@@ -66,10 +66,13 @@ backfills them from the run's `agent-evidence.json` with the same mapping. A `st
 release carries the 37 in appended nullable FEATURE columns; its replay rows are
 `step-features-v5` and its run rows leave them null. `split-v9` (`split-assignment-v9.toml`,
 `eval-contract-v9`, proposed) is `split-v7` with `feature_versions = ["step-features-v5"]`.
-The model pipeline trains these 57 inputs (`MODEL_INPUTS_V5`) by default; it reproduces a model
-trained on another version when `AGENTWATCH_MODEL_FEATURE_VERSION` names `step-features-v3`
-(20) or `step-features-v2` (18). The worker computes v5 rows for a 57-input pair. The first
-local release, `steps-v1.7+66d9c40a59b0` (2026-12-06, not versioned), passed the TFDV gate, and
+All of it is opt-in: the current schema stays `steps-v1.5` and the model pipeline's default
+inputs `step-features-v3`'s 20. A `steps-v1.7` release is built with
+`make dataset DATASET_SCHEMA=steps-v1.7`, and the pipeline trains its 57 inputs
+(`MODEL_INPUTS_V5`) when `AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5`. The worker
+computes v5 rows for a 57-input pair, and the held-out scoring of such a pair joins backfilled
+v5 rows (other pairs keep v3 rows from the journal as recorded). The first local release,
+`steps-v1.7+66d9c40a59b0` (2026-12-06, not versioned), passed the TFDV gate, and
 `steps-v1.7.pbtxt` was frozen from it.
 
 ## Using it
@@ -253,8 +256,10 @@ families read resource samples on the step's clock. Only `measured` readings are
 (clock, metric) stream reported by more than one resource or service is ambiguous and gives no
 value, as for v2's counters. Every value is null, never zero, when an operand is missing, a
 denominator is zero, the run has no earlier value or its median is not above zero, or the step
-type does not apply (a row carrying another step type's feature is refused). A step that never
-started has none. Nothing outside the run is read.
+type does not apply (a row carrying another step type's feature is refused). As in the study,
+only an executed step that is not `other` has v5 features: a step that never started and an
+`other` step (such as the run's root) keep all 37 null, read no reading and no history, and a
+row of one carrying a v5 value or lineage is refused. Nothing outside the run is read.
 
 | Family | Features | Step types | Definition |
 | --- | --- | --- | --- |
@@ -275,17 +280,36 @@ started has none. Nothing outside the run is read.
 | | `test_subprocess_wall_seconds_to_run_median` | `tool` | The same, over earlier test runs |
 | | `execution_seconds_to_run_median` | history steps | `execution_seconds` ÷ the median over earlier history steps of the same step type and step-id prefix (the text before the first `-`) |
 
-The history is the run's executed steps that are not `other` and ended `completed` or `failed`,
-ordered by submission tick, then step_id, among the steps with a valid terminal row.
+The history is kept per clock: on the step's own clock, the run's executed steps that are not
+`other` and ended `completed` or `failed`, ordered by submission tick, then step_id, among the
+steps with a valid terminal row. Ticks of different clocks are never compared or subtracted, so
+the first history step on a clock has no gap and no ratio.
 
 `FeatureRowV5` keeps every v3 envelope field and adds `context_sample_ids` (each GPU and host PSI
-reading a feature used, once, in reading order) and `history_step_ids` (the earlier history
-steps). The worker's audit compares both, so a late reading or a late earlier step marks a
-stored row's evidence changed. Beside v3's waiting steps, `compute_feature_rows_v5` lists in
-`open_bracket_step_ids` an executed step while a GPU or host PSI stream on its clock has no
-reading at or after `finish + 0.25 s`, and a step behind an earlier-submitted step (not `other`)
-that has no terminal applied event yet. This wait has no bound in sampling intervals: if such a
-stream stops, the step waits until the run closes.
+reading a feature used, once, in reading order; bounded by the step's window),
+`history_step_count` (the earlier history steps on its clock) and `history_sha256` (the SHA-256
+of their step IDs in history order, each as a JSON string followed by a newline; an empty
+history has the SHA-256 of no bytes), so a row stays small however long the run. The worker's
+audit at the run's close compares the readings and the digest, so a late reading or a changed
+history marks a stored row's evidence changed. Beside v3's waiting steps,
+`compute_feature_rows_v5` lists in `open_bracket_step_ids` an executed step that is not `other`
+while a GPU or host PSI `avg10` stream on its clock has no reading at or after
+`finish + 0.25 s` or the host PSI total stream none strictly after it (the peak stall reads the
+interval that starts at a total exactly at the window's end), and a history step behind an
+earlier-submitted step on its clock (not `other`) that has no terminal applied event yet. This
+wait has no bound in sampling intervals: if such a stream stops, the step waits until the run
+closes. A row cannot wait for an earlier-submitted step it has not seen; the agent runner never
+sends one late (it submits on one thread and delivers records in order), and for any other
+producer the close audit flags the row through `history_sha256`.
+
+`compute_feature_rows_v5(..., step_ids=...)` extends only the wanted rows: a live pass costs the
+steps it attributes plus one pass over the run's history, and a wanted row's values equal its
+values in a whole-run pass. For a dataset, `agentwatch_data.timing_backfill` decides from the
+evidence's `configuration.runner_version` whether to backfill: an agent-runner-v8 or later
+journal is used as recorded, an earlier one is backfilled, and timings on a journal whose
+evidence names an earlier runner (or none) reject the replay. A step whose backfilled event the
+contract refuses has no terminal event, as live ingestion would never have applied it, so it has
+no row and is in no other step's history.
 
 Limits: the GPU gauges are whole-device (other work on the GPU moves them); the recorded runs
 sample every 0.25 s, so a short step often reads the latest earlier sample; `avg10` is itself a
@@ -319,9 +343,12 @@ backfilled.
 - `packages/features/tests/test_live_features_v5.py` (2026-12-06): synthetic cases for each
   family, nulls for missing operands and zero denominators (never zero), the negative chunk
   difference, window margins and the latest-before fallback, unmeasured and ambiguous streams,
-  decreasing PSI totals, history order and membership, zero medians, unchanged v3 values and
-  lineage, the two live waits, rows computed from the whole run, and rows refusing another step
-  type's features. `tests/contract/test_step_timing_features.py` runs the agent runner with test
+  decreasing PSI totals, history order and membership, per-clock histories, zero medians,
+  unchanged v3 values and lineage, the live waits (a PSI total at the window's end, a gauge at
+  it, unexecuted and `other` steps that do not wait, another clock's unfinished step), wanted
+  rows equal to whole-run rows, the history digest of a late earlier submission, rows computed
+  from the whole run, and rows refusing another step type's features or a v5 value on an
+  unexecuted or `other` step. `tests/contract/test_step_timing_features.py` runs the agent runner with test
   doubles: backfilled and carried timings give the same v5 rows, and the worker, fed the same
   records, computes the same rows and model inputs as the dataset builder. No real
   agent-runner-v8 journal exists yet.

@@ -4,9 +4,9 @@ Date: December 6, 2026. Status: proposed on the local branch
 `feature/step-features-live-timings` (not pushed). Adds feature version `step-features-v5`
 (`agentwatch_features.live_v5`), dataset schema `steps-v1.7`, split `split-v9`
 (`split-assignment-v9.toml`) and evaluation contract `eval-contract-v9` (status `proposed`,
-kept beside the live `eval-contract-v7`, which stays in force). The model pipeline's default
-inputs become `step-features-v5`'s 57; `MODEL_INPUTS_V3` (20) and `MODEL_INPUTS_V2` (18) stay
-served.
+kept beside the live `eval-contract-v7`, which stays in force). All of them are opt-in: the
+defaults stay `steps-v1.5`, `step-features-v3`'s 20 inputs and `eval-contract-v7`, and a
+57-input pair is served beside the 20- and 18-input ones.
 
 **Version names.** The unmerged local branches `feature/per-step-cpu-wait`,
 `feature/overhead-protocol-v7` and `feature/split-v8-contract-v8` use `agent-runner-v7`,
@@ -45,24 +45,47 @@ terminal step events; the GPU and host PSI readings were already live resource s
   (`live_features.COMPUTE`), the dataset builder and the contract test all call it.
 - **No input was excluded.** All 37 are computable from one live run's own records once its
   terminal events carry ADR 0024's timings.
-- **History.** The gap and the ratios read the run's executed steps that are not `other` and
-  ended `completed` or `failed`, ordered by submission tick then step_id, among steps with a
-  valid terminal row. A live read of selected steps therefore reads every step event of the run
-  and limits only the result.
+- **Which steps.** As in the study, only an executed step that is not `other` has v5 features:
+  a step that never started and an `other` step (such as the run's root) keep every v5 value
+  null, read no context reading and no history, and wait only as their v3 row does.
+- **History, per clock.** The gap and the ratios read, on the step's own clock, the run's
+  executed steps that are not `other` and ended `completed` or `failed`, ordered by submission
+  tick then step_id, among steps with a valid terminal row. Ticks of different clocks are never
+  compared or subtracted, so a step that is first on its clock has no gap and no ratio. A live
+  read of selected steps reads every step event of the run, extends only the selected rows,
+  and gives each the values it has in a whole-run read.
 - **Live waiting and audit.** A live row is held (`open_bracket_step_ids`) while a GPU or host
-  PSI stream on the step's clock has no reading at or after `finish + 0.25 s`, or while a step
-  submitted earlier (not `other`) has no terminal applied event. `FeatureRowV5` records the
-  readings (`context_sample_ids`) and earlier steps (`history_step_ids`) it used, and the
-  worker's audit compares them, so a late reading or step sets `evidence_changed`.
+  PSI `avg10` stream on the step's clock has no reading at or after `finish + 0.25 s`, while the
+  host PSI total stream has none strictly after it (the peak stall reads the interval that
+  starts at a total exactly at the window's end), or while a step on its clock submitted
+  earlier (not `other`) has no terminal applied event. `FeatureRowV5` records the readings
+  (`context_sample_ids`, bounded by the step's window) and the count and SHA-256 of its earlier
+  history steps' IDs (`history_step_count`, `history_sha256`), so a row stays small however
+  long the run; the worker's audit at the run's close compares them, so a late reading or a
+  changed history sets `evidence_changed`.
+- **An earlier submission ingested late.** A row cannot wait for a step it has not seen. The
+  agent runner never sends one late: it takes each submission tick and emits the queued event
+  on one thread, and its delivery queue sends records in order and drops only records the API
+  refused. For any other producer the close audit flags the row through `history_sha256`
+  (a test covers this); the row is not rewritten.
 - **Serving.** A pair whose `preprocessing.json` lists exactly `MODEL_INPUTS_V5` (57) is served
   with `step-features-v5` rows; 20- and 18-input pairs keep v3 and v2 rows, and the rules-only
   key still writes v2 rows. A partial list is refused (`features_mismatch`).
-- **Pipeline default.** As `step-features-v3` and the v4 precedent did, the model pipeline's
-  default inputs (`AGENTWATCH_MODEL_FEATURE_VERSION` unset), frozen schema
-  (`steps-v1.7.pbtxt`, frozen from the first local release) and orchestration schema move to
-  the new version. The default contract stays `eval-contract-v7`, which refuses a `steps-v1.7`
-  split, so work on `split-v9` passes `evaluation-contract-v9.toml`; `run_pipeline.sh` keeps
-  reproducing the evaluated `step-features-v2` model.
+- **Opt-in, defaults unchanged.** The current schema stays `steps-v1.5`
+  (`agentwatch_data.schema.CURRENT_SCHEMA`), the default inputs `step-features-v3`'s 20, the
+  frozen schema `steps-v1.5.pbtxt`, the contract `eval-contract-v7`, and the orchestration
+  stages and `run_pipeline.sh` are unchanged; a test asserts that the default schema, frozen
+  schema, contract and inputs belong together. A `steps-v1.7` release is built with
+  `make dataset DATASET_SCHEMA=steps-v1.7` (`build --schema-version steps-v1.7`), validated with
+  `VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.7.pbtxt`, split with
+  `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml`, and trained with
+  `AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5`. Making them the defaults needs
+  `eval-contract-v9` accepted, in its own change.
+- **Held-out rows follow the pair.** `score-held-out` and the feature-availability report join
+  the sweep truths to rows of the scored pair's feature version
+  (`held_out_rows.rows_feature_version`): `step-features-v5` rows, backfilled, only for a
+  57-input pair; every other pair is scored on `step-features-v3` rows computed from the
+  journal as recorded, so its held-out step set does not depend on the backfill.
 
 **Backfill.** Every recorded replay predates agent-runner-v8, so its terminal events lack the
 timings. For each replay the builder applies the same mapping the runner uses
@@ -70,19 +93,27 @@ timings. For each replay the builder applies the same mapping the runner uses
 object on the terminal event where agent-runner-v8 would have sent it
 (`agentwatch_data.timing_backfill`), then computes v5 rows through the same code:
 
-- A journal whose events already carry any timing (agent-runner-v8) is used as recorded, never
-  overwritten or completed.
+- The evidence's `configuration.runner_version` decides: a journal of agent-runner-v8 or later
+  is used as recorded, never overwritten or completed, even where a step carries no timing
+  (the runner sent none). An earlier runner, or evidence that names none, is backfilled. A
+  journal that carries timings although its evidence names an earlier runner or none
+  contradicts its evidence, and the replay's steps are rejected rather than trusted or
+  overwritten. The runner version is the runner's own statement of what it sent, where "any
+  event carries a timing" would treat a v8 run with no timed step as an old one.
 - Only the terminal event of an executed step of the matching type gets a timing, matched by
   step_id; an evidence step_id that repeats, or a filled event the live contract refuses (a
   request tick outside the step's execution), makes that step invalid and it is reported, not
-  guessed.
+  guessed. Its terminal event is left out of the backfilled journal, as live ingestion would
+  never have applied it: the step has no row (`feature_row_missing`) and is in no other step's
+  history.
 - The backfill is labelled: every `steps-v1.7` manifest has a `step_timings` object naming the
   source fields, the backfill method and which journals it fills; the build logs the number of
   backfilled events per experiment; the [data card](../data-card.md) says so. A backfilled value
   is one the live event could have carried (the mapping uses only what the runner knows when the
   step ends), but it was not delivered live.
 - A contract test (`tests/contract/test_step_timing_features.py`) runs the agent with test
-  doubles, strips its carried timings, backfills them from its evidence and gets the same events
+  doubles, strips its carried timings, backfills them from its evidence (relabelled as an
+  earlier runner's) and gets the same events
   and the same v5 rows; the worker, fed the same records over HTTP, computes the same rows and
   model inputs as the dataset builder.
 
@@ -126,6 +157,20 @@ tokens (760 of 46,936 model calls lack them), where the study read the post-run 
 the runner overhead uses `request_wall_seconds`, as the live runner does; `reported_test_seconds`
 uses the last `Ran N tests` line of the redacted tail; a zero median gives null, not infinity;
 and the history leaves out invalid steps.
+
+**Review fixes and value check (December 6, 2026).** After review, the defaults were restored
+(steps-v1.7, step-features-v5 and eval-contract-v9 became opt-in), held-out rows were made to
+follow the scored pair's feature version, and the feature code was changed: per-clock
+histories, a bounded history lineage (`history_step_count`, `history_sha256` instead of a list
+of step IDs), the strict host PSI total wait, no v5 value, context wait or history for
+unexecuted and `other` steps, only the wanted rows extended in a live pass (binary search in the
+peak stall, a set for the used readings), refused backfilled steps left out of the history, and
+the backfill decided by `runner_version`. Rebuilding `steps-v1.7` from the same evidence with
+the changed code gave the same release, `steps-v1.7+66d9c40a59b0`, with the same
+`rows_sha256`; compared row by row, NaN-aware, all 94,990 rows (64,025 of them in `split-v9`'s
+train and validation) have identical values in every column, and the same 1,537 rejections. No
+rule changed a value of the recorded evidence, so the release, split, candidate and validation
+table above are unchanged and were not rebuilt.
 
 **Consequences.**
 

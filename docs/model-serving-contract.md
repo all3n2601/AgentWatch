@@ -35,9 +35,14 @@ and `step-features-v3` rows. A booster whose feature count differs from its list
 need the timings agent-runner-v8 sends on terminal step events
 ([ADR 0024](adr/0024-live-step-timings.md)): from an earlier runner they are missing (NaN), where
 the training rows had them backfilled from the run's evidence, so a 57-input pair should score
-agent-runner-v8 runs only. Live, the worker holds a v5 step until a GPU or host PSI reading on
-its clock arrives at or after its finish + 0.25 s and every earlier-submitted step has ended; if
-such a stream stops, the step waits until the run closes. No 57-input pair may be promoted before
+agent-runner-v8 runs only. Live, the worker holds an executed, non-`other` v5 step until each
+GPU and host PSI `avg10` stream on its clock has a reading at or after its finish + 0.25 s (the
+host PSI total stream one strictly after it) and every earlier-submitted step on its clock has
+ended; if such a stream stops, the step waits until the run closes. The audit at the run's close
+compares each stored row's context readings and `history_sha256`. Held-out scoring of a 57-input
+pair joins backfilled `step-features-v5` rows; other pairs keep `step-features-v3` rows. A
+57-input pair is opt-in (`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5` on a `steps-v1.7`
+release); the default pair stays the 20-input one. No 57-input pair may be promoted before
 agent-runner-v8's overhead is measured.
 
 From `steps-v1.4` (2026-12-04, local, unmerged;

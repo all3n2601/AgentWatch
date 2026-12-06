@@ -38,7 +38,9 @@ replay's `agent-evidence.json` (see [Step timing backfill](#step-timing-backfill
 of this lineage. The first `steps-v1.7` release, `steps-v1.7+66d9c40a59b0` (local, not
 versioned), was built on 2026-12-06 from the same evidence as `steps-v1.5+6e19097f890b`: the
 same 94,990 rows, with 1,537 rejections. It passed the TFDV gate and `steps-v1.7.pbtxt` was
-frozen from it. `split-v9` splits it under `eval-contract-v9` (proposed).
+frozen from it. `split-v9` splits it under `eval-contract-v9` (proposed). `steps-v1.7` is
+opt-in: the builder's current schema stays `steps-v1.5`, and a `steps-v1.7` release is built
+with `make dataset DATASET_SCHEMA=steps-v1.7` (`build --schema-version steps-v1.7`).
 
 ## Summary
 
@@ -1320,10 +1322,14 @@ Every replay in the evidence store was recorded before `agent-runner-v8`, so its
 events lack the timings the step-own `step-features-v5` features read. The builder fills them
 from the same replay's `agent-evidence.json` with the mapping the runner uses live
 (`agentwatch_sdk.evidence_timings`, applied by `agentwatch_data.timing_backfill`), then computes
-the rows through the same feature code. A journal that already carries any timing is used as
-recorded. Only the terminal event of an executed step of the matching type is filled, matched by
-step_id; a repeated evidence step_id, or a filled event the live contract refuses, makes that
-step invalid (rejected, never guessed). Each `steps-v1.7` manifest carries a `step_timings`
+the rows through the same feature code. The evidence's `configuration.runner_version` decides:
+a journal of `agent-runner-v8` or later is used as recorded (never overwritten or completed),
+an earlier one, or one whose evidence names no runner, is backfilled, and a journal that carries
+timings although its evidence names an earlier runner or none is rejected. Only the terminal
+event of an executed step of the matching type is filled, matched by step_id; a repeated
+evidence step_id, or a filled event the live contract refuses, makes that step invalid
+(rejected as `feature_row_missing`, never guessed), and its terminal event is left out, as live
+ingestion would never have applied it, so the step is in no other step's history. Each `steps-v1.7` manifest carries a `step_timings`
 object naming the source fields, the backfill method and the journals it fills, and the build
 logs the number of backfilled events per experiment. In `steps-v1.7+66d9c40a59b0`, every one of
 the 94,640 replay rows reads backfilled timings where its step has one: 46,176 of 46,936 model
@@ -1387,7 +1393,7 @@ backfilled value is one the live event could have carried, but it was not delive
 | `gpu_sm_clock_mean_mhz` | float, nullable | Mean GPU SM clock (`gpu.nvml.clock.sm_mhz.v1`) over the same window, MHz |
 | `gpu_power_mean_watts` | float, nullable | Mean GPU power (`gpu.nvml.power.usage_watts.v1`) over the same window, watts |
 | `gpu_memory_utilization_mean_percent` | float, nullable | Mean GPU memory utilization (`gpu.nvml.utilization.memory.v1`) over the same window, 0 to 100 |
-| `previous_step_gap_seconds` | float, nullable | Submission tick minus the previous history step's finish tick, seconds; may be negative. Null for the run's first history step and outside the history (unexecuted, `other`, cancelled steps) |
+| `previous_step_gap_seconds` | float, nullable | Submission tick minus the finish tick of the previous history step on the same clock, seconds; may be negative. Null for the first history step on its clock and outside the history (unexecuted, `other`, cancelled steps) |
 | `test_subprocess_wall_seconds` | float, nullable | Test run (`run_tests` or the runner's verification): the runner's wall time around the test subprocess |
 | `test_startup_seconds` | float, nullable | Test run: subprocess wall minus the elapsed time unittest reported; signed |
 | `test_cpu_seconds_per_wall_second` | float, nullable | Test run: `cpu_seconds` ÷ subprocess wall |
