@@ -98,7 +98,9 @@ export function WorkspacePage({
     // narrows the main column; from xl it moves to the right.
     <div
       className={cn(
-        "grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:gap-6 fit:h-full fit:items-stretch",
+        "grid grid-cols-1 items-start gap-4 fit:h-full fit:items-stretch",
+        // The rail column and its gap exist only when there is a rail.
+        rail && "xl:grid-cols-[minmax(0,1fr)_auto] xl:gap-6",
         className,
       )}
     >
@@ -112,6 +114,11 @@ export function WorkspacePage({
         tabIndex={focusable ? 0 : undefined}
         className={cn(
           "min-w-0 xl:col-start-1 xl:row-start-1 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:overflow-y-auto",
+          // The scrollbar is thin and sits at the window's right edge, not between the cards:
+          // main grows into the frame's padding and takes the same padding back inside. A page
+          // with a rail keeps its own column edge, because the rail sits there.
+          "fit:[scrollbar-color:var(--color-ink-subtle)_transparent] fit:[scrollbar-width:thin]",
+          !rail && "fit:-mr-6 fit:-mb-3 fit:pr-6 fit:pb-3",
           focusable &&
             "outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
         )}

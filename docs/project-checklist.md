@@ -3610,6 +3610,11 @@ health analysis and the first audit page only, so there is no worker or API chan
   built: the worker has no such data. Verified by `tests/admin-activity-view.test.ts`,
   `tests/admin-overview-view.test.ts` (824 of 824 unit tests), and `e2e/admin-overview.spec.ts` plus
   the layout and accessibility scan (134 of 134 `auth-chromium` and `auth-layout-*` tests).
+- [x] The workspace page's scrollbar moved to the window's right edge (2026-12-05): on `fit` screens
+  `<main>` grows into the frame's padding and takes it back inside, so the thin scrollbar no longer
+  runs between the cards; a page with a rail is unchanged, and the empty rail column and gap are
+  gone when there is no rail. Shared layout (`components/shell/app-shell.tsx`, all 21 pages). The
+  full Playwright suite passed on this branch for the first time (274 of 274).
 - [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
   fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
 - [ ] Still open: CI and review. The full Playwright suite was not run on this branch.
