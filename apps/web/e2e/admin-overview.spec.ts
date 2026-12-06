@@ -15,7 +15,7 @@ test("an admin opens the overview from the sidebar and follows an enterprise tha
   await mainNavigation(page).getByRole("link", { name: "Overview" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+    page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   await expect(
     mainNavigation(page).getByRole("link", { name: "Overview" }),
@@ -25,7 +25,9 @@ test("an admin opens the overview from the sidebar and follows an enterprise tha
   await expect(attention).toContainText("Birch Labs");
   await expect(attention).toContainText("Stuck before first run");
   await expect(attention).toContainText("Cedar Works");
-  await attention.getByRole("link", { name: "Birch Labs" }).click();
+  await attention
+    .getByRole("link", { name: "Open enterprise Birch Labs" })
+    .click();
   await expect(page).toHaveURL(/\/admin\/enterprises\//);
 });
 
@@ -39,9 +41,14 @@ test("the weekly chart has a table that carries every value and the unassigned r
     name: "Runs per week by enterprise",
     exact: true,
   });
+  await weekly.getByText("Show the numbers").click();
   await expect(weekly.getByRole("table")).toBeVisible();
   await expect(weekly).toContainText("Week ending");
   await expect(weekly).toContainText("Cedar Works");
+
+  await expect(
+    page.getByRole("region", { name: "Share of runs" }),
+  ).toContainText("Cedar Works");
 
   const unassigned = page.getByRole("region", { name: "Unassigned history" });
   await expect(unassigned).toContainText("Unassigned");
@@ -75,7 +82,7 @@ test("when the analysis cannot be read, the overview says so and still loads the
   await signInAsAdmin(page);
   await page.goto("/admin/overview");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+    page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention.getByRole("status")).toContainText(

@@ -65,6 +65,18 @@ test("runs this and last week are summed over enterprises, with the change again
   assert.equal(summary.enterpriseCount, 2);
 });
 
+test("enterprises recording this week are counted, and the weekly totals read oldest first", () => {
+  const { summary } = overviewView(
+    platform([
+      withRuns(1, "Alpha", [3, 1, 0, 0, 5]),
+      withRuns(2, "Beta", [0, 2, 4, 0, 0]),
+      withRuns(3, "Gamma", [7, 0, 0, 1, 0]),
+    ]),
+  );
+  assert.equal(summary.recordingThisWeek, 2);
+  assert.deepEqual(summary.weeklyTotals, [5, 1, 4, 3, 10]);
+});
+
 test("a last week with no run has no baseline, not a 0% or infinite change", () => {
   const { summary } = overviewView(platform([withRuns(1, "Alpha", [7, 0])]));
   assert.equal(summary.runsThisWeek, 7);

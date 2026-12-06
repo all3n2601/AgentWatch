@@ -1,84 +1,70 @@
-import { AdminSection } from "../admin-section";
 import type { AdminOverviewData } from "@/lib/admin-data";
-import { ATTENTION_LIMIT } from "@/lib/admin-overview-view";
+import { activityView } from "@/lib/admin-activity-view";
 import { NeedsAttention } from "./needs-attention";
 import { OverviewSummaryFigures } from "./overview-summary";
 import { RecentActivity } from "./recent-activity";
 import { SectionUnavailable } from "./section-unavailable";
 import { UnassignedHistory } from "./unassigned-history";
-import { WeeklyRunsChart } from "./weekly-runs";
+import { ShareOfRuns, WeeklyRunsChart } from "./weekly-runs";
 
 /**
- * The overview's sections in reading order. Each decides for itself between its content and
- * its unavailable state, so one failed read never hides the others.
+ * The overview's cards in the mockup's order: one summary panel, attention beside activity, the
+ * chart beside the shares, then the unassigned history. Each card decides for itself between
+ * its content and its unavailable state, so one failed read never hides the others.
  */
-export function OverviewBody({ data }: { data: AdminOverviewData }) {
+export function OverviewBody({
+  data,
+  now,
+}: {
+  data: AdminOverviewData;
+  /** The render time, which the activity feed measures "ago" against. */
+  now: Date;
+}) {
   const { health, audit } = data;
+  const healthDown =
+    health.status === "unavailable"
+      ? (what: string) => (
+          <SectionUnavailable what={what} message={health.message} />
+        )
+      : null;
+  const auditDown =
+    audit.status === "unavailable" ? (
+      <SectionUnavailable
+        what="The recent admin activity"
+        message={audit.message}
+      />
+    ) : undefined;
+  const view = health.status === "ok" ? health.data : null;
   return (
-    <div className="space-y-6">
-      <AdminSection id="overview-summary" title="This week at a glance">
-        {health.status === "ok" ? (
-          <OverviewSummaryFigures summary={health.data.summary} />
-        ) : (
-          <SectionUnavailable
-            what="The platform summary"
-            message={health.message}
-          />
-        )}
-      </AdminSection>
-      <AdminSection
-        id="overview-attention"
-        title="Needs attention"
-        description={`Up to ${ATTENTION_LIMIT} enterprises, those needing help first, as the Customer health analysis judged them`}
-      >
-        {health.status === "ok" ? (
-          <NeedsAttention items={health.data.attention} />
-        ) : (
-          <SectionUnavailable
-            what="The enterprises needing attention"
-            message={health.message}
-          />
-        )}
-      </AdminSection>
-      <AdminSection
-        id="overview-activity"
-        title="Recent admin activity"
-        description="The newest account, invite, key and status changes"
-      >
-        {audit.status === "ok" ? (
-          <RecentActivity events={audit.data} />
-        ) : (
-          <SectionUnavailable
-            what="The recent admin activity"
-            message={audit.message}
-          />
-        )}
-      </AdminSection>
-      <AdminSection
-        id="overview-weekly"
-        title="Runs per week by enterprise"
-        description="The busiest enterprises, with the rest grouped as Other"
-      >
-        {health.status === "ok" ? (
-          <WeeklyRunsChart weekly={health.data.weekly} />
-        ) : (
-          <SectionUnavailable
-            what="The weekly run counts"
-            message={health.message}
-          />
-        )}
-      </AdminSection>
-      <AdminSection id="overview-unassigned" title="Unassigned history">
-        <UnassignedHistory
-          unassigned={health.status === "ok" ? health.data.unassigned : null}
-        />
-        {health.status === "unavailable" && (
-          <SectionUnavailable
-            what="The unassigned run count"
-            message={health.message}
-          />
-        )}
-      </AdminSection>
+    <div className="space-y-4">
+      {view ? (
+        <OverviewSummaryFigures summary={view.summary} />
+      ) : (
+        healthDown?.("The platform summary")
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <NeedsAttention items={view?.attention ?? null}>
+          {healthDown?.("The enterprises needing attention")}
+        </NeedsAttention>
+        <RecentActivity
+          items={audit.status === "ok" ? activityView(audit.data, now) : null}
+        >
+          {auditDown}
+        </RecentActivity>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <WeeklyRunsChart weekly={view?.weekly ?? null}>
+          {healthDown?.("The weekly run counts")}
+        </WeeklyRunsChart>
+        <ShareOfRuns weekly={view?.weekly ?? null}>
+          {healthDown?.("The shares of runs")}
+        </ShareOfRuns>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <UnassignedHistory unassigned={view?.unassigned ?? null}>
+          {healthDown?.("The unassigned run count")}
+        </UnassignedHistory>
+      </div>
     </div>
   );
 }

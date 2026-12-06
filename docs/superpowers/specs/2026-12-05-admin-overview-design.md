@@ -97,3 +97,23 @@ stack primitive or a smaller one.
 - The mockup's separate "Share of runs" tile becomes a table column, to avoid two views of
   one number.
 - The chart is weekly, not daily, because the health analysis is weekly.
+
+## Revision: matched to the mockup (2026-12-05)
+
+The owner asked for the page to match `docs/designs/admin-mockup/` (v6 Overview). Changed from the
+first build, with the app's own glass panels, not the mockup's styling:
+
+- Title "Overview" (was "Platform overview"), a "New enterprise" button linking to the create form on
+  `/admin`, and a one-line scope subtitle.
+- One summary panel with four cells (runs with a change chip and five weekly bars, enterprises
+  recording this week with a meter and the worker's tone counts, people, count to review).
+- Needs attention beside Recent admin activity; the activity is a feed of sentences with an actor's
+  initials and "N minutes ago" (the Audit log keeps raw codes, ids and times).
+- The weekly chart beside a "Share of runs" card (the share was a table column before). The table of
+  every value stays, under "Show the numbers", so no value is readable only by pointing.
+- Unassigned history as a card with the worker's run count.
+
+Not in the mockup version because the worker has no data for it: the "last 14 days" period selector
+and the daily chart (the analysis is weekly, five weeks), "expired invites", and "No SDK key" and
+"Quiet 7+ days" counts (the page shows the worker's own tone counts instead). Needs-attention rows are
+still only those the worker's health judgement produces.

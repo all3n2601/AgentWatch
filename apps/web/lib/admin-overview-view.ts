@@ -30,6 +30,10 @@ export type OverviewSummary = {
   openInvites: number;
   /** Enterprises whose tone is "help". */
   needHelp: number;
+  /** Enterprises that recorded at least one run this week. */
+  recordingThisWeek: number;
+  /** Runs per week summed over enterprises, oldest first. */
+  weeklyTotals: number[];
   /** Unassigned producers' runs this week; never added into the enterprise totals above. */
   unassignedRunsThisWeek: number;
 };
@@ -82,6 +86,18 @@ const oldestFirst = (row: EnterpriseHealth) =>
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
 
+/** Runs per week summed over enterprises, oldest first. */
+function weekTotalsOf(health: CustomerHealth): number[] {
+  const weekCount = health.unassigned.activity.weeks.length;
+  return Array.from({ length: weekCount }, (_, index) =>
+    sum(
+      health.enterprises.map(
+        (row) => row.activity.weeks[weekCount - 1 - index].runs,
+      ),
+    ),
+  );
+}
+
 function summaryOf(
   health: CustomerHealth,
   tones: Record<HealthTone, number>,
@@ -107,6 +123,10 @@ function summaryOf(
     activeUsers: sum(health.enterprises.map((row) => row.people.active)),
     openInvites: sum(health.enterprises.map((row) => row.invites.open)),
     needHelp: tones.help,
+    recordingThisWeek: health.enterprises.filter(
+      (row) => row.activity.weeks[0].runs > 0,
+    ).length,
+    weeklyTotals: weekTotalsOf(health),
     unassignedRunsThisWeek: health.unassigned.activity.weeks[0].runs,
   };
 }
