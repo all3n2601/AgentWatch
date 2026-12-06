@@ -151,9 +151,9 @@ register-model: ## Push the evaluated model to the registry (MLflow's local regi
 
 COMPARISON_OUTPUT ?= .data/model-comparison
 
-compare-models: ## Score saved pairs on one frozen split's test rows and check the candidate against each reference's [promotion] regression limits (SPLIT=split file, CANDIDATE=pair folder, REFERENCES="<pair folders>"; a regression exits 1)
+compare-models: ## Score saved pairs on one frozen split's test rows and check the candidate against each reference's [promotion] regression limits (SPLIT=split file, CANDIDATE=pair folder, REFERENCES="<pair folders>"; a regression exits 1; a folder name with spaces: run the module directly)
 	@test -n "$(SPLIT)" -a -n "$(CANDIDATE)" || { echo "Set SPLIT and CANDIDATE: make compare-models SPLIT=<split.json> CANDIDATE=<pair folder> REFERENCES=\"<pair folders>\"" >&2; exit 2; }
-	uv run --package agentwatch-model python -m agentwatch_model.compare_models --split "$(SPLIT)" --candidate "$(CANDIDATE)" $(foreach reference,$(REFERENCES),--reference "$(reference)") --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(COMPARISON_OUTPUT)
+	uv run --package agentwatch-model python -m agentwatch_model.compare_models --split "$(SPLIT)" --candidate "$(CANDIDATE)" $(foreach reference,$(REFERENCES),--reference "$(reference)") --contract "$(EVALUATION_CONTRACT)" --frozen-schema "$(VALIDATION_SCHEMA)" --output "$(COMPARISON_OUTPUT)"
 
 rollback-model: ## Point the registry's champion back at the version it replaced
 	uv run --package agentwatch-model python -m agentwatch_model.register_model --rollback

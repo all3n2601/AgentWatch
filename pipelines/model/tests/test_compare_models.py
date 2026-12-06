@@ -193,6 +193,30 @@ def test_a_report_without_a_compared_value_is_refused(tmp_path):
         scored(split, pair)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["best_iterations"].pop("regressor"),
+        lambda p: p["best_iterations"].update(classifier="many"),
+        lambda p: p.update(class_order=5),
+    ],
+    ids=["missing-iterations", "text-iterations", "class-order-not-a-list"],
+)
+def test_preprocessing_with_malformed_iterations_or_classes_is_refused(tmp_path, change):
+    split, pair = trained_pair(tmp_path, "split-a")
+    rewrite_json(pair / "preprocessing.json", change)
+    rebind(pair, "preprocessing", "preprocessing.json")
+    with pytest.raises(PairError, match="no valid class order, best iterations or model"):
+        scored(split, pair)
+
+
+def test_a_report_with_a_compared_value_that_is_not_a_number_is_refused(tmp_path):
+    split, pair = trained_pair(tmp_path, "split-a")
+    rewrite_json(pair / "report.json", lambda r: r["metrics"]["regression"].update(mae="high"))
+    with pytest.raises(PairError, match="metrics.regression.mae that is not a number"):
+        scored(split, pair)
+
+
 def test_two_pairs_evaluated_on_the_same_split_are_both_scored(tmp_path):
     worse = SPLITS | {"train": rows(25, "train", ("none", "cpu_sandbox", "inference"))}
     split, candidate = trained_pair(tmp_path, "candidate", split_name="split-a")
@@ -248,6 +272,17 @@ def test_main_exits_2_when_lightgbm_cannot_load(tmp_path, capsys, monkeypatch):
     arguments = ["--split", str(tmp_path / "s.json"), "--candidate", str(tmp_path)]
     assert main([*arguments, "--output", str(tmp_path / "new")]) == 2
     assert "LightGBM cannot load" in capsys.readouterr().err
+
+
+def test_main_exits_2_when_the_output_cannot_be_written(tmp_path, capsys, monkeypatch):
+    import agentwatch_model.compare_models as module
+
+    monkeypatch.setattr(module, "compare", lambda *args, **kwargs: ({"outcome": "pass"}, {}))
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, so nothing can be created beneath it")
+    arguments = ["--split", str(tmp_path / "s.json"), "--candidate", str(tmp_path)]
+    assert main([*arguments, "--output", str(blocker / "new")]) == 2
+    assert "Comparison error" in capsys.readouterr().err
 
 
 def test_main_refuses_an_existing_output_before_scoring(tmp_path, capsys):

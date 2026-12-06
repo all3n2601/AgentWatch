@@ -99,7 +99,10 @@ records, through the report builder `train-candidates` uses, and nothing is fitt
 refused when its model, preprocessing or prediction files do not match the hashes its report
 records, when its preprocessing disagrees with the report on classes or iterations, or when any
 test task group of the split was one of its own training or validation groups. On the split a pair was evaluated
-on, its recorded report and every recorded test prediction must come back exactly. Pass
+on, every recorded test prediction's step, label and excess fraction, and the report's macro F1,
+clean `none` rate, MAE and rules macro F1, must come back (within 1e-9); the record's
+`reproduced_own_report` says whether that check ran, and it is false for a pair whose report
+records another split or none. Pass
 `EVALUATION_CONTRACT` and `VALIDATION_SCHEMA` for the split's contract and frozen schema, as for
 `make train-candidates`. The results go to a new folder (`COMPARISON_OUTPUT`, default
 `.data/model-comparison`; an existing folder is refused): `comparison.json` and each pair's

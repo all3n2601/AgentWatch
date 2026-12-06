@@ -147,6 +147,10 @@ REQUIRED_REPORT_FIELDS = (
 )
 
 
+# The required values the reproduction check compares as numbers; a clean `none` rate may be null.
+NUMERIC_REPORT_FIELDS = REQUIRED_REPORT_FIELDS[:2] + REQUIRED_REPORT_FIELDS[3:5]
+
+
 def check_report_fields(report: dict) -> None:
     """The recorded values the reproduction check compares; a report without them is refused."""
     for keys in REQUIRED_REPORT_FIELDS:
@@ -155,6 +159,12 @@ def check_report_fields(report: dict) -> None:
             if not isinstance(value, dict) or key not in value:
                 raise PairError(f"The pair's report has no {'.'.join(keys)}")
             value = value[key]
+        if keys in NUMERIC_REPORT_FIELDS and not (value is None or is_number(value)):
+            raise PairError(f"The pair's report has {'.'.join(keys)} that is not a number")
+
+
+def is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def load_pair(directory: Path) -> SavedPair:
@@ -195,11 +205,22 @@ def load_pair(directory: Path) -> SavedPair:
             or file_sha256(path) != recorded.get("sha256")
         ):
             raise PairError(f"{name} does not match the SHA-256 the report records")
-    class_order = tuple(preprocessing.get("class_order") or ())
+    class_order = preprocessing.get("class_order")
     iterations = preprocessing.get("best_iterations")
     model = report.get("model")
-    if not class_order or not isinstance(iterations, dict) or not isinstance(model, dict):
-        raise PairError("The pair records no class order, best iterations or model")
+    if (
+        not isinstance(class_order, list)
+        or not class_order
+        or not all(isinstance(name, str) for name in class_order)
+        or not isinstance(iterations, dict)
+        or not all(
+            isinstance(iterations.get(key), int) and not isinstance(iterations.get(key), bool)
+            for key in MODEL_FILES
+        )
+        or not isinstance(model, dict)
+    ):
+        raise PairError("The pair records no valid class order, best iterations or model")
+    class_order = tuple(class_order)
     if list(class_order) != model.get("class_order") or iterations != model.get("best_iterations"):
         raise PairError("The pair's preprocessing and report disagree on classes or iterations")
     check_report_fields(report)
@@ -474,7 +495,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # Every input or environment failure exits 2, never 1, which means the candidate regressed.
     errors = (ContractError, PairError, RulesError, SplitError, TrainingError)
-    errors += (tomllib.TOMLDecodeError,)
+    # An unreadable input or an output folder that cannot be created is not a regression either.
+    errors += (tomllib.TOMLDecodeError, OSError)
     try:
         check_lightgbm()
         # Row, feature and LightGBM failures; resolved after LightGBM is known to load.
