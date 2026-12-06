@@ -241,8 +241,7 @@ def fake_session(
     # The script refuses to start without the evaluation contract its report names.
     live_contract = repo / "pipelines" / "model" / "evaluation-contract.toml"
     live_contract.parent.mkdir(parents=True)
-    live_contract.write_text('version = "eval-contract-v0"
-')
+    live_contract.write_text('version = "eval-contract-v0"\n')
     git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
     subprocess.run([*git, "init", "-q", str(repo)], check=True, timeout=TIMEOUT_SECONDS)
     subprocess.run([*git, "-C", str(repo), "add", "."], check=True, timeout=TIMEOUT_SECONDS)
