@@ -59,8 +59,8 @@ add-evidence: ## Validate recorded run directories or replay experiment director
 	$(if $(RUN),,$(error Set RUN to one or more recorded run directories or replay experiment directories, for example RUN=.data/coding-demo))
 	$(DATA).evidence --store $(DATASET_EVIDENCE) $(RUN)
 
-dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential)
-	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)
+dataset: ## Build a versioned step dataset release from the evidence store (DATASET_SOURCES="local:data/evidence api:http://127.0.0.1:8090"; an api: source sends no credential; DATASET_SCHEMA=steps-v1.7 opts in to the step-features-v5 schema)
+	$(DATA).build $(foreach source,$(DATASET_SOURCES),--source $(source)) --output $(DATASET_OUTPUT)$(if $(DATASET_SCHEMA), --schema-version $(DATASET_SCHEMA))
 
 VALIDATION_SCHEMA ?= pipelines/validation/schema/steps-v1.5.pbtxt
 LATEST_RELEASE = $(DATA).releases --output $(DATASET_OUTPUT)

@@ -39,6 +39,21 @@ export interface LiveBatch {
   records: Array<StepEvent | ResourceSample>;
 }
 
+export interface ModelCallTiming {
+  prompt_tokens: number | null;
+  output_tokens: number | null;
+  prompt_eval_seconds: number | null;
+  output_eval_seconds: number | null;
+  server_load_seconds: number | null;
+  server_total_seconds: number | null;
+  server_unattributed_seconds: number | null;
+  client_wall_seconds: number | null;
+  client_outside_server_seconds: number | null;
+  request_tick_ns: number | null;
+  time_to_first_output_seconds: number | null;
+  time_to_last_chunk_seconds: number | null;
+}
+
 export interface PolicyLimits {
   inference_requests?: number;
   test_jobs?: number;
@@ -56,6 +71,11 @@ export interface PolicyVersion {
   created_at: string | null;
   controlled_services: Record<string, ControlledService>;
   enforcement_scope: "runner_process";
+}
+
+export interface ProjectTestRunTiming {
+  subprocess_wall_seconds: number | null;
+  reported_test_seconds: number | null;
 }
 
 export interface RecordAcknowledgement {
@@ -111,6 +131,11 @@ export interface ResourceSampleSnapshot {
   value: number | null;
   availability: "measured" | "missing" | "unsupported" | "malformed" | "unavailable";
   reason: string | null;
+}
+
+export interface RetrievalTiming {
+  service_wall_seconds: number | null;
+  service_thread_cpu_seconds: number | null;
 }
 
 export interface RunChange {
@@ -245,6 +270,9 @@ export interface StepEvent {
   cpu_seconds: number | null;
   cpu_scope: "process" | "process_and_children" | null;
   reason: string | null;
+  model_call_timing?: ModelCallTiming | null;
+  test_run_timing?: ProjectTestRunTiming | null;
+  retrieval_timing?: RetrievalTiming | null;
 }
 
 export interface StepEventSnapshot {
@@ -270,6 +298,9 @@ export interface StepEventSnapshot {
   cpu_seconds: number | null;
   cpu_scope: "process" | "process_and_children" | null;
   reason: string | null;
+  model_call_timing?: ModelCallTiming | null;
+  test_run_timing?: ProjectTestRunTiming | null;
+  retrieval_timing?: RetrievalTiming | null;
 }
 
 export interface StepView {

@@ -4,7 +4,12 @@ import pytest
 from agentwatch_agent.clock import MonotonicClock
 from agentwatch_agent.redaction import redact_reason
 from agentwatch_agent.steps import StepRecorder, new_span_id, new_trace_id
-from agentwatch_sdk.live import ResourceRegistration, validate_transition
+from agentwatch_sdk.live import (
+    ModelCallTiming,
+    ProjectTestRunTiming,
+    ResourceRegistration,
+    validate_transition,
+)
 
 RESOURCE = ResourceRegistration(
     resource_id="tool-host-x", service_id="agentwatch-agent-runner", resource_class="cpu_sandbox"
@@ -129,3 +134,44 @@ def test_clock_is_monotonic_and_timezone_aware():
     assert 0 <= first <= second
     assert clock.now().tzinfo is not None
     assert clock.clock_id.startswith("agent-runner-")
+
+
+def test_terminal_events_carry_their_timing_under_its_own_field(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("tool-1-run_tests", "tool", parent=root, resource=RESOURCE)
+    recorder.start(step)
+    timing = ProjectTestRunTiming(subprocess_wall_seconds=0.5, reported_test_seconds=0.01)
+    recorder.complete(step, cpu_seconds=0.25, cpu_scope="process_and_children", timing=timing)
+    events = [e for e in recorder.events if e.step_id == step.step_id]
+    assert [e.test_run_timing for e in events] == [None, None, timing]
+    assert events[-1].model_call_timing is None and events[-1].retrieval_timing is None
+    assert_valid_lifecycle(recorder.events)
+
+
+def test_a_step_that_never_started_drops_its_timing(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("model-call-1", "model_call", parent=root, resource=RESOURCE)
+    timing = ModelCallTiming.model_validate(dict.fromkeys(ModelCallTiming.model_fields))
+    recorder.fail(step, "Admission refused", timing=timing)
+    assert recorder.events[-1].model_call_timing is None
+    assert recorder.events[-1].started_tick_ns is None
+
+
+def test_a_finish_tick_taken_earlier_ends_the_step_there(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("tool-1-run_tests", "tool", parent=root, resource=RESOURCE)
+    recorder.start(step)
+    finished = recorder.finish_tick()
+    later = recorder.finish_tick()
+    recorder.complete(step, finished_tick_ns=finished)
+    assert recorder.events[-1].finished_tick_ns == finished <= later
+    assert_valid_lifecycle(recorder.events)
+
+
+def test_a_finish_tick_before_the_start_is_refused(recorder):
+    root = recorder.submit("agent-run", "other", parent=None, resource=None)
+    step = recorder.submit("tool-1-run_tests", "tool", parent=root, resource=RESOURCE)
+    recorder.start(step)
+    with pytest.raises(ValueError):
+        recorder.fail(step, "Fixture failure", finished_tick_ns=step.started_tick_ns - 1)
+    assert step.state == "running"

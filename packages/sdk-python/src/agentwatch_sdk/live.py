@@ -44,7 +44,9 @@ Reason = Annotated[
 MAX_CURSOR = 2**63 - 1
 # Longest search text `GET /v1/live/runs?q=` accepts (the dashboard's own search limit).
 MAX_RUN_SEARCH_LENGTH = 200
-Tick = Annotated[int, Field(strict=True, ge=0, le=9007199254740991)]
+# The largest integer JavaScript reads exactly (2^53 - 1): the bound of ticks and counts.
+MAX_SAFE_INTEGER = 9007199254740991
+Tick = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 Seconds = Annotated[Number, Field(ge=0)]
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -144,6 +146,68 @@ class Record(LiveModel):
     clock_id: Identifier
 
 
+# Whole counts reported by a model server, such as tokens; bounded so JavaScript reads them exactly.
+Count = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
+
+
+class ModelCallTiming(LiveModel):
+    """One model call's timings as the runner measured them and the model server reported them
+    (ADR 0024, agent-runner-v8). Every key is present; a value the server or runner did not
+    report is null, never 0.
+
+    Server values are Ollama's own report (its evaluated-token counts and durations). For the
+    vLLM backend they are null: its duration breakdown arrives only after the run, from trace
+    spans, and its usage counts every prompt token rather than the evaluated ones, so they stay
+    in the run evidence only. Client values are the runner's: `client_wall_seconds` is its wall
+    time around a request that ended (null when the run stopped waiting for it), and
+    `client_outside_server_seconds` that wall minus the server's total (an estimate across two
+    clocks). The stream values are runner-clock offsets from `request_tick_ns`, which is on the
+    step's own clock.
+    """
+
+    prompt_tokens: Count | None
+    output_tokens: Count | None
+    prompt_eval_seconds: Seconds | None
+    output_eval_seconds: Seconds | None
+    server_load_seconds: Seconds | None
+    server_total_seconds: Seconds | None
+    server_unattributed_seconds: Seconds | None
+    client_wall_seconds: Seconds | None
+    client_outside_server_seconds: Seconds | None
+    request_tick_ns: Tick | None
+    time_to_first_output_seconds: Seconds | None
+    time_to_last_chunk_seconds: Seconds | None
+
+
+class ProjectTestRunTiming(LiveModel):
+    """One project test run's timings (ADR 0024): the runner's wall time around the test
+    subprocess and the elapsed time the test framework itself printed (`Ran N tests in Xs`),
+    null when it printed none."""
+
+    subprocess_wall_seconds: Seconds | None
+    reported_test_seconds: Seconds | None
+
+
+class RetrievalTiming(LiveModel):
+    """One retrieval call's service timings (ADR 0024): the search's own wall time and the
+    calling thread's CPU time during it."""
+
+    service_wall_seconds: Seconds | None
+    service_thread_cpu_seconds: Seconds | None
+
+
+# Which step type may carry each optional timing object.
+TIMING_STEP_TYPES = {
+    "model_call_timing": "model_call",
+    "test_run_timing": "tool",
+    "retrieval_timing": "retrieval",
+}
+
+
+def omit_none(value: object) -> bool:
+    return value is None
+
+
 class StepEventFields(Record):
     record_type: Literal["step_event"]
     event_id: UUID
@@ -162,6 +226,13 @@ class StepEventFields(Record):
     cpu_seconds: Seconds | None
     cpu_scope: Literal["process", "process_and_children"] | None
     reason: Reason | None
+    # Optional per-step timings (ADR 0024), only on the terminal event of an executed step of
+    # the matching type (TIMING_STEP_TYPES). Omitted from dumps when None, so an event without
+    # them serializes exactly as one stored before they existed: retries stay exact, and
+    # services that predate them keep accepting events from producers that do not send them.
+    model_call_timing: ModelCallTiming | None = Field(default=None, exclude_if=omit_none)
+    test_run_timing: ProjectTestRunTiming | None = Field(default=None, exclude_if=omit_none)
+    retrieval_timing: RetrievalTiming | None = Field(default=None, exclude_if=omit_none)
 
 
 class StepEvent(StepEventFields):
@@ -210,6 +281,20 @@ class StepEvent(StepEventFields):
             raise ValueError("Failure/cancellation requires a reason")
         if self.started_tick_ns is None and self.cpu_seconds is not None:
             raise ValueError("Unexecuted steps cannot have CPU time")
+        for name, step_type in TIMING_STEP_TYPES.items():
+            if getattr(self, name) is None:
+                continue
+            if self.state not in TERMINAL_STATES or self.started_tick_ns is None:
+                raise ValueError("Step timings belong only to an executed step's terminal event")
+            if self.step_type != step_type:
+                raise ValueError(f"{name} belongs only to {step_type} steps")
+        request = None if self.model_call_timing is None else self.model_call_timing.request_tick_ns
+        if request is not None and not (
+            self.started_tick_ns is not None
+            and self.finished_tick_ns is not None
+            and self.started_tick_ns <= request <= self.finished_tick_ns
+        ):
+            raise ValueError("A model call's request tick must lie within its step's execution")
         return self
 
 

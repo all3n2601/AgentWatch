@@ -43,6 +43,10 @@ class ToolFailed(Exception):
         self.evidence = evidence or {}
 
 
+# The tool that runs the project's test suite; its terminal event carries a test-run timing.
+RUN_TESTS_TOOL = "run_tests"
+
+
 @dataclass(frozen=True)
 class PreparedCall:
     name: str
@@ -106,7 +110,7 @@ def tool_definitions(task: Task, readable_files: Iterable[str] | None = None) ->
             "Apply one of the task's reviewed patches to the project.",
             {"patch_id": {"type": "string", "enum": patch_ids}},
         ),
-        _function("run_tests", "Run the project's test suite and report the result.", {}),
+        _function(RUN_TESTS_TOOL, "Run the project's test suite and report the result.", {}),
     )
 
 
@@ -125,7 +129,7 @@ class ToolDispatcher:
             "search_docs": ("retrieval", "docs_index", {"query"}),
             "read_file": ("tool", "tool_host", {"path"}),
             "apply_patch": ("tool", "tool_host", {"patch_id"}),
-            "run_tests": ("tool", "tool_host", set()),
+            RUN_TESTS_TOOL: ("tool", "tool_host", set()),
         }
         if not isinstance(name, str) or name not in specs:
             raise ToolRejected(f"Unknown tool. Available tools: {', '.join(sorted(specs))}")

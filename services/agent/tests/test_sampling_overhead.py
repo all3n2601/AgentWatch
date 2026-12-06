@@ -176,7 +176,7 @@ def test_report_records_the_runner_version_and_each_samplers_final_round(mean_ta
     # The protocol string is unchanged, so only the runner version tells attempts recorded
     # before and after the final round apart.
     assert report["protocol"] == PROTOCOL
-    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v6"
+    assert report["runner_version"] == RUNNER_VERSION == "agent-runner-v8"
     # One sampler per sampled request, each with its final round.
     assert report["sampling"]["final_rounds"] == 3
     assert len(report["sampling_coverage"]["samplers"]) == 3
@@ -230,7 +230,7 @@ def test_edge_readings_bracket_only_sampled_requests_as_protocol_v3(mean_task, t
         assert edges["start"]["availability"] == edges["end"]["availability"] == "measured"
     cpu = report["model_server_cpu"]
     assert cpu["identity"] == RESOLVED and cpu["read_latency"]["reads"] == 2 * 3
-    assert report["runner_version"] == "agent-runner-v6"
+    assert report["runner_version"] == "agent-runner-v8"
     journal = [
         json.loads(line)["payload"]
         for line in (tmp_path / "out/sampling-journal.jsonl").read_text().splitlines()

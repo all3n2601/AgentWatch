@@ -1124,6 +1124,175 @@
         ],
         "title": "LiveBatch"
       },
+      "ModelCallTiming": {
+        "properties": {
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "prompt_eval_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Eval Seconds"
+          },
+          "output_eval_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Eval Seconds"
+          },
+          "server_load_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Load Seconds"
+          },
+          "server_total_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Total Seconds"
+          },
+          "server_unattributed_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Unattributed Seconds"
+          },
+          "client_wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Wall Seconds"
+          },
+          "client_outside_server_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Outside Server Seconds"
+          },
+          "request_tick_ns": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Tick Ns"
+          },
+          "time_to_first_output_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Output Seconds"
+          },
+          "time_to_last_chunk_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To Last Chunk Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "prompt_tokens",
+          "output_tokens",
+          "prompt_eval_seconds",
+          "output_eval_seconds",
+          "server_load_seconds",
+          "server_total_seconds",
+          "server_unattributed_seconds",
+          "client_wall_seconds",
+          "client_outside_server_seconds",
+          "request_tick_ns",
+          "time_to_first_output_seconds",
+          "time_to_last_chunk_seconds"
+        ],
+        "title": "ModelCallTiming",
+        "description": "One model call's timings as the runner measured them and the model server reported them\n(ADR 0024, agent-runner-v8). Every key is present; a value the server or runner did not\nreport is null, never 0.\n\nServer values are Ollama's own report (its evaluated-token counts and durations). For the\nvLLM backend they are null: its duration breakdown arrives only after the run, from trace\nspans, and its usage counts every prompt token rather than the evaluated ones, so they stay\nin the run evidence only. Client values are the runner's: `client_wall_seconds` is its wall\ntime around a request that ended (null when the run stopped waiting for it), and\n`client_outside_server_seconds` that wall minus the server's total (an estimate across two\nclocks). The stream values are runner-clock offsets from `request_tick_ns`, which is on the\nstep's own clock."
+      },
       "PolicyLimits": {
         "properties": {
           "inference_requests": {
@@ -1253,6 +1422,42 @@
           "enforcement_scope"
         ],
         "title": "PolicyVersion"
+      },
+      "ProjectTestRunTiming": {
+        "properties": {
+          "subprocess_wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subprocess Wall Seconds"
+          },
+          "reported_test_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Test Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "subprocess_wall_seconds",
+          "reported_test_seconds"
+        ],
+        "title": "ProjectTestRunTiming",
+        "description": "One project test run's timings (ADR 0024): the runner's wall time around the test\nsubprocess and the elapsed time the test framework itself printed (`Ran N tests in Xs`),\nnull when it printed none."
       },
       "RecordAcknowledgement": {
         "properties": {
@@ -1631,6 +1836,42 @@
           "reason"
         ],
         "title": "ResourceSampleSnapshot"
+      },
+      "RetrievalTiming": {
+        "properties": {
+          "service_wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Wall Seconds"
+          },
+          "service_thread_cpu_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Thread Cpu Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "service_wall_seconds",
+          "service_thread_cpu_seconds"
+        ],
+        "title": "RetrievalTiming",
+        "description": "One retrieval call's service timings (ADR 0024): the search's own wall time and the\ncalling thread's CPU time during it."
       },
       "RunChange": {
         "properties": {
@@ -2513,6 +2754,36 @@
               }
             ],
             "title": "Reason"
+          },
+          "model_call_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCallTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_run_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectTestRunTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retrieval_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -2742,6 +3013,36 @@
               }
             ],
             "title": "Reason"
+          },
+          "model_call_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCallTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_run_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectTestRunTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retrieval_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

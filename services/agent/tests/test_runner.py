@@ -14,6 +14,11 @@ from agentwatch_agent.delivery import COMPLETION_REFUSED, RetryPolicy, replay_jo
 from agentwatch_agent.errors import RunNotStarted
 from agentwatch_agent.runner import NO_TOOL_CALL_OR_ANSWER, AgentRunner, is_agent_decision_failure
 from agentwatch_agent.workspace import Workspace
+from agentwatch_sdk.evidence_timings import (
+    model_call_timing,
+    project_test_run_timing,
+    retrieval_timing,
+)
 
 NO_SLEEP = RetryPolicy(attempts=2, initial_backoff_seconds=0, max_backoff_seconds=0)
 
@@ -284,6 +289,13 @@ def test_run_time_limit_abandons_a_slow_model(mean_task, server, tmp_path):
     assert outcome.state == "failed"
     # One wording for the run limit wherever it is hit (reasons feed dataset labels).
     assert server.only_run().reason == "Run exceeded its 0.3 s time limit"
+    # The run stopped waiting for the request: the wait so far is not the request's wall time.
+    call = evidence(outcome)["model_calls"][0]
+    assert call["abandoned_request"] is True and call["request_wall_seconds"] > 0
+    timing = server.only_run().steps["model-call-1"].model_call_timing
+    assert timing == model_call_timing(call)
+    assert timing.client_wall_seconds is None and timing.time_to_last_chunk_seconds is None
+    assert timing.request_tick_ns is not None
 
 
 def test_api_outage_keeps_a_replayable_journal(mean_task, server, tmp_path):
@@ -554,7 +566,12 @@ def test_verification_timeout_is_not_reported_as_failed_tests(mean_task, server,
     assert (outcome.state, run.reason) == ("failed", expected)
     assert run.steps["agent-run"].reason == expected
     assert run.steps["verify-tests"].state == "failed"
-    assert evidence(outcome)["verification"]["outcome"] == "timed_out"
+    verification = evidence(outcome)["verification"]
+    assert verification["outcome"] == "timed_out"
+    # The timed-out run's measured wall time still reaches the failed step's event.
+    timing = run.steps["verify-tests"].test_run_timing
+    assert timing == project_test_run_timing(verification)
+    assert timing.subprocess_wall_seconds is not None
 
 
 def test_local_setup_failure_is_not_blamed_on_the_live_api(
@@ -637,6 +654,11 @@ def test_a_tool_cut_short_by_the_run_limit_carries_the_run_limit_reason(
     expected = "Run exceeded its 1 s time limit"
     assert (outcome.state, run.reason) == ("failed", expected)
     assert run.steps["tool-1-run_tests"].reason == expected
+    # The cut-short test run's wall time is evidence too, on the event and in the record.
+    tool = evidence(outcome)["tool_calls"][0]
+    timing = run.steps["tool-1-run_tests"].test_run_timing
+    assert timing == project_test_run_timing(tool["evidence"])
+    assert timing.subprocess_wall_seconds == tool["evidence"]["timeout_seconds"] > 0
 
 
 def test_failed_workspace_copy_leaves_no_temporary_directory(
@@ -895,3 +917,106 @@ def test_model_calls_record_a_timing_breakdown(mean_task, server, tmp_path):
         assert timing["observed_queue_availability"] == "unavailable"
         assert timing["server_unattributed_seconds"] == pytest.approx(1e-9)
         assert timing["client_outside_server_seconds"] > 0
+
+
+def test_terminal_events_carry_the_timings_the_evidence_records(mean_task, server, tmp_path):
+    """agent-runner-v8 (ADR 0024): each timed step's terminal event carries exactly what the
+    shared evidence mapping gives for its evidence record, so a backfilled row matches."""
+    reported = {
+        "total_duration": 4,
+        "load_duration": 1,
+        "prompt_eval_count": 11,
+        "prompt_eval_duration": 1,
+        "eval_duration": 1,
+    }
+    model = ScriptedModel([response | reported for response in SOLVE_MEAN])
+    outcome = make_runner(mean_task, server, model, tmp_path).run()
+    run, saved = server.only_run(), evidence(outcome)
+    assert saved["configuration"]["runner_version"] == "agent-runner-v8"
+    for call in saved["model_calls"]:
+        timing = run.steps[call["step_id"]].model_call_timing
+        assert timing == model_call_timing(call)
+        assert (timing.prompt_tokens, timing.output_tokens) == (11, 7)
+        assert timing.server_total_seconds == 4e-9
+        assert timing.client_wall_seconds == call["request_wall_seconds"]
+        assert timing.time_to_first_output_seconds is not None
+    tools = {call["step_id"]: call for call in saved["tool_calls"]}
+    search = run.steps["tool-1-search_docs"].retrieval_timing
+    assert search == retrieval_timing(tools["tool-1-search_docs"]["evidence"])
+    assert search.service_wall_seconds is not None
+    tests = run.steps["tool-4-run_tests"].test_run_timing
+    assert tests == project_test_run_timing(tools["tool-4-run_tests"]["evidence"])
+    assert tests.subprocess_wall_seconds > 0 and tests.reported_test_seconds is not None
+    verify = run.steps["verify-tests"].test_run_timing
+    assert verify == project_test_run_timing(saved["verification"])
+    for step_id in ("tool-2-read_file", "tool-3-apply_patch", "agent-run"):
+        event = run.steps[step_id]
+        assert (event.model_call_timing, event.test_run_timing, event.retrieval_timing) == (
+            None,
+            None,
+            None,
+        )
+
+
+def test_a_failed_model_call_carries_only_the_runners_own_timing(mean_task, server, tmp_path):
+    model = ScriptedModel([URLError("connection refused")])
+    outcome = make_runner(mean_task, server, model, tmp_path).run()
+    assert outcome.state == "failed"
+    call = evidence(outcome)["model_calls"][0]
+    timing = server.only_run().steps["model-call-1"].model_call_timing
+    assert timing == model_call_timing(call)
+    assert timing.client_wall_seconds == call["request_wall_seconds"]
+    assert timing.server_total_seconds is None and timing.output_tokens is None
+
+
+def test_a_failed_test_run_tool_carries_its_measured_timing(mean_task, server, tmp_path):
+    model = ScriptedModel([chat_response(tool_calls=[("run_tests", {})]), chat_response("Done.")])
+    runner = make_runner(
+        mean_task, server, model, tmp_path, limits=RunLimits(test_timeout_seconds=0.001)
+    )
+    outcome = runner.run()
+    tool = evidence(outcome)["tool_calls"][0]
+    event = server.only_run().steps["tool-1-run_tests"]
+    assert (event.state, tool["status"]) == ("failed", "failed")
+    assert event.test_run_timing == project_test_run_timing(tool["evidence"])
+    assert event.test_run_timing.subprocess_wall_seconds is not None
+
+
+def test_building_a_timing_does_not_lengthen_its_step(mean_task, server, tmp_path, monkeypatch):
+    """The finish tick is taken before the timing is built, so the instrumentation added by
+    agent-runner-v8 stays outside each step's execution window."""
+    runner = make_runner(mean_task, server, ScriptedModel(SOLVE_MEAN), tmp_path)
+    built: dict[str, list[int]] = {"model": [], "tool": [], "verify": []}
+
+    def recorded(kind, build):
+        def build_late(record, *args):
+            built[kind].append(runner.clock.tick())
+            return build(record, *args)
+
+        return build_late
+
+    monkeypatch.setattr(runner_module, "model_call_timing", recorded("model", model_call_timing))
+    monkeypatch.setattr(runner_module, "tool_timing", recorded("tool", runner_module.tool_timing))
+    monkeypatch.setattr(
+        runner_module, "project_test_run_timing", recorded("verify", project_test_run_timing)
+    )
+    outcome = runner.run()
+    assert outcome.state == "completed"
+    steps = server.only_run().steps
+    model_steps = sorted(
+        (event for event in steps.values() if event.step_type == "model_call"),
+        key=lambda event: event.finished_tick_ns,
+    )
+    tool_steps = sorted(
+        (event for step_id, event in steps.items() if step_id.startswith("tool-")),
+        key=lambda event: event.finished_tick_ns,
+    )
+    assert len(built["model"]) == len(model_steps) > 0
+    assert len(built["tool"]) == len(tool_steps) > 0
+    # Verification builds its timing directly; run_tests builds it through tool_timing too.
+    assert len(built["verify"]) >= 1
+    for event, tick in zip(model_steps, built["model"], strict=True):
+        assert event.finished_tick_ns <= tick
+    for event, tick in zip(tool_steps, built["tool"], strict=True):
+        assert event.finished_tick_ns <= tick
+    assert steps["verify-tests"].finished_tick_ns <= built["verify"][-1]

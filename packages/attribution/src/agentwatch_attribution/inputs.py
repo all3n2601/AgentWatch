@@ -43,14 +43,59 @@ MODEL_INPUTS_V3 = (
     "model_server_psi_stall_fraction",
     "model_server_psi_full_stall_fraction",
 )
+# The 57 inputs of pairs trained on steps-v1.7 (step-features-v5, ADR 0025): the 20 above, then
+# each step's own model-call, test-run and retrieval timings (ADR 0024) and its run's GPU, host
+# PSI and earlier-step context, in the order of the 2026-12-06 study's `ALL_noC` family.
+MODEL_INPUTS_V5 = (
+    *MODEL_INPUTS_V3,
+    "model_output_seconds_per_token",
+    "model_prompt_seconds_per_token",
+    "model_server_load_seconds",
+    "model_server_unattributed_seconds",
+    "model_client_outside_server_seconds",
+    "model_time_to_first_output_seconds",
+    "model_first_output_to_last_chunk_seconds",
+    "model_request_offset_seconds",
+    "model_output_tokens",
+    "model_prompt_tokens",
+    "model_runner_overhead_seconds",
+    "gpu_utilization_mean_percent",
+    "gpu_utilization_max_percent",
+    "gpu_sm_clock_mean_mhz",
+    "gpu_power_mean_watts",
+    "gpu_memory_utilization_mean_percent",
+    "previous_step_gap_seconds",
+    "test_subprocess_wall_seconds",
+    "test_startup_seconds",
+    "test_cpu_seconds_per_wall_second",
+    "test_outside_subprocess_seconds",
+    "retrieval_service_wall_seconds",
+    "retrieval_service_cpu_seconds",
+    "retrieval_cpu_seconds_per_wall_second",
+    "retrieval_outside_service_seconds",
+    "host_psi_stall_fraction_before_start",
+    "host_psi_peak_stall_fraction",
+    "host_psi_avg10_before_start",
+    "host_psi_avg10_max",
+    "host_psi_avg10_change_since_run_start",
+    "model_output_seconds_per_token_to_run_median",
+    "model_prompt_seconds_per_token_to_run_median",
+    "model_client_outside_server_seconds_to_run_median",
+    "model_server_unattributed_seconds_to_run_median",
+    "model_server_load_seconds_to_run_median",
+    "test_subprocess_wall_seconds_to_run_median",
+    "execution_seconds_to_run_median",
+)
 # What the model pipeline trains on now. A drift test in the model package asserts it equals the
-# current dataset schema's feature columns.
+# current dataset schema's feature columns. step-features-v5's 57 are opt-in
+# (AGENTWATCH_MODEL_FEATURE_VERSION) until an evaluation contract pinning steps-v1.7 is accepted.
 MODEL_INPUTS = MODEL_INPUTS_V3
 # The feature version whose live rows feed each served input list; a pair's preprocessing.json
 # `features` must equal one of these lists exactly, which fixes the rows the worker computes.
 INPUTS_BY_FEATURE_VERSION = {
     "step-features-v2": MODEL_INPUTS_V2,
     "step-features-v3": MODEL_INPUTS_V3,
+    "step-features-v5": MODEL_INPUTS_V5,
 }
 
 
@@ -82,9 +127,9 @@ def feature_matrix(
     """One float64 row per step, columns in `inputs` order (MODEL_INPUTS unless given).
 
     Training uses the pipeline's selected inputs. Serving passes the loaded pair's own inputs
-    (an 18-input step-features-v2 pair or a 20-input step-features-v3 pair), and the model
-    pipeline's scoring of a pair frozen under an earlier feature definition passes that
-    definition's inputs.
+    (an 18-input step-features-v2, 20-input step-features-v3 or 57-input step-features-v5 pair),
+    and the model pipeline's scoring of a pair frozen under an earlier feature definition passes
+    that definition's inputs.
     """
     matrix = np.empty((len(rows), len(inputs)), dtype=np.float64)
     for index, row in enumerate(rows):

@@ -15,6 +15,7 @@ from typing import Self
 from uuid import uuid4
 
 import pytest
+from agentwatch_attribution.inputs import MODEL_INPUTS_V5
 from agentwatch_attribution.rules import load_rules
 from agentwatch_worker import attribution_latency
 from agentwatch_worker.attribution_latency import (
@@ -614,15 +615,10 @@ def test_main_rejects_invalid_settings_without_writing_a_report(
     assert "steps must be an integer" in capsys.readouterr().err
 
 
-def test_measurement_drives_the_real_live_api(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def serve_synthetic_pair(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, root: Path, **pair: object
 ) -> None:
-    """The records, commands and reads `measure` sends are accepted by the worker's own API.
-
-    TestClient runs the background attribution pass before a POST returns, so this checks
-    shapes and bookkeeping, not latency. The model pair is the synthetic test pair.
-    """
-    candidates, calibration = write_synthetic_pair(tmp_path, blocks_promotion=True)
+    candidates, calibration = write_synthetic_pair(root, blocks_promotion=True, **pair)
     model = ModelService.from_environ(
         {
             "AGENTWATCH_MODEL_CANDIDATES_DIR": str(candidates),
@@ -633,6 +629,8 @@ def test_measurement_drives_the_real_live_api(
     store = AttributionStore(client.app.state.store, load_rules(), model)
     monkeypatch.setattr(client.app.state, "attribution", store)
 
+
+def measured_through(client: TestClient) -> dict:
     def transport(method: str, path: str, payload: bytes | None) -> bytes:
         headers = {} if payload is None else {"Content-Type": "application/json"}
         response = client.request(method, path, content=payload, headers=headers)
@@ -640,7 +638,7 @@ def test_measurement_drives_the_real_live_api(
         return response.content
 
     clock = FakeClock()
-    report = measure(
+    return measure(
         "http://testserver",
         3,
         poll_interval_seconds=2.0,
@@ -651,6 +649,18 @@ def test_measurement_drives_the_real_live_api(
         sleep=clock.sleep,
         revision=lambda: dict(REVISION),
     )
+
+
+def test_measurement_drives_the_real_live_api(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The records, commands and reads `measure` sends are accepted by the worker's own API.
+
+    TestClient runs the background attribution pass before a POST returns, so this checks
+    shapes and bookkeeping, not latency. The model pair is the synthetic test pair.
+    """
+    serve_synthetic_pair(client, monkeypatch, tmp_path)
+    report = measured_through(client)
 
     assert report["steps_never_visible"] == {"count": 0, "step_ids": []}
     assert report["client_latency_seconds"]["count"] == 3
@@ -670,6 +680,21 @@ def test_measurement_drives_the_real_live_api(
     run = client.get(f"/v1/live/runs/{report['run_id']}").json()
     assert run["state"] == "completed"
     assert run["registration"]["task_id"] == "synthetic-latency-v1"
+
+
+def test_attribution_latency_v1_cannot_measure_a_57_input_pair(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A step-features-v5 row waits for a host PSI reading at or after its finish + 0.25 s
+    (ADR 0025), and attribution-latency-v1 sends its readings only inside each step and polls
+    each step before starting the next, so no step becomes visible before the run closes.
+    Measuring a 57-input pair's latency needs a harness that keeps sampling, as the runner
+    does; until then the report says so instead of a latency figure."""
+    serve_synthetic_pair(client, monkeypatch, tmp_path, inputs=MODEL_INPUTS_V5)
+    report = measured_through(client)
+
+    assert report["steps_never_visible"]["count"] == 3
+    assert report["client_latency_seconds"]["count"] == 0
 
 
 class RecordedResponse:

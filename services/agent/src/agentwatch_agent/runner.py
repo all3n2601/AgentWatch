@@ -19,6 +19,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from agentwatch_sdk.evidence_timings import (
+    model_call_timing,
+    project_test_run_timing,
+    retrieval_timing,
+)
 from agentwatch_sdk.live import ResourceRegistration, RunCreate
 from agentwatch_sdk.policy import RUNNER_SERVICE_ID
 from agentwatch_worker.nvml import NvmlDevice
@@ -101,9 +106,11 @@ from agentwatch_agent.session import (
     CancellationWatcher,
     RunSession,
 )
-from agentwatch_agent.steps import Step, StepRecorder, new_trace_id
+from agentwatch_agent.steps import Step, StepRecorder, StepTiming, new_trace_id
 from agentwatch_agent.tasks import Task
 from agentwatch_agent.tools import (
+    RUN_TESTS_TOOL,
+    PreparedCall,
     ToolDispatcher,
     ToolFailed,
     ToolRejected,
@@ -1173,17 +1180,24 @@ class AgentRunner:
                 # Measured before any placement read, so it covers only the model request.
                 record["request_wall_seconds"] = time.monotonic() - started
                 record["stream_timing"] = timer.summary()
+        # The step's work ended here; building its timing below is not part of it (ADR 0024).
+        finished = steps.finish_tick()
         if failure is not None:
-            steps.fail(step, failure.reason)
+            steps.fail(
+                step, failure.reason, timing=model_call_timing(record), finished_tick_ns=finished
+            )
             self._close_model_server_bracket(record, cpu_start)
             if failure.reason != self._run_limit_reason():
                 # Where the model was when its request failed helps diagnose the failure.
                 record["model_placement"] = self._observe_placement(context.deadline_monotonic)
             raise failure
-        steps.complete(step)
-        self._close_model_server_bracket(record, cpu_start)
+        # The timing is computed before the terminal event so the event can carry it
+        # (agent-runner-v8); it is a pure calculation on values already measured, after the
+        # finish tick so it does not lengthen the step.
         record["metrics"] = reply.metrics
         record["timing"] = self.model.request_timing(reply.metrics, record["request_wall_seconds"])
+        steps.complete(step, timing=model_call_timing(record), finished_tick_ns=finished)
+        self._close_model_server_bracket(record, cpu_start)
         record["requested_tool_calls"] = len(reply.calls)
         # Read after the step closed so the extra request is not timed as inference.
         record["model_placement"] = self._observe_placement(context.deadline_monotonic)
@@ -1253,16 +1267,32 @@ class AgentRunner:
                     deadline_monotonic=context.deadline_monotonic,
                 )
             except ToolFailed as failed:
+                finished = steps.finish_tick()
+                timing = tool_timing(prepared, failed.evidence)
                 if time.monotonic() >= context.deadline_monotonic:
-                    # The tool was cut short by the run limit, not by its own failure.
-                    steps.fail(step, self._run_limit_reason())
-                    record |= {"status": "failed", "reason": self._run_limit_reason()}
-                    raise RunFailure(self._run_limit_reason(), str(failed)) from failed
-                steps.fail(step, f"{prepared.name} failed: {failed}")
+                    # The tool was cut short by the run limit, not by its own failure. What it
+                    # measured before that (a timed-out test run's wall time) is still evidence.
+                    reason = self._run_limit_reason()
+                    steps.fail(step, reason, timing=timing, finished_tick_ns=finished)
+                    record |= {"status": "failed", "reason": reason, "evidence": failed.evidence}
+                    raise RunFailure(reason, str(failed)) from failed
+                steps.fail(
+                    step,
+                    f"{prepared.name} failed: {failed}",
+                    timing=timing,
+                    finished_tick_ns=finished,
+                )
                 record |= {"status": "failed", "reason": str(failed), "evidence": failed.evidence}
                 return tool_message(prepared.name, {"error": str(failed)})
         # The test subprocess ended (or was killed) inside the block, so its permit is free.
-        steps.complete(step, cpu_seconds=outcome.cpu_seconds, cpu_scope=outcome.cpu_scope)
+        finished = steps.finish_tick()
+        steps.complete(
+            step,
+            cpu_seconds=outcome.cpu_seconds,
+            cpu_scope=outcome.cpu_scope,
+            timing=tool_timing(prepared, outcome.evidence),
+            finished_tick_ns=finished,
+        )
         record |= {"status": "completed", "evidence": outcome.evidence}
         return tool_message(prepared.name, outcome.content)
 
@@ -1280,21 +1310,44 @@ class AgentRunner:
                     cancel=self.cancellation.event, deadline_monotonic=context.deadline_monotonic
                 )
             except ToolFailed as failed:
+                finished = steps.finish_tick()
                 # The tests did not finish (timeout or no run time left): that is not a test
                 # failure, so the run fails for the actual reason instead of VERIFICATION_FAILED.
                 if time.monotonic() >= context.deadline_monotonic:
                     reason = self._run_limit_reason()
                 else:
                     reason = f"Runner verification could not complete: {failed}"
-                steps.fail(step, reason)
+                steps.fail(
+                    step,
+                    reason,
+                    timing=project_test_run_timing(failed.evidence),
+                    finished_tick_ns=finished,
+                )
                 self.evidence["verification"] = {
                     "step_id": step.step_id,
                     "error": str(failed),
                 } | failed.evidence
                 raise RunFailure(reason, str(failed)) from failed
-        steps.complete(step, cpu_seconds=outcome.cpu_seconds, cpu_scope=outcome.cpu_scope)
+        finished = steps.finish_tick()
+        steps.complete(
+            step,
+            cpu_seconds=outcome.cpu_seconds,
+            cpu_scope=outcome.cpu_scope,
+            timing=project_test_run_timing(outcome.evidence),
+            finished_tick_ns=finished,
+        )
         self.evidence["verification"] = {"step_id": step.step_id} | outcome.evidence
         return outcome.evidence["outcome"] == "passed"
+
+
+def tool_timing(prepared: PreparedCall, evidence: dict) -> StepTiming | None:
+    """The terminal event's timing for a tool call's evidence (ADR 0024): a test run's for
+    `run_tests`, the search service's for a retrieval call, and none for other tools."""
+    if prepared.name == RUN_TESTS_TOOL:
+        return project_test_run_timing(evidence)
+    if prepared.step_type == "retrieval":
+        return retrieval_timing(evidence)
+    return None
 
 
 def default_output_dir(base: Path, task: Task) -> Path:
