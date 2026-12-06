@@ -44,7 +44,9 @@ Reason = Annotated[
 MAX_CURSOR = 2**63 - 1
 # Longest search text `GET /v1/live/runs?q=` accepts (the dashboard's own search limit).
 MAX_RUN_SEARCH_LENGTH = 200
-Tick = Annotated[int, Field(strict=True, ge=0, le=9007199254740991)]
+# The largest integer JavaScript reads exactly (2^53 - 1): the bound of ticks and counts.
+MAX_SAFE_INTEGER = 9007199254740991
+Tick = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 Seconds = Annotated[Number, Field(ge=0)]
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -145,7 +147,7 @@ class Record(LiveModel):
 
 
 # Whole counts reported by a model server, such as tokens; bounded so JavaScript reads them exactly.
-Count = Annotated[int, Field(strict=True, ge=0, le=9007199254740991)]
+Count = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 
 
 class ModelCallTiming(LiveModel):
@@ -153,9 +155,11 @@ class ModelCallTiming(LiveModel):
     (ADR 0024, agent-runner-v8). Every key is present; a value the server or runner did not
     report is null, never 0.
 
-    Server values are the server's own report (Ollama's counts and durations); the vLLM backend
-    reports none of them while the call's step is open, so they are null there. Client values
-    are the runner's: `client_wall_seconds` is its wall time around the request, and
+    Server values are Ollama's own report (its evaluated-token counts and durations). For the
+    vLLM backend they are null: its duration breakdown arrives only after the run, from trace
+    spans, and its usage counts every prompt token rather than the evaluated ones, so they stay
+    in the run evidence only. Client values are the runner's: `client_wall_seconds` is its wall
+    time around a request that ended (null when the run stopped waiting for it), and
     `client_outside_server_seconds` that wall minus the server's total (an estimate across two
     clocks). The stream values are runner-clock offsets from `request_tick_ns`, which is on the
     step's own clock.

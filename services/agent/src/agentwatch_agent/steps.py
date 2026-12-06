@@ -134,12 +134,16 @@ class StepRecorder:
         cpu_seconds: float | None = None,
         cpu_scope: CpuScope | None = None,
         timing: StepTiming | None = None,
+        finished_tick_ns: int | None = None,
     ) -> None:
+        """End a running step. `finished_tick_ns` is a finish tick the caller took earlier
+        (`finish_tick`), so work done after the step's own work, such as building its timing,
+        stays outside the step's execution; without it the finish is now."""
         self._require(step, {"running"})
         self._emit(
             step,
             "completed",
-            finished=self.clock.tick(),
+            finished=self._finished(finished_tick_ns),
             cpu_seconds=cpu_seconds,
             cpu_scope=cpu_scope,
             reason=None,
@@ -154,11 +158,20 @@ class StepRecorder:
         cpu_seconds: float | None = None,
         cpu_scope: CpuScope | None = None,
         timing: StepTiming | None = None,
+        finished_tick_ns: int | None = None,
     ) -> None:
-        self._end(step, "failed", reason, cpu_seconds, cpu_scope, timing)
+        self._end(step, "failed", reason, cpu_seconds, cpu_scope, timing, finished_tick_ns)
 
     def cancel(self, step: Step, reason: str) -> None:
-        self._end(step, "cancelled", reason, None, None, None)
+        self._end(step, "cancelled", reason, None, None, None, None)
+
+    def finish_tick(self) -> int:
+        """A tick to pass as `finished_tick_ns` when ending a step after further work."""
+        return self.clock.tick()
+
+    def _finished(self, finished_tick_ns: int | None) -> int:
+        # StepEvent validation rejects a finish before the step's submission or start.
+        return self.clock.tick() if finished_tick_ns is None else finished_tick_ns
 
     def unfinished(self) -> list[Step]:
         """Unfinished steps, children before parents, for orderly cancellation."""
@@ -172,6 +185,7 @@ class StepRecorder:
         cpu_seconds: float | None,
         cpu_scope: CpuScope | None,
         timing: StepTiming | None,
+        finished_tick_ns: int | None,
     ) -> None:
         self._require(step, {"queued", "running"})
         if step.started_tick_ns is None:
@@ -180,7 +194,7 @@ class StepRecorder:
         self._emit(
             step,
             state,
-            finished=self.clock.tick(),
+            finished=self._finished(finished_tick_ns),
             cpu_seconds=cpu_seconds,
             cpu_scope=cpu_scope,
             reason=redact_reason(reason),
