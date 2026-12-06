@@ -57,6 +57,41 @@ On w8, v5 marks fewer model calls (13.9% against 14.5%) and more test steps (25.
 `none` for 48 calls the `step-features-v3` pair marks `cpu_sandbox`. Neither pair's labels are
 known for these runs (no baseline replay), so this compares predictions, not accuracy.
 
+## Were the missed model calls slowed? (post-hoc, computed after the result)
+
+This analysis was done after the FAIL was known. It does not change the declared verdict, which
+stays FAIL, and it sets no threshold. It asks whether the steps behind (c) were actually slowed,
+using the `labels-v1.1` rule on the session's own clean runs as each step's baseline.
+
+- **Baseline.** For each task and model-call position (first, second, ... call of the run), the
+  12 clean runs of that task give the baseline mean and standard deviation of
+  `duration_seconds`. A contended call counts as slowed when its duration exceeds that mean by
+  more than max(0.01 s, 3 x sd), the `labels-v1.1` rule. 485 of the 491 w16 calls have the same
+  prompt and output token counts as the clean runs at the same position, so the baselines time
+  the same calls.
+- **Result.** 208 of the 491 w16 model calls were slowed by that rule. Of the 51 calls only the
+  champion marked `cpu_sandbox`, **3 were slowed**; of the 24 calls only v5 marked, 14 were slowed.
+
+| Model calls, against the rule | v5 recall | v5 precision | Champion recall | Champion precision |
+| --- | --- | --- | --- | --- |
+| w16 (208 slowed of 491) | 0.986 | 0.481 | 0.933 | 0.428 |
+| w8 (5 slowed of 490) | 0.600 | 0.044 | 0.200 | 0.014 |
+| clean (2 slowed of 490) | no call marked | | no call marked | |
+
+- **Why v5 says `none` on those calls.** On the 51 champion-only calls the call itself barely
+  slowed: median duration 0.294 s against 0.268 s clean and 0.378 s on the calls both pairs
+  marked; output time per token 0.0096 s against 0.0076 s clean and 0.0115 s. Host pressure was as
+  high as on the marked calls (host PSI peak 0.51 against 0.52). v5's per-call model-server
+  timings show the call was not slowed, so it predicts `none`; the champion, without those
+  timings, marks every call made while the host is under pressure.
+- **What this means for (c).** Criterion (c) counted predictions under contention and assumed
+  every w16 step was slowed; under the label rule 58% of w16 model calls were not. Both pairs
+  still mark many unslowed calls under contention (precision under 0.5), so "contention present"
+  remains a large source of false `cpu_sandbox` marks. A future real-run check should score
+  against the label rule with same-session clean baselines, declared before its runs.
+
+Inputs and scripts: `.data/realrun-v8/check-20261206/posthoc/` (not committed; host paths).
+
 ## Files
 
 The session folder (runs, journals, worker log, injection logs, `result.json`, `breakdown.json`)
