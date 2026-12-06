@@ -1414,35 +1414,44 @@ frozen evaluation sets without tuning against them.
   gate passed for the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
   evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
-  `within_budget` and accepted in `overhead-evidence-v5`
+  `within_budget` and listed in `overhead-evidence-v5` (none accepted: see the 2026-12-05 entry below)
   ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
   under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
-  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
-  the operator's evidence because it holds host paths). The final `make calibrate` with that
+  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`; a redacted
+  copy is now committed, below). The final `make calibrate` with that
   evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
-  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
-  `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
-  repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  disparity 0.074 for the evaluated `training-v3` against 0.10; the 0.081 first recorded here
+  was the unweighted `training-v2`'s). `register-model` registered it as version 1 of
+  `agentwatch-attribution` in a local registry that stands in for GCP; promotion needs
+  approval by Allen (all3n2601) and Rohit (r7bb), and this record is development evidence, so
+  it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
   2026-12-05 (`fix/restore-real-pair-latency-evidence`, local): #132's last nine commits
-  (`9e60ff3`..`f1a9f92`, after its reviewed head `b4aca54`) never reached main through #139 and
+  (`bc87e21`..`f1a9f92`, after its reviewed head `b4aca54`) never reached main through #139 and
   are restored. Evidence: redacted copies of the session
   ([`2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md); the report is
   now committed, original SHA-256 `43b32e1a4b63…`), the calibration, bias check and local
   registration ([`model-evaluation/2026-12-04/`](model-evaluation/2026-12-04/README.md)), and
-  the protocol v2 overhead attempts, host checks and the four set-aside Ollama verdicts
+  the protocol v2 overhead attempts, host checks and the two set-aside Ollama verdicts (four attempts)
   ([`instrumentation-overhead/2026-12-04/`](instrumentation-overhead/2026-12-04/README.md)).
   Findings recorded there: the latency session is deviated (the Windows Settings app was open
   in both after checks); overhead measurement 2 ran out of order with attempts beyond the limit,
   and measurement 3's attempt 2 ran while `OneDrive.Sync.Service` was running, so neither can
-  count under the strict rule. `overhead-evidence-v5.toml` is kept unchanged and still lists
-  them; whether `eval-contract-v5`'s declaration is corrected is open. Code: the latency gate is
+  count under the strict rule. At #132's last review the promotion-check owner did not accept
+  measurement 1 either (host checks of the ten busiest processes only, a file-sync client
+  minutes later, processes outside the allowed list), so none of the three is accepted.
+  `overhead-evidence-v5.toml` is kept unchanged and still lists all three; whether
+  `eval-contract-v5`'s declaration is corrected is open. The latency gate still computes
+  `pass` from report `43b32e1a…`: it has no input for a deviated session. The 2026-12-04
+  calibration folder must not be served (it reads `ready_promoted`). Code: the latency gate is
   `inconclusive` when `rows_without_terminal_sent` is not empty or `proxy.unparsed_bodies` is
   above 0, and `not_evaluated` when either is missing or malformed; the session script passes
   TERM, HUP and INT to the tool and waits for its report; `deploy/diagnostics/latency_database.py`
   refuses a shared database name, a non-loopback host, URL parameters that choose another
   database or server, and a database that already holds runs; only the first stop signal
-  interrupts the session and a completed report is not lost to a later one
+  interrupts the session; a stop signal once the runs end or fail, while the report is built,
+  is held so the report is still written, and one after the tool ends is recorded
+  (`late_signal`) while the session closes
   (`test_agent_run_latency.py`, `test_latency_database.py`,
   `test_real_pair_attribution_latency.py`, `test_evidence_gates.py`).
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and

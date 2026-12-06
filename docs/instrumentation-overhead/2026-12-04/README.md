@@ -21,6 +21,17 @@ on the RTX 5070 Laptop (WSL2), host label `rtx5070-laptop-wsl2`.
   main, where the numbers v6 and v7 now name declarations for `eval-contract-v6`. Whether
   `eval-contract-v5`'s declaration is corrected, and under which version, is open; until then
   the facts below stand beside the kept v5 file.
+- **Measurement 1 was not accepted either.** In #132's last review (at `f1a9f92`) the
+  promotion-check owner wrote that it could not be accepted on this evidence and asked that it be
+  left unaccepted too (`accepted = []` in a new declaration version), with all three measured again
+  under the next protocol version and a host check that compares every running process with
+  the allowed list. The reasons: its host checks list only the ten busiest processes, so they
+  cannot show that no file-sync client ran; `OneDrive.Sync.Service` (the same process ID
+  throughout) appears in the checks minutes later (`vllm-2-before.txt`,
+  `ollama-v1-2-before.txt`, `ollama-v1-2-after.txt`); and the checks show processes outside
+  protocol v2's allowed list, such as Logitech's agents. #132's last commit still proposed
+  measurement 1. So none of the three protocol v2 verdicts is accepted, though the kept v5 file
+  lists all three.
 
 ## Settings
 
@@ -69,7 +80,7 @@ combined verdict is `within_budget`, with every attempt's 95% interval upper bou
 
 | File | Attempts | Group | SHA-256 | Status |
 | --- | --- | --- | --- | --- |
-| `per-step-overhead-verdict.json` | 1, 2 | `agent-overhead-v1` | `9d23c12cf204…` | Listed in v5 (measurement 1) |
+| `per-step-overhead-verdict.json` | 1, 2 | `agent-overhead-v1` | `9d23c12cf204…` | Listed in v5; not accepted at review (measurement 1) |
 | `vllm-overhead-verdict.json` | 5, 6 | `resource-sampling-overhead-v2` | `41ea23ee5bb1…` | Listed in v5; attempt 2 deviated (measurement 3) |
 | `ollama-with-dcgm-overhead-verdict.json` | 3, 4 | `resource-sampling-overhead-v2` | `4a4195fc2200…` | Set aside, never counted |
 | `ollama-with-gpm-overhead-verdict.json` | 7, 8 | `resource-sampling-overhead-v2` | `6814835d4be7…` | Set aside, never counted |
@@ -131,8 +142,11 @@ and after attempt 2 (`per-step-*.txt`) and the attempt notes (`attempts/per-step
 - **WSL.** Only system services (`systemd`, `systemd-journal`, `networkd-dispatcher`,
   `systemd-udevd`, `unattended-upgrades`, `snapd`) and `bash`.
 
-No deviation is recorded for measurement 1. Each check lists only the ten
-busiest processes, so the checks show what was busy, not everything that was running.
+No deviation is recorded for measurement 1, but these records cannot show that protocol v2's
+conditions held. Each check lists only the ten busiest processes, so it shows what was busy,
+not everything that was running; `OneDrive.Sync.Service` appears among the busiest a few
+minutes later (below); and Logitech's agents are outside the protocol's allowed list. On
+#132 the promotion-check owner did not accept measurement 1 for these reasons (Status, above).
 
 ## Host checks
 
@@ -155,7 +169,7 @@ Every check recorded `RESULT: PASS`:
 `OneDrive.Sync.Service` is among the busiest Windows processes in the checks before vLLM
 attempt 2 (`vllm-2-before.txt`) and around the last GPU Ollama attempt
 (`ollama-v1-2-before.txt`, `ollama-v1-2-after.txt`); it makes measurement 3 deviated (above),
-and measurement 2 is not accepted for other reasons as well.
+and measurement 2 does not meet protocol v2 for other reasons as well.
 
 Browsers, Teams, Excel and the Ollama tray app were closed before the first check. No attempt
 was marked deviated when its verdict was computed.

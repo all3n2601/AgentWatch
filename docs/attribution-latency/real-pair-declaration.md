@@ -8,9 +8,10 @@ and the dashboard's poll interval. The 2026-11-18 reports in this folder measure
 test pair and can never count for a real pair. The run procedure is in
 [attribution serving](../attribution-serving.md#measuring-a-real-pair-on-real-agent-runs).
 The session ran on 2026-12-04 under `eval-contract-v5`, and its report names `eval-contract-v5`.
-The live contract has been `eval-contract-v6` since 2026-12-05
-([ADR 0021](../adr/0021-split-v6-two-new-test-tasks.md)), with the same limit, and the latency
-tools name the live contract unless told otherwise. A re-run for this `eval-contract-v5` pair
+Later on 2026-12-05 the live contract became `eval-contract-v6`
+([ADR 0021](../adr/0021-split-v6-two-new-test-tasks.md)) and then `eval-contract-v7`
+([ADR 0022](../adr/0022-step-features-v3-model-server-cpu-stall.md)), with the same limit, and
+the latency tools name the live contract unless told otherwise. A re-run for this `eval-contract-v5` pair
 must pass the v5 contract: `AGENTWATCH_LATENCY_CONTRACT=pipelines/model/evaluation-contract-v5.toml`
 for the session script (`--contract` for `agentwatch_worker.agent_run_latency`), or the gate
 refuses the report for a calibration under `evaluation-contract-v5.toml`.
@@ -154,7 +155,10 @@ proxy counters. It changes no promotion state.
 
 ## Results
 
-Added after the session; nothing above this section changed.
+Added after the session. Above this section, only the contract note at the end of the first
+paragraph and the wording of "Which pair" changed after the session; everything else is as
+committed in `2b7879d`, the commit the session ran from (`git diff 2b7879d` on this file shows
+each change).
 
 - **One session**, 2026-12-04 23:28:04 to 23:29:35 UTC, under `eval-contract-v5`, from
   `2b7879d`, the commit that added the pair's identity above. Its report is `completed`: 18 agent

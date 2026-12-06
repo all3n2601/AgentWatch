@@ -20,8 +20,10 @@ recorded evaluations had scored them by then (the ledger is
   promotion-check owner did not accept them. #132's withdrawal of them never reached main:
   `overhead-evidence-v5.toml` is kept unchanged there and still lists them, so the
   `instrumentation_overhead` gate's `pass` here rests on two measurements that cannot count under
-  the strict rule. Whether `eval-contract-v5`'s declaration is corrected is open. Nothing was
-  recalibrated or measured again.
+  the strict rule. At #132's last review the promotion-check owner did not accept measurement
+  1 either (its host checks list only the ten busiest processes), so none of the three stands.
+  Whether `eval-contract-v5`'s declaration is corrected is open. Nothing was recalibrated or
+  measured again.
 - The `attribution_latency` gate's `pass` rests on a session that is deviated, so it does not
   stand as promotion evidence either
   ([session](../../attribution-latency/2026-12-04-real-pair/README.md)).
@@ -33,6 +35,11 @@ recorded evaluations had scored them by then (the ledger is
   measurements 2 and 3, on a deviated latency session and on development-evidence test
   results, so it does not stand as promotion evidence. Nothing in these outputs shows a
   push to the GCP registry. The registry entry and files are kept, not deleted.
+- **Do not serve these files.** `calibration.json` here records `blocks_promotion: false`, so a
+  worker given this folder reports `ready_promoted`
+  ([attribution serving](../../attribution-serving.md)), and the local `champion` alias still
+  points at version 1. Neither is a promotion. Serve the pair only after recalibrating it on
+  evidence that counts.
 - A declaration's verdicts are accepted only through approval of the pull request that adds
   them by the repository owner and sole CODEOWNER, Allen (all3n2601), and by the promotion-check
   owner, Rohit (r7bb). Until both approve, they are proposals.

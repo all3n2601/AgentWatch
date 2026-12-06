@@ -277,7 +277,10 @@ for `eval-contract-v5` (`overhead-evidence-v5`;
 [evidence](instrumentation-overhead/2026-12-04/README.md)). Measurements 2 and 3 of those do not meet protocol v2
 as written (measurement 2 ran out of order with attempts beyond the limit, and measurement 3's
 attempt 2 ran while a file-sync client was running); PR #132 withdrew them, but that correction
-did not reach main, and whether `overhead-evidence-v5` is corrected is open. The declaration is now
+did not reach main. At #132's last review the promotion-check owner did not accept measurement
+1 either: its host checks list only the ten busiest processes, a file-sync client appears
+minutes later, and processes outside the allowed list ran. Whether `overhead-evidence-v5` is
+corrected is open. The declaration is now
 `overhead-evidence-v7`, for `eval-contract-v6`. `overhead-evidence-v6` accepted nothing, because
 the v5 acceptances were for another contract. v7 lists the three verdicts measured on
 2026-12-05 under protocol v4 ([evidence](instrumentation-overhead/2026-12-05/README.md)).
