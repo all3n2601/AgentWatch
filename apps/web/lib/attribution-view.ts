@@ -4,15 +4,18 @@ import {
   FEATURE_VERSION,
   FEATURE_VERSION_V1,
   FEATURE_VERSION_V2,
+  FEATURE_VERSION_V3,
   featureRowV1Schema,
   featureRowV2Schema,
   featureRowV3Schema,
+  featureRowV5Schema,
   READABLE_FEATURE_VERSIONS,
   type AttributionItemData,
   type AttributionRecordData,
   type FeatureRow,
-  type FeatureRowV2,
+  type FeatureRowV1,
   type FeatureRowV3,
+  type FeatureRowV5,
   type ModelOutcome,
   type ModelState,
   type ModelStatus,
@@ -286,8 +289,13 @@ function featureContradictions(
     reasons.push("cgroup availability contradicts its value.");
   if (feature.feature_version !== FEATURE_VERSION_V1)
     reasons.push(...counterContradictions(feature));
-  if (feature.feature_version === FEATURE_VERSION)
+  if (
+    feature.feature_version === FEATURE_VERSION_V3 ||
+    feature.feature_version === FEATURE_VERSION
+  )
     reasons.push(...modelServerContradictions(feature));
+  if (feature.feature_version === FEATURE_VERSION)
+    reasons.push(...timingContradictions(feature));
   reasons.push(...telemetryContradictions(telemetry));
   const expectedFraction = expectedQueueFraction(
     features.queue_seconds,
@@ -311,7 +319,9 @@ const COUNTER_FEATURES = [
 ] as const;
 
 /** `StepFeaturesV2` and `FeatureRowV2` checks in packages/features `live_v2.py`. */
-function counterContradictions(feature: FeatureRowV2 | FeatureRowV3): string[] {
+function counterContradictions(
+  feature: Exclude<FeatureRow, FeatureRowV1>,
+): string[] {
   const reasons: string[] = [];
   const { features, counter_sample_ids: ids } = feature;
   if (
@@ -339,7 +349,9 @@ const MODEL_SERVER_FEATURES = [
 ] as const;
 
 /** `FeatureRowV3.model_server_lineage` in packages/features `live_v3.py`. */
-function modelServerContradictions(feature: FeatureRowV3): string[] {
+function modelServerContradictions(
+  feature: FeatureRowV3 | FeatureRowV5,
+): string[] {
   const reasons: string[] = [];
   const { features, model_server_sample_ids: ids } = feature;
   const measured = MODEL_SERVER_FEATURES.filter(
@@ -359,6 +371,72 @@ function modelServerContradictions(feature: FeatureRowV3): string[] {
     (feature.step_type !== "model_call" || feature.window.started_tick_ns === null)
   )
     reasons.push("Only an executed model call has model server features.");
+  return reasons;
+}
+
+/** The v5 features each step type's own timing gives (`OWN_TIMING_STEP_TYPES`, `live_v5.py`). */
+const OWN_TIMING_FEATURES: Record<string, readonly string[]> = {
+  model_call: [
+    "model_output_seconds_per_token",
+    "model_prompt_seconds_per_token",
+    "model_server_load_seconds",
+    "model_server_unattributed_seconds",
+    "model_client_outside_server_seconds",
+    "model_time_to_first_output_seconds",
+    "model_first_output_to_last_chunk_seconds",
+    "model_request_offset_seconds",
+    "model_output_tokens",
+    "model_prompt_tokens",
+    "model_runner_overhead_seconds",
+    "model_output_seconds_per_token_to_run_median",
+    "model_prompt_seconds_per_token_to_run_median",
+    "model_client_outside_server_seconds_to_run_median",
+    "model_server_unattributed_seconds_to_run_median",
+    "model_server_load_seconds_to_run_median",
+  ],
+  tool: [
+    "test_subprocess_wall_seconds",
+    "test_startup_seconds",
+    "test_cpu_seconds_per_wall_second",
+    "test_outside_subprocess_seconds",
+    "test_subprocess_wall_seconds_to_run_median",
+  ],
+  retrieval: [
+    "retrieval_service_wall_seconds",
+    "retrieval_service_cpu_seconds",
+    "retrieval_cpu_seconds_per_wall_second",
+    "retrieval_outside_service_seconds",
+  ],
+};
+
+/** `FeatureRowV5.timing_lineage` in packages/features `live_v5.py`. */
+function timingContradictions(feature: FeatureRowV5): string[] {
+  const reasons: string[] = [];
+  const {
+    features,
+    context_sample_ids: contextIds,
+    history_step_ids: historyIds,
+  } = feature;
+  const values = features as Record<string, unknown>;
+  if (new Set(contextIds).size !== contextIds.length)
+    reasons.push("Context lineage IDs repeat.");
+  if (new Set(historyIds).size !== historyIds.length)
+    reasons.push("History step IDs repeat.");
+  if (historyIds.includes(feature.step_id))
+    reasons.push("A step is never its own history.");
+  const allowed = new Set(OWN_TIMING_FEATURES[feature.step_type] ?? []);
+  const misplaced = Object.values(OWN_TIMING_FEATURES)
+    .flat()
+    .filter((name) => !allowed.has(name) && values[name] !== null);
+  if (misplaced.length > 0)
+    reasons.push(
+      `${misplaced.join(", ")} do not apply to a ${feature.step_type} step.`,
+    );
+  if (
+    feature.window.started_tick_ns === null &&
+    (contextIds.length > 0 || historyIds.length > 0)
+  )
+    reasons.push("A step that never executed has no v5 lineage.");
   return reasons;
 }
 
@@ -500,12 +578,25 @@ function validatedRow(
       currentFeatureVersion,
     );
   }
+  if (record.feature_version === FEATURE_VERSION_V3) {
+    const v3 = featureRowV3Schema.safeParse(record.feature_row);
+    if (!v3.success)
+      return malformed(issueText("Feature row", v3.error.issues));
+    return checkedRow(
+      item,
+      record,
+      v3.data,
+      malformed,
+      currentServingKey,
+      currentFeatureVersion,
+    );
+  }
   if (record.feature_version !== FEATURE_VERSION)
     return malformed([
       `Feature version ${record.feature_version} is not one this view reads ` +
         `(${READABLE_FEATURE_VERSIONS.join(", ")}).`,
     ]);
-  const feature = featureRowV3Schema.safeParse(record.feature_row);
+  const feature = featureRowV5Schema.safeParse(record.feature_row);
   if (!feature.success)
     return malformed(issueText("Feature row", feature.error.issues));
   return checkedRow(
@@ -640,19 +731,20 @@ export function probabilityEntries(
 export const formatProbability = (value: number) => value.toFixed(3);
 
 /**
- * A duration in seconds for `Measurement`: milliseconds below one second (so a measured
- * 0.3 ms never reads as zero), seconds above. Null stays null.
- */
-/**
- * The model server's cgroup CPU stall during a model call (step-features-v3, ADR 0022), or null
- * for a row of an earlier feature definition, which never measured it. Within a v3 row a null
- * value means not measured (another step type, no reading, or a refused bracket), never zero.
+ * The model server's cgroup CPU stall during a model call (step-features-v3, ADR 0022, kept in
+ * v5), or null for a row of an earlier feature definition, which never measured it. Within a v3
+ * or v5 row a null value means not measured (another step type, no reading, or a refused
+ * bracket), never zero.
  */
 export function modelServerStall(
   feature: FeatureRow,
 ): { some: number | null; full: number | null } | null {
-  // `feature_version` discriminates the FeatureRow union, so this narrows to FeatureRowV3.
-  if (feature.feature_version !== FEATURE_VERSION) return null;
+  // `feature_version` discriminates the FeatureRow union, so this narrows to v3 or v5 rows.
+  if (
+    feature.feature_version !== FEATURE_VERSION_V3 &&
+    feature.feature_version !== FEATURE_VERSION
+  )
+    return null;
   const { features } = feature;
   return {
     some: features.model_server_psi_stall_fraction,
@@ -660,6 +752,10 @@ export function modelServerStall(
   };
 }
 
+/**
+ * A duration in seconds for `Measurement`: milliseconds below one second (so a measured
+ * 0.3 ms never reads as zero), seconds above. Null stays null.
+ */
 export function secondsReading(seconds: number | null): {
   value: number | null;
   unit: MeasurementUnit;
