@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate compare-models score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -148,6 +148,12 @@ MODEL_PIPELINE_IMAGE ?= agentwatch-model-pipeline
 
 register-model: ## Push the evaluated model to the registry (MLflow's local registry stands in for GCP); champion moves only under registry.toml's rule
 	uv run --package agentwatch-model python -m agentwatch_model.register_model --candidates $(CANDIDATES_OUTPUT) --calibrated $(CALIBRATION_OUTPUT) $(if $(NO_BIAS_REPORT),--no-bias-report,--bias-report $(BIAS_OUTPUT)/report.json) --output $(REGISTRY_OUTPUT)
+
+COMPARISON_OUTPUT ?= .data/model-comparison
+
+compare-models: ## Score saved pairs on one frozen split's test rows and check the candidate against each reference's [promotion] regression limits (SPLIT=split file, CANDIDATE=pair folder, REFERENCES="<pair folders>"; a regression exits 1)
+	@test -n "$(SPLIT)" -a -n "$(CANDIDATE)" || { echo "Set SPLIT and CANDIDATE: make compare-models SPLIT=<split.json> CANDIDATE=<pair folder> REFERENCES=\"<pair folders>\"" >&2; exit 2; }
+	uv run --package agentwatch-model python -m agentwatch_model.compare_models --split "$(SPLIT)" --candidate "$(CANDIDATE)" $(foreach reference,$(REFERENCES),--reference "$(reference)") --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(COMPARISON_OUTPUT)
 
 rollback-model: ## Point the registry's champion back at the version it replaced
 	uv run --package agentwatch-model python -m agentwatch_model.register_model --rollback
