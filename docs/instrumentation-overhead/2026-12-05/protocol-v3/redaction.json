@@ -1,0 +1,38 @@
+{
+  "method": "trace-redaction-v2",
+  "source": "source",
+  "files": [
+    {
+      "path": "ollama-v1-overhead-verdict.json",
+      "source_sha256": "145faf3f168da97b5f9b53f90c5556d786c64c0f547473e6fedc18079e440905",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "per-step-overhead-verdict.json",
+      "source_sha256": "e9bb6bf211d436b58a33a930962b5894fcb4f6c27a54ffc6b4bc95597620bd94",
+      "replacements": {},
+      "keys_redacted": 0
+    },
+    {
+      "path": "vllm-overhead-verdict.json",
+      "source_sha256": "ddbdeaaee2224ab844f2ec0d9b18e719e140262e9873c4314bb4ca6be96b673b",
+      "replacements": {},
+      "keys_redacted": 0
+    }
+  ],
+  "not_copied": [],
+  "totals": {},
+  "limitations": [
+    "Pattern-based: an unlabeled random secret is indistinguishable from data",
+    "A number held under a secret name in JSON is kept, since counts share those names",
+    "A plural JSON name such as api_keys is not read as a secret name",
+    "A string under a name ending in token, such as a tokenizer's pad_token, is replaced",
+    "A path containing spaces is replaced only up to the first space; later folder names stay",
+    "Host names inside URLs are kept",
+    "An upper-case secret name followed by a colon and prose is redacted, as in .env output",
+    "A route whose first folder is one letter, then home or Users, is read as an MSYS drive path",
+    "Files other than .json and .jsonl are not copied",
+    "Review the copy before sharing"
+  ]
+}

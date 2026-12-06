@@ -1,0 +1,52 @@
+observed_utc=2026-12-05T20:19:37.527188198Z
+wsl_loadavg=0.74 0.70 0.85
+wsl_cpu_pressure=some avg10=0.00 avg60=0.00 avg300=0.00 total=3635103133
+wsl_busiest_processes:
+    PID %CPU %MEM COMMAND
+    623  7.6  0.3 python
+      1  0.2  0.0 systemd
+     83  0.1  0.0 systemd-udevd
+     44  0.1  0.1 systemd-journal
+    216  0.0  0.1 unattended-upgr
+    159  0.0  0.0 networkd-dispat
+    371  0.0  0.0 systemd
+    167  0.0  0.0 wsl-pro-service
+    179  0.0  0.0 rsyslogd
+    164  0.0  0.0 systemd-logind
+    133  0.0  0.0 chronyd-starter
+    144  0.0  0.0 dbus-daemon
+     76  0.0  0.0 systemd-resolve
+      7  0.0  0.0 init
+    599  0.0  0.0 bash
+gpu:
+name, pstate, utilization.gpu [%], memory.used [MiB], memory.total [MiB], power.draw [W]
+NVIDIA GeForce RTX 5070 Laptop GPU, P2, 0 %, 5754 MiB, 8151 MiB, 10.79 W
+gpu_compute_processes:
+pid, process_name, used_gpu_memory [MiB]
+84, [Not Found], [N/A]
+windows_battery_status=2 (2 = on AC power, 1 = discharging)
+windows_power_scheme=Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+windows_cpu_percent_3s_mean=14.0
+windows_processes_with_a_window:
+  ApplicationFrameHost pid=90456
+  Code pid=173396
+  explorer pid=13348
+  SystemSettings pid=194904
+  TextInputHost pid=19708
+windows_busiest_processes (percent of one core, now):
+  System pid=4 cpu=69
+  LenovoVantage-(SmartNoiseCancelledAddin) pid=113020 cpu=24
+  MsMpEng pid=5896 cpu=19
+  WmiPrvSE#2 pid=214764 cpu=19
+  ElevocControlService pid=5332 cpu=19
+  logioptionsplus_agent pid=202004 cpu=19
+  vmmemWSL pid=65548 cpu=14
+  LenovoVantageService pid=5500 cpu=14
+  csrss#1 pid=1612 cpu=9
+  svchost#36 pid=4432 cpu=4
+  svchost#24 pid=3720 cpu=4
+  Code#8 pid=139132 cpu=4
+  svchost#100 pid=132064 cpu=4
+  explorer pid=13348 cpu=4
+  dwm pid=2132 cpu=4
+windows_gpu_engine_use_by_process (nonzero percent):
