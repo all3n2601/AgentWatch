@@ -15,10 +15,24 @@ SHA-256 and UTC times recorded, before its report counts. The
 This pair's earlier session (2026-12-05, 20:18:12Z to 20:19:43Z, report `c1f23133e2d1…`) ran
 with no declaration of its own and no identity committed before it, so its report is not counted
 ([session record](2026-12-05-split-v7-pair/README.md), added by #141). The final calibration
-that passed the latency gate on that report (`4199519f…`) therefore cannot make the pair eligible
-([calibrations](../model-evaluation/2026-12-05-split-v7-calibration/README.md), also #141). That
-session stays in the record. It is not a counted session being repeated: none has been counted
-for this pair.
+that passed the latency gate on that report (`4199519f…`) therefore cannot count as evidence
+for the pair ([calibrations](../model-evaluation/2026-12-05-split-v7-calibration/README.md), also
+#141). That session stays in the record. It is not a counted session being repeated: none has
+been counted for this pair.
+
+## What this session can and cannot achieve
+
+- A counted report from this session settles the `attribution_latency` gate for this pair
+  identity only.
+- `split-v7` is development evidence ([evaluation contract](../evaluation-contract.md), "Promotion
+  budget under `split-v7`"): its test task groups were already scored by earlier evaluations, and
+  `make register-model` keeps a model out of `champion` when its report's `evidence` is not
+  `held_out`. The recalibration on `split-v7+8f30a508bba3` below therefore stays development
+  evidence, whatever its gates show. A counted session does not make this pair eligible for
+  `champion`.
+- A promotion claim needs a test split of new test tasks that no earlier evaluation scored. This
+  session's counted report can be reused for that evaluation as long as the pair identity below
+  is unchanged.
 
 ## Model pair
 
@@ -86,5 +100,10 @@ word, with only the differences below. In short:
   `overhead-evidence-v10`, the same code commit) with that report as `LATENCY_REPORT` and
   `LATENCY_SHA256`, and the resulting `calibration.json` and report are committed with their
   SHA-256, whatever the gates show. No threshold changes.
+- **Test-split ledger.** The recalibration is recorded in `pipelines/model/test-split-uses.toml`
+  by the ledger's own rule: if it reproduces the 2026-12-05 `split-v7` predictions byte for byte,
+  it is noted on the existing entry; otherwise it is a new entry with a new ledger `version`.
+  The pull request that commits the recalibration states which case applied.
 - **No promotion.** Registering the pair as champion needs every gate passing on counted
-  evidence and a registry comparison on the same split. This declaration promotes nothing.
+  evidence, `held_out` test evidence (see "What this session can and cannot achieve") and a
+  registry comparison on the same split. This declaration promotes nothing.
