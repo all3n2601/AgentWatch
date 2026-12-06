@@ -1,0 +1,13 @@
+{
+  "candidates_dir": "<path>",
+  "calibration_dir": "<path>",
+  "identity": {
+    "training_version": "training-v3+71c4dd58",
+    "calibration_version": "calibration-v1+08119e78",
+    "classifier_sha256": "5f5124fc89b2f9aedaf547e960e12900fdf9b945006f0f6d934cd03dba9c2c25",
+    "regressor_sha256": "bc9fd0926c74955fc309ecd074aaee0ee7ac19ec257714c3d00e148f19f7a7ad",
+    "preprocessing_sha256": "fcbe45d0d4394b947361af81679646d61aa8207871cd4dbc8092f921aea68465",
+    "calibration_sha256": "2413790a77cbab993cafdcdb7463d421661752b5e4e7c758feb176fa12174d97"
+  },
+  "served_state": "ready_not_promoted"
+}

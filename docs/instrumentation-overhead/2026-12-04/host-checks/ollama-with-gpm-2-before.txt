@@ -1,0 +1,24 @@
+== host check after ollama-gpm attempt 1, before attempt 2
+utc: 2026-12-04T23:22:59Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 6.8% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  powershell [125168] 1.53%
+  Code [200552] 0.77%
+  Code [77820] 0.76%
+  logioptionsplus_agent [204788] 0.37%
+  LogiPluginService [204752] 0.33%
+  python [148440] 0.2%
+  Code [173728] 0.18%
+  nvcontainer [13652] 0.17%
+  claude [193080] 0.1%
+  uihost [2564] 0.07%
+windows open:
+  Code: <window title removed>
+  TextInputHost: <window title removed>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  dwm [2132] 3.04
+  Code [77820] 2.93
+RESULT: PASS

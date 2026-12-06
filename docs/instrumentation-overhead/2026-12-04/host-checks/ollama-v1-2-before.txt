@@ -1,0 +1,24 @@
+== host check after ollama-v1 attempt 1, before attempt 2
+utc: 2026-12-04T23:25:08Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 7.1% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  powershell [185648] 1.54%
+  Code [77820] 0.66%
+  Code [200552] 0.59%
+  LogiPluginService [204752] 0.34%
+  logioptionsplus_agent [204788] 0.32%
+  python [148440] 0.17%
+  claude [193080] 0.12%
+  Code [173728] 0.12%
+  explorer [187048] 0.08%
+  OneDrive.Sync.Service [41508] 0.08%
+windows open:
+  Code: <window title removed>
+  TextInputHost: <window title removed>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  dwm [2132] 7.64
+  Code [77820] 6.03
+RESULT: PASS

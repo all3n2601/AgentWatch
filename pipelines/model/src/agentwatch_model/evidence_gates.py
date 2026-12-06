@@ -474,6 +474,20 @@ def run_consistency(report: dict) -> tuple[list[str], bool, int]:
     return states, changed, unseen
 
 
+def delivery_coverage(report: dict) -> tuple[int, int]:
+    """How many attribution rows had no terminal event seen forwarded, and how many bodies the
+    real-run tool's proxy could not parse; either can hide a step from the p95."""
+    rows = report.get("rows_without_terminal_sent")
+    if not isinstance(rows, list) or not all(isinstance(row, str) for row in rows):
+        raise EvidenceUnusable("its rows_without_terminal_sent is not a list of steps")
+    proxy = report.get("proxy")
+    unparsed = proxy.get("unparsed_bodies") if isinstance(proxy, dict) else None
+    # type() rather than isinstance(): a JSON true or false is not a count.
+    if type(unparsed) is not int or unparsed < 0:
+        raise EvidenceUnusable(f"its proxy.unparsed_bodies {unparsed!r} is not a count")
+    return len(rows), unparsed
+
+
 def latency_gate(
     contract: Contract, evidence: LatencyEvidence | None, expected_model: dict[str, object]
 ) -> dict:
@@ -542,6 +556,19 @@ def latency_gate(
         return gate_outcome(gate, "inconclusive", "The served model changed during the run")
     if unseen != 0:
         reason = f"{unseen} step(s) never became visible; a p95 over the rest would flatter it"
+        return gate_outcome(gate, "inconclusive", reason)
+    try:
+        unmatched, unparsed = delivery_coverage(report)
+    except EvidenceUnusable as error:
+        return gate_outcome(gate, "not_evaluated", f"{evidence.path.name}: {error}")
+    if unmatched:
+        reason = (
+            f"{unmatched} attribution row(s) belong to steps whose terminal event the tool never "
+            "saw forwarded, so those steps are missing from the p95"
+        )
+        return gate_outcome(gate, "inconclusive", reason)
+    if unparsed:
+        reason = f"the tool's proxy could not parse {unparsed} body(ies), so steps may be missing"
         return gate_outcome(gate, "inconclusive", reason)
     try:
         values = client_latencies(report)
