@@ -419,3 +419,55 @@ export function chapterSummary(
       return null;
   }
 }
+
+/**
+ * A copy of `root` with `value` set at `path` ("company.legalName", "infrastructure.clusters.0.name"),
+ * leaving `root` untouched. Every step of the path must already exist.
+ */
+export function setPath<Root>(root: Root, path: string, value: unknown): Root {
+  const keys = path.split(".");
+  const walk = (node: unknown, depth: number): unknown => {
+    const key = keys[depth];
+    const copy: Record<string, unknown> | unknown[] = Array.isArray(node)
+      ? [...node]
+      : { ...(node as Record<string, unknown>) };
+    const slot = copy as Record<string, unknown>;
+    slot[key] = depth === keys.length - 1 ? value : walk(slot[key], depth + 1);
+    return copy;
+  };
+  return walk(root, 0) as Root;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `saved` laid over `base`: same keys, and only values of the same kind, so a stale or edited store cannot break the form. */
+function overlay<T>(base: T, saved: unknown): T {
+  if (Array.isArray(base)) return (Array.isArray(saved) ? saved : base) as T;
+  if (isPlainObject(base)) {
+    const source = isPlainObject(saved) ? saved : {};
+    return Object.fromEntries(
+      Object.entries(base).map(([key, value]) => [
+        key,
+        overlay(value, source[key]),
+      ]),
+    ) as T;
+  }
+  return (typeof saved === typeof base ? saved : base) as T;
+}
+
+/** A draft read back from browser storage, or null when it is not one. Cluster rows are rebuilt. */
+export function restoreDraft(raw: unknown): Draft | null {
+  if (!isPlainObject(raw) || typeof raw.name !== "string") return null;
+  const draft = overlay(emptyDraft(), raw);
+  const rows = isPlainObject(raw.infrastructure)
+    ? raw.infrastructure.clusters
+    : null;
+  draft.infrastructure.clusters = Array.isArray(rows)
+    ? rows.filter(isPlainObject).map((row) => overlay(newCluster(), row))
+    : [];
+  draft.workloads.kinds = draft.workloads.kinds.filter(
+    (kind): kind is string => typeof kind === "string",
+  );
+  return draft;
+}

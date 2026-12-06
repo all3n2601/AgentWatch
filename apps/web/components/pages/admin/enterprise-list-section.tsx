@@ -7,6 +7,7 @@ import {
   type EnterpriseListTotals,
 } from "@/lib/admin-enterprise-list-view";
 import {
+  gpusByEnterprise,
   labelled,
   recencyBuckets,
   weekEndingLabels,
@@ -95,10 +96,17 @@ export async function EnterpriseListSection() {
   );
   const perWeek = labelled(weekEndingLabels(asOf, NEW_WEEKS), created.weeks);
   const recency = recencyBuckets(result.data, asOf);
+  const gpus = gpusByEnterprise(rows);
   return (
     <div className="space-y-4">
       <EnterpriseSummary totals={totals} created={created} />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div
+        className={
+          gpus.length > 0
+            ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+            : "grid gap-4 md:grid-cols-2"
+        }
+      >
         <ChartPanel
           id="enterprises-new-chart"
           title="New enterprises per week"
@@ -125,6 +133,22 @@ export async function EnterpriseListSection() {
             height={150}
           />
         </ChartPanel>
+        {gpus.length > 0 && (
+          <ChartPanel
+            id="enterprises-gpus-chart"
+            title="Declared GPUs by enterprise"
+            delay={180}
+            note="Declared by an admin when the enterprise was set up, not measured. An enterprise that declared none is left out."
+            summary={`Declared GPUs by enterprise: ${summaryOf(gpus)}.`}
+          >
+            <BarsChart
+              label="Declared GPUs by enterprise"
+              items={gpus}
+              horizontal
+              height={150}
+            />
+          </ChartPanel>
+        )}
       </div>
       <EnterpriseBrowser rows={rows} totals={totals} />
     </div>

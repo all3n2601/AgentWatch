@@ -7,6 +7,7 @@ import {
   AdminSection,
   SectionLoading,
 } from "@/components/pages/admin/admin-section";
+import { EnterpriseProfileSection } from "@/components/pages/admin/enterprise-profile-section";
 import { EnterpriseKeysSection } from "@/components/pages/admin/enterprise-keys-section";
 import { EnterpriseRunsSection } from "@/components/pages/admin/enterprise-runs-section";
 import { EnterpriseUsersSection } from "@/components/pages/admin/enterprise-users-section";
@@ -91,6 +92,15 @@ export default async function EnterprisePage({
             name={enterprise.name}
             status={enterprise.status}
           />
+        </AdminSection>
+        <AdminSection
+          id="profile"
+          title="Declared profile"
+          description="What an admin declared about this enterprise. Declared, not measured."
+        >
+          <Suspense fallback={<SectionLoading label="Loading the profile" />}>
+            <EnterpriseProfileSection enterpriseId={id} />
+          </Suspense>
         </AdminSection>
         <AdminSection
           id="invite"

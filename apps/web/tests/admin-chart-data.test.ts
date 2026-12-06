@@ -9,6 +9,7 @@ import {
 } from "../e2e/fixtures/admin-analysis";
 import {
   companiesRecordingPerWeek,
+  gpusByEnterprise,
   hourlyVolume,
   keyUsageBuckets,
   recencyBuckets,
@@ -147,4 +148,18 @@ test("hourly volume covers the last 168 whole hours with zero hours included and
   const quiet = hourlyVolume({ ...load, hours: [] });
   assert.equal(quiet.total, 0);
   assert.equal(quiet.peak, null);
+});
+
+test("declared GPUs by enterprise is most first and leaves out enterprises that declared none", () => {
+  const rows = [
+    { name: "Birch", declaredGpuCount: 16 },
+    { name: "Acme", declaredGpuCount: 40 },
+    { name: "Cedar", declaredGpuCount: null },
+    { name: "Delta", declaredGpuCount: 0 },
+  ];
+  assert.deepEqual(gpusByEnterprise(rows), [
+    { label: "Acme", value: 40 },
+    { label: "Birch", value: 16 },
+  ]);
+  assert.equal(gpusByEnterprise(rows, 1).length, 1);
 });

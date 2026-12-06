@@ -8,6 +8,8 @@ import {
   liveTotals,
   newCluster,
   parseInvitees,
+  restoreDraft,
+  setPath,
   slugFrom,
   splitList,
   validateChapter,
@@ -174,4 +176,33 @@ test("the storyboard summaries say what was entered and are null when nothing wa
     "limits",
   ] as const)
     assert.equal(chapterSummary(empty, id), null, id);
+});
+
+test("a draft read back from storage keeps what fits and ignores what does not", () => {
+  const saved = JSON.parse(JSON.stringify(filled()));
+  saved.company.tier = 7; // wrong kind: ignored
+  saved.surprise = "ignored";
+  delete saved.limits; // missing: back to blank
+  const restored = restoreDraft(saved);
+  assert.ok(restored);
+  assert.equal(restored.name, "Acme Research");
+  assert.equal(restored.company.tier, "");
+  assert.equal(restored.limits.dataRetentionDays, "");
+  assert.equal(restored.infrastructure.clusters.length, 2);
+  assert.equal(restored.infrastructure.clusters[0].name, "train-a");
+  assert.equal(restoreDraft(null), null);
+  assert.equal(restoreDraft({ name: 5 }), null);
+});
+
+test("setPath copies along the path and leaves the original alone", () => {
+  const draft = filled();
+  const next = setPath(draft, "infrastructure.clusters.1.name", "renamed");
+  assert.equal(next.infrastructure.clusters[1].name, "renamed");
+  assert.equal(draft.infrastructure.clusters[1].name, "infer-b");
+  assert.notEqual(next.infrastructure.clusters, draft.infrastructure.clusters);
+  assert.equal(
+    next.infrastructure.clusters[0],
+    draft.infrastructure.clusters[0],
+  );
+  assert.equal(setPath(draft, "name", "X").name, "X");
 });

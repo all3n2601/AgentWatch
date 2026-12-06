@@ -59,6 +59,13 @@ function EnterpriseCard({ row }: { row: EnterpriseListRow }) {
         { label: "Users", value: formatCount(row.userCount) },
         { label: "Active keys", value: formatCount(row.activeKeyCount) },
         { label: "Runs", value: formatCount(row.runCount) },
+        {
+          label: "GPUs (declared)",
+          value:
+            row.declaredGpuCount === null
+              ? "not declared"
+              : formatCount(row.declaredGpuCount),
+        },
       ]}
       footer={
         <span className="flex flex-wrap justify-between gap-x-3">

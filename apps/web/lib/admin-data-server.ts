@@ -5,6 +5,7 @@ import {
   loadAuditPageWith,
   loadCustomerHealthWith,
   loadEnterpriseKeysWith,
+  loadEnterpriseProfileWith,
   loadEnterpriseListWith,
   loadEnterpriseRunsWith,
   loadEnterpriseUsersWith,
@@ -23,6 +24,8 @@ export const loadEnterprise = (enterpriseId: string) =>
   loadEnterpriseWith(sessionIdentityApi(), enterpriseId);
 export const loadEnterpriseUsers = (enterpriseId: string) =>
   loadEnterpriseUsersWith(sessionIdentityApi(), enterpriseId);
+export const loadEnterpriseProfile = (enterpriseId: string) =>
+  loadEnterpriseProfileWith(sessionIdentityApi(), enterpriseId);
 export const loadEnterpriseKeys = (enterpriseId: string) =>
   loadEnterpriseKeysWith(sessionIdentityApi(), enterpriseId);
 /** Live runs of one enterprise, newest first (`/v1/live/runs?enterprise=`). */

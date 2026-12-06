@@ -216,3 +216,22 @@ export function hourlyVolume(load: ServerLoad, hours = 168): HourlyVolume {
     hours,
   };
 }
+
+/** The enterprises with the most declared GPUs, most first; one that declared none is left out. */
+export function gpusByEnterprise(
+  rows: readonly { name: string; declaredGpuCount: number | null }[],
+  limit = 8,
+): LabelledValue[] {
+  return rows
+    .flatMap((row) =>
+      row.declaredGpuCount === null || row.declaredGpuCount <= 0
+        ? []
+        : [{ label: row.name, value: row.declaredGpuCount }],
+    )
+    .sort(
+      (a, b) =>
+        b.value - a.value ||
+        a.label.localeCompare(b.label, "en", { sensitivity: "base" }),
+    )
+    .slice(0, limit);
+}
