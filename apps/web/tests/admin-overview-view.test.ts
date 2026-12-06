@@ -98,9 +98,7 @@ test("unassigned runs stay out of every enterprise total", () => {
   );
   assert.equal(view.summary.runsThisWeek, 3);
   assert.equal(view.summary.runsLastWeek, 2);
-  assert.equal(view.summary.unassignedRunsThisWeek, 90);
   assert.equal(view.weekly.totalRuns, 6);
-  assert.deepEqual(view.unassigned, { totalRuns: 500, runsThisWeek: 90 });
 });
 
 test("tones, suspended, people and invites come from the worker's judgement and counts", () => {
@@ -259,7 +257,6 @@ test("an empty platform has zero counts, no attention and no series", () => {
   assert.deepEqual(view.attention, []);
   assert.deepEqual(view.weekly.series, []);
   assert.equal(view.weekly.weekLabels.length, 5);
-  assert.deepEqual(view.unassigned, { totalRuns: 0, runsThisWeek: 0 });
 });
 
 test("the scripted five-company platform keeps asOf and its worker-judged counts", () => {

@@ -34,8 +34,6 @@ export type OverviewSummary = {
   recordingThisWeek: number;
   /** Runs per week summed over enterprises, oldest first. */
   weeklyTotals: number[];
-  /** Unassigned producers' runs this week; never added into the enterprise totals above. */
-  unassignedRunsThisWeek: number;
 };
 
 export type AttentionItem = {
@@ -73,7 +71,6 @@ export type OverviewView = {
   summary: OverviewSummary;
   attention: AttentionItem[];
   weekly: WeeklyRuns;
-  unassigned: { totalRuns: number; runsThisWeek: number };
 };
 
 /** Id and name of the series that groups every enterprise outside the busiest ones. */
@@ -127,7 +124,6 @@ function summaryOf(
       (row) => row.activity.weeks[0].runs > 0,
     ).length,
     weeklyTotals: weekTotalsOf(health),
-    unassignedRunsThisWeek: health.unassigned.activity.weeks[0].runs,
   };
 }
 
@@ -204,15 +200,10 @@ export function overviewView(health: CustomerHealth): OverviewView {
       status: row.status,
       why: row.advice.why,
     }));
-  const { activity } = health.unassigned;
   return {
     asOf: health.as_of,
     summary: summaryOf(health, view.counts),
     attention,
     weekly: weeklyOf(health),
-    unassigned: {
-      totalRuns: activity.total_runs,
-      runsThisWeek: activity.weeks[0].runs,
-    },
   };
 }

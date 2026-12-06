@@ -6,7 +6,6 @@ import {
 } from "@/components/pages/admin/admin-section";
 import { CreateEnterpriseForm } from "@/components/pages/admin/create-enterprise-form";
 import { EnterpriseListSection } from "@/components/pages/admin/enterprise-list-section";
-import { UnassignedNote } from "@/components/pages/admin/unassigned-note";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
@@ -32,9 +31,6 @@ export default async function AdminPage() {
           <Suspense fallback={<SectionLoading label="Loading enterprises" />}>
             <EnterpriseListSection />
           </Suspense>
-        </AdminSection>
-        <AdminSection id="unassigned" title="Unassigned history">
-          <UnassignedNote />
         </AdminSection>
         <AdminSection
           id="create-enterprise"

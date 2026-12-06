@@ -111,7 +111,7 @@ first build, with the app's own glass panels, not the mockup's styling:
   initials and "N minutes ago" (the Audit log keeps raw codes, ids and times).
 - The weekly chart beside a "Share of runs" card (the share was a table column before). The table of
   every value stays, under "Show the numbers", so no value is readable only by pointing.
-- Unassigned history as a card with the worker's run count.
+- No Unassigned history card (removed the same day: runs are expected to come through SDK keys).
 
 Not in the mockup version because the worker has no data for it: the "last 14 days" period selector
 and the daily chart (the analysis is weekly, five weeks), "expired invites", and "No SDK key" and

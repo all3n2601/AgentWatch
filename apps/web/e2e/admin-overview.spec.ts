@@ -31,7 +31,7 @@ test("an admin opens the overview from the sidebar and follows an enterprise tha
   await expect(page).toHaveURL(/\/admin\/enterprises\//);
 });
 
-test("the weekly chart has a table that carries every value and the unassigned runs stay separate", async ({
+test("the weekly chart has a table that carries every value and no unassigned card is shown", async ({
   page,
 }) => {
   await signInAsAdmin(page);
@@ -50,9 +50,9 @@ test("the weekly chart has a table that carries every value and the unassigned r
     page.getByRole("region", { name: "Share of runs" }),
   ).toContainText("Cedar Works");
 
-  const unassigned = page.getByRole("region", { name: "Unassigned history" });
-  await expect(unassigned).toContainText("Unassigned");
-  await expect(unassigned.getByRole("link")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Unassigned history" }),
+  ).toHaveCount(0);
 
   await expect(
     page.getByRole("region", { name: "Recent admin activity" }),

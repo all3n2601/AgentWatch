@@ -3605,7 +3605,7 @@ health analysis and the first audit page only, so there is no worker or API chan
   776 of 776; Playwright `admin-overview`, `admin-analysis` and `admin` specs 20 of 20.
 - [x] The Overview was matched to the admin mockup (2026-12-05): title "Overview", a joined four-cell
   summary, Needs attention beside a sentence-style Recent admin activity feed, the weekly chart beside
-  a Share of runs card, and an Unassigned history card. The weekly table moved under "Show the
+  a Share of runs card. The weekly table moved under "Show the
   numbers". The mockup's period selector, daily chart and expired-invite and no-key counts are not
   built: the worker has no such data. Verified by `tests/admin-activity-view.test.ts`,
   `tests/admin-overview-view.test.ts` (824 of 824 unit tests), and `e2e/admin-overview.spec.ts` plus
@@ -3615,6 +3615,12 @@ health analysis and the first audit page only, so there is no worker or API chan
   runs between the cards; a page with a rail is unchanged, and the empty rail column and gap are
   gone when there is no rail. Shared layout (`components/shell/app-shell.tsx`, all 21 pages). The
   full Playwright suite passed on this branch for the first time (274 of 274).
+- [x] Unassigned history is no longer shown on the admin landing pages (2026-12-05): the owner expects
+  every run to arrive through an SDK key, so the Unassigned history card on the Overview and the
+  Unassigned section on `/admin` (Enterprises) are gone, with `unassigned-note.tsx` and the overview
+  view-model's unassigned figures. Still available, unchanged: the Unassigned choice in the Runs and
+  Home enterprise selector, and the Unassigned rows in Customer health and Server load, because
+  history recorded before accounts existed stays in the worker. The overview totals still exclude it.
 - [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
   fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
 - [ ] Still open: CI and review. The full Playwright suite was not run on this branch.

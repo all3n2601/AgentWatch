@@ -4,13 +4,12 @@ import { NeedsAttention } from "./needs-attention";
 import { OverviewSummaryFigures } from "./overview-summary";
 import { RecentActivity } from "./recent-activity";
 import { SectionUnavailable } from "./section-unavailable";
-import { UnassignedHistory } from "./unassigned-history";
 import { ShareOfRuns, WeeklyRunsChart } from "./weekly-runs";
 
 /**
- * The overview's cards in the mockup's order: one summary panel, attention beside activity, the
- * chart beside the shares, then the unassigned history. Each card decides for itself between
- * its content and its unavailable state, so one failed read never hides the others.
+ * The overview's cards in the mockup's order: one summary panel, attention beside activity, then
+ * the chart beside the shares. Each card decides for itself between its content and its
+ * unavailable state, so one failed read never hides the others.
  */
 export function OverviewBody({
   data,
@@ -59,11 +58,6 @@ export function OverviewBody({
         <ShareOfRuns weekly={view?.weekly ?? null}>
           {healthDown?.("The shares of runs")}
         </ShareOfRuns>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <UnassignedHistory unassigned={view?.unassigned ?? null}>
-          {healthDown?.("The unassigned run count")}
-        </UnassignedHistory>
       </div>
     </div>
   );
