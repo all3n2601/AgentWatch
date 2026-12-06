@@ -273,8 +273,8 @@ class LiveClient:
         """The identity the worker resolves for this credential: its kind, enterprise and key.
 
         The enterprise is None for the platform service token and for open mode without a
-        credential, whose runs are unassigned. A rejected key raises AgentWatchAuthError; the response never
-        carries the token.
+        credential, whose runs are unassigned. A rejected key raises AgentWatchAuthError; the
+        response never carries the token.
         """
         return self._request("/v1/live/whoami", WhoAmI)
 
