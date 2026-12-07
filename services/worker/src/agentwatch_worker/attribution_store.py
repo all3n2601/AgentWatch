@@ -23,7 +23,8 @@ step's terminal event was received, `committed_at` when the attribution row was 
 
 import json
 import logging
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -47,9 +48,11 @@ from agentwatch_worker.attribution import (
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.auth import Scope
 from agentwatch_worker.drift import (
+    DRIFT_DEADLINE_SECONDS,
     DriftRefusal,
     DriftRequest,
     FeatureSpec,
+    TruncationReason,
     UnknownFeatureError,
     bin_counts,
 )
@@ -241,7 +244,7 @@ class AttributionStore:
             if self.model.served is None
             else predict_batch(
                 self.model.served,
-                [row for row in rows if steps[row.step_id].state == SCORED_STEP_STATE],
+                self.scored_rows(rows, steps),
             )
         )
         inserted = 0
@@ -323,14 +326,47 @@ class AttributionStore:
             "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
         }
 
-    def drift_counts(self, request: DriftRequest) -> dict[str, object]:
+    @staticmethod
+    def scored_rows(rows: list[FeatureRowV2], steps: dict[str, StepState]) -> list[FeatureRowV2]:
+        """The rows of steps the model scores (`SCORED_STEP_STATE`): the one filter that the
+        attribution pass and the drift counts share."""
+        return [
+            row
+            for row in rows
+            if (step := steps.get(row.step_id)) and step.state == SCORED_STEP_STATE
+        ]
+
+    def run_scored_inputs(self, run_id: UUID) -> list[dict[str, object]]:
+        """Model inputs of the run's scored steps, from a read that takes no run lock."""
+        rows = live_feature_rows(
+            self.store,
+            run_id,
+            self.declared_interval_seconds(run_id),
+            lock=False,
+            isolate_invalid_steps=True,
+            feature_version=self.feature_version,
+        ).rows
+        # Read after the rows, so every terminal step of `rows` is in `steps`.
+        with self.session() as conn, self.transaction(conn):
+            steps = self.terminal_steps(conn, run_id)
+        return [model_input_row(row) for row in self.scored_rows(rows, steps)]
+
+    def drift_counts(
+        self,
+        request: DriftRequest,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        deadline_seconds: float = DRIFT_DEADLINE_SECONDS,
+    ) -> dict[str, object]:
         """Count the serving model's live feature rows into the caller's bins; decide nothing.
 
-        Reads the feature rows of at most `request.max_runs` runs closed within the window,
-        newest closed first, each with `live_feature_rows(lock=False)` so ingest is never
-        delayed. Steps with invalid evidence are not counted. A run whose evidence cannot become
-        feature rows at all is skipped and reported in `skipped_runs`, not hidden in the counts.
-        Nothing here holds a reference, computes PSI or applies a threshold.
+        Reads the rows of the scored (completed) steps of at most `request.max_runs` runs closed
+        within the window, newest closed first, without locking runs so ingest is never delayed.
+        Steps with invalid evidence are not counted. A run whose evidence cannot become feature
+        rows, or that vanished since it was listed, is skipped and reported in `skipped_runs`,
+        not hidden in the counts. The read stops before the first run it would start after
+        `deadline_seconds` of `clock` (a monotonic clock, injectable for tests) and says so in
+        `truncated_by`. Nothing here holds a reference, computes PSI or applies a threshold.
 
         Raises `DriftRefusal` when no model is served (rows would not be the ones a reference
         describes) or when `request.feature_version` is not the served one, before any run is
@@ -351,24 +387,22 @@ class AttributionStore:
             raise UnknownFeatureError(
                 f"Not inputs of {self.feature_version}: {', '.join(sorted(unknown))}"
             )
+        deadline = clock() + deadline_seconds
         listed = self.live.closed_runs_since(
             timedelta(hours=request.window_hours), request.max_runs + 1
         )
         run_ids = listed[: request.max_runs]
         counts = {spec.name: ([0] * self.bin_count(spec), 0) for spec in request.features}
-        steps = skipped = 0
+        read = steps = skipped = 0
+        truncated_by: TruncationReason | None = None
         for run_id in run_ids:
+            if clock() >= deadline:
+                truncated_by = "deadline"
+                break
+            read += 1
             try:
-                rows = live_feature_rows(
-                    self.store,
-                    run_id,
-                    self.declared_interval_seconds(run_id),
-                    lock=False,
-                    isolate_invalid_steps=True,
-                    feature_version=self.feature_version,
-                ).rows
-                inputs_by_row = [model_input_row(row) for row in rows]
-            except ValueError as error:
+                inputs_by_row = self.run_scored_inputs(run_id)
+            except (ValueError, MissingRunError) as error:
                 skipped += 1
                 # The message can quote producer values; log the type only.
                 logger.warning("Drift counts skipped one run: type=%s", type(error).__name__)
@@ -383,23 +417,26 @@ class AttributionStore:
                     [sum(pair) for pair in zip(total, run_counts, strict=True)],
                     missing + run_missing,
                 )
+        if truncated_by is None and len(listed) > request.max_runs:
+            truncated_by = "max_runs"
         logger.info(
-            "Drift counts: runs=%d skipped_runs=%d steps=%d features=%d truncated=%s",
-            len(run_ids) - skipped,
+            "Drift counts: runs=%d skipped_runs=%d steps=%d features=%d truncated_by=%s",
+            read - skipped,
             skipped,
             steps,
             len(request.features),
-            len(listed) > request.max_runs,
+            truncated_by,
         )
         return {
             "feature_version": self.feature_version,
             "serving_key": self.serving_key,
             "identity": None if self.identity is None else dict(self.identity),
             "window_hours": request.window_hours,
-            "runs": len(run_ids) - skipped,
+            "runs": read - skipped,
             "skipped_runs": skipped,
             "steps": steps,
-            "truncated": len(listed) > request.max_runs,
+            "truncated": truncated_by is not None,
+            "truncated_by": truncated_by,
             "features": {
                 name: {"counts": bins, "missing": missing}
                 for name, (bins, missing) in counts.items()

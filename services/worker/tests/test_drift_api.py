@@ -14,7 +14,8 @@ from agentwatch_sdk.live import ErrorResponse
 from agentwatch_worker import attribution_store
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.attribution_store import AttributionStore
-from agentwatch_worker.drift import DriftResponse
+from agentwatch_worker.drift import DriftRequest, DriftResponse
+from agentwatch_worker.live_store import MissingRunError
 from fastapi.testclient import TestClient
 from test_attribution_api import ALLOW_UNPROMOTED, install, pair_environment, store_of
 from test_live_api import change, event, post
@@ -68,14 +69,22 @@ def new_run(client: TestClient) -> str:
     return response.json()["run_id"]
 
 
-def add_steps(client: TestClient, run_id: str, cpu_readings: list[float | None]) -> None:
+def add_steps(
+    client: TestClient,
+    run_id: str,
+    cpu_readings: list[float | None],
+    final_state: str = "completed",
+) -> None:
+    """One step per reading, each ending in `final_state` (completed, failed or cancelled)."""
     for index, reading in enumerate(cpu_readings):
         step_id = f"tool-{index}"
         measured = {} if reading is None else {"cpu_seconds": reading, "cpu_scope": "process"}
+        # A failed or cancelled event carries no start tick unless the step had started.
+        measured |= {"started_tick_ns": 10}
         records = [
             event(run_id, step_id=step_id),
             event(run_id, 1, "running", step_id=step_id),
-            event(run_id, 2, "completed", step_id=step_id, **measured),
+            event(run_id, 2, final_state, step_id=step_id, **measured),
         ]
         assert post(client, run_id, *records).status_code == 200
 
@@ -133,6 +142,7 @@ def test_counts_rows_of_closed_runs_in_window_only(
 ) -> None:
     first = closed_run(client, [0.5, 2.0])
     second = closed_run(client, [0.25, None])
+    # A run that closed as failed still has completed steps, which are counted.
     failed = new_run(client)
     add_steps(client, failed, [3.0])
     assert change(client, failed, "failed", 0, reason="Fixture failure").status_code == 200
@@ -152,6 +162,7 @@ def test_counts_rows_of_closed_runs_in_window_only(
     assert result["steps"] == 5
     assert result["truncated"] is False
     assert result["skipped_runs"] == 0
+    assert result["truncated_by"] is None
     assert result["window_hours"] == 24
     # cpu_seconds edges [1.0]: 0.5, 0.25 in the lower bin; 2.0, 3.0 in the upper; None missing.
     assert result["features"]["cpu_seconds"] == {"counts": [2, 2], "missing": 1}
@@ -188,9 +199,10 @@ def test_truncated_when_max_runs_cut_the_window(
 
     assert cut["runs"] == 2
     assert cut["truncated"] is True
+    assert cut["truncated_by"] == "max_runs"
     assert cut["features"]["cpu_seconds"] == {"counts": [0, 2], "missing": 0}
     exact = drift(client, body(serving, [CPU], max_runs=3))
-    assert (exact["runs"], exact["truncated"]) == (3, False)
+    assert (exact["runs"], exact["truncated"], exact["truncated_by"]) == (3, False, None)
     assert exact["features"]["cpu_seconds"] == {"counts": [1, 2], "missing": 0}
 
 
@@ -312,3 +324,155 @@ def test_a_run_whose_evidence_cannot_be_read_is_skipped_and_counted(
     assert SECRET not in caplog.text
     # Counts only: no feature value reaches the log.
     assert "0.5" not in caplog.text
+
+
+def test_only_steps_the_model_scores_are_counted(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    # The model scores completed steps only, so failed and cancelled ones are not its population.
+    run_id = new_run(client)
+    add_steps(client, run_id, [0.5, 2.0])
+    for index, state in ((10, "failed"), (11, "cancelled")):
+        step = f"tool-{index}"
+        records = [
+            event(run_id, step_id=step),
+            event(run_id, 1, "running", step_id=step),
+            event(
+                run_id,
+                2,
+                state,
+                step_id=step,
+                started_tick_ns=10,
+                cpu_seconds=9.0,
+                cpu_scope="process",
+            ),
+        ]
+        assert post(client, run_id, *records).status_code == 200
+    close(client, run_id)
+
+    result = drift(client, body(serving))
+
+    assert (result["runs"], result["steps"]) == (1, 2)
+    assert result["features"]["cpu_seconds"] == {"counts": [1, 1], "missing": 0}
+    assert result["features"]["cpu_pressure_available"] == {"counts": [2, 0, 0], "missing": 0}
+
+
+def test_a_run_with_only_unscored_steps_counts_zero_steps(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    run_id = new_run(client)
+    add_steps(client, run_id, [3.0], final_state="cancelled")
+    close(client, run_id)
+
+    result = drift(client, body(serving, [CPU]))
+
+    assert (result["runs"], result["steps"]) == (1, 0)
+    assert result["features"]["cpu_seconds"] == {"counts": [0, 0], "missing": 0}
+
+
+def test_a_closed_run_with_no_terminal_steps_returns_zero_counts(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    run_id = new_run(client)
+    close(client, run_id)
+
+    result = drift(client, body(serving))
+
+    assert (result["runs"], result["steps"], result["skipped_runs"]) == (1, 0, 0)
+    assert result["features"]["cpu_seconds"] == {"counts": [0, 0], "missing": 0}
+    assert result["features"]["cpu_pressure_available"] == {"counts": [0, 0, 0], "missing": 0}
+
+
+def test_a_feature_missing_in_the_whole_window_counts_only_as_missing(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    closed_run(client, [None, None])
+    closed_run(client, [None])
+    # workload_iterations is a model input no live code measures; it is always missing.
+    unmeasured = {"name": "workload_iterations", "kind": "numeric", "edges": [1.0, 2.0]}
+
+    result = drift(client, body(serving, [CPU, unmeasured]))
+
+    assert result["steps"] == 3
+    for name, bins in (("cpu_seconds", 2), ("workload_iterations", 3)):
+        assert result["features"][name] == {"counts": [0] * bins, "missing": result["steps"]}
+
+
+def test_invalid_requests_do_no_database_work(
+    client: TestClient, serving: AttributionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed_run(client, [0.5])
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("database work for a request that is refused")
+
+    monkeypatch.setattr(serving.live, "closed_runs_since", forbidden)
+    monkeypatch.setattr(attribution_store, "live_feature_rows", forbidden)
+    unknown_feature = body(serving, [{"name": "no_such", "kind": "numeric"}])
+    invalid_body = body(serving, window_hours=0)
+
+    for payload in (unknown_feature, invalid_body):
+        response = client.post(DRIFT, json=payload)
+        assert response.status_code == 422
+        ErrorResponse.model_validate(response.json())
+
+
+def test_a_run_that_vanishes_between_listing_and_reading_is_skipped(
+    client: TestClient, serving: AttributionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed_run(client, [0.5])
+    vanished = closed_run(client, [3.0])
+    real = attribution_store.live_feature_rows
+
+    def gone_for_one_run(store, run_id, *args, **kwargs):
+        if str(run_id) == vanished:
+            raise MissingRunError("Live run not found")
+        return real(store, run_id, *args, **kwargs)
+
+    monkeypatch.setattr(attribution_store, "live_feature_rows", gone_for_one_run)
+
+    result = drift(client, body(serving, [CPU]))
+
+    assert (result["runs"], result["skipped_runs"], result["steps"]) == (1, 1, 1)
+    assert result["features"]["cpu_seconds"] == {"counts": [1, 0], "missing": 0}
+
+
+class StepClock:
+    """A monotonic clock that advances one second per reading; no real time passes."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def __call__(self) -> float:
+        self.seconds += 1.0
+        return self.seconds
+
+
+def test_the_deadline_stops_the_read_and_reports_what_was_counted(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    # Closed oldest to newest, so newest first is cpu 3.0, 2.0, 0.5.
+    for hours, reading in ((3, 0.5), (2, 2.0), (1, 3.0)):
+        age_run(client, closed_run(client, [reading]), hours=hours)
+    request = DriftRequest.model_validate(body(serving, [CPU], max_runs=10))
+
+    # The first reading starts the deadline (1.0 + 3.0 = 4.0); the checks before runs 1 and 2
+    # read 2.0 and 3.0, and the check before run 3 reads 4.0, which has passed.
+    result = serving.drift_counts(request, clock=StepClock(), deadline_seconds=3.0)
+
+    assert result["runs"] == 2
+    assert result["truncated"] is True
+    assert result["truncated_by"] == "deadline"
+    assert result["features"]["cpu_seconds"] == {"counts": [0, 2], "missing": 0}
+    DriftResponse.model_validate(result)
+
+
+def test_a_read_that_beats_the_deadline_is_not_truncated(
+    client: TestClient, serving: AttributionStore
+) -> None:
+    closed_run(client, [0.5])
+    request = DriftRequest.model_validate(body(serving, [CPU]))
+
+    result = serving.drift_counts(request, clock=StepClock(), deadline_seconds=100.0)
+
+    assert (result["runs"], result["truncated"], result["truncated_by"]) == (1, False, None)

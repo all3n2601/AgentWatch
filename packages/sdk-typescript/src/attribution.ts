@@ -45,6 +45,7 @@ export interface DriftResponse {
   skipped_runs: number;
   steps: number;
   truncated: boolean;
+  truncated_by: "max_runs" | "deadline" | null;
   features: Record<string, FeatureCounts>;
 }
 

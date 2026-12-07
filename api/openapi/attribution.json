@@ -219,7 +219,7 @@
           "live attribution"
         ],
         "summary": "Post Drift",
-        "description": "Counts the serving model's live feature rows from runs closed in the window (at most `max_runs`, newest closed first, read without locking runs) into the bins the caller sends: edges for a numeric feature (a value equal to an edge is in the lower bin), categories for a category one (`counts` has one more entry for unseen values). A missing reading is counted in `missing`, never in a bin. Counts only: the caller holds the training reference and decides PSI and thresholds. Counts are not a measure of model quality; live runs carry no labels.",
+        "description": "Counts the serving model's live feature rows of completed steps (the ones it scores) from runs closed in the window (at most `max_runs`, newest closed first, read without locking runs, stopping at a wall-time deadline and saying so in `truncated_by`) into the bins the caller sends: edges for a numeric feature (a value equal to an edge is in the lower bin), categories for a category one (`counts` has one more entry for unseen values). A missing reading is counted in `missing`, never in a bin. Counts only: the caller holds the training reference and decides PSI and thresholds. Counts are not a measure of model quality; live runs carry no labels.",
         "operationId": "post_drift_v1_live_drift_post",
         "requestBody": {
           "content": {
@@ -536,6 +536,21 @@
             "type": "boolean",
             "title": "Truncated"
           },
+          "truncated_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "max_runs",
+                  "deadline"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated By"
+          },
           "features": {
             "additionalProperties": {
               "$ref": "#/components/schemas/FeatureCounts"
@@ -555,10 +570,11 @@
           "skipped_runs",
           "steps",
           "truncated",
+          "truncated_by",
           "features"
         ],
         "title": "DriftResponse",
-        "description": "Counts of the serving model's live rows from closed runs in the window.\n\n`runs` are the runs read; `skipped_runs` closed runs in the window whose evidence could not\nbe turned into feature rows, which are in neither `runs` nor the counts. `truncated` is set\nwhen more closed runs than `max_runs` were in the window: the newest were read."
+        "description": "Counts of the serving model's live rows from closed runs in the window.\n\n`runs` are the runs read; `skipped_runs` closed runs in the window whose evidence could not\nbe turned into feature rows (or that vanished before being read), which are in neither `runs`\nnor the counts. `steps` and the counts cover completed steps only, the ones the model scores.\n`truncated` is set when the newest closed runs were read but not all of them: `truncated_by`\nis \"max_runs\" when more closed runs than `max_runs` were in the window and \"deadline\" when\nthe read stopped at `DRIFT_DEADLINE_SECONDS` (it wins when both apply); null otherwise."
       },
       "ErrorResponse": {
         "properties": {

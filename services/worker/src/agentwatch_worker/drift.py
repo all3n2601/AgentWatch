@@ -37,8 +37,12 @@ MAX_WINDOW_HOURS = 168
 MIN_RUNS = 1
 MAX_RUNS = 500
 MAX_FEATURE_VERSION_LENGTH = 64
+# Wall-time budget of one drift read, checked before each run is read. The handler shares a
+# threadpool with ingest, and the 5 s statement timeout bounds a statement, not the 500 runs.
+DRIFT_DEADLINE_SECONDS = 20.0
 
 DriftRefusalCode = Literal["no_model", "feature_version_mismatch"]
+TruncationReason = Literal["max_runs", "deadline"]
 
 
 class DriftRefusal(Exception):
@@ -117,8 +121,11 @@ class DriftResponse(DriftModel):
     """Counts of the serving model's live rows from closed runs in the window.
 
     `runs` are the runs read; `skipped_runs` closed runs in the window whose evidence could not
-    be turned into feature rows, which are in neither `runs` nor the counts. `truncated` is set
-    when more closed runs than `max_runs` were in the window: the newest were read.
+    be turned into feature rows (or that vanished before being read), which are in neither `runs`
+    nor the counts. `steps` and the counts cover completed steps only, the ones the model scores.
+    `truncated` is set when the newest closed runs were read but not all of them: `truncated_by`
+    is "max_runs" when more closed runs than `max_runs` were in the window and "deadline" when
+    the read stopped at `DRIFT_DEADLINE_SECONDS` (it wins when both apply); null otherwise.
     """
 
     feature_version: str
@@ -129,6 +136,7 @@ class DriftResponse(DriftModel):
     skipped_runs: int
     steps: int
     truncated: bool
+    truncated_by: TruncationReason | None
     features: dict[str, FeatureCounts]
 
 

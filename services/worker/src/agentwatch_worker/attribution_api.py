@@ -155,8 +155,10 @@ def get_model_status(request: Request) -> dict[str, object]:
             "served one",
         }
     },
-    description="Counts the serving model's live feature rows from runs closed in the window "
-    "(at most `max_runs`, newest closed first, read without locking runs) into the bins the "
+    description="Counts the serving model's live feature rows of completed steps (the ones it "
+    "scores) from runs closed in the window (at most `max_runs`, newest closed first, read "
+    "without locking runs, stopping at a wall-time deadline and saying so in `truncated_by`) "
+    "into the bins the "
     "caller sends: edges for a numeric feature (a value equal to an edge is in the lower bin), "
     "categories for a category one (`counts` has one more entry for unseen values). A missing "
     f"reading is counted in `missing`, never in a bin. {DRIFT_NOTE}",
