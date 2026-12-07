@@ -3926,6 +3926,12 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   914 of 914. Not verified: a bulk batch that partly fails (unit-tested only; the scripted worker cannot fail one
   user of several), dark mode and phone width of the page by eye, and the editor against a real worker with two
   admins.
+- [x] The local demo has an enterprise sign-in bypass like the admin one (2026-12-06): `e2e/demo.sh start` also
+  serves 127.0.0.1:3398, signed in as `demo.member@acme.test`, a member of Acme Research with a fixed synthetic
+  session in the scripted worker (`FIXTURE_DEV_SESSION=1` only; the tests never set it), and seeds 28 synthetic runs
+  and a declared profile (`e2e/demo-seed.ts`; made-up data, gone when the demo's worker restarts). 3198 is still the
+  admin. Checked by signing in on both ports (member lands on Home with the member sidebar, admin on Overview; the
+  member gets a 404 on `/admin/overview`) and by `e2e/auth.spec.ts` and the new controls spec passing unchanged.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

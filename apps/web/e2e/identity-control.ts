@@ -23,7 +23,10 @@ import type { AnalysisMode } from "./fixture-identity";
 
 export { SEEDED_ADMIN, SEEDED_ENTERPRISE } from "./fixture-identity";
 
-const CONTROL_URL = `http://127.0.0.1:${AUTH_FIXTURE_API_PORT}/__control`;
+// The local demo (e2e/demo.sh) seeds its own fixture worker, which is not the tests' one.
+const CONTROL_URL =
+  process.env.E2E_IDENTITY_CONTROL_URL ??
+  `http://127.0.0.1:${AUTH_FIXTURE_API_PORT}/__control`;
 
 const inviteSchema = z.object({
   token: z.string(),

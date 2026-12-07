@@ -98,6 +98,12 @@ const SESSION_LIFETIME_MS = 60 * 60 * 1000;
  */
 const DEV_SESSION = process.env.FIXTURE_DEV_SESSION === "1";
 const DEV_ADMIN_TOKEN = "aw_sess_TEST_DEV_ADMIN";
+/** The demo's enterprise member, in Acme Research, with a fixed session of its own. */
+export const DEV_MEMBER = {
+  email: "demo.member@acme.test",
+  password: "member-password-TEST-1",
+  token: "aw_sess_TEST_DEV_MEMBER",
+} as const;
 const DEV_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const AUDIT_DEFAULT_LIMIT = 50;
@@ -238,13 +244,25 @@ export function createIdentityFixture() {
       "platform_admin",
       null,
     );
-    addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
-    if (DEV_SESSION)
+    const acme = addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
+    if (DEV_SESSION) {
       sessions.set(DEV_ADMIN_TOKEN, {
         user_id: admin.user_id,
         expiresAtMs: Date.now() + DEV_SESSION_LIFETIME_MS,
         expired: false,
       });
+      const member = addUser(
+        DEV_MEMBER.email,
+        DEV_MEMBER.password,
+        "enterprise_member",
+        acme.enterprise_id,
+      );
+      sessions.set(DEV_MEMBER.token, {
+        user_id: member.user_id,
+        expiresAtMs: Date.now() + DEV_SESSION_LIFETIME_MS,
+        expired: false,
+      });
+    }
   }
   reset();
 
