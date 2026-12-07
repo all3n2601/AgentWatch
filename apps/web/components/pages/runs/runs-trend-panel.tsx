@@ -80,7 +80,7 @@ export function RunsTrendPanel({
           </>
         }
       />
-      <StackedBarsChart label="Runs per day" height={84} compact {...chart} />
+      <StackedBarsChart label="Runs per day" height={150} compact {...chart} />
       <p className="sr-only">Runs per day, oldest first. {summary}.</p>
     </GlassPanel>
   );

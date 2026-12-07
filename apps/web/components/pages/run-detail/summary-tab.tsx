@@ -4,6 +4,7 @@ import { BarsChart, StepTimeChart } from "@/components/charts/admin-charts";
 import { ChartPanel, summaryOf } from "@/components/pages/admin/chart-panel";
 import { stepStack, stepTypeShares } from "@/lib/run-step-charts";
 import { GlassPanel, PanelHeader } from "@/components/ui/glass-panel";
+import { ListTopRow } from "@/components/pages/admin/list/summary-parts";
 import { StatStrip } from "@/components/widgets/stat";
 import type { RunDetailModel } from "@/lib/run-detail";
 import { StepTiming } from "./step-timing";
@@ -12,6 +13,7 @@ function RunSummaryStrip({ model }: { model: RunDetailModel }) {
   const { totals } = model;
   return (
     <StatStrip
+      stacked
       label="Run timing summary"
       items={[
         {
@@ -59,8 +61,15 @@ function RunSummaryStrip({ model }: { model: RunDetailModel }) {
 }
 
 /** Time per step and steps by type, from the steps this run recorded. */
-function StepCharts({ model }: { model: RunDetailModel }) {
-  if (model.steps.length === 0) return null;
+function StepCharts({
+  model,
+  summary,
+}: {
+  model: RunDetailModel;
+  /** The run's figures, drawn beside the charts in one row. */
+  summary: React.ReactNode;
+}) {
+  if (model.steps.length === 0) return summary;
   const stack = stepStack(model.steps);
   const types = stepTypeShares(model.steps);
   const notes = [
@@ -72,9 +81,10 @@ function StepCharts({ model }: { model: RunDetailModel }) {
       `${stack.omitted} more timed ${stack.omitted === 1 ? "step is" : "steps are"} not drawn.`,
   ].filter(Boolean);
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    <ListTopRow chartCount={stack.labels.length > 0 ? 2 : 1} summary={summary}>
       {stack.labels.length > 0 && (
         <ChartPanel
+          compact
           id="run-step-time"
           title="Time per step"
           note={`Measured seconds each step waited in the queue and then ran, in the order the run recorded them. Queue is delay before the step started; execution is wall time, not pure useful work. ${notes.join(" ")}`}
@@ -85,11 +95,12 @@ function StepCharts({ model }: { model: RunDetailModel }) {
             labels={stack.labels}
             queue={stack.queue}
             execution={stack.execution}
-            height={Math.max(130, stack.labels.length * 26 + 56)}
+            height={Math.min(200, Math.max(130, stack.labels.length * 18 + 54))}
           />
         </ChartPanel>
       )}
       <ChartPanel
+        compact
         id="run-step-types"
         title="Steps by type"
         delay={90}
@@ -100,10 +111,10 @@ function StepCharts({ model }: { model: RunDetailModel }) {
           label="Steps by type"
           items={types}
           horizontal
-          height={Math.max(100, types.length * 30 + 24)}
+          height={Math.min(200, Math.max(110, types.length * 30 + 24))}
         />
       </ChartPanel>
-    </div>
+    </ListTopRow>
   );
 }
 
@@ -122,8 +133,7 @@ export function SummaryTab({
   const scopeNotes = [...model.notes, ...model.limitations];
   return (
     <div className="space-y-4">
-      <RunSummaryStrip model={model} />
-      <StepCharts model={model} />
+      <StepCharts model={model} summary={<RunSummaryStrip model={model} />} />
       {insightsEnabled && (
         <InsightPanel request={{ kind: "run", runId: model.runId }} />
       )}

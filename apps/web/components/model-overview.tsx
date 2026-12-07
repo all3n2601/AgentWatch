@@ -1,25 +1,15 @@
 import Link from "next/link";
 import { routes } from "@/lib/routes";
-import { CircleCheck, Database, Layers, TriangleAlert } from "lucide-react";
 import { AssistantChat } from "@/components/assistant-chat";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { AssistantRail } from "@/components/shell/assistant-rail";
 import { PageHeader } from "@/components/shell/page-header";
-import { Chip } from "@/components/ui/chip";
-import {
-  GlassPanel,
-  InsetCard,
-  PanelHeader,
-} from "@/components/ui/glass-panel";
-import { BarList } from "@/components/widgets/bar-list";
+import { ModelOverviewRail } from "@/components/pages/home/model-overview-rail";
 import { CampusLiveScene } from "@/components/widgets/campus-live-scene";
-import { DonutChart, type DonutSlice } from "@/components/widgets/donut-chart";
-import { StatCallout } from "@/components/widgets/stat";
 import { EmptyState, UnavailableState } from "@/components/widgets/state-views";
 import { campusStages, campusTraffic } from "@/lib/campus-status";
 import { formatQuantity } from "@/lib/measurement-format";
 import type { ModelOverview } from "@/lib/model-overview";
-import type { Tone } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
 export type ModelOverviewState =
@@ -27,41 +17,7 @@ export type ModelOverviewState =
   | { status: "unavailable"; reason: string }
   | { status: "no-models"; release: string };
 
-/**
- * Host telemetry at or above this share of steps reads as healthy; below it
- * the callout asks for attention. Display emphasis only, not a quality gate.
- */
-const TELEMETRY_HEALTHY_SHARE = 0.9;
-
 const count = (value: number) => formatQuantity(value, "count");
-
-function outcomeSlices(overview: ModelOverview): DonutSlice[] {
-  const { passed, failed, unrecorded } = overview.outcomes;
-  return [
-    {
-      id: "passed",
-      label: "Passed",
-      value: passed,
-      color: "var(--aw-success-solid)",
-    },
-    {
-      id: "failed",
-      label: "Failed",
-      value: failed,
-      color: "var(--aw-danger-solid)",
-    },
-    ...(unrecorded > 0
-      ? [
-          {
-            id: "unrecorded",
-            label: "Unrecorded",
-            value: unrecorded,
-            color: "var(--aw-info-solid)",
-          },
-        ]
-      : []),
-  ];
-}
 
 function ModelSwitcher({ overview }: { overview: ModelOverview }) {
   if (overview.models.length < 2) return null;
@@ -88,19 +44,13 @@ function ModelSwitcher({ overview }: { overview: ModelOverview }) {
 }
 
 function ReadyOverview({ overview }: { overview: ModelOverview }) {
-  const { outcomes, largestSlowdown } = overview;
-  const telemetryShare =
-    overview.steps === 0 ? 0 : overview.telemetryPresent / overview.steps;
-  const telemetryTone: Tone =
-    telemetryShare >= TELEMETRY_HEALTHY_SHARE ? "success" : "warning";
-  const outcomeTone: Tone = outcomes.failed > 0 ? "warning" : "success";
-
   return (
-    // In the one-screen layout the scene fills the space above the evidence
-    // panel, which overlaps its foot as in the approved design.
-    <div className="space-y-4 fit:flex fit:h-full fit:flex-col fit:space-y-0">
+    // In the one-screen layout the scene sits beside the rail of figures and charts; each fills
+    // the height (the rail scrolls inside itself) and the page does not scroll. Narrower
+    // screens stack them.
+    <div className="grid gap-4 fit:h-full fit:grid-cols-[minmax(0,1.35fr)_minmax(17rem,1fr)]">
       <CampusLiveScene
-        className="fit:flex-1 fit:pb-8"
+        className="min-w-0 fit:min-h-0"
         header={
           <PageHeader
             title={`${overview.model.name} performance across all runs`}
@@ -126,95 +76,8 @@ function ReadyOverview({ overview }: { overview: ModelOverview }) {
           cpuTool: "CPU tool",
           complete: "Complete",
         }}
-        overlay={
-          <>
-            <StatCallout
-              icon={outcomes.failed > 0 ? TriangleAlert : CircleCheck}
-              tone={outcomeTone}
-              label="Run outcomes"
-              value={
-                <>
-                  {count(outcomes.passed)} passed · {count(outcomes.failed)}{" "}
-                  failed
-                  {outcomes.unrecorded > 0 &&
-                    ` · ${count(outcomes.unrecorded)} unrecorded`}
-                </>
-              }
-            />
-            {largestSlowdown ? (
-              <StatCallout
-                icon={TriangleAlert}
-                tone="warning"
-                label="Largest observed slowdown"
-                value={`${largestSlowdown.label} ${formatQuantity(largestSlowdown.ratio, "ratio")} vs clean`}
-                detail={`Median of ${count(largestSlowdown.experiments)} experiments · not causal`}
-              />
-            ) : (
-              <StatCallout
-                icon={TriangleAlert}
-                tone="info"
-                label="Largest observed slowdown"
-                value="No clean baseline"
-              />
-            )}
-            <StatCallout
-              icon={Database}
-              tone={telemetryTone}
-              label="Host telemetry"
-              value={`${count(overview.telemetryPresent)} of ${count(overview.steps)} steps`}
-            />
-          </>
-        }
       />
-
-      <GlassPanel
-        as="section"
-        aria-labelledby="overview-evidence"
-        className="fit:z-10 fit:-mt-6 fit:shrink-0"
-      >
-        <PanelHeader
-          titleId="overview-evidence"
-          icon={Layers}
-          title="Model performance evidence"
-          description={
-            overview.runsWithoutModel > 0
-              ? `${count(overview.runsWithoutModel)} coding and CPU runs without a model are excluded.`
-              : undefined
-          }
-          actions={
-            <Chip size="sm">
-              {overview.model.id} · {count(overview.runs)} runs
-            </Chip>
-          }
-        />
-        <InsetCard className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:gap-4 lg:divide-x lg:divide-line 2xl:gap-6">
-          <div className="min-w-0 lg:pr-4 2xl:pr-6">
-            <h3 className="mb-3 text-[15px] font-semibold text-ink">
-              Call types{" "}
-              <span className="text-xs font-normal text-ink-muted">steps</span>
-            </h3>
-            <BarList label="Call types" items={overview.callTypes} />
-          </div>
-          <div className="min-w-0 lg:pr-4 2xl:pr-6">
-            <h3 className="mb-3 text-[15px] font-semibold text-ink">
-              Excess-wait labels{" "}
-              <span className="text-xs font-normal text-ink-muted">steps</span>
-            </h3>
-            <BarList label="Resource labels" items={overview.resourceLabels} />
-          </div>
-          <div>
-            <h3 className="mb-3 text-[15px] font-semibold text-ink">
-              Run outcomes
-            </h3>
-            <DonutChart
-              label="Run outcomes"
-              slices={outcomeSlices(overview)}
-              size={112}
-              legend="side"
-            />
-          </div>
-        </InsetCard>
-      </GlassPanel>
+      <ModelOverviewRail overview={overview} className="fit:min-h-0" />
     </div>
   );
 }

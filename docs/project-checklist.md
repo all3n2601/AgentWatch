@@ -3932,6 +3932,19 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   and a declared profile (`e2e/demo-seed.ts`; made-up data, gone when the demo's worker restarts). 3198 is still the
   admin. Checked by signing in on both ports (member lands on Home with the member sidebar, admin on Overview; the
   member gets a 404 on `/admin/overview`) and by `e2e/auth.spec.ts` and the new controls spec passing unchanged.
+- [x] The enterprise pages follow the admin rules (2026-12-06). Every page title and subtitle is 20.8 px and 12.5 px
+  (one rule in `app/globals.css` with fixed sizes, so it holds with and without the admin scale; measured on Home,
+  Runs, Analysis, Compare, Live, a run and Settings). The summary and its chart(s) share one row on Runs and on a run's
+  Summary tab (`StatStrip stacked` with `ListTopRow`), and the Analysis summary cards are shorter. The dataset Home
+  (the admin's "All enterprises" Home, which I had not restyled) now has the live Home's layout: the 3D campus beside
+  a rail of six figures (runs, measured steps, passed, failed, largest slowdown, host telemetry as a share of steps) and
+  the run-outcome ring, call-type and excess-wait bars, replacing the callouts over the scene and the evidence panel
+  (`lib/model-overview-rail.ts`, `components/pages/home/model-overview-rail.tsx`); a figure that cannot be computed is
+  "not measured", never zero. Verified by `tests/model-overview-rail.test.ts` (5), unit tests 919 of 919, the full
+  Playwright suite (306 of 306, F04 `test.fail()` aside) and screenshots of the dataset Home in light and dark at 1440 x 900
+  (page does not scroll). Observed once and not reproduced in nine reruns: `keyboard.spec.ts` "the skip link is the first
+  stop" failed on a cold start. Not checked by eye: the new rows at phone width, and the dataset Home with the assistant
+  collapsed.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

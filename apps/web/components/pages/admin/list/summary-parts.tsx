@@ -71,6 +71,7 @@ export function SummaryCell({
 }
 
 const ROW_COLUMNS = {
+  1: "xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]",
   2: "xl:grid-cols-[minmax(0,1.25fr)_repeat(2,minmax(0,1fr))]",
   3: "xl:grid-cols-[minmax(0,1.1fr)_repeat(3,minmax(0,1fr))]",
 } as const;
