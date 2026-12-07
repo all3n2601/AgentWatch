@@ -141,6 +141,7 @@ test("Manage opens the key's enterprise page, where revoking stays", async ({
     .getByRole("link", { name: "Manage key batch-jobs in Birch Labs" })
     .click();
   await expect(page).toHaveURL(new RegExp(`/admin/enterprises/${birchId}$`));
+  await page.getByRole("tab", { name: /SDK keys/ }).click();
   await expect(
     page.getByRole("button", { name: "Revoke key batch-jobs" }),
   ).toBeVisible();

@@ -8,6 +8,8 @@ import {
   liveTotals,
   newCluster,
   parseInvitees,
+  checkedProfileEdit,
+  profileToDraft,
   restoreDraft,
   setPath,
   slugFrom,
@@ -205,4 +207,54 @@ test("setPath copies along the path and leaves the original alone", () => {
     draft.infrastructure.clusters[0],
   );
   assert.equal(setPath(draft, "name", "X").name, "X");
+});
+
+test("a saved profile round-trips through the editable draft unchanged", () => {
+  const checked = checkedProfile(filled());
+  assert.ok(checked.ok);
+  const back = checkedProfileEdit(profileToDraft(checked.profile));
+  assert.ok(back.ok);
+  assert.deepEqual(back.profile, checked.profile);
+});
+
+test("an empty profile becomes a blank draft that is valid to save again", () => {
+  const empty = checkedProfileEdit(emptyDraft());
+  assert.ok(empty.ok);
+  const draft = profileToDraft(empty.profile);
+  assert.equal(draft.name, "");
+  assert.equal(draft.infrastructure.clusters.length, 0);
+  assert.equal(draft.limits.ssoRequired, "");
+});
+
+test("editing a profile does not require the name or slug, but still refuses bad values", () => {
+  const draft = profileToDraft(
+    (() => {
+      const checked = checkedProfile(filled());
+      assert.ok(checked.ok);
+      return checked.profile;
+    })(),
+  );
+  assert.equal(draft.name, "");
+  assert.ok(checkedProfileEdit(draft).ok);
+  draft.company.website = "ftp://nope";
+  const bad = checkedProfileEdit(draft);
+  assert.ok(!bad.ok);
+  assert.ok(bad.errors["company.website"]);
+  const text = emptyDraft();
+  text.limits.maxActiveKeys = "many";
+  const worse = checkedProfileEdit(text);
+  assert.ok(!worse.ok);
+  assert.equal(
+    worse.errors["limits.max_active_keys"],
+    "Enter a number, or leave this blank.",
+  );
+});
+
+test("a blank sso choice stays unset and yes or no map to true and false", () => {
+  const draft = emptyDraft();
+  draft.limits.ssoRequired = "no";
+  const checked = checkedProfileEdit(draft);
+  assert.ok(checked.ok);
+  assert.equal(checked.profile.limits.sso_required, false);
+  assert.equal(profileToDraft(checked.profile).limits.ssoRequired, "no");
 });

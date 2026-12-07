@@ -283,6 +283,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   // The users table has an Email column and the actions in their own column on the right.
   const users = page.getByRole("region", { name: /^Users table/ });
   await expect(users.getByRole("columnheader")).toHaveText([
+    "", // the select-all box
     "Email",
     "Status",
     "Role",
@@ -307,6 +308,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
       `${MEMBER_EMAIL} is deactivated and signed out. 1 SDK key they created was revoked.`,
     ),
   ).toBeVisible();
+  await page.getByRole("tab", { name: /SDK keys/ }).click();
   const keys = page.getByRole("region", { name: /SDK key table/ });
   await expect(keys.getByRole("row", { name: /ci-pipeline/ })).toContainText(
     "Revoked",
@@ -316,6 +318,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   );
 
   // Reactivated with no active key left, the dialog says there is nothing to revoke.
+  await page.getByRole("tab", { name: /^Users/ }).click();
   await page
     .getByRole("button", { name: `Reactivate ${MEMBER_EMAIL}` })
     .click();
@@ -342,6 +345,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   await again.context.close();
 
   await page.reload();
+  await page.getByRole("tab", { name: /^Users/ }).click();
   await page
     .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
     .click();
@@ -359,6 +363,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
       `${MEMBER_EMAIL} is deactivated and signed out. The SDK keys they created still work.`,
     ),
   ).toBeVisible();
+  await page.getByRole("tab", { name: /SDK keys/ }).click();
   await expect(keys.getByRole("row", { name: /batch-jobs/ })).toContainText(
     "Active",
   );
@@ -406,7 +411,7 @@ test("an admin sees a member's key by prefix only and can revoke it", async ({
   const member = await memberSession(browser, baseUrlOf(testInfo), request);
   await createKey(member.page, "ci-pipeline");
   await signInAsAdmin(page);
-  await page.goto(ACME_PAGE);
+  await page.goto(`${ACME_PAGE}?view=keys`);
 
   const keys = page.getByRole("region", { name: "SDK key table" });
   const row = keys.getByRole("row", { name: /ci-pipeline/ });
@@ -440,7 +445,7 @@ test("the audit log records the actions and never a token or password", async ({
   await createKey(member.page, "ci-pipeline");
   await member.context.close();
   await signInAsAdmin(page);
-  await page.goto(ACME_PAGE);
+  await page.goto(`${ACME_PAGE}?view=keys`);
   await page.getByRole("button", { name: "Revoke key ci-pipeline" }).click();
   await page
     .getByRole("dialog")
@@ -495,7 +500,7 @@ test("an enterprise page lists only that enterprise's runs", async ({
   );
   const globexRun = await registerEnterpriseRun(request, globex, 2);
 
-  await page.goto(`/admin/enterprises/${globex}`);
+  await page.goto(`/admin/enterprises/${globex}?view=runs`);
   const runs = page.getByRole("region", { name: /recent runs/i }).first();
   await expect(runs).toContainText(globexRun.slice(0, 8));
   await expect(runs).not.toContainText(acmeRun.slice(0, 8));

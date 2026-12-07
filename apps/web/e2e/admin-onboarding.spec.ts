@@ -92,9 +92,9 @@ test("an admin onboards an enterprise chapter by chapter and sees what was decla
   await expect(page.getByTestId("revealed-link")).toHaveCount(2);
   await page.getByRole("link", { name: "Open Globex Labs" }).click();
 
-  const profile = page.getByRole("region", {
-    name: "Declared profile",
-    exact: true,
+  await page.getByRole("tab", { name: "Declared profile" }).click();
+  const profile = page.getByRole("group", {
+    name: /whole declared profile/,
   });
   await expect(profile).toContainText("Declared, not measured");
   await expect(profile).toContainText(

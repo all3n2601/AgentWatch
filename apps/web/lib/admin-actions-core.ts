@@ -86,6 +86,7 @@ export type InviteState =
 type Identity = Pick<
   IdentityApi,
   | "createEnterprise"
+  | "putEnterpriseProfile"
   | "setEnterpriseStatus"
   | "setUserStatus"
   | "revokeUserSessions"
@@ -263,6 +264,52 @@ export function createAdminActions({
     };
   }
 
+  /**
+   * Saves an edited declared profile. `expectedUpdatedAt` is the time the editor read the profile
+   * (null when there was none); the worker refuses the save when someone saved a newer one in
+   * between, so an edit never silently overwrites another admin's.
+   */
+  async function saveEnterpriseProfile(
+    enterpriseId: string,
+    profileInput: unknown,
+    expectedUpdatedAt: string | null,
+  ): Promise<AdminResult> {
+    const denied = await refusal();
+    if (denied) return { status: "error", message: denied };
+    if (!isUuid(enterpriseId)) return { status: "error", message: NOT_FOUND };
+    if (
+      expectedUpdatedAt !== null &&
+      (typeof expectedUpdatedAt !== "string" ||
+        Number.isNaN(Date.parse(expectedUpdatedAt)))
+    )
+      return {
+        status: "error",
+        message: "The editor lost track of the saved profile. Reopen it.",
+      };
+    const profile = enterpriseProfileSchema.safeParse(profileInput);
+    if (!profile.success)
+      return {
+        status: "error",
+        message:
+          "The profile has a value that cannot be saved. Check the fields.",
+      };
+    const result = await identity.putEnterpriseProfile(
+      enterpriseId,
+      profile.data,
+      expectedUpdatedAt,
+    );
+    if (!result.ok)
+      return {
+        status: "error",
+        message:
+          result.kind === "conflict"
+            ? "Someone saved this profile after you opened it. Close the editor and open it again to see their version."
+            : failureText(result),
+      };
+    refresh();
+    return { status: "ok", message: "The declared profile was saved." };
+  }
+
   async function setEnterpriseStatus(
     enterpriseId: string,
     status: EnterpriseStatus,
@@ -416,6 +463,7 @@ export function createAdminActions({
 
   return {
     createEnterpriseWithProfile,
+    saveEnterpriseProfile,
     setEnterpriseStatus,
     setUserStatus,
     revokeUserSessions,

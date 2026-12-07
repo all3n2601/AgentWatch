@@ -57,29 +57,41 @@ const GPU_MODELS = [
   "T4",
 ];
 
-export function CompanyChapter({ draft, set, errors }: ChapterProps) {
+export function CompanyChapter({
+  draft,
+  set,
+  errors,
+  hideIdentity = false,
+}: ChapterProps & {
+  /** Leave out the name and slug, which belong to the enterprise and are not part of its profile. */
+  hideIdentity?: boolean;
+}) {
   const { company } = draft;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <TextField
-        label="Enterprise name"
-        optional={false}
-        value={draft.name}
-        onChange={(value) => set("name", value)}
-        error={errors.name}
-        placeholder="Acme Research"
-        maxLength={160}
-      />
-      <TextField
-        label="Slug"
-        optional={false}
-        value={draft.slug}
-        onChange={(value) => set("slug", value.toLowerCase())}
-        error={errors.slug}
-        placeholder="acme-research"
-        hint="Short and unique; used in URLs and filters. Lowercase letters, digits and hyphens."
-        maxLength={80}
-      />
+      {!hideIdentity && (
+        <>
+          <TextField
+            label="Enterprise name"
+            optional={false}
+            value={draft.name}
+            onChange={(value) => set("name", value)}
+            error={errors.name}
+            placeholder="Acme Research"
+            maxLength={160}
+          />
+          <TextField
+            label="Slug"
+            optional={false}
+            value={draft.slug}
+            onChange={(value) => set("slug", value.toLowerCase())}
+            error={errors.slug}
+            placeholder="acme-research"
+            hint="Short and unique; used in URLs and filters. Lowercase letters, digits and hyphens."
+            maxLength={80}
+          />
+        </>
+      )}
       <TextField
         label="Legal name"
         value={company.legalName}
@@ -195,7 +207,15 @@ function PersonFields({
   );
 }
 
-export function PeopleChapter({ draft, set, errors }: ChapterProps) {
+export function PeopleChapter({
+  draft,
+  set,
+  errors,
+  hideInvitees = false,
+}: ChapterProps & {
+  /** Leave out the invitee list; an existing enterprise invites people from its own form. */
+  hideInvitees?: boolean;
+}) {
   const { people } = draft;
   const invitees = parseInvitees(draft.invitees);
   return (
@@ -235,18 +255,20 @@ export function PeopleChapter({ draft, set, errors }: ChapterProps) {
           channel
         />
       </div>
-      <TextAreaField
-        label="People to invite"
-        value={draft.invitees}
-        onChange={(value) => set("invitees", value)}
-        error={errors.invitees}
-        placeholder={"ada@acme.example\nbo@acme.example"}
-        hint={
-          invitees.emails.length === 0
-            ? `Email addresses separated by commas or lines, up to ${MAX_INVITEES}. Each becomes a member once they accept; you get one link per person after the enterprise is created.`
-            : `${invitees.emails.length} ${invitees.emails.length === 1 ? "person" : "people"} will get an invite link.`
-        }
-      />
+      {!hideInvitees && (
+        <TextAreaField
+          label="People to invite"
+          value={draft.invitees}
+          onChange={(value) => set("invitees", value)}
+          error={errors.invitees}
+          placeholder={"ada@acme.example\nbo@acme.example"}
+          hint={
+            invitees.emails.length === 0
+              ? `Email addresses separated by commas or lines, up to ${MAX_INVITEES}. Each becomes a member once they accept; you get one link per person after the enterprise is created.`
+              : `${invitees.emails.length} ${invitees.emails.length === 1 ? "person" : "people"} will get an invite link.`
+          }
+        />
+      )}
     </div>
   );
 }

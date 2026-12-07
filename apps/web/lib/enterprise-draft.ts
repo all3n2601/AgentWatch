@@ -263,6 +263,101 @@ export function draftToProfile(draft: Draft): unknown {
   };
 }
 
+/**
+ * A saved profile as the editable draft: every provided value as the text an admin would type,
+ * every missing one blank. It is the inverse of `draftToProfile` for a valid profile, so saving
+ * an edit that changes nothing sends the same profile back. The name and slug are not part of a
+ * profile and stay blank.
+ */
+export function profileToDraft(profile: EnterpriseProfile): Draft {
+  const draft = emptyDraft();
+  const text = (value: string | number | undefined) =>
+    value === undefined ? "" : String(value);
+  const personOfProfile = (
+    value: { name: string; email: string } | undefined,
+  ): PersonDraft => ({ name: value?.name ?? "", email: value?.email ?? "" });
+  const { company, people, infrastructure, workloads, limits } = profile;
+  draft.company = {
+    legalName: text(company.legal_name),
+    industry: text(company.industry),
+    sizeBand: text(company.size_band),
+    website: text(company.website),
+    country: text(company.country),
+    timeZone: text(company.time_zone),
+    tier: text(company.tier),
+    contractStart: text(company.contract_start),
+  };
+  draft.people = {
+    primaryAdmin: personOfProfile(people.primary_admin),
+    technicalOwner: personOfProfile(people.technical_owner),
+    billingContact: personOfProfile(people.billing_contact),
+    escalation: {
+      ...personOfProfile(people.escalation),
+      channel: text(people.escalation?.channel),
+    },
+  };
+  draft.infrastructure = {
+    deploymentModel: text(infrastructure.deployment_model),
+    providers: infrastructure.providers.join(", "),
+    regions: infrastructure.regions.join(", "),
+    orchestrator: text(infrastructure.orchestrator),
+    clusters: infrastructure.clusters.map((cluster) => ({
+      ...newCluster(),
+      name: cluster.name,
+      site: text(cluster.site),
+      nodeCount: text(cluster.node_count),
+      gpuModel: text(cluster.gpu_model),
+      gpusPerNode: text(cluster.gpus_per_node),
+      vramGb: text(cluster.vram_gb_per_gpu),
+      cpuCores: text(cluster.cpu_cores_per_node),
+      ramGb: text(cluster.ram_gb_per_node),
+      interconnect: text(cluster.interconnect),
+      storageTb: text(cluster.storage_tb),
+    })),
+  };
+  draft.workloads = {
+    frameworks: workloads.frameworks.join(", "),
+    kinds: [...workloads.kinds],
+    expectedRunsPerDay: text(workloads.expected_runs_per_day),
+    peakConcurrentRuns: text(workloads.peak_concurrent_runs),
+    modelsServed: workloads.models_served.join(", "),
+  };
+  draft.limits = {
+    maxActiveKeys: text(limits.max_active_keys),
+    dataRetentionDays: text(limits.data_retention_days),
+    defaultSamplingIntervalSeconds: text(
+      limits.default_sampling_interval_seconds,
+    ),
+    runQuotaPerDay: text(limits.run_quota_per_day),
+    gpuHourBudgetPerMonth: text(limits.gpu_hour_budget_per_month),
+    dataResidencyRegion: text(limits.data_residency_region),
+    ssoRequired:
+      limits.sso_required === undefined
+        ? ""
+        : limits.sso_required
+          ? "yes"
+          : "no",
+  };
+  return draft;
+}
+
+/**
+ * The problems with a draft that edits an existing profile. The name and slug belong to the
+ * enterprise and are not edited here, so unlike `checkedProfile` they are not required.
+ */
+export function checkedProfileEdit(
+  draft: Draft,
+): { ok: true; profile: EnterpriseProfile } | { ok: false; errors: Errors } {
+  const parsed = enterpriseProfileSchema.safeParse(draftToProfile(draft));
+  if (parsed.success) return { ok: true, profile: parsed.data };
+  const errors: Errors = {};
+  for (const issue of parsed.error.issues)
+    errors[issue.path.join(".")] ??= friendly(
+      issue as Parameters<typeof friendly>[0],
+    );
+  return { ok: false, errors };
+}
+
 /** Field errors keyed by path ("company.website", "infrastructure.clusters.0.node_count"). */
 export type Errors = Record<string, string>;
 

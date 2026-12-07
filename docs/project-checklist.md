@@ -3785,7 +3785,7 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   Verified: worker `pytest` against a disposable PostgreSQL (`services/worker/tests/test_enterprise_profile.py`,
   the migration list, the contract export and body caps; 1,169 passed, 2 skipped), `ruff check`, web unit tests
   (`enterprise-draft`, `enterprise-profile-view`, the create action) and the new `e2e/admin-onboarding.spec.ts`.
-- [ ] Not built: editing a saved profile from the enterprise page (the route exists), enforcing any limit
+- [ ] Not built: enforcing any limit
   in the worker, and reading GPU inventory from customer systems.
 - [x] The two Health halves fit the window and the admin pages are smaller (2026-12-06). On a screen that
   fits the page to the window, no Health tab scrolls the page: panels scroll inside themselves (each scroller
@@ -3907,6 +3907,25 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   the bars line up) and by 82 of 82 `e2e/admin-analysis.spec.ts`, `e2e/auth-layout.spec.ts`,
   `e2e/a11y.spec.ts`, `e2e/responsive.spec.ts` and `e2e/keyboard.spec.ts` checks. Not checked: the tab at
   390 px by eye (the grid scrolls sideways inside its labelled region there, and the layout specs pass).
+- [x] The enterprise page is redesigned and has advanced controls (2026-12-06). Header with a copy-ID chip,
+  one row of figures (status with Suspend or Reactivate, runs, users, active keys, declared GPUs), tabs for
+  Users, SDK keys, Recent runs and the whole Declared profile, and a side column with a short declared
+  profile and the invite form. On a screen at least 1280 x 760 px the page does not scroll; the lists scroll
+  inside their tab. New controls: search and Active / Deactivated and Active / Revoked filters on the users and
+  keys; tick rows and Deactivate, Reactivate or Revoke them together (one after another, a failure is named and
+  never stops the rest, `lib/bulk-run.ts`); and **Edit profile**, a drawer with the new-enterprise chapters that
+  saves through the existing `PUT /v1/admin/enterprises/{id}/profile` with the time the editor read it, so a save
+  over another admin's newer one is refused and says so (`saveEnterpriseProfileAction`, `profileToDraft`,
+  `checkedProfileEdit`). A profile that cannot be read cannot be edited. The profile stays declared, not measured,
+  and its limits are still not enforced. Verified by `tests/bulk-run.test.ts` (4), new cases in
+  `tests/enterprise-draft.test.ts` and `tests/admin-actions.test.ts`, the new `e2e/admin-enterprise-controls.spec.ts`
+  (6: search and filters, bulk deactivate and reactivate, bulk revoke, add and edit with validation, the stale-save
+  refusal, no page scroll at 1440 x 900, and an accessibility scan with the bulk bar and the editor open), the
+  specs updated for the tabs, and the full Playwright suite (306 of 306; the one `✘` is the declared F04
+  `test.fail()`). The scan also found "optional" tags at contrast 4.45; they now use the muted ink. Unit tests
+  914 of 914. Not verified: a bulk batch that partly fails (unit-tested only; the scripted worker cannot fail one
+  user of several), dark mode and phone width of the page by eye, and the editor against a real worker with two
+  admins.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

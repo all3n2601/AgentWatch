@@ -41,7 +41,7 @@ function Field({
       <label htmlFor={id} className="block text-sm font-medium text-ink">
         {label}
         {optional && (
-          <span className="ml-1.5 text-xs font-normal text-ink-subtle">
+          <span className="ml-1.5 text-xs font-normal text-ink-muted">
             optional
           </span>
         )}
@@ -229,7 +229,7 @@ export function ChoiceChips({
     <div role="group" aria-labelledby={id} className="space-y-1.5">
       <p id={id} className="text-sm font-medium text-ink">
         {label}
-        <span className="ml-1.5 text-xs font-normal text-ink-subtle">
+        <span className="ml-1.5 text-xs font-normal text-ink-muted">
           optional
         </span>
       </p>

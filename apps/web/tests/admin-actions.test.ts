@@ -57,6 +57,7 @@ const grant = {
 type Identity = Pick<
   IdentityApi,
   | "createEnterprise"
+  | "putEnterpriseProfile"
   | "setEnterpriseStatus"
   | "setUserStatus"
   | "revokeUserSessions"
@@ -89,6 +90,10 @@ function harness({
     createEnterprise: record("createEnterprise", {
       ok: true,
       data: enterprise("active"),
+    }),
+    putEnterpriseProfile: record("putEnterpriseProfile", {
+      ok: true,
+      data: { profile: EMPTY_PROFILE },
     }),
     setEnterpriseStatus: record("setEnterpriseStatus", {
       ok: true,
@@ -164,6 +169,8 @@ function everyAction(actions: ReturnType<typeof harness>["actions"]) {
   return {
     createEnterpriseWithProfile: () =>
       actions.createEnterpriseWithProfile(newEnterprise()),
+    saveEnterpriseProfile: () =>
+      actions.saveEnterpriseProfile(ENTERPRISE_ID, EMPTY_PROFILE, null),
     setEnterpriseStatus: () =>
       actions.setEnterpriseStatus(ENTERPRISE_ID, "suspended"),
     setUserStatus: () => actions.setUserStatus(USER_ID, "deactivated"),
@@ -671,4 +678,71 @@ test("signing a user out everywhere reports the sessions ended and keeps the pag
   const missing = await failed.actions.revokeUserSessions(USER_ID);
   assert.equal(missing.status, "error");
   assert.match(missing.message, /no longer exists/);
+});
+
+test("saving a profile sends the validated profile with the time it was read, then refreshes", async () => {
+  const { actions, calls, refreshes } = harness();
+  const result = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "2026-12-05T08:00:00Z",
+  );
+  assert.equal(result.status, "ok");
+  assert.deepEqual(calls[0], {
+    method: "putEnterpriseProfile",
+    args: [ENTERPRISE_ID, EMPTY_PROFILE, "2026-12-05T08:00:00Z"],
+  });
+  assert.equal(refreshes.length, 1);
+});
+
+test("a profile that fails validation, a bad id or a bad timestamp never reaches the worker", async () => {
+  const { actions, calls, refreshes } = harness();
+  const invalid = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    { ...EMPTY_PROFILE, limits: { max_active_keys: 0 } },
+    null,
+  );
+  assert.equal(invalid.status, "error");
+  const badId = await actions.saveEnterpriseProfile(
+    "nope",
+    EMPTY_PROFILE,
+    null,
+  );
+  assert.equal(badId.status, "error");
+  const badStamp = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "yesterday",
+  );
+  assert.equal(badStamp.status, "error");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(refreshes, []);
+});
+
+test("saving over a newer profile says so and does not refresh, and other failures use the usual wording", async () => {
+  const stale = harness({
+    identity: {
+      putEnterpriseProfile: failure("conflict", "profile was changed"),
+    },
+  });
+  const conflict = await stale.actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "2026-12-05T08:00:00Z",
+  );
+  assert.equal(conflict.status, "error");
+  assert.match(
+    conflict.message,
+    /Someone saved this profile after you opened it/,
+  );
+  assert.deepEqual(stale.refreshes, []);
+  const down = harness({
+    identity: { putEnterpriseProfile: failure("unavailable", "x") },
+  });
+  const outage = await down.actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    null,
+  );
+  assert.match(outage.message, /unavailable right now/);
 });

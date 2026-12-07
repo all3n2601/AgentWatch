@@ -37,6 +37,18 @@ export async function createEnterpriseWithProfileAction(input: {
   return actions().createEnterpriseWithProfile(input);
 }
 
+export async function saveEnterpriseProfileAction(
+  enterpriseId: string,
+  profile: unknown,
+  expectedUpdatedAt: string | null,
+): Promise<AdminResult> {
+  return actions().saveEnterpriseProfile(
+    enterpriseId,
+    profile,
+    expectedUpdatedAt,
+  );
+}
+
 export async function setEnterpriseStatusAction(
   enterpriseId: string,
   status: EnterpriseStatus,
