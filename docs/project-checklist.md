@@ -1897,9 +1897,9 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `attribution-candidate` version to a new `agentwatch-worker-candidate` service (candidate lane,
   served not promoted, own database and secrets); `deploy/cloudbuild/verify_model.py` and
   `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
-  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 140 unit tests with a stubbed `gcloud` and
-  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 140 passed) and `actionlint` v1.7.12
-  on the workflow (clean). **Not verified:** the workflow has not run on GitHub; neither lane has
+  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 143 unit tests with a stubbed `gcloud` and
+  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 143 passed) and `actionlint` v1.7.12
+  on the workflow (clean). **Not verified:** the workflow ran once on GitHub (2026-12-07, below) and failed before any deploy; neither lane has
   run against Cloud Run; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
   binding, `GCP_DEPLOY_SERVICE_ACCOUNT`, the candidate database and its secret, both service-token
   secrets in Secret Manager and GitHub); its permissions were checked with the read-only IAM policy
@@ -1921,6 +1921,16 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   choices). The calibration check is a consistency check against the same registry version, not an
   independent pin. Open: the owner's setup, the first live runs (dry-run candidate, then
   candidate), a real champion, and a measured deploy duration.
+  2026-12-07 first live run (`lane=candidate`, `dry_run=false`, Actions run 47772165157): failed in
+  `gcloud builds submit` with "forbidden from accessing the bucket [agentwatch-512815_cloudbuild]".
+  Cause (read from the gcloud source): without `--gcs-source-staging-dir`, gcloud also calls
+  `buckets.list` on the project to prove it owns the default bucket, and the deploy account has only
+  bucket-level grants (the IAM troubleshooter had shown the object and bucket-get permissions
+  granted). The driver now passes `--gcs-source-staging-dir=gs://<project>_cloudbuild/source` and
+  `--suppress-logs` (regression tests in `deploy/model-deploy/tests/test_run.py`; 143 passed after
+  the change, 3 of them new and failing before it). The fix has not been run against GCP: the
+  candidate lane remains **unverified end to end** until a run passes, and later steps (deploy,
+  tagged-URL check, traffic shift) have not been reached live.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.

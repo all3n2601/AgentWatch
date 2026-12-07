@@ -103,7 +103,9 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 140 unit tests with
+**Status.** Nothing here has run against Cloud Run. The first live candidate run on GitHub
+(2026-12-07, run 47772165157) failed at `builds submit`, before any deploy; see Role choices below
+for the cause and fix, which has not yet been re-run. The driver has 143 unit tests with
 a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
 [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
 **no `attribution-champion` package** (no model has ever been eligible), so the production lane
@@ -282,9 +284,15 @@ Role choices, and what is not verified:
 - `roles/cloudbuild.builds.editor` submits the build. The IAM policy troubleshooter (2026-12-07,
   read-only, no build started) showed the account also lacked `serviceusage.services.use` and write
   access to the Cloud Build staging bucket, so step 1 grants `roles/serviceusage.serviceUsageConsumer`
-  and object admin plus legacy bucket reader on `gs://<project>_cloudbuild` only. Reading build logs
-  (not needed with `logging: CLOUD_LOGGING_ONLY`) and Service Account User on the Cloud Build
-  account have **not** been verified; add what the first live run reports missing.
+  and object admin plus legacy bucket reader on `gs://<project>_cloudbuild` only. The driver passes
+  an explicit `--gcs-source-staging-dir=gs://<project>_cloudbuild/source` (and `--suppress-logs`)
+  because without it `gcloud builds submit` also runs a project-wide `buckets.list` to prove the
+  default staging bucket belongs to the project, which the account does not have; with the explicit
+  directory the bucket-only grants are enough and `storage.buckets.list` is **not** needed. This was
+  found by the first live run on 2026-12-07 (run 47772165157), not by reasoning, and the fix has not
+  yet been confirmed by a passing run. Reading build logs (not needed with
+  `logging: CLOUD_LOGGING_ONLY`) and Service Account User on the Cloud Build account have **not**
+  been verified; add what the next live run reports missing.
 - Artifact Registry reader on the models repository is what lists and downloads versions. Writer on
   the images repository was specified but the driver never pushes an image (Cloud Build does), so it
   may be unnecessary (unverified).
