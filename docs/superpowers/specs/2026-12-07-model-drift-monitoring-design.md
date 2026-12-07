@@ -1,6 +1,6 @@
 # Model input-drift and decay monitoring (design)
 
-Date: 2026-12-07. Status: draft for the owner's approval. Second of three tasks; see
+Date: 2026-12-07. Status: approved by the owner on 2026-12-07, including the proposed thresholds and the synthetic-traffic demo. Second of three tasks; see
 [the deploy design's sequencing](2026-12-07-automated-model-deploy-design.md#sequencing). Task 3
 (the retraining trigger) consumes what this task produces and is not built here.
 
