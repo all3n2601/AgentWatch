@@ -23,6 +23,7 @@ import binascii
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,12 @@ COMMAND_TIMEOUT_SECONDS = 300.0
 BUILD_TIMEOUT_SECONDS = 1800.0
 CHECK_TIMEOUT_SECONDS = 60.0  # the first request may wait for a cold start and the migration
 ERROR_TEXT_LIMIT = 500
+# Cloud Run rejects a tag when the service name plus the tag exceeds this, which also keeps the
+# tagged hostname label under DNS's 63 characters. `agentwatch-worker-candidate` (27) plus `v-` and
+# 12 hex digits (14) is 41; a longer tag would fail the deploy after a full build.
+MAX_SERVICE_AND_TAG_CHARACTERS = 46
+TAG_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
+LABEL_VALUE_PATTERN = re.compile(r"[a-z0-9_-]{0,63}")  # a Cloud Run label value
 SHA256_HEX_DIGITS = 64
 
 
@@ -129,7 +136,13 @@ def gcloud_runner(command: Sequence[str]) -> str:
 
 
 def _is_missing(error: GcloudError, *markers: str) -> bool:
-    return any(marker in str(error) for marker in markers)
+    """Whether gcloud's message names a missing resource.
+
+    gcloud prints `<status>: <message>` for an API error, where the status is the API's own
+    ("NOT_FOUND") or the HTTP reason ("Not Found"), so the match ignores case.
+    """
+    text = str(error).lower()
+    return any(marker.lower() in text for marker in markers)
 
 
 def _json_value(text: str, what: str, kind: type) -> object:
@@ -164,13 +177,37 @@ def _registry_args(gcp: Gcp, lane: Lane) -> list[str]:
     ]
 
 
+def confirm_model_repository(gcp: Gcp, missing_package: str) -> None:
+    """Fail unless the model repository exists, so a missing package is not a misconfiguration."""
+    try:
+        gcp.runner(
+            [
+                "gcloud",
+                "artifacts",
+                "repositories",
+                "describe",
+                MODEL_REPOSITORY,
+                f"--location={gcp.region}",
+                f"--project={gcp.project}",
+                "--format=json",
+            ]
+        )
+    except GcloudError as error:
+        raise DeployError(
+            f"{missing_package} was not found and the {MODEL_REPOSITORY} repository could not be "
+            f"confirmed in {gcp.project}/{gcp.region}; check GCP_PROJECT_ID, GCP_LOCATION and "
+            f"the repository name: {error}"
+        ) from error
+
+
 def list_registry_versions(gcp: Gcp, lane: Lane) -> list[RegistryVersion]:
-    """The lane's package versions; a package that does not exist yet has none."""
+    """The lane's package versions; a package missing from an existing repository has none."""
     command = ["gcloud", "artifacts", "versions", "list", *_registry_args(gcp, lane)]
     try:
         output = gcp.runner([*command, "--format=json"])
     except GcloudError as error:
-        if _is_missing(error, "NOT_FOUND"):
+        if _is_missing(error, "NOT_FOUND", "not found"):
+            confirm_model_repository(gcp, PACKAGES[lane])
             return []
         raise
     rows = _json_value(output, "the registry version list", list)
@@ -198,7 +235,7 @@ def describe_service(gcp: Gcp, service: str) -> dict | None:
     try:
         output = gcp.runner(command)
     except GcloudError as error:
-        if _is_missing(error, "NOT_FOUND", "Cannot find service"):
+        if _is_missing(error, "NOT_FOUND", "not found", "Cannot find service"):
             return None
         raise
     return _json_value(output, "the service description", dict)
@@ -354,17 +391,50 @@ def build_image(gcp: Gcp, lane: Lane, version: str, sha256: str) -> str:
     return f"{image}:{build_id}"
 
 
-def deploy_revision(
-    gcp: Gcp, lane: Lane, version: str, image: str, tag: str, pinned: bool, run_id: str
-) -> None:
-    """Deploy a revision that takes no traffic and is reachable at its tag."""
-    deployment = LANE_DEPLOYMENTS[lane]
-    labels = {
+def revision_tag(version: str) -> str:
+    return f"v-{version.removeprefix('m-')}"
+
+
+def revision_labels(lane: Lane, version: str, pinned: bool, run_id: str) -> dict[str, str]:
+    return {
         "model-package": PACKAGES[lane],
         "model-version": version,
         "deploy-run": run_id or "local",
         "pinned": "true" if pinned else "false",
     }
+
+
+def validate_revision_names(service: str, tag: str, labels: Mapping[str, str]) -> None:
+    """Reject a tag or label Cloud Run would refuse, before a long build is spent on it."""
+    if not TAG_PATTERN.fullmatch(tag) or len(service) + len(tag) > MAX_SERVICE_AND_TAG_CHARACTERS:
+        raise DeployError(
+            f"revision tag {tag!r} is not usable with service {service}: it must be lowercase "
+            f"letters, digits and hyphens, and service plus tag at most "
+            f"{MAX_SERVICE_AND_TAG_CHARACTERS} characters"
+        )
+    for key, value in labels.items():
+        if not LABEL_VALUE_PATTERN.fullmatch(value):
+            raise DeployError(
+                f"label {key}={value!r} is not a valid Cloud Run label value: use at most 63 "
+                "lowercase letters, digits, hyphens and underscores"
+            )
+
+
+def deploy_revision(
+    gcp: Gcp,
+    lane: Lane,
+    image: str,
+    tag: str,
+    labels: Mapping[str, str],
+    *,
+    creating_service: bool,
+) -> None:
+    """Deploy a revision reachable at its tag.
+
+    It takes no traffic, except when the service is being created: gcloud refuses `--no-traffic`
+    for a new service, so that first revision serves before its check.
+    """
+    deployment = LANE_DEPLOYMENTS[lane]
     secrets = {
         "DATABASE_URL": deployment.database_secret,
         "AGENTWATCH_SERVICE_TOKEN": deployment.token_secret,
@@ -395,7 +465,7 @@ def deploy_revision(
             "--min-instances=0",
             "--max-instances=2",
             "--allow-unauthenticated",
-            "--no-traffic",
+            *([] if creating_service else ["--no-traffic"]),
             f"--tag={tag}",
         ]
     )
@@ -432,10 +502,15 @@ def _deploy(
     env: Mapping[str, str],
     decision: Decision,
     previous: str | None,
+    *,
+    creating_service: bool,
 ) -> Result:
     deployment = LANE_DEPLOYMENTS[lane]
     version = str(decision.version)
     token = env[CHECK_TOKEN_ENV]
+    tag = revision_tag(version)
+    labels = revision_labels(lane, version, decision.pin, env.get("GITHUB_RUN_ID", ""))
+    validate_revision_names(deployment.service, tag, labels)
     with tempfile.TemporaryDirectory() as workdir:
         registration = _json_value(
             _download(gcp, lane, version, "registration.json", Path(workdir)).read_text(
@@ -446,10 +521,15 @@ def _deploy(
         )
         expected = expected_from_registration(registration, lane)  # ValueError: nothing is built
         sha256, notes = calibration_sha256(gcp, lane, version, Path(workdir))
+    if creating_service:
+        created_note = (
+            f"{deployment.service} did not exist, so this deploy created it: gcloud cannot hold "
+            "traffic back for a new service, and the first revision served before its check."
+        )
+        notes = (*notes, created_note)
 
     image = build_image(gcp, lane, version, sha256)
-    tag = f"check-{version}"
-    deploy_revision(gcp, lane, version, image, tag, decision.pin, env.get("GITHUB_RUN_ID", ""))
+    deploy_revision(gcp, lane, image, tag, labels, creating_service=creating_service)
     service = describe_service(gcp, deployment.service)
     if service is None:
         raise DeployError(f"{deployment.service} does not exist after its deploy")
@@ -457,7 +537,11 @@ def _deploy(
 
     problems = check_model_status(fetch, tagged_url, token, expected, CHECK_TIMEOUT_SECONDS)
     if problems:
-        reason = f"the tagged revision failed its model check; traffic was not moved: {'; '.join(problems)}"
+        failure = f"the tagged revision failed its model check: {'; '.join(problems)}"
+        if creating_service:
+            reason = f"{failure}; it is the new service's first revision, so it already takes traffic and there is no previous revision to roll back to"
+        else:
+            reason = f"{failure}; traffic was not moved"
         return Result("failed", lane, version, reason, notes)
 
     shift_traffic(gcp, deployment.service, "--to-latest")
@@ -500,7 +584,8 @@ def _run(
     versions = list_registry_versions(gcp, lane)
     # What serves is the revision taking traffic: a no-traffic deploy changes the service's own
     # labels at once, so after a failed check they would claim a version that never served.
-    live_revision = serving_revision(describe_service(gcp, deployment.service))
+    service = describe_service(gcp, deployment.service)
+    live_revision = serving_revision(service)
     serving = (
         serving_state(describe_revision(gcp, live_revision))
         if live_revision
@@ -509,13 +594,22 @@ def _run(
     decision = decide(lane, versions, serving, requested, unpin, manual)
     if decision.action == "skip":
         return Result("skipped", lane, decision.version, decision.reason)
+    if service is None and lane == "production":
+        reason = (
+            f"{deployment.service} does not exist; the production lane never creates its service "
+            "because a first deploy cannot hold traffic back until the check passes. Create it "
+            "from docs/cloud-run-deployment.md first"
+        )
+        return Result("failed", lane, decision.version, reason)
     if dry_run:
         reason = f"dry run, nothing changed; would deploy {decision.version}: {decision.reason}"
         return Result("skipped", lane, decision.version, reason)
     if not env.get(CHECK_TOKEN_ENV):
         return Result("failed", lane, decision.version, f"{CHECK_TOKEN_ENV} is not set")
     try:
-        return _deploy(gcp, lane, fetch, env, decision, live_revision)
+        return _deploy(
+            gcp, lane, fetch, env, decision, live_revision, creating_service=service is None
+        )
     except EXPECTED_FAILURES as error:
         return Result("failed", lane, decision.version, str(error))
 

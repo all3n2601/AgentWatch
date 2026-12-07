@@ -32,6 +32,12 @@ ENV = {
     "RUN_URL": "https://github.example.test/runs/42",
     "GITHUB_RUN_ID": "42",
 }
+# gcloud prints `<status>: <message>` for an API error (api_lib/util/exceptions.py): the API's
+# status, or the HTTP reason when the response has one.
+NOT_FOUND = (
+    "artifacts versions failed (exit 1): ERROR: (gcloud.artifacts.versions.list) "
+    "{status}: Requested entity was not found."
+)
 MUTATING = ("builds submit", "run deploy", "run services update-traffic")
 
 OLD = {"name": "m-aaaaaaaaaaaa", "created": "2026-12-01T10:00:00Z"}
@@ -90,6 +96,7 @@ class FakeGcloud:
                 raise GcloudError(message)
         handler = {
             "artifacts versions list": self.list_versions,
+            "artifacts repositories describe": lambda _: "{}",
             "artifacts files list": self.list_files,
             "artifacts generic download": self.download,
             "run services describe": self.describe,
@@ -163,6 +170,11 @@ class FakeGcloud:
 
     def deploy(self, command: Sequence[str]) -> str:
         service_name = command[3]
+        if self.service is None and "--no-traffic" in command:
+            raise GcloudError(
+                "run deploy failed (exit 1): ERROR: (gcloud.run.deploy) --no-traffic not "
+                "supported when creating a new service."
+            )
         labels = dict(pair.split("=") for pair in self.flag(command, "--labels").split(","))
         tag = self.flag(command, "--tag")
         previous = [
@@ -273,15 +285,33 @@ def deploy_command(gcloud: FakeGcloud) -> list[str]:
     return next(command for command in gcloud.commands if command[1:3] == ["run", "deploy"])
 
 
-def test_no_champion_package_skips_and_makes_no_change() -> None:
-    gcloud = FakeGcloud(
-        "production", fail={"artifacts versions": "NOT_FOUND: Package attribution-champion"}
-    )
+@pytest.mark.parametrize("status", ["NOT_FOUND", "Not Found"])
+def test_no_champion_package_skips_and_makes_no_change(status: str) -> None:
+    gcloud = FakeGcloud("production", fail={"artifacts versions": NOT_FOUND.format(status=status)})
     result, fetch = drive("production", gcloud)
     assert result.outcome == "skipped"
     assert "no champion" in result.reason
     assert gcloud.mutations() == []
     assert fetch.calls == []
+    # The skip is only trusted once the repository itself is known to exist.
+    assert gcloud.events[:2] == ["artifacts versions list", "artifacts repositories describe"]
+
+
+def test_missing_package_in_a_missing_repository_fails_instead_of_skipping() -> None:
+    gcloud = FakeGcloud(
+        "production",
+        fail={
+            "artifacts versions": NOT_FOUND.format(status="NOT_FOUND"),
+            "artifacts repositories": "NOT_FOUND: Requested entity was not found.",
+        },
+    )
+    result, _ = drive("production", gcloud)
+
+    assert result.outcome == "failed"
+    assert "agentwatch-models" in result.reason
+    assert "GCP_LOCATION" in result.reason
+    assert gcloud.mutations() == []
+    assert not any("no champion" in note for note in result.notes)
 
 
 def test_candidate_happy_path_builds_deploys_no_traffic_checks_then_shifts() -> None:
@@ -290,7 +320,7 @@ def test_candidate_happy_path_builds_deploys_no_traffic_checks_then_shifts() -> 
 
     assert (result.outcome, result.lane, result.version) == ("deployed", "candidate", NEW["name"])
     assert gcloud.mutations() == ["builds submit", "run deploy", "run services update-traffic"]
-    tagged = "https://check-m-bbbbbbbbbbbb---agentwatch-worker-candidate-abc.a.run.app"
+    tagged = "https://v-bbbbbbbbbbbb---agentwatch-worker-candidate-abc.a.run.app"
     service = "https://agentwatch-worker-candidate-abc.a.run.app"
     # Order: build, deploy without traffic, check the tagged URL, shift, check the service URL.
     assert [event for event in gcloud.events if event != "artifacts generic download"] == [
@@ -325,7 +355,7 @@ def test_candidate_happy_path_builds_deploys_no_traffic_checks_then_shifts() -> 
     deploy = deploy_command(gcloud)
     assert deploy[3] == "agentwatch-worker-candidate"
     assert "--no-traffic" in deploy
-    assert gcloud.flag(deploy, "--tag") == "check-m-bbbbbbbbbbbb"
+    assert gcloud.flag(deploy, "--tag") == "v-bbbbbbbbbbbb"
     assert gcloud.flag(deploy, "--image") == (
         f"{REGION}-docker.pkg.dev/{PROJECT}/agentwatch-images/worker-candidate:build-123"
     )
@@ -377,7 +407,7 @@ def test_production_deploy_removes_the_unpromoted_flag_and_uses_production_names
 
 def test_check_failure_before_shift_leaves_traffic_and_fails() -> None:
     gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
-    fetch = FakeFetch("candidate", bad_hosts=["check-"], events=gcloud.events)
+    fetch = FakeFetch("candidate", bad_hosts=["v-"], events=gcloud.events)
     result, _ = drive("candidate", gcloud, fetch)
 
     assert result.outcome == "failed"
@@ -427,7 +457,7 @@ def test_failed_check_leaves_service_labels_ahead_so_the_next_run_deploys_again(
     # Cloud Run updates the service's own labels on a no-traffic deploy; the version that is
     # serving is the one on the revision taking traffic, so a failed check must not look served.
     gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
-    failing = FakeFetch("candidate", bad_hosts=["check-"])
+    failing = FakeFetch("candidate", bad_hosts=["v-"])
     first, _ = drive("candidate", gcloud, failing)
     assert first.outcome == "failed"
     assert gcloud.service["metadata"]["labels"]["model-version"] == NEW["name"]
@@ -491,13 +521,39 @@ def test_dry_run_makes_no_mutating_call() -> None:
     assert fetch.calls == []
 
 
-def test_first_deploy_with_no_service_creates_it() -> None:
+def test_first_candidate_deploy_creates_the_service_and_says_it_served_unchecked() -> None:
     gcloud = FakeGcloud("candidate", service=None)
     result, _ = drive("candidate", gcloud)
 
-    assert result.outcome == "deployed"
-    assert result.version == NEW["name"]
+    assert (result.outcome, result.version) == ("deployed", NEW["name"])
     assert gcloud.mutations() == ["builds submit", "run deploy", "run services update-traffic"]
+    # gcloud refuses --no-traffic for a service that does not exist yet.
+    assert "--no-traffic" not in deploy_command(gcloud)
+    assert gcloud.flag(deploy_command(gcloud), "--tag") == "v-bbbbbbbbbbbb"
+    assert any("created it" in note and "before its check" in note for note in result.notes)
+
+
+def test_failed_check_on_a_created_service_fails_with_no_rollback_target() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    fetch = FakeFetch("candidate", bad_hosts=["v-"])
+    result, _ = drive("candidate", gcloud, fetch)
+
+    assert result.outcome == "failed"
+    assert "already takes traffic" in result.reason
+    assert "no previous revision" in result.reason
+    assert "run services update-traffic" not in gcloud.events
+
+
+def test_production_never_creates_its_service() -> None:
+    gcloud = FakeGcloud("production", service=None)
+    result, fetch = drive("production", gcloud)
+
+    assert result.outcome == "failed"
+    assert result.version == NEW["name"]
+    assert "agentwatch-worker does not exist" in result.reason
+    assert "never creates" in result.reason
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
 
 
 def test_fractional_second_timestamps_pick_the_truly_newest_version() -> None:
@@ -537,6 +593,39 @@ def test_registry_version_without_files_fails_before_building(how: str) -> None:
     assert gcloud.mutations() == []
 
 
+@pytest.mark.parametrize(
+    ("version", "run_id", "problem"),
+    [
+        ("m-" + "a" * 40, "42", "service plus tag at most"),  # tag too long for the service name
+        ("m-BBBBBBBBBBBB", "42", "revision tag"),  # a tag must be lowercase
+        ("m-bbbbbbbbbbbb", "Run 42", "deploy-run"),  # not a valid label value
+        ("m-bbbbbbbbbbbb", "9" * 64, "deploy-run"),  # label value over 63 characters
+    ],
+)
+def test_unusable_tag_or_label_fails_before_any_build(
+    version: str, run_id: str, problem: str
+) -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        versions=[{"name": version, "created": NEW["created"]}],
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+    )
+    result, _ = drive("candidate", gcloud, env={**ENV, "GITHUB_RUN_ID": run_id})
+
+    assert result.outcome == "failed"
+    assert problem in result.reason
+    assert gcloud.mutations() == []
+    assert not any(event.startswith("artifacts generic") for event in gcloud.events)
+
+
+def test_the_real_candidate_tagged_hostname_label_fits_dns() -> None:
+    gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
+    drive("candidate", gcloud)
+    tag = gcloud.flag(deploy_command(gcloud), "--tag")
+    assert len("agentwatch-worker-candidate") + len(tag) <= 46
+    assert len(f"{tag}---agentwatch-worker-candidate") <= 63
+
+
 def test_malformed_registration_fails_before_building() -> None:
     gcloud = FakeGcloud("candidate", registration={"model": {"classifier_sha256": "x"}})
     result, _ = drive("candidate", gcloud)
@@ -564,7 +653,11 @@ def test_unexpected_service_lookup_error_fails() -> None:
 
 
 def test_calibration_hash_comes_from_registry_metadata() -> None:
-    gcloud = FakeGcloud("candidate", metadata_hash=True)
+    gcloud = FakeGcloud(
+        "candidate",
+        metadata_hash=True,
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+    )
     result, _ = drive("candidate", gcloud)
     assert result.notes == ()
     assert not any(
