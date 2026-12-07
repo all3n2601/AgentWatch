@@ -5,6 +5,7 @@ recorded evidence.
 """
 
 import json
+import sys
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from agentwatch_model.decay_rescore import (
     BREACH,
     NO_NEW_EVIDENCE,
     OK,
+    AllNewEvidence,
     DecayError,
     DecayThresholds,
     decay_verdict,
@@ -71,13 +73,15 @@ def test_declared_thresholds_are_the_teammate_values():
         thresholds.drop_tolerance,
         thresholds.per_class_minimum,
         thresholds.population,
-    ) == (0.05, 1000, 3, 1e-9, "contract", "all_new_experiments")
+    ) == (0.05, 1000, 3, 1e-9, "contract", "unseen_task_groups")
 
 
 def test_an_undeclared_population_is_refused(tmp_path):
     text = decay_rescore.DEFAULT_THRESHOLDS.read_text(encoding="utf-8")
     changed = tmp_path / "decay.toml"
-    changed.write_text(text.replace('"all_new_experiments"', '"unseen_only"'), encoding="utf-8")
+    changed.write_text(
+        text.replace('"unseen_task_groups"', '"all_new_experiments"'), encoding="utf-8"
+    )
     with pytest.raises(DecayError, match="population"):
         load_thresholds(changed)
 
@@ -126,9 +130,38 @@ def test_a_class_below_the_contract_minimum_is_no_new_evidence():
     assert "retrieval" in verdict.text
 
 
-def test_the_verdict_text_counts_steps_from_trained_or_validated_task_groups():
-    verdict = decay_verdict(REGISTERED, 0.9, 1200, 3, THRESHOLDS, seen_task_group_steps=300)
+def test_the_verdict_names_the_judged_population_and_reports_the_other_figure_unjudged():
+    all_new = AllNewEvidence(labelled_steps=1500, macro_f1=0.7, seen_task_group_steps=300)
+    verdict = decay_verdict(REGISTERED, 0.9, 1200, 3, THRESHOLDS, all_new=all_new)
+    assert "1,200 labelled steps from 3 new experiments in task groups the pair never trained" in (
+        verdict.text
+    )
+    assert "For information, not judged" in verdict.text
+    assert "over all 1,500 labelled steps" in verdict.text
     assert "300 of them from task groups the pair trained or validated on" in verdict.text
+    assert "0.7000" in verdict.text
+    # The all-new figure never decides the verdict: judged 0.9 is ok although 0.7 would breach.
+    assert verdict.status == OK
+
+
+def test_too_few_unseen_steps_is_no_new_evidence_however_many_new_steps_there_are():
+    all_new = AllNewEvidence(labelled_steps=50_000, macro_f1=0.2, seen_task_group_steps=49_500)
+    verdict = decay_verdict(REGISTERED, 0.2, 500, 5, THRESHOLDS, all_new=all_new)
+    assert (verdict.status, verdict.macro_f1_drop) == (NO_NEW_EVIDENCE, None)
+    assert "500 labelled steps" in verdict.text
+
+
+def test_too_few_unseen_experiments_is_no_new_evidence():
+    all_new = AllNewEvidence(labelled_steps=50_000, macro_f1=0.2, seen_task_group_steps=0)
+    assert decay_verdict(REGISTERED, 0.2, 5000, 2, THRESHOLDS, all_new=all_new).status == (
+        NO_NEW_EVIDENCE
+    )
+
+
+def test_an_undefined_all_new_figure_is_reported_as_undefined_not_zero():
+    all_new = AllNewEvidence(labelled_steps=1500, macro_f1=None, seen_task_group_steps=0)
+    verdict = decay_verdict(REGISTERED, 0.9, 1200, 3, THRESHOLDS, all_new=all_new)
+    assert "is undefined" in verdict.text
 
 
 def test_an_undefined_macro_f1_is_no_new_evidence_not_zero():
@@ -150,7 +183,7 @@ def test_the_verdict_text_names_the_method_and_never_live(rescored, steps, exper
         experiments,
         THRESHOLDS,
         classes_below_minimum=below,
-        seen_task_group_steps=7,
+        all_new=AllNewEvidence(labelled_steps=9000, macro_f1=0.8, seen_task_group_steps=7),
     ).text
     assert "re-score on recorded evidence" in text
     assert "live" not in text.lower()
@@ -408,7 +441,7 @@ def test_cli_writes_an_ok_decay_verdict_v1(setup, tmp_path):
     # Registered at zero, the re-score cannot drop: the verdict is ok whatever it measures.
     register(0.0)
     old = evidence_rows({"old": at(3)}, 30)
-    assert run(evidence_rows(NEW_EXPERIMENTS, 400) + old, tmp_path / "out") == 0
+    assert run(evidence_rows(NEW_EXPERIMENTS, 500) + old, tmp_path / "out") == 0
     verdict = read_verdict(tmp_path / "out")
     assert verdict["schema"] == "decay-verdict-v1"
     assert verdict["method"] == "re-score on recorded evidence"
@@ -417,30 +450,39 @@ def test_cli_writes_an_ok_decay_verdict_v1(setup, tmp_path):
     assert "live" not in verdict["verdict"].lower()
     assert verdict["registered"]["macro_f1"] == 0.0
     assert verdict["training_release"]["released_on"] == "2026-12-06"
-    assert verdict["selection"]["experiments"] == {"new-1": 400, "new-2": 400, "new-3": 400}
+    assert verdict["selection"]["experiments"] == {"new-1": 500, "new-2": 500, "new-3": 500}
     assert verdict["selection"]["excluded"]["recorded_on_or_before_release"] == 30
-    assert verdict["rescored"]["labelled_steps"] == 1200
+    # The all-new figures stay reported, beside the judged unseen-task-group subset.
+    assert verdict["rescored"]["labelled_steps"] == 1500
     assert verdict["rescored"]["experiments"] == 3
     assert 0 <= verdict["rescored"]["macro_f1"] <= 1
-    assert verdict["macro_f1_drop"] == -verdict["rescored"]["macro_f1"]
+    assert verdict["rescored"]["judged"] is False
     groups = verdict["rescored"]["task_groups"]
     assert groups == {
         "trained_or_validated": ["group-0"],
         "unseen": ["group-1", "group-2", "group-3"],
-        "trained_or_validated_steps": 300,
+        "trained_or_validated_steps": 375,
     }
-    assert "300 of them from task groups the pair trained or validated on" in verdict["verdict"]
     unseen = verdict["rescored"]["unseen_task_groups"]
-    assert (unseen["labelled_steps"], unseen["experiments"], unseen["judged"]) == (900, 3, False)
+    assert (unseen["labelled_steps"], unseen["experiments"], unseen["judged"]) == (1125, 3, True)
     assert 0 <= unseen["macro_f1"] <= 1
+    # The drop is that of the judged population, not of the all-new figure.
+    assert verdict["macro_f1_drop"] == -unseen["macro_f1"]
+    assert verdict["thresholds"]["population"] == "unseen_task_groups"
+    text = verdict["verdict"]
+    assert "1,125 labelled steps from 3 new experiments in task groups the pair never trained" in (
+        text
+    )
+    assert "For information, not judged" in text
+    assert "375 of them from task groups the pair trained or validated on" in text
+    assert f"{verdict['rescored']['macro_f1']:.4f}" in text
     assert verdict["rescored"]["interval_of"] == "defined_classes"
-    assert verdict["thresholds"]["population"] == "all_new_experiments"
 
 
 def test_cli_reports_a_breach_and_exits_one(setup, tmp_path):
     register, run, _ = setup
     register(REGISTERED)
-    assert run(evidence_rows(NEW_EXPERIMENTS, 400, wrong=True), tmp_path / "out") == 1
+    assert run(evidence_rows(NEW_EXPERIMENTS, 500, wrong=True), tmp_path / "out") == 1
     verdict = read_verdict(tmp_path / "out")
     assert verdict["status"] == BREACH
     assert verdict["macro_f1_drop"] > 0.05
@@ -455,6 +497,7 @@ def test_cli_on_the_training_release_finds_no_new_evidence(setup, tmp_path):
     assert verdict["macro_f1_drop"] is None
     assert verdict["rescored"]["macro_f1"] is None
     assert verdict["rescored"]["labelled_steps"] == 0
+    assert verdict["rescored"]["unseen_task_groups"]["labelled_steps"] == 0
     assert verdict["selection"]["excluded"]["training_experiment"] == 40
 
 
@@ -580,12 +623,13 @@ def test_cli_scores_only_test_sources_and_the_pairs_feature_version(setup, tmp_p
 
 
 def without_retrieval(rows: list[dict], keep: int) -> list[dict]:
-    """The rows with all but the first `keep` retrieval steps left out."""
+    """The rows with all but the first `keep` retrieval steps of unseen task groups left out (the
+    pair trained on group-0, so no retrieval step of it is kept)."""
     kept, retrieval = [], 0
     for row in rows:
         if row["label_resource"] == "retrieval":
             retrieval += 1
-            if retrieval > keep:
+            if retrieval > keep or row["task_group"] == "group-0":
                 continue
         kept.append(row)
     return kept
@@ -594,25 +638,90 @@ def without_retrieval(rows: list[dict], keep: int) -> list[dict]:
 def test_cli_an_undefined_macro_f1_is_no_new_evidence(setup, tmp_path):
     register, run, _ = setup
     register(REGISTERED)
-    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 500), 0), tmp_path / "out") == 0
+    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 800), 0), tmp_path / "out") == 0
     verdict = read_verdict(tmp_path / "out")
-    assert verdict["rescored"]["labelled_steps"] >= 1000
-    assert (verdict["status"], verdict["rescored"]["macro_f1"]) == (NO_NEW_EVIDENCE, None)
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert unseen["labelled_steps"] >= 1000
+    assert (verdict["status"], unseen["macro_f1"]) == (NO_NEW_EVIDENCE, None)
+    assert verdict["macro_f1_drop"] is None
     assert "undefined" in verdict["verdict"]
 
 
 def test_cli_a_class_with_two_steps_is_no_new_evidence(setup, tmp_path):
     register, run, _ = setup
     register(REGISTERED)
-    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 500), 2), tmp_path / "out") == 0
+    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 800), 2), tmp_path / "out") == 0
     verdict = read_verdict(tmp_path / "out")
-    rescored = verdict["rescored"]
-    assert rescored["labelled_steps"] >= 1000
-    assert rescored["class_scores"]["retrieval"]["support"] == 2
-    assert rescored["macro_f1"] is not None
-    assert rescored["classes_below_minimum"] == ["retrieval"]
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert unseen["labelled_steps"] >= 1000
+    assert unseen["macro_f1"] is not None
+    assert unseen["classes_below_minimum"] == ["retrieval"]
     assert (verdict["status"], verdict["macro_f1_drop"]) == (NO_NEW_EVIDENCE, None)
     assert "retrieval" in verdict["verdict"]
+
+
+def mostly_in_the_trained_group(rows: list[dict], unseen_per_experiment: int) -> list[dict]:
+    """The rows with all but the first `unseen_per_experiment` of each experiment moved into
+    group-0, which the synthetic pair trained on."""
+    seen_in_experiment: dict[str, int] = {}
+    for row in rows:
+        count = seen_in_experiment.get(row["experiment"], 0)
+        seen_in_experiment[row["experiment"]] = count + 1
+        row["task_group"] = f"group-{1 + count % 3}" if count < unseen_per_experiment else "group-0"
+    return rows
+
+
+def test_cli_too_few_unseen_steps_is_no_new_evidence_though_all_new_steps_are_plenty(
+    setup, tmp_path
+):
+    register, run, _ = setup
+    # Registered at the all-new score's level so any judgement of it would not be lost: the
+    # status must come from the unseen subset's size alone.
+    register(REGISTERED)
+    rows = mostly_in_the_trained_group(evidence_rows(NEW_EXPERIMENTS, 500, wrong=True), 100)
+    assert run(rows, tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    assert verdict["rescored"]["labelled_steps"] == 1500  # more than the 1,000 minimum
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert (unseen["labelled_steps"], unseen["experiments"]) == (300, 3)
+    assert (verdict["status"], verdict["macro_f1_drop"]) == (NO_NEW_EVIDENCE, None)
+    assert "300 labelled steps" in verdict["verdict"]
+    # The all-new macro F1 is still reported, as information.
+    assert verdict["rescored"]["macro_f1"] is not None
+    assert "For information, not judged" in verdict["verdict"]
+
+
+def test_cli_without_unseen_task_groups_is_no_new_evidence(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    rows = mostly_in_the_trained_group(evidence_rows(NEW_EXPERIMENTS, 500, wrong=True), 0)
+    assert run(rows, tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    assert verdict["rescored"]["task_groups"]["unseen"] == []
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert (unseen["labelled_steps"], unseen["experiments"], unseen["macro_f1"]) == (0, 0, None)
+    assert (verdict["status"], verdict["macro_f1_drop"]) == (NO_NEW_EVIDENCE, None)
+    assert verdict["rescored"]["macro_f1"] is not None  # the all-new figure, not judged
+
+
+def test_cli_judges_the_unseen_subset_not_the_all_new_figure(setup, tmp_path):
+    register, run, _ = setup
+    register(0.5)
+    # Every unseen step is labelled correctly and every step of the trained group wrongly: the
+    # unseen subset scores far above 0.5 - 0.05, the all-new figure well below it.
+    rows = evidence_rows(NEW_EXPERIMENTS, 500)
+    for row in rows:
+        if row["task_group"] == "group-0":
+            row["label_resource"] = CLASSES[(CLASSES.index(row["label_resource"]) + 1) % 4]
+            row["label_resources"] = (
+                "" if row["label_resource"] == "none" else row["label_resource"]
+            )
+    assert run(rows, tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert unseen["macro_f1"] > verdict["rescored"]["macro_f1"]
+    assert verdict["status"] == OK
+    assert verdict["macro_f1_drop"] == pytest.approx(0.5 - unseen["macro_f1"])
 
 
 def test_cli_never_overwrites_an_existing_verdict(setup, tmp_path, capsys):
@@ -634,3 +743,42 @@ def test_cli_refuses_a_training_release_that_is_not_a_release_name(setup, tmp_pa
     (candidates / "report.json").write_text(json.dumps(report), encoding="utf-8")
     assert run(None, tmp_path / "out") == 2
     assert "names no training release" in capsys.readouterr().err
+
+
+# The entry point: its exit status is trustworthy only once the module imported.
+
+
+def test_the_entry_exits_two_with_a_one_line_message_when_an_import_fails(
+    setup, tmp_path, monkeypatch, capsys
+):
+    register, _, _ = setup
+    register(REGISTERED)
+    # Python then raises ModuleNotFoundError for the served-model stack the run imports on use.
+    monkeypatch.setitem(sys.modules, "agentwatch_attribution.served_model", None)
+    code = decay_rescore.entry(
+        [
+            "--candidates",
+            str(tmp_path),
+            "--calibrated",
+            str(tmp_path),
+            "--datasets",
+            str(tmp_path),
+            "--frozen-schema",
+            str(tmp_path),
+            "--contract",
+            str(CONTRACT),
+            "--output",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert code == 2
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1
+    assert "could not be imported" in lines[0]
+    assert "no verdict was written" in lines[0]
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_entry_passes_the_exit_status_of_main_through(monkeypatch):
+    monkeypatch.setattr(decay_rescore, "main", lambda argv=None: 1)
+    assert decay_rescore.entry([]) == 1

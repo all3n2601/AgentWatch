@@ -25,7 +25,12 @@ min_experiments = 3
 per_class_minimum = "contract"
 
 [evidence]
-# "all_new_experiments": the verdict is judged on every qualifying step of every new experiment,
-# whether or not its task group was in the pair's training or validation split. The macro F1 on
-# task groups the pair never trained or validated on is reported beside it, never judged.
-population = "all_new_experiments"
+# "unseen_task_groups": the verdict is judged only on the qualifying steps of task groups the pair
+# never trained or validated on, because the registered test macro F1 it is compared with was
+# measured only on such groups. Every minimum above (steps, experiments, per class) is applied to
+# that subset. The macro F1 over all new experiments is reported beside it, never judged.
+#
+# This was "all_new_experiments" when first declared. It was changed before any verdict was ever
+# evaluated (the one real run selected 0 steps), so the version name is kept; no threshold above
+# changed and none was tuned against a result.
+population = "unseen_task_groups"

@@ -42,17 +42,30 @@ registered report was built with, under the pair's own contract; rules-v1 is sco
 rows with `held_out_scorers.rule_scores`. The labelled steps counted against the threshold are
 the single-class steps macro F1 covers.
 
-The verdict (decay-v1) is judged on all qualifying new experiments (`population`). It is
-no_new_evidence when there are too few labelled steps or experiments, when the macro F1 is
-undefined (a class has no labelled step; never read as a measured zero), or when a class has
-fewer steps than the pair's contract requires of a test split (`per_class_minimum`). Beside it,
-the macro F1 on task groups (`split_assignment.group_of`) the pair never trained or validated on
-is reported, not judged, and the verdict says how many steps came from groups it did.
+The verdict (decay-v1) is judged on the steps of the new experiments whose task group
+(`split_assignment.group_of`) the pair never trained or validated on (`population`,
+"unseen_task_groups"). That is like for like: the registered test macro F1 was measured only on
+task groups the pair had never seen, so a re-score that included steps of groups it trained on
+would be compared with a figure measured on a different population. Every minimum below is
+applied to that subset, not to all new experiments: it is no_new_evidence when the subset has
+too few labelled steps or experiments (however many the new experiments have in all), when it
+is empty (no unseen task group), when its macro F1 is undefined (a class has no labelled step;
+never read as a measured zero), or when a class has fewer steps in it than the pair's contract
+requires of a test split (`per_class_minimum`). The macro F1 over all qualifying new
+experiments is still reported (`rescored.macro_f1`, `judged` false) and the verdict text gives it
+for information, with how many of its steps came from groups the pair trained or validated on;
+it never decides the verdict.
 
 The result is `<output>/decay-verdict.json` (`decay-verdict-v1`); an existing one is never
-overwritten. A difference it reports is observed on newer evidence, not a measured cause. Exit
-status: 0 for ok or no_new_evidence, 1 for breach only, 2 for anything that could not be
-re-scored, including an unexpected failure.
+overwritten. A difference it reports is observed on newer evidence, not a measured cause.
+
+Exit status: 0 for ok or no_new_evidence, 1 for breach only, 2 for anything that could not be
+re-scored, including an unexpected failure. That holds only once this module imported: a failed
+import at startup (a package missing from the job image) exits 1 by Python's default, the breach
+code, and the guarded entry point (`entry`) cannot catch it. A caller must therefore read
+`status` from `decay-verdict.json` and treat a missing or unreadable file as an error, whatever
+the exit status was. The served-model stack is imported inside `entry`'s guard, so its import
+failure exits 2 with a one-line message.
 """
 
 import argparse
@@ -68,15 +81,10 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agentwatch_attribution.inputs import FeatureError
 from agentwatch_attribution.rules import DEFAULT_RULES, Rules, RulesError, load_rules
-from agentwatch_attribution.served_model import (
-    ModelPrediction,
-    ServedModel,
-    ServedModelError,
-    load_served_model,
-)
 from agentwatch_data.build import BUILDS_DIR, RELEASE_NAME, published_releases
 from agentwatch_data.extract import canonical_sha256
 from agentwatch_data.files import file_sha256, json_text, write_atomic
@@ -100,6 +108,11 @@ from agentwatch_model.rule_baseline import (
     validate_rows,
 )
 
+if TYPE_CHECKING:
+    # Imported where used (`run`, `main`), so a failure to import the served-model stack is an
+    # ImportError inside `entry`'s guard rather than at module import.
+    from agentwatch_attribution.served_model import ModelPrediction, ServedModel
+
 LOGGER = logging.getLogger(__name__)
 PACKAGE = Path(__file__).parent
 DEFAULT_THRESHOLDS = PACKAGE / "decay-v1.toml"
@@ -113,7 +126,7 @@ REGISTERED_SOURCE = "candidates/report.json comparison.macro_f1_all_classes.mode
 OK, BREACH, NO_NEW_EVIDENCE = "ok", "breach", "no_new_evidence"
 # The only rule values decay-v1 declares for these two settings.
 PER_CLASS_MINIMUM = "contract"
-POPULATION = "all_new_experiments"
+POPULATION = "unseen_task_groups"
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Exclusion reasons, in the order a row is tested: each excluded row is counted once.
 MISSING_EXPERIMENT = "missing_experiment"
@@ -163,6 +176,17 @@ class DecayVerdict:
     text: str
     # Registered minus re-scored macro F1; None when there was nothing to compare.
     macro_f1_drop: float | None
+
+
+@dataclass(frozen=True)
+class AllNewEvidence:
+    """The re-score over every qualifying step of the new experiments: reported beside the
+    verdict, never judged. `seen_task_group_steps` of its steps are from task groups the pair
+    trained or validated on; `macro_f1` is None when undefined."""
+
+    labelled_steps: int
+    macro_f1: float | None
+    seen_task_group_steps: int
 
 
 @dataclass(frozen=True)
@@ -297,41 +321,52 @@ def select_new_evidence(
 
 def decay_verdict(
     registered_macro_f1: float,
-    rescored_macro_f1: float | None,
-    labelled_steps: int,
-    experiments: int,
+    judged_macro_f1: float | None,
+    judged_steps: int,
+    judged_experiments: int,
     thresholds: DecayThresholds,
     *,
     classes_below_minimum: Sequence[str] = (),
-    seen_task_group_steps: int | None = None,
+    all_new: AllNewEvidence | None = None,
 ) -> DecayVerdict:
     """ok, breach or no_new_evidence, with a sentence saying why.
 
-    `classes_below_minimum` are the classes with fewer labelled steps than the contract's
-    per-class minimum; `seen_task_group_steps`, when known, how many labelled steps came from
-    task groups the pair trained or validated on.
+    The `judged_*` figures are those of the judged population: the labelled steps of task groups
+    the pair never trained or validated on. `classes_below_minimum` are the classes with fewer
+    labelled steps in it than the contract's per-class minimum. `all_new`, when known, is the
+    figure over all new experiments, reported for information and never judged.
     """
     registered = f"the registered test macro F1 {registered_macro_f1:.4f}"
-    evidence = f"{labelled_steps:,} labelled steps from {experiments} new experiments"
-    if seen_task_group_steps is not None:
-        evidence += (
-            f" ({seen_task_group_steps:,} of them from task groups the pair trained or "
-            "validated on)"
+    evidence = (
+        f"{judged_steps:,} labelled steps from {judged_experiments} new experiments in task "
+        "groups the pair never trained or validated on"
+    )
+    if all_new is not None:
+        shown = "undefined" if all_new.macro_f1 is None else f"{all_new.macro_f1:.4f}"
+        information = (
+            f" For information, not judged: the macro F1 over all {all_new.labelled_steps:,} "
+            f"labelled steps of the new experiments, {all_new.seen_task_group_steps:,} of them "
+            f"from task groups the pair trained or validated on, is {shown}."
         )
-    if labelled_steps < thresholds.min_labelled_steps or experiments < thresholds.min_experiments:
+    else:
+        information = ""
+    if (
+        judged_steps < thresholds.min_labelled_steps
+        or judged_experiments < thresholds.min_experiments
+    ):
         return DecayVerdict(
             NO_NEW_EVIDENCE,
             f"{NO_NEW_EVIDENCE}: the {METHOD} found {evidence}; at least "
             f"{thresholds.min_labelled_steps:,} steps and {thresholds.min_experiments} "
-            f"experiments are needed to judge decay against {registered}.",
+            f"experiments are needed to judge decay against {registered}.{information}",
             None,
         )
-    if rescored_macro_f1 is None:
+    if judged_macro_f1 is None:
         return DecayVerdict(
             NO_NEW_EVIDENCE,
             f"{NO_NEW_EVIDENCE}: the {METHOD} has {evidence}, but its four-class macro F1 is "
             f"undefined (a class has no labelled step), so it cannot be compared with "
-            f"{registered}.",
+            f"{registered}.{information}",
             None,
         )
     if classes_below_minimum:
@@ -339,20 +374,20 @@ def decay_verdict(
             NO_NEW_EVIDENCE,
             f"{NO_NEW_EVIDENCE}: the {METHOD} has {evidence}, but "
             f"{', '.join(classes_below_minimum)} have fewer labelled steps than the contract "
-            f"requires of a test split, so its macro F1 {rescored_macro_f1:.4f} is not judged "
-            f"against {registered}.",
+            f"requires of a test split, so its macro F1 {judged_macro_f1:.4f} is not judged "
+            f"against {registered}.{information}",
             None,
         )
-    drop = registered_macro_f1 - rescored_macro_f1
+    drop = registered_macro_f1 - judged_macro_f1
     limit = thresholds.max_macro_f1_drop
     status = BREACH if drop > limit + thresholds.drop_tolerance else OK
     judgement = "more than" if status == BREACH else "within"
     return DecayVerdict(
         status,
-        f"{status}: the {METHOD} gives macro F1 {rescored_macro_f1:.4f} on {evidence}, "
-        f"{rescored_macro_f1 - registered_macro_f1:+.4f} against {registered}; that is "
+        f"{status}: the {METHOD} gives macro F1 {judged_macro_f1:.4f} on {evidence}, "
+        f"{judged_macro_f1 - registered_macro_f1:+.4f} against {registered}; that is "
         f"{judgement} the declared drop limit of {limit}. The difference is observed on newer "
-        "evidence, not a measured cause.",
+        f"evidence, not a measured cause.{information}",
         drop,
     )
 
@@ -471,7 +506,7 @@ def read_pair_record(candidates_dir: Path, registration_path: Path | None) -> Pa
     )
 
 
-def require_same_pair(pair: PairRecord, model: ServedModel) -> None:
+def require_same_pair(pair: PairRecord, model: "ServedModel") -> None:
     """The loaded files must be the ones the report, and the registration, name."""
     identity = model.identity
     loaded = {
@@ -535,7 +570,7 @@ def require_contract(contract: Contract, recorded: dict) -> None:
         )
 
 
-def top_classes(model: ServedModel, predictions: list[ModelPrediction]) -> list[str]:
+def top_classes(model: "ServedModel", predictions: "list[ModelPrediction]") -> list[str]:
     """The top raw class per step, in class order on a tie, as the registered report scored."""
     classes = model.identity.class_order
     return [max(classes, key=p.raw_probabilities.__getitem__) for p in predictions]
@@ -548,12 +583,22 @@ def unseen_group_scores(
     trained_task_groups: frozenset[str],
     seed: int,
 ) -> dict:
-    """Point estimates on the steps of task groups the pair never trained or validated on."""
+    """Point estimates on the steps of task groups the pair never trained or validated on: the
+    judged population. With no such step nothing is scored and every figure is None or zero."""
     pairs = [
         (row, label)
         for row, label in zip(rows, labels, strict=True)
         if group_of(row) not in trained_task_groups
     ]
+    if not pairs:
+        return {
+            "labelled_steps": 0,
+            "experiments": 0,
+            "macro_f1": None,
+            "macro_f1_defined_classes": None,
+            "classes_below_minimum": [],
+            "judged": True,
+        }
     subset = [row for row, _ in pairs]
     metrics = classification(contract, subset, [label for _, label in pairs], 0, seed)
     view, _ = single_class(*scored_rows(subset, [label for _, label in pairs]))
@@ -564,12 +609,12 @@ def unseen_group_scores(
         "macro_f1": macro["all_classes"],
         "macro_f1_defined_classes": macro["defined_classes"],
         "classes_below_minimum": macro["classes_below_minimum"],
-        "judged": False,
+        "judged": True,
     }
 
 
 def rescore(
-    model: ServedModel,
+    model: "ServedModel",
     rules: Rules,
     contract: Contract,
     rows: list[dict],
@@ -578,7 +623,10 @@ def rescore(
     resamples: int,
     seed: int,
 ) -> dict:
-    """The pair's and rules-v1's four-class metrics on the rows, and the evidence counts."""
+    """The pair's and rules-v1's four-class metrics on the rows, and the evidence counts.
+
+    The figures at this level cover every row (all new experiments) and are not judged; the
+    judged population is under `unseen_task_groups`."""
     predictions = model.predict(rows)
     labels = top_classes(model, predictions)
     model_metrics = classification(contract, rows, labels, resamples, seed)
@@ -589,6 +637,7 @@ def rescore(
     groups = [group_of(row) for row in view]
     macro = model_metrics["macro_f1"]
     return {
+        "judged": False,
         "labelled_steps": len(view),
         "experiments": len({row["experiment"] for row in view}),
         "steps_outside_macro_f1": len(rows) - len(view),
@@ -639,6 +688,8 @@ def run(
     test_sources = load_split_contract(contract_path).test_sources
     pair = read_pair_record(candidates_dir, registration_path)
     require_contract(contract, pair.contract)
+    from agentwatch_attribution.served_model import load_served_model
+
     model = load_served_model(candidates_dir, calibrated_dir)
     require_same_pair(pair, model)
     dated = release_date(datasets_dir, pair.training_release)
@@ -671,14 +722,19 @@ def run(
         resamples=resamples,
         seed=seed,
     )
+    unseen = rescored["unseen_task_groups"]
     verdict = decay_verdict(
         pair.registered_macro_f1,
-        rescored["macro_f1"],
-        rescored["labelled_steps"],
-        rescored["experiments"],
+        unseen["macro_f1"],
+        unseen["labelled_steps"],
+        unseen["experiments"],
         thresholds,
-        classes_below_minimum=rescored["classes_below_minimum"],
-        seen_task_group_steps=rescored["task_groups"]["trained_or_validated_steps"],
+        classes_below_minimum=unseen["classes_below_minimum"],
+        all_new=AllNewEvidence(
+            labelled_steps=rescored["labelled_steps"],
+            macro_f1=rescored["macro_f1"],
+            seen_task_group_steps=rescored["task_groups"]["trained_or_validated_steps"],
+        ),
     )
     identity = model.identity
     return {
@@ -762,7 +818,14 @@ def resample_count(value: str) -> int:
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Re-score the serving pair on newer labelled recorded evidence (decay-v1)."
+        description=(
+            "Re-score the serving pair on newer labelled recorded evidence (decay-v1), judged on "
+            "the new experiments' task groups the pair never trained or validated on. Exit "
+            "status: 0 ok or no_new_evidence, 1 breach, 2 not re-scored. It is trustworthy only "
+            "if this module imported: an import failure at startup exits 1 (Python's default). "
+            "Read status from decay-verdict.json and treat a missing or unreadable file as an "
+            "error."
+        )
     )
     parser.add_argument("--candidates", type=Path, required=True, help="M03 candidates folder")
     parser.add_argument("--calibrated", type=Path, required=True, help="Final M04 folder")
@@ -788,6 +851,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from agentwatch_attribution.served_model import ServedModelError
+
     args = parse_args(argv)
     errors = (
         DecayError,
@@ -834,5 +899,19 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_BLOCKED if document["status"] == BREACH else 0
 
 
+def entry(argv: list[str] | None = None) -> int:
+    """`main`, with a failed import of the served-model stack reported as exit 2 (not re-scored),
+    never the breach code 1 that Python's default exit on an uncaught exception would be."""
+    try:
+        return main(argv)
+    except ImportError as error:
+        print(
+            f"Decay re-score error: a required package could not be imported ({error}); no "
+            "verdict was written.",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())
