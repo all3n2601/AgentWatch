@@ -1136,3 +1136,125 @@ def test_the_conflict_reason_keeps_its_300_character_cap(tmp_path):
     _, output, _, _ = drive(tmp_path, post=FakePost(409, {"detail": "x" * 1000}))
 
     assert len(read_verdict(output)["reason"]) == 300
+
+
+# --- fix round 2: extreme alerted_at, truncated_by, dry-run artifacts ----------------------------
+
+EXTREME_ALERTED_AT = [
+    "0001-01-01T00:00:00+05:00",  # converting to UTC underflows
+    "9999-12-31T23:59:59-05:00",  # converting to UTC overflows
+    "2019-12-31T23:59:59+00:00",  # parses fine but is before any plausible alert
+    "0001-01-01T00:00:00+00:00",
+]
+
+
+@pytest.mark.parametrize("alerted_at", EXTREME_ALERTED_AT)
+def test_an_extreme_alerted_at_is_unreadable_so_a_reminder_is_due(alerted_at):
+    previous = {**previous_verdict("breach"), "alerted_at": alerted_at}
+
+    assert run.should_alert(previous, current_verdict("breach"), now=NOW) == "reminder"
+
+
+@pytest.mark.parametrize("alerted_at", EXTREME_ALERTED_AT)
+def test_an_extreme_alerted_at_is_not_carried_forward(alerted_at):
+    previous = {**previous_verdict("ok"), "alerted_at": alerted_at}
+
+    assert run.carried_alerted_at(previous, NOW) is None
+
+
+def test_the_earliest_plausible_alerted_at_is_still_carried_forward():
+    previous = {**previous_verdict("ok"), "alerted_at": "2020-01-01T00:00:00+00:00"}
+
+    assert run.carried_alerted_at(previous, NOW) == "2020-01-01T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("alerted_at", EXTREME_ALERTED_AT)
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)], ids=["not-alerting", "dry-run"])
+def test_an_extreme_alerted_at_never_crashes_a_run(tmp_path, alerted_at, extra):
+    previous = write_previous(tmp_path, {**previous_verdict("ok"), "alerted_at": alerted_at})
+    code, output, _, _ = drive(tmp_path, None, None, *extra, "--previous", str(previous))
+
+    assert code == 0
+    assert (output / "summary.md").is_file()
+    assert read_verdict(output)["alerted_at"] is None
+
+
+@pytest.mark.parametrize("truncated_by", ["max_runs", "deadline"])
+def test_a_known_truncation_reason_is_kept(tmp_path, truncated_by):
+    body = worker_response()
+    body["truncated"], body["truncated_by"] = True, truncated_by
+    _, output, _, _ = drive(tmp_path, post=FakePost(body=body))
+    verdict = read_verdict(output)
+
+    assert (verdict["truncated"], verdict["truncated_by"]) == (True, truncated_by)
+    assert truncated_by in (output / "summary.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    ["<script>x</script>", "# Pwned", "`rm`", {"a": 1}, ["max_runs"], 7, "x" * 5000],
+    ids=["html", "heading", "code", "dict", "list", "number", "long"],
+)
+def test_a_hostile_truncation_reason_becomes_null_and_never_reaches_the_summary(tmp_path, hostile):
+    body = worker_response()
+    body["truncated"], body["truncated_by"] = True, hostile
+    code, output, _, _ = drive(tmp_path, post=FakePost(body=body))
+    verdict = read_verdict(output)
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+
+    assert code == 0
+    assert verdict["truncated_by"] is None
+    assert verdict["truncated"] is False
+    assert "<script>" not in summary
+    assert "Pwned" not in summary
+    assert "`rm`" not in summary
+
+
+def test_summary_markdown_escapes_truncated_by_even_if_it_were_unexpected():
+    document = verdict_with_features(
+        truncated=True, truncated_by="<b>x</b>", reason=None, model_package="p", runs=1,
+        window_hours=24, run_url="",
+    )  # fmt: skip
+
+    assert "<b>" not in run.summary_markdown(document, None)
+
+
+def test_a_dry_run_marks_its_verdict_and_a_normal_run_does_not(tmp_path):
+    (tmp_path / "dry").mkdir()
+    (tmp_path / "real").mkdir()
+    gcloud, post = breach_gcloud_and_post()
+    _, dry, _, _ = drive(tmp_path / "dry", gcloud, post, "--dry-run")
+    _, real, _, _ = drive(tmp_path / "real", *breach_gcloud_and_post())
+
+    assert read_verdict(dry)["dry_run"] is True
+    assert "dry_run" not in read_verdict(real)
+
+
+def test_a_previous_verdict_from_a_dry_run_is_ignored():
+    previous = {**previous_verdict("warn", alerted_at=None), "dry_run": True}
+
+    assert run.should_alert(previous, current_verdict("warn"), now=NOW) == "changed"
+    assert run.usable_previous(previous, current_verdict("warn")) is None
+
+
+def test_a_later_real_run_after_a_dry_run_first_warn_reports_changed_not_reminder(tmp_path):
+    drifted = ("latency_a",)  # one breaching feature: a warn verdict
+    (tmp_path / "dry").mkdir()
+    _, dry, _, _ = drive(
+        tmp_path / "dry", FakeGcloud(), FakePost(body=worker_response(drifted)), "--dry-run"
+    )
+    assert read_verdict(dry)["status"] == "warn"
+    assert not (dry / "slack.json").exists()
+
+    (tmp_path / "real").mkdir()
+    _, real, _, _ = drive(
+        tmp_path / "real",
+        FakeGcloud(),
+        FakePost(body=worker_response(drifted)),
+        "--previous",
+        str(dry / "drift-verdict.json"),
+    )
+    text = json.loads((real / "slack.json").read_text(encoding="utf-8"))["text"]
+
+    assert "(changed)" in text
+    assert "dry_run" not in read_verdict(real)

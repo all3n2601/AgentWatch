@@ -11,7 +11,8 @@ version the lane's Cloud Run revision serves, download the training reference re
 version, ask the worker to count the live rows into the reference's bins (`POST /v1/live/drift`),
 check that the worker serves the model the reference describes, and decide the verdict with
 `decide.py` and the declared thresholds. It writes drift-verdict.json (`drift-verdict-v1`),
-metrics.json and summary.md into --output-dir, plus slack.json when an alert is due and this is not
+metrics.json and summary.md into --output-dir (a dry run's verdict carries `"dry_run": true` and is
+ignored as a previous verdict), plus slack.json when an alert is due and this is not
 a dry run, and exits 0 for every verdict including `breach` (a breach is a result, not a job
 failure) and 1 for a setup or transport error.
 
@@ -94,6 +95,7 @@ THRESHOLDS_FILE = HERE / "drift-v1.toml"
 TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
 WORKER_TIMEOUT_SECONDS = 30.0
 REASON_LIMIT = 300
+TRUNCATION_REASONS = ("max_runs", "deadline")  # the worker's `truncated_by` values
 
 
 @dataclass(frozen=True)
@@ -174,9 +176,16 @@ def verdict_document(
     generated_at: datetime,
     run_url: str,
     alerted_at: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """The `drift-verdict-v1` document: the decision and where it came from, never a count."""
-    return {
+    """The `drift-verdict-v1` document: the decision and where it came from, never a count.
+
+    A dry run adds `"dry_run": true` (the key is absent otherwise): nothing was sent for it, so a
+    later run ignores it as a previous verdict. `truncated_by` is informational and comes from the
+    worker through `decide` unchecked, so anything but the two known reasons is recorded as null.
+    """
+    truncated_by = verdict.truncated_by if verdict.truncated_by in TRUNCATION_REASONS else None
+    document = {
         "version": VERDICT_VERSION,
         "lane": lane,
         "model_package": serving.package,
@@ -188,8 +197,8 @@ def verdict_document(
         "window_hours": thresholds.window_hours,
         "steps": verdict.steps,
         "runs": verdict.runs,
-        "truncated": verdict.truncated_by is not None,
-        "truncated_by": verdict.truncated_by,
+        "truncated": truncated_by is not None,
+        "truncated_by": truncated_by,
         "status": verdict.status,
         "reason": verdict.reason,
         "features": {
@@ -200,6 +209,9 @@ def verdict_document(
         "run_url": run_url,
         "alerted_at": alerted_at,
     }
+    if dry_run:
+        document["dry_run"] = True
+    return document
 
 
 def run_monitor(
@@ -273,6 +285,7 @@ def _check(
         verdict=verdict,
         generated_at=now,
         run_url=env.get("RUN_URL", ""),
+        dry_run=dry_run,
     )
     alert = should_alert(previous, document, now=now)
     usable = usable_previous(previous, document)

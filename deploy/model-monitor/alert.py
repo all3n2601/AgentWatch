@@ -12,6 +12,7 @@ from typing import Any
 VERDICT_VERSION = "drift-verdict-v1"
 REMINDER_INTERVAL = timedelta(hours=24)
 TOP_FEATURES = 3
+MIN_ALERT_YEAR = 2020  # before AgentWatch could have alerted; an earlier year is a corrupt value
 MAX_TIMESTAMP_CHARACTERS = 64  # far above any ISO 8601 timestamp; bounds a hostile value
 ALERTING = ("warn", "breach")
 QUIET = ("insufficient_data", "no_reference")
@@ -24,8 +25,10 @@ def isoformat(moment: datetime) -> str:
 
 
 def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None:
-    """The previous verdict when it is a well-formed one for the same lane and model."""
+    """The previous verdict when it is a well-formed, non-dry-run one for the same lane and model."""
     if not isinstance(previous, dict) or previous.get("version") != VERDICT_VERSION:
+        return None
+    if previous.get("dry_run"):  # nothing was sent for it, so it carries no alert state
         return None
     if previous.get("status") not in STATUSES:
         return None
@@ -36,17 +39,20 @@ def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None
 def _alerted_at(previous: Mapping[str, Any], now: datetime) -> datetime | None:
     """The time of the previous alert, or None when the value cannot be trusted.
 
-    Only a timezone-aware ISO 8601 string that is not after `now` is trusted: a naive one cannot
-    be compared with `now`, and one in the future would silence reminders until that time.
+    Only a timezone-aware ISO 8601 string from `MIN_ALERT_YEAR` on that is not after `now` is
+    trusted: a naive one cannot be compared with `now`, one in the future would silence reminders
+    until that time, and an extreme one (year 1 or 9999 with an offset) overflows when converted
+    to UTC, which must read as unreadable rather than crash the run.
     """
     raw = previous.get("alerted_at")
     if not isinstance(raw, str) or len(raw) > MAX_TIMESTAMP_CHARACTERS:
         return None
     try:
         moment = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    if moment.tzinfo is None or moment > now:
+        if moment.tzinfo is None or moment.year < MIN_ALERT_YEAR or moment > now:
+            return None
+        isoformat(moment)  # the serialisation a carried-forward value will go through
+    except (ValueError, OverflowError):
         return None
     return moment
 
@@ -157,7 +163,11 @@ def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
         ),
         f"- Live rows: {document['steps']} steps from {document['runs']} runs"
         f" in the last {document['window_hours']} h"
-        + (f", read stopped early ({document['truncated_by']})" if document["truncated"] else ""),
+        + (
+            f", read stopped early ({markdown_text(document['truncated_by'])})"
+            if document["truncated"]
+            else ""
+        ),
         *([f"- Reason: {markdown_text(document['reason'])}"] if document["reason"] else []),
         f"- Alert: {alert or 'none'}",
         f"- Run: {document['run_url'] or 'not available'}",
