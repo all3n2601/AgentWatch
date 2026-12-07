@@ -3654,3 +3654,23 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
+
+### Platform-admin Overview — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-overview-design.md`. A new `/admin/overview` page,
+first in the admin sub-navigation; `/admin` is still the enterprise list. It reads the Customer
+health analysis and the first audit page only, so there is no worker or API change.
+
+- [x] Summary figures, Needs attention (the worker's own "help" and "watch" judgements), Recent
+  admin activity, a weekly runs-per-enterprise chart with an always-visible table, and the
+  unassigned run counts. Unassigned runs are never added into the enterprise totals; "no baseline"
+  is shown when last week had no run; each section says "could not be read" when the worker cannot
+  answer, never an empty list or a zero. Verified by `tests/admin-overview-view.test.ts` and
+  `tests/admin-overview-data.test.ts` (21), `e2e/admin-overview.spec.ts` (loaded, empty, analysis
+  down), and the new Overview step in `e2e/auth-layout.spec.ts` ("the admin analyses fit …") at
+  390, 768, 1280 px and 200% zoom, including the accessibility scan.
+- [x] Local checks on this branch: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  776 of 776; Playwright `admin-overview`, `admin-analysis` and `admin` specs 20 of 20.
+- [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
+  fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
+- [ ] Still open: CI and review. The full Playwright suite was not run on this branch.

@@ -3,6 +3,7 @@ import { ADMIN_PATHS } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
+  { id: "overview", label: "Overview", href: ADMIN_PATHS.overview },
   { id: "enterprises", label: "Enterprises", href: ADMIN_PATHS.admin },
   { id: "health", label: "Customer health", href: ADMIN_PATHS.health },
   { id: "load", label: "Server load", href: ADMIN_PATHS.load },
