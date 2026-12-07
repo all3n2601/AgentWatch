@@ -931,6 +931,78 @@
           }
         }
       }
+    },
+    "/v1/live/whoami": {
+      "get": {
+        "tags": [
+          "live lifecycle"
+        ],
+        "summary": "Whoami",
+        "description": "The identity the worker resolves for the presented credential: its kind, enterprise and, for an SDK key, the key's id, name and visible prefix. The platform service token and open mode without a credential report `platform_service` with no enterprise: runs recorded with them are unassigned. A revoked or unknown key is 401 and a key of a suspended enterprise is 403, as on every other live route. The response never carries a token or its hash.",
+        "operationId": "whoami_v1_live_whoami_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request or semantic validation failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement/lock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2893,6 +2965,100 @@
           "type"
         ],
         "title": "ValidationIssue"
+      },
+      "WhoAmI": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sdk_key",
+              "platform_service",
+              "platform_admin",
+              "member"
+            ],
+            "title": "Kind"
+          },
+          "enterprise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhoAmIEnterprise"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhoAmIKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "enterprise",
+          "key"
+        ],
+        "title": "WhoAmI",
+        "description": "The identity the worker resolved for the presented credential.\n\n`enterprise` is null for the platform service (including open mode without a credential):\nruns it records are unassigned. A platform admin session has no enterprise.\n`key` is set only for an SDK key."
+      },
+      "WhoAmIEnterprise": {
+        "properties": {
+          "enterprise_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Enterprise Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enterprise_id",
+          "name",
+          "status"
+        ],
+        "title": "WhoAmIEnterprise"
+      },
+      "WhoAmIKey": {
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Key Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "visible_prefix": {
+            "type": "string",
+            "title": "Visible Prefix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key_id",
+          "name",
+          "visible_prefix"
+        ],
+        "title": "WhoAmIKey"
       }
     }
   }

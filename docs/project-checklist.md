@@ -2924,6 +2924,22 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   large history (no index covers state, so it scans the scope's rows within the 5 s statement
   timeout); 768 px and 200% zoom by eye (spec only); the scene is shorter in the one-screen
   layout because the title block no longer floats over it.
+  2026-12-06, SDK `whoami` (branch `feature/sdk-whoami`): new worker route
+  `GET /v1/live/whoami`, which reports the identity the worker resolves for the presented
+  credential: `kind` (`sdk_key`, `member`, `platform_admin` or `platform_service`), the
+  enterprise (id, name, status) and, for an SDK key, the key's id, name and visible prefix; never
+  the token or its hash, and the response is `Cache-Control: no-store`. A revoked or unknown key is
+  401 and a suspended enterprise's key is 403, as on every live route; only a request without a
+  credential in open mode is `platform_service`. Shared interfaces: the models `WhoAmI`,
+  `WhoAmIEnterprise` and `WhoAmIKey` (Python SDK), `LiveClient.whoami`, regenerated
+  `api/openapi/live.json` and `packages/sdk-typescript/src/live.ts`, and the SDK example
+  (`record_run.py`) that prints it. Verified: `services/worker/tests/test_whoami.py` (13, PostgreSQL
+  isolated schemas: key, second enterprise, member, platform admin, service token, revoked 401,
+  suspended 403, missing credential 401, open mode, unknown key in open mode, no secret material,
+  and a key or member whose record vanishes between authentication and lookup is 401),
+  `test_live_contracts.py` and `test_live_audit.py`, and the whoami and example tests in
+  `services/worker/tests/test_sdk_client.py`. Not verified: the e2e `sdk.spec.ts`; the route
+  against a live Cloud Run deployment; CI.
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
