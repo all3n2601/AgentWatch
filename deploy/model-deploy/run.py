@@ -1,0 +1,606 @@
+"""Drive one lane's automated model deploy: pick the registry version, build, deploy, verify.
+
+Usage: python deploy/model-deploy/run.py --lane candidate|production [--version V] [--unpin]
+           [--manual] [--dry-run] --output-dir DIR
+Run from the repository root with GCP_PROJECT_ID and GCP_LOCATION set, plus
+AGENTWATCH_DEPLOY_CHECK_TOKEN (the bearer for the worker's model status route) for a real deploy.
+RUN_URL and GITHUB_RUN_ID are optional and only label the record.
+
+The flow follows docs/superpowers/specs/2026-12-07-automated-model-deploy-design.md: decide from
+the registry package and the service's labels, build the image with `worker.yaml`, deploy a
+revision with no traffic, check its tagged URL, shift traffic, check the service URL, and send
+traffic back to the previous revision if that last check fails. A skip, a dry run or a pin never
+builds or deploys. It writes result.json, summary.md and slack.json into --output-dir and exits 0
+for deployed or skipped, 1 for failed or rolled back.
+
+`gcloud` runs through an injected `Runner` (argument lists, never a shell). The check token goes
+only to `check_model_status` and is scrubbed from every outcome text before it is returned.
+"""
+
+import argparse
+import base64
+import binascii
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+from urllib.parse import unquote
+
+# The sibling modules live in a hyphenated folder that is not a package. Running this file puts
+# the folder on sys.path already; loading it by path (the tests) does not.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from decide import PACKAGES, Decision, Lane, RegistryVersion, Serving, decide
+from smoke import Fetch, check_model_status, default_fetch, expected_from_registration
+
+Runner = Callable[[Sequence[str]], str]
+Outcome = Literal["deployed", "skipped", "rolled_back", "failed"]
+
+MODEL_REPOSITORY = "agentwatch-models"
+IMAGE_REPOSITORY = "agentwatch-images"
+CLOUD_SQL_INSTANCE = "agentwatch-db"
+BUILD_CONFIG = "deploy/cloudbuild/worker.yaml"
+UNPROMOTED_FLAG = "AGENTWATCH_ALLOW_UNPROMOTED_MODEL"
+CHECK_TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
+COMMAND_TIMEOUT_SECONDS = 300.0
+BUILD_TIMEOUT_SECONDS = 1800.0
+CHECK_TIMEOUT_SECONDS = 60.0  # the first request may wait for a cold start and the migration
+ERROR_TEXT_LIMIT = 500
+SHA256_HEX_DIGITS = 64
+
+
+@dataclass(frozen=True)
+class LaneDeployment:
+    service: str
+    image: str  # a lane-specific image so the candidate build never moves production's :latest
+    database_secret: str
+    token_secret: str
+    allows_unpromoted_model: bool
+
+
+LANE_DEPLOYMENTS: Mapping[Lane, LaneDeployment] = {
+    "candidate": LaneDeployment(
+        service="agentwatch-worker-candidate",
+        image="worker-candidate",
+        database_secret="agentwatch-candidate-database-url",
+        token_secret="agentwatch-candidate-worker-service-token",
+        allows_unpromoted_model=True,
+    ),
+    "production": LaneDeployment(
+        service="agentwatch-worker",
+        image="worker",
+        database_secret="agentwatch-database-url",
+        token_secret="agentwatch-worker-service-token",
+        allows_unpromoted_model=False,
+    ),
+}
+
+
+class GcloudError(RuntimeError):
+    """A gcloud command exited non-zero, timed out or could not start."""
+
+
+class DeployError(RuntimeError):
+    """The deploy cannot continue for a reason that is not a failed command."""
+
+
+EXPECTED_FAILURES = (GcloudError, DeployError, ValueError)
+
+
+@dataclass(frozen=True)
+class Result:
+    outcome: Outcome
+    lane: Lane
+    version: str | None
+    reason: str
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Gcp:
+    runner: Runner
+    project: str
+    region: str
+
+
+def gcloud_runner(command: Sequence[str]) -> str:
+    """Run one command without a shell and bounded in time; return stdout."""
+    building = list(command[1:3]) == ["builds", "submit"]
+    timeout = BUILD_TIMEOUT_SECONDS if building else COMMAND_TIMEOUT_SECONDS
+    label = " ".join(command[1:3])
+    try:
+        completed = subprocess.run(
+            list(command), capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired as error:
+        raise GcloudError(f"{label} timed out after {timeout:g} seconds") from error
+    except OSError as error:
+        raise GcloudError(f"could not start {command[0]}: {type(error).__name__}") from error
+    if completed.returncode != 0:
+        detail = completed.stderr.strip()[-ERROR_TEXT_LIMIT:]
+        raise GcloudError(f"{label} failed (exit {completed.returncode}): {detail}")
+    return completed.stdout
+
+
+def _is_missing(error: GcloudError, *markers: str) -> bool:
+    return any(marker in str(error) for marker in markers)
+
+
+def _json_value(text: str, what: str, kind: type) -> object:
+    try:
+        value = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"{what} is not valid JSON") from error
+    if not isinstance(value, kind):
+        raise DeployError(f"{what} is not a JSON {kind.__name__}")
+    return value
+
+
+def normalise_created(raw: object) -> str:
+    """An RFC 3339 timestamp as one fixed-width UTC string, which sorts chronologically."""
+    if not isinstance(raw, str):
+        raise DeployError("a registry version has no createTime")
+    try:
+        created = datetime.fromisoformat(raw)
+    except ValueError as error:
+        raise ValueError(f"createTime {raw!r} is not an RFC 3339 timestamp") from error
+    if created.tzinfo is None:
+        raise ValueError(f"createTime {raw!r} has no timezone")
+    return created.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _registry_args(gcp: Gcp, lane: Lane) -> list[str]:
+    return [
+        f"--package={PACKAGES[lane]}",
+        f"--repository={MODEL_REPOSITORY}",
+        f"--location={gcp.region}",
+        f"--project={gcp.project}",
+    ]
+
+
+def list_registry_versions(gcp: Gcp, lane: Lane) -> list[RegistryVersion]:
+    """The lane's package versions; a package that does not exist yet has none."""
+    command = ["gcloud", "artifacts", "versions", "list", *_registry_args(gcp, lane)]
+    try:
+        output = gcp.runner([*command, "--format=json"])
+    except GcloudError as error:
+        if _is_missing(error, "NOT_FOUND"):
+            return []
+        raise
+    rows = _json_value(output, "the registry version list", list)
+    versions = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            raise DeployError("a registry version row has no name")
+        name = unquote(row["name"].rpartition("/")[2])
+        versions.append(RegistryVersion(name, normalise_created(row.get("createTime"))))
+    return versions
+
+
+def describe_service(gcp: Gcp, service: str) -> dict | None:
+    """The Cloud Run service as JSON, or None when it does not exist yet."""
+    command = [
+        "gcloud",
+        "run",
+        "services",
+        "describe",
+        service,
+        f"--project={gcp.project}",
+        f"--region={gcp.region}",
+        "--format=json",
+    ]
+    try:
+        output = gcp.runner(command)
+    except GcloudError as error:
+        if _is_missing(error, "NOT_FOUND", "Cannot find service"):
+            return None
+        raise
+    return _json_value(output, "the service description", dict)
+
+
+def _mapping(parent: object, key: str) -> dict:
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _traffic(service: dict) -> list[dict]:
+    traffic = _mapping(service, "status").get("traffic")
+    return (
+        [entry for entry in traffic if isinstance(entry, dict)] if isinstance(traffic, list) else []
+    )
+
+
+def serving_state(revision: dict | None) -> Serving:
+    """The model version and pin a revision carries in its labels."""
+    labels = _mapping(_mapping(revision, "metadata"), "labels")
+    version = labels.get("model-version")
+    return Serving(
+        version if isinstance(version, str) and version else None, labels.get("pinned") == "true"
+    )
+
+
+def serving_revision(service: dict | None) -> str | None:
+    """The revision receiving the most traffic, which is where a rollback sends it back."""
+    live = [e for e in _traffic(service or {}) if isinstance(e.get("revisionName"), str)]
+    live = [e for e in live if isinstance(e.get("percent"), int) and e["percent"] > 0]
+    return max(live, key=lambda entry: entry["percent"])["revisionName"] if live else None
+
+
+def describe_revision(gcp: Gcp, revision: str) -> dict:
+    output = gcp.runner(
+        [
+            "gcloud",
+            "run",
+            "revisions",
+            "describe",
+            revision,
+            f"--project={gcp.project}",
+            f"--region={gcp.region}",
+            "--format=json",
+        ]
+    )
+    return _json_value(output, "the revision description", dict)
+
+
+def _download(gcp: Gcp, lane: Lane, version: str, name: str, directory: Path) -> Path:
+    destination = directory / Path(name).parent
+    gcp.runner(
+        [
+            "gcloud",
+            "artifacts",
+            "generic",
+            "download",
+            *_registry_args(gcp, lane),
+            f"--version={version}",
+            f"--name={name}",
+            f"--destination={destination}",
+        ]
+    )
+    path = destination / Path(name).name
+    if not path.is_file():
+        raise DeployError(f"registry version {version} has no {name}")
+    return path
+
+
+def _metadata_sha256(files_json: str, version: str) -> str | None:
+    """The calibration file's SHA-256 from the registry's own file metadata, when it records one."""
+    for row in _json_value(files_json, "the registry file list", list):
+        name = unquote(str(row.get("name", ""))) if isinstance(row, dict) else ""
+        if not name.endswith(":calibration/calibration.json"):
+            continue
+        for entry in row.get("hashes") or []:
+            if not isinstance(entry, dict) or entry.get("type") != "SHA256":
+                continue
+            if isinstance(entry.get("value"), str):
+                return _as_hex_digest(entry["value"], version)
+    return None
+
+
+def _as_hex_digest(value: str, version: str) -> str:
+    """Registry metadata gives the digest as base64 bytes; accept hex as well."""
+    if len(value) == SHA256_HEX_DIGITS and all(c in "0123456789abcdef" for c in value.lower()):
+        return value.lower()
+    try:
+        return base64.b64decode(value, validate=True).hex()
+    except (binascii.Error, ValueError) as error:
+        raise ValueError(
+            f"the registry's calibration hash for {version} is not readable"
+        ) from error
+
+
+def calibration_sha256(
+    gcp: Gcp, lane: Lane, version: str, directory: Path
+) -> tuple[str, tuple[str, ...]]:
+    """The hash that pins calibration.json in the build, and a note when it is not independent."""
+    listing = gcp.runner(
+        [
+            "gcloud",
+            "artifacts",
+            "files",
+            "list",
+            *_registry_args(gcp, lane),
+            f"--version={version}",
+            "--format=json",
+        ]
+    )
+    recorded = _metadata_sha256(listing, version)
+    if recorded is not None:
+        return recorded, ()
+    downloaded = _download(gcp, lane, version, "calibration/calibration.json", directory)
+    note = (
+        "The registry records no hash for calibration.json, so its SHA-256 was computed from the "
+        "downloaded file: the build's calibration check is self-consistency only."
+    )
+    return hashlib.sha256(downloaded.read_bytes()).hexdigest(), (note,)
+
+
+def _image_repository(gcp: Gcp, deployment: LaneDeployment) -> str:
+    return f"{gcp.region}-docker.pkg.dev/{gcp.project}/{IMAGE_REPOSITORY}/{deployment.image}"
+
+
+def build_image(gcp: Gcp, lane: Lane, version: str, sha256: str) -> str:
+    """Build the worker image for the version and return its tagged name."""
+    image = _image_repository(gcp, LANE_DEPLOYMENTS[lane])
+    substitutions = {
+        "_IMAGE": image,
+        "_LANE": lane,
+        "_MODEL_VERSION": version,
+        "_MODEL_PACKAGE": PACKAGES[lane],
+        "_CALIBRATION_SHA256": sha256,
+        "_MODEL_REPOSITORY": MODEL_REPOSITORY,
+        "_LOCATION": gcp.region,
+    }
+    output = gcp.runner(
+        [
+            "gcloud",
+            "builds",
+            "submit",
+            f"--config={BUILD_CONFIG}",
+            f"--project={gcp.project}",
+            "--substitutions=" + ",".join(f"{key}={value}" for key, value in substitutions.items()),
+            "--format=value(id)",
+            ".",
+        ]
+    )
+    build_id = output.strip()
+    if not build_id or not build_id.replace("-", "").isalnum():
+        raise DeployError("the build did not report a usable build id")
+    return f"{image}:{build_id}"
+
+
+def deploy_revision(
+    gcp: Gcp, lane: Lane, version: str, image: str, tag: str, pinned: bool, run_id: str
+) -> None:
+    """Deploy a revision that takes no traffic and is reachable at its tag."""
+    deployment = LANE_DEPLOYMENTS[lane]
+    labels = {
+        "model-package": PACKAGES[lane],
+        "model-version": version,
+        "deploy-run": run_id or "local",
+        "pinned": "true" if pinned else "false",
+    }
+    secrets = {
+        "DATABASE_URL": deployment.database_secret,
+        "AGENTWATCH_SERVICE_TOKEN": deployment.token_secret,
+    }
+    environment = (
+        [f"--set-env-vars={UNPROMOTED_FLAG}=1"]
+        if deployment.allows_unpromoted_model
+        else [f"--remove-env-vars={UNPROMOTED_FLAG}"]
+    )
+    gcp.runner(
+        [
+            "gcloud",
+            "run",
+            "deploy",
+            deployment.service,
+            f"--project={gcp.project}",
+            f"--region={gcp.region}",
+            f"--image={image}",
+            f"--service-account=agentwatch-run@{gcp.project}.iam.gserviceaccount.com",
+            f"--add-cloudsql-instances={gcp.project}:{gcp.region}:{CLOUD_SQL_INSTANCE}",
+            "--set-secrets="
+            + ",".join(f"{name}={secret}:latest" for name, secret in secrets.items()),
+            *environment,
+            "--labels=" + ",".join(f"{key}={value}" for key, value in labels.items()),
+            "--cpu=1",
+            "--memory=1Gi",
+            "--cpu-boost",
+            "--min-instances=0",
+            "--max-instances=2",
+            "--allow-unauthenticated",
+            "--no-traffic",
+            f"--tag={tag}",
+        ]
+    )
+
+
+def shift_traffic(gcp: Gcp, service: str, target: str) -> None:
+    gcp.runner(
+        [
+            "gcloud",
+            "run",
+            "services",
+            "update-traffic",
+            service,
+            f"--project={gcp.project}",
+            f"--region={gcp.region}",
+            target,
+        ]
+    )
+
+
+def service_urls(service: dict, tag: str) -> tuple[str, str]:
+    """The tagged revision's URL and the service URL, from a description taken after the deploy."""
+    base = _mapping(service, "status").get("url")
+    tagged = next((e.get("url") for e in _traffic(service) if e.get("tag") == tag), None)
+    if not isinstance(base, str) or not isinstance(tagged, str):
+        raise DeployError(f"the deployed service reports no URL for tag {tag}")
+    return tagged, base
+
+
+def _deploy(
+    gcp: Gcp,
+    lane: Lane,
+    fetch: Fetch,
+    env: Mapping[str, str],
+    decision: Decision,
+    previous: str | None,
+) -> Result:
+    deployment = LANE_DEPLOYMENTS[lane]
+    version = str(decision.version)
+    token = env[CHECK_TOKEN_ENV]
+    with tempfile.TemporaryDirectory() as workdir:
+        registration = _json_value(
+            _download(gcp, lane, version, "registration.json", Path(workdir)).read_text(
+                encoding="utf-8"
+            ),
+            f"{version}'s registration.json",
+            dict,
+        )
+        expected = expected_from_registration(registration, lane)  # ValueError: nothing is built
+        sha256, notes = calibration_sha256(gcp, lane, version, Path(workdir))
+
+    image = build_image(gcp, lane, version, sha256)
+    tag = f"check-{version}"
+    deploy_revision(gcp, lane, version, image, tag, decision.pin, env.get("GITHUB_RUN_ID", ""))
+    service = describe_service(gcp, deployment.service)
+    if service is None:
+        raise DeployError(f"{deployment.service} does not exist after its deploy")
+    tagged_url, service_url = service_urls(service, tag)
+
+    problems = check_model_status(fetch, tagged_url, token, expected, CHECK_TIMEOUT_SECONDS)
+    if problems:
+        reason = f"the tagged revision failed its model check; traffic was not moved: {'; '.join(problems)}"
+        return Result("failed", lane, version, reason, notes)
+
+    shift_traffic(gcp, deployment.service, "--to-latest")
+    problems = check_model_status(fetch, service_url, token, expected, CHECK_TIMEOUT_SECONDS)
+    if not problems:
+        return Result("deployed", lane, version, decision.reason, notes)
+    failure = f"the service failed its model check after traffic moved: {'; '.join(problems)}"
+    if previous is None:
+        return Result(
+            "failed",
+            lane,
+            version,
+            f"{failure}; there was no previous revision to roll back to",
+            notes,
+        )
+    try:
+        shift_traffic(gcp, deployment.service, f"--to-revisions={previous}=100")
+    except GcloudError as error:
+        return Result(
+            "failed",
+            lane,
+            version,
+            f"{failure}; rolling back to {previous} also failed: {error}",
+            notes,
+        )
+    return Result("rolled_back", lane, version, f"{failure}; traffic is back on {previous}", notes)
+
+
+def _run(
+    lane: Lane,
+    gcp: Gcp,
+    fetch: Fetch,
+    env: Mapping[str, str],
+    requested: str | None,
+    unpin: bool,
+    manual: bool,
+    dry_run: bool,
+) -> Result:
+    deployment = LANE_DEPLOYMENTS[lane]
+    versions = list_registry_versions(gcp, lane)
+    # What serves is the revision taking traffic: a no-traffic deploy changes the service's own
+    # labels at once, so after a failed check they would claim a version that never served.
+    live_revision = serving_revision(describe_service(gcp, deployment.service))
+    serving = (
+        serving_state(describe_revision(gcp, live_revision))
+        if live_revision
+        else Serving(None, False)
+    )
+    decision = decide(lane, versions, serving, requested, unpin, manual)
+    if decision.action == "skip":
+        return Result("skipped", lane, decision.version, decision.reason)
+    if dry_run:
+        reason = f"dry run, nothing changed; would deploy {decision.version}: {decision.reason}"
+        return Result("skipped", lane, decision.version, reason)
+    if not env.get(CHECK_TOKEN_ENV):
+        return Result("failed", lane, decision.version, f"{CHECK_TOKEN_ENV} is not set")
+    try:
+        return _deploy(gcp, lane, fetch, env, decision, live_revision)
+    except EXPECTED_FAILURES as error:
+        return Result("failed", lane, decision.version, str(error))
+
+
+def run(
+    lane: Lane,
+    *,
+    runner: Runner,
+    fetch: Fetch,
+    env: Mapping[str, str],
+    requested: str | None,
+    unpin: bool,
+    manual: bool,
+    dry_run: bool,
+) -> Result:
+    """Run one lane's deploy and return what happened; expected failures become `failed`."""
+    missing = [name for name in ("GCP_PROJECT_ID", "GCP_LOCATION") if not env.get(name)]
+    if missing:
+        return Result("failed", lane, requested, f"{', '.join(missing)} is not set")
+    gcp = Gcp(runner, env["GCP_PROJECT_ID"], env["GCP_LOCATION"])
+    try:
+        result = _run(lane, gcp, fetch, env, requested, unpin, manual, dry_run)
+    except EXPECTED_FAILURES as error:
+        result = Result("failed", lane, requested, str(error))
+    token = env.get(CHECK_TOKEN_ENV)
+    if token:
+        result = replace(
+            result,
+            reason=result.reason.replace(token, "[redacted]"),
+            notes=tuple(note.replace(token, "[redacted]") for note in result.notes),
+        )
+    return result
+
+
+def write_outputs(result: Result, run_url: str, output_dir: Path) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "result.json").write_text(
+        json.dumps(asdict(result), indent=2) + "\n", encoding="utf-8"
+    )
+    version = result.version or "none"
+    lines = [
+        f"## Model deploy: {result.lane}",
+        "",
+        f"- Outcome: {result.outcome}",
+        f"- Version: {version}",
+        f"- Reason: {result.reason}",
+        f"- Run: {run_url or 'not available'}",
+        *(f"- Note: {note}" for note in result.notes),
+    ]
+    (output_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = f"AgentWatch model deploy, {result.lane} lane: {result.outcome}. Version {version}. {result.reason}"
+    if run_url:
+        text += f" {run_url}"
+    (output_dir / "slack.json").write_text(json.dumps({"text": text}) + "\n", encoding="utf-8")
+
+
+def main(
+    argv: Sequence[str],
+    env: Mapping[str, str],
+    *,
+    runner: Runner = gcloud_runner,
+    fetch: Fetch = default_fetch,
+) -> int:
+    parser = argparse.ArgumentParser(prog="run.py", description="Deploy a model version to a lane.")
+    parser.add_argument("--lane", required=True, choices=tuple(PACKAGES))
+    parser.add_argument("--version", help="registry version to deploy; only used with --manual")
+    parser.add_argument("--unpin", action="store_true", help="do not pin an older version")
+    parser.add_argument("--manual", action="store_true", help="a person started this run")
+    parser.add_argument("--dry-run", action="store_true", help="decide only, change nothing")
+    parser.add_argument("--output-dir", required=True, type=Path)
+    args = parser.parse_args(argv)
+    result = run(
+        args.lane,
+        runner=runner,
+        fetch=fetch,
+        env=env,
+        requested=args.version,
+        unpin=args.unpin,
+        manual=args.manual,
+        dry_run=args.dry_run,
+    )
+    write_outputs(result, env.get("RUN_URL", ""), args.output_dir)
+    print(f"{result.lane}: {result.outcome}: {result.reason}")
+    return 1 if result.outcome in ("failed", "rolled_back") else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:], os.environ))
