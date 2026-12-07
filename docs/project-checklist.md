@@ -1876,7 +1876,16 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
 
 ### Milestone 7 Deployment and final demonstration
 
-- [ ] Containerize the web application and ingestion/correlation service.
+- [x] Containerize the web application and ingestion/correlation service.
+  2026-12-06 (PR #148, branch `feature/cloud-run-demo-deploy`): `deploy/docker/web.Dockerfile` and
+  `worker.Dockerfile`, Cloud Build configs in `deploy/cloudbuild/`, and a Cloud Run demo with Cloud SQL
+  in `agentwatch-512815` ([Cloud Run deployment](cloud-run-deployment.md),
+  [ADR 0027](adr/0027-cloud-run-demo-deployment.md)). Verified: local containers and the deployed
+  services refuse anonymous requests (401, or a redirect to `/login`); the worker serves model
+  `m-008af1ca3879` as not promoted; an admin signed in through the worker. Not verified: a
+  signed-in browser session, a live run recorded into the deployment, or a scored prediction on
+  it. The Go control plane, agent runner and GPU serving are not containerized; the images are
+  built by hand, not CI.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.
