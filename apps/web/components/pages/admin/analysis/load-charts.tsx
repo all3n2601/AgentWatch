@@ -200,44 +200,70 @@ export function DailyChart({ days }: { days: readonly DayColumn[] }) {
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
-/** A day by hour grid of report counts; rows are days that had reports. */
+/** Width of the day labels; the hour axis and the all-days bars start after it. */
+const DAY_LABEL_CLASS = "w-16 shrink-0";
+// The label (w-16) plus the row gap (gap-2), in the same spacing unit, so the admin scale moves
+// the axis with the labels instead of leaving it behind.
+const AXIS_OFFSET_CLASS = "ml-18";
+
+const compactCount = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/**
+ * A day by hour grid of report counts; rows are days that had reports. Each cell that has reports
+ * prints its count, and a strip of bars under the grid adds the days together by hour of day, so
+ * a few days still show when in the day reports tend to arrive. The grid is one tab stop and the
+ * arrow keys read each hour out.
+ */
 export function HeatGrid({ rows }: { rows: readonly HeatRow[] }) {
   const cells = rows.flatMap((row) => row.cells);
   const roving = useRovingReadout(cells.length, HOURS.length);
   const shown = roving.shown === null ? null : cells[roving.shown];
+  const byHour = HOURS.map((hour) =>
+    rows.reduce((sum, row) => sum + (row.cells[hour]?.total ?? 0), 0),
+  );
+  const busiestHour = Math.max(1, ...byHour);
   return (
-    <div>
+    <div className="flex min-h-full flex-col gap-4">
       <div
         role="region"
         aria-label="Reports per hour grid, scrolls sideways when narrow"
         tabIndex={0}
         className="overflow-x-auto rounded-lg focus-visible:ring-[3px] focus-visible:ring-brand/40 focus-visible:outline-none"
       >
-        <div className="min-w-[22rem]">
+        <div className="min-w-[44rem] space-y-1.5">
           <div
             aria-hidden
-            className="ml-14 grid grid-cols-24 text-[10px] text-ink-muted"
+            className={cn(
+              AXIS_OFFSET_CLASS,
+              "grid grid-cols-24 gap-1 text-xs text-ink-muted",
+            )}
           >
             {HOURS.map((hour) => (
               <span key={hour} className="text-center">
-                {hour % 6 === 0 ? String(hour).padStart(2, "0") : ""}
+                {hour % 3 === 0 ? String(hour).padStart(2, "0") : ""}
               </span>
             ))}
           </div>
           <div
             role="group"
             aria-label="Reports per hour of each day, UTC. Use the arrow keys to move between hours and days."
-            className="space-y-0.5"
+            className="space-y-1"
           >
             {rows.map((row, rowIndex) => (
-              <div key={row.day} className="flex items-center gap-1">
+              <div key={row.day} className="flex items-center gap-2">
                 <span
                   aria-hidden
-                  className="w-13 shrink-0 text-[11px] text-ink-muted"
+                  className={cn(
+                    DAY_LABEL_CLASS,
+                    "text-xs font-medium text-ink",
+                  )}
                 >
                   {row.label}
                 </span>
-                <div className="grid flex-1 grid-cols-24 gap-0.5">
+                <div className="grid flex-1 grid-cols-24 gap-1">
                   {row.cells.map((cell) => {
                     const index = rowIndex * HOURS.length + cell.hour;
                     return (
@@ -247,8 +273,12 @@ export function HeatGrid({ rows }: { rows: readonly HeatRow[] }) {
                         aria-label={cell.description}
                         {...roving.itemProps(index)}
                         className={cn(
-                          "h-3.5 rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                          cell.level === 0 && "border border-line",
+                          "grid h-10 place-items-center rounded-lg text-[10px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                          cell.level === 0
+                            ? "border border-line bg-bar-track/40"
+                            : cell.level > 0.6
+                              ? "text-white"
+                              : "text-ink",
                           roving.shown === index && "ring-2 ring-ink",
                         )}
                         style={
@@ -258,34 +288,78 @@ export function HeatGrid({ rows }: { rows: readonly HeatRow[] }) {
                               }
                             : undefined
                         }
-                      />
+                      >
+                        {cell.total > 0
+                          ? compactCount.format(cell.total)
+                          : null}
+                      </div>
                     );
                   })}
                 </div>
               </div>
             ))}
           </div>
+          <div className="flex items-end gap-2 border-t border-line pt-3">
+            <span
+              aria-hidden
+              className={cn(DAY_LABEL_CLASS, "pb-5 text-xs text-ink-muted")}
+            >
+              All days
+            </span>
+            <div aria-hidden className="grid flex-1 grid-cols-24 gap-1">
+              {byHour.map((total, hour) => (
+                <div key={hour} className="flex flex-col items-center gap-1">
+                  <div className="flex h-20 w-full items-end">
+                    <div
+                      className="w-full rounded-t-md bg-series-volume"
+                      style={{
+                        height: `${total > 0 ? Math.max((total / busiestHour) * 100, 4) : 0}%`,
+                        opacity: total > 0 ? 1 : 0,
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-ink-muted">
+                    {hour % 3 === 0 ? String(hour).padStart(2, "0") : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="sr-only">
+              Reports by hour of day, all days together:{" "}
+              {byHour
+                .map(
+                  (total, hour) =>
+                    `${String(hour).padStart(2, "0")}:00 ${formatCount(total)}`,
+                )
+                .join(", ")}
+              .
+            </p>
+          </div>
         </div>
       </div>
-      <div
-        aria-hidden
-        className="mt-2 flex items-center gap-2 text-[11px] text-ink-muted"
-      >
-        <span>Fewer</span>
-        <span
-          className="h-2.5 w-24 rounded-full"
-          style={{
-            background:
-              "linear-gradient(to right, color-mix(in oklab, var(--color-series-volume) 30%, var(--color-series-volume-soft)), var(--color-series-volume))",
-          }}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div
+          aria-hidden
+          className="flex items-center gap-2 text-xs text-ink-muted"
+        >
+          <span>Fewer</span>
+          <span
+            className="h-2.5 w-28 rounded-full"
+            style={{
+              background:
+                "linear-gradient(to right, color-mix(in oklab, var(--color-series-volume) 30%, var(--color-series-volume-soft)), var(--color-series-volume))",
+            }}
+          />
+          <span>
+            more reports in that hour · empty cell: none · hours are UTC
+          </span>
+        </div>
+        <Readout
+          id="heat-readout"
+          text={shown?.description ?? null}
+          idle="Point at an hour, or tab to the grid and use the arrow keys."
         />
-        <span>more reports in that hour · empty cell: none</span>
       </div>
-      <Readout
-        id="heat-readout"
-        text={shown?.description ?? null}
-        idle="Point at an hour or tab to the grid and use the arrow keys to read each hour."
-      />
     </div>
   );
 }

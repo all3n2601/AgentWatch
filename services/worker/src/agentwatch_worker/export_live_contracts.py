@@ -9,7 +9,7 @@ from fastapi.openapi.utils import get_openapi
 from agentwatch_worker.admin_analysis_api import router as admin_analysis_router
 from agentwatch_worker.attribution_api import router as attribution_router
 from agentwatch_worker.identity_api import admin_router, auth_router, enterprise_router
-from agentwatch_worker.live_api import router
+from agentwatch_worker.live_api import router, whoami_router
 from agentwatch_worker.policy_api import router as policy_router
 from agentwatch_worker.run_analysis_api import router as analysis_router
 
@@ -31,7 +31,7 @@ def openapi_document() -> dict:
     return get_openapi(
         title="AgentWatch live ingestion API",
         version="live-contracts-v1",
-        routes=router.routes,
+        routes=[*router.routes, *whoami_router.routes],
         description="Bounded incremental ingestion and UUID-specific polling. "
         "See docs/live-ingestion.md for lifecycle, retry, gap and cleanup semantics. "
         + BEARER_NOTE,

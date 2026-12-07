@@ -59,7 +59,8 @@ function DigestCard({
       as="article"
       aria-labelledby={`${testId}-question`}
       data-testid={testId}
-      className="flex flex-col gap-2"
+      padding="sm"
+      className="flex flex-col gap-1.5"
     >
       <h2
         id={`${testId}-question`}
@@ -74,10 +75,12 @@ function DigestCard({
         </>
       ) : (
         <>
-          <p className="text-xl leading-snug font-semibold text-balance text-ink sm:text-2xl">
+          <p className="text-lg leading-snug font-semibold text-balance text-ink">
             {digest.headline}
           </p>
-          <p className="text-[15px] text-ink">{digest.detail}</p>
+          <p className="line-clamp-2 text-[13px] text-ink-muted">
+            {digest.detail}
+          </p>
         </>
       )}
       {/* An in-page anchor, not a route: a plain link keeps the browser's own jump. */}
@@ -165,7 +168,7 @@ export function AnalysisPage({
           <Suspense
             key={`slow-digest:${enterprise}`}
             fallback={
-              <Skeleton label="Loading the slow-run summary" className="h-44" />
+              <Skeleton label="Loading the slow-run summary" className="h-32" />
             }
           >
             <SlowRunsDigest enterprise={enterprise} />
@@ -173,7 +176,7 @@ export function AnalysisPage({
           <Suspense
             key={`paths-digest:${pathsKey}`}
             fallback={
-              <Skeleton label="Loading the paths summary" className="h-44" />
+              <Skeleton label="Loading the paths summary" className="h-32" />
             }
           >
             <RunPathsDigest {...query} />

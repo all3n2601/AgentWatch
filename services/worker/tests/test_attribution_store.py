@@ -53,6 +53,7 @@ LATER_MIGRATIONS = (
     "0007_enterprise_identity.sql",
     "0008_password_reset.sql",
     "0009_live_record_minutes.sql",
+    "0010_enterprise_profile.sql",
 )
 # An ingest or poll that waited behind an attribution transaction would take the 3 s lock_timeout.
 PROMPT_SECONDS = 2.0

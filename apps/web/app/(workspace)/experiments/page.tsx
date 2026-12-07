@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AdminPageMarker } from "@/components/shell/admin-page-marker";
 import { ExperimentsPage } from "@/components/pages/experiments/experiments-page";
 import { loadExperimentsPage } from "@/lib/experiments-page-load";
 import { requirePageAdmin } from "@/lib/page-guards";
@@ -17,9 +18,12 @@ export default async function Page({
   await requirePageAdmin();
   const { view } = await searchParams;
   return (
-    <ExperimentsPage
-      state={await loadExperimentsPage()}
-      initialTab={typeof view === "string" ? view : undefined}
-    />
+    <>
+      <AdminPageMarker />
+      <ExperimentsPage
+        state={await loadExperimentsPage()}
+        initialTab={typeof view === "string" ? view : undefined}
+      />
+    </>
   );
 }

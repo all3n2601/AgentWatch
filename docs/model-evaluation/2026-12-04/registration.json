@@ -1,0 +1,36 @@
+{
+  "champion": 1,
+  "eligible": true,
+  "model": {
+    "bias_test_outcome": "pass",
+    "blocks_promotion": false,
+    "calibration_version": "calibration-v1+08119e78",
+    "classifier_sha256": "5f5124fc89b2f9aedaf547e960e12900fdf9b945006f0f6d934cd03dba9c2c25",
+    "dataset_version": "steps-v1.4+0281b301593d",
+    "eligible": true,
+    "failed_gates": [],
+    "identity_sha256": "008af1ca38796124c114673e9b1a086825db154517f97cd5451d3ae4a47b2878",
+    "ineligible_because": [],
+    "macro_f1": 0.895282797150518,
+    "split_sha256": "5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2",
+    "training_version": "training-v3+71c4dd58"
+  },
+  "model_name": "agentwatch-attribution",
+  "reason": "eligible and at least as good as the champion",
+  "registry": "registry-v2+63b9fa9b",
+  "run_id": "a0c8000726774ebb88976f9873984781",
+  "source": "<path>",
+  "tags": {
+    "bias_test_outcome": "pass",
+    "blocks_promotion": "false",
+    "calibration_version": "calibration-v1+08119e78",
+    "dataset_version": "steps-v1.4+0281b301593d",
+    "eligible": "true",
+    "identity_sha256": "008af1ca38796124c114673e9b1a086825db154517f97cd5451d3ae4a47b2878",
+    "macro_f1": "0.895282797150518",
+    "registry_version": "registry-v2+63b9fa9b",
+    "split_sha256": "5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2",
+    "training_version": "training-v3+71c4dd58"
+  },
+  "version": 1
+}

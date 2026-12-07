@@ -18,10 +18,13 @@ export function StatusControl({
   enterpriseId,
   name,
   status,
+  compact = false,
 }: {
   enterpriseId: string;
   name: string;
   status: "active" | "suspended";
+  /** The badge and the button only; the sentence is kept for screen readers. */
+  compact?: boolean;
 }) {
   const flow = useConfirmFlow<true>();
   const [busy, startReactivate] = React.useTransition();
@@ -46,7 +49,11 @@ export function StatusControl({
         ) : (
           <StatusBadge label="Active" tone="success" icon={CircleCheck} />
         )}
-        <p className="min-w-0 flex-1 text-sm text-ink-muted">
+        <p
+          className={
+            compact ? "sr-only" : "min-w-0 flex-1 text-sm text-ink-muted"
+          }
+        >
           {suspended
             ? "Members cannot sign in and SDK keys are refused. Recorded runs are kept."
             : "Members can sign in and SDK keys are accepted."}

@@ -17,6 +17,7 @@ const stateLabel = (state: string) =>
 export function RecentRuns({ runs }: { runs: readonly RecentRunRow[] }) {
   return (
     <TableRegion
+      fill
       label="Recent runs table"
       caption="Recent live runs, newest first"
     >

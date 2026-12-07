@@ -612,6 +612,32 @@ class RunStateCounts(ResponseModel):
     last_created_at: datetime | None
 
 
+class WhoAmIEnterprise(ResponseModel):
+    enterprise_id: UUID
+    name: str
+    status: Literal["active", "suspended"]
+
+
+class WhoAmIKey(ResponseModel):
+    key_id: UUID
+    name: str
+    # The leading characters of the key, enough to recognize it; never the full token.
+    visible_prefix: str
+
+
+class WhoAmI(ResponseModel):
+    """The identity the worker resolved for the presented credential.
+
+    `enterprise` is null for the platform service (including open mode without a credential):
+    runs it records are unassigned. A platform admin session has no enterprise.
+    `key` is set only for an SDK key.
+    """
+
+    kind: Literal["sdk_key", "platform_service", "platform_admin", "member"]
+    enterprise: WhoAmIEnterprise | None
+    key: WhoAmIKey | None
+
+
 class ValidationIssue(ResponseModel):
     loc: list[str | int]
     msg: str

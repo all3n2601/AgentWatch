@@ -270,9 +270,15 @@ model server, starts the worker on `127.0.0.1:8091` with the pair and
 writes everything to `.data/attribution-latency/real-pair-<mode>-<UTC time>/`
 (`session.txt`, `environment-before.txt`, `environment-after.txt`, `worker.log`,
 `model-status.json`, `agent-logs/`, `agent-runs/`, then `pair-identity.json` or `report.json`
-with `report.json.sha256`). It parses the database URL and refuses a missing database name, a
-`dbname` or `service` parameter, and the dev or test database (decoded, in any case); it also
-refuses a busy port 8091, modified tracked files (in a session) and existing evidence.
+with `report.json.sha256`). `deploy/diagnostics/latency_database.py` parses the database URL
+and refuses a missing database name, a `dbname`, `service`, `host` or `hostaddr` parameter, a
+host that is not loopback (or more than one host), and the dev or test database (decoded, in
+any case); after `uv sync` it refuses a database whose `runs` or `live_runs` table holds any
+row, so each session needs a new, empty database. The script also refuses a busy port 8091,
+modified tracked files (in a session) and existing evidence. It runs the tool in the
+background and passes SIGTERM, SIGHUP and SIGINT (as SIGTERM) on to it, waits for its failed
+report, then takes the closing host check, stops the worker and records `stop_signal` in
+`session.txt`.
 
 **Before the session (Windows, repository root).** Start PostgreSQL and vLLM, and create the
 empty database once:

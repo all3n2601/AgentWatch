@@ -9,7 +9,6 @@ Response models list their fields explicitly so a hash column can never reach a 
 from __future__ import annotations
 
 import math
-import unicodedata
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -21,7 +20,7 @@ import anyio.to_thread
 from agentwatch_sdk.live import ErrorResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from agentwatch_worker.auth import (
     AUTH_ERRORS,
@@ -32,6 +31,11 @@ from agentwatch_worker.auth import (
     require_member,
     require_session,
     unauthenticated,
+)
+from agentwatch_worker.enterprise_profile import (
+    EnterpriseProfile,
+    ProfileTotals,
+    profile_totals,
 )
 from agentwatch_worker.identity_limits import (
     AUTH_HASH_WAIT_SECONDS,
@@ -52,6 +56,7 @@ from agentwatch_worker.identity_store import (
     SessionInvalidError,
 )
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, IDENTITY_MAX_BODY_BYTES
+from agentwatch_worker.request_text import RequestBody, clean_text
 
 NO_STORE = {"Cache-Control": "no-store"}
 MAX_NAME_LENGTH = 80
@@ -156,27 +161,25 @@ def stored[Result](call: Callable[..., Result], *args: Any) -> Result:
         raise HTTPException(422, str(error)) from None
 
 
+def stored_profile(profile: EnterpriseProfile) -> dict[str, Any]:
+    """The JSON stored for a profile: only the fields the admin provided."""
+    return profile.model_dump(mode="json", exclude_none=True)
+
+
+def profile_view(row: dict[str, Any]) -> dict[str, Any]:
+    """A stored profile row as the response: re-validated, with its cluster totals."""
+    profile = None if row["profile"] is None else EnterpriseProfile.model_validate(row["profile"])
+    return {
+        **row,
+        "profile": profile,
+        "totals": None if profile is None else profile_totals(profile),
+    }
+
+
 def acting_user(caller: Principal) -> UUID:
     if caller.user_id is None:
         raise forbidden()
     return caller.user_id
-
-
-def clean_text(value: str) -> str:
-    """Refuse unencodable text and control characters (PostgreSQL text rejects NUL)."""
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise ValueError("must contain only encodable characters") from None
-    if any(unicodedata.category(char) == "Cc" for char in value):
-        raise ValueError("must not contain control characters")
-    return value
-
-
-class RequestBody(BaseModel):
-    """Base for request bodies: unknown fields are refused, never ignored."""
-
-    model_config = ConfigDict(extra="forbid")
 
 
 Name = Annotated[
@@ -222,6 +225,32 @@ class ChangePasswordRequest(RequestBody):
 class EnterpriseCreate(RequestBody):
     name: Name
     slug: Slug
+    profile: EnterpriseProfile | None = Field(
+        default=None,
+        description="What the admin declares about the enterprise. Stored in the same "
+        "transaction as the enterprise, so a profile that cannot be stored creates nothing.",
+    )
+
+
+class EnterpriseProfileReplace(RequestBody):
+    profile: EnterpriseProfile
+    expected_updated_at: datetime | None = Field(
+        default=None,
+        description="The `updated_at` the caller read, or null if it read no profile. A "
+        "different value is refused with 409 instead of overwriting a newer edit.",
+    )
+
+
+class EnterpriseProfileOut(BaseModel):
+    enterprise_id: UUID
+    schema_version: int | None
+    profile: EnterpriseProfile | None = Field(
+        description="Null when no profile has been declared for this enterprise."
+    )
+    totals: ProfileTotals | None = Field(
+        description="Sums of the declared clusters; null when there is no profile."
+    )
+    updated_at: datetime | None
 
 
 class EnterpriseStatusChange(RequestBody):
@@ -285,6 +314,13 @@ class EnterpriseSummaryOut(EnterpriseOut):
     last_run_at: datetime | None
     user_count: int
     active_key_count: int
+    declared_gpu_count: int | None = Field(
+        description="GPUs the admin declared in the enterprise profile (nodes times GPUs per "
+        "node); null when no cluster is declared. Declared, not measured."
+    )
+    declared_node_count: int | None = Field(
+        description="Nodes the admin declared in the enterprise profile; null when none."
+    )
 
 
 class EnterpriseListOut(BaseModel):
@@ -555,7 +591,49 @@ def list_enterprises(identity: Identity):
     responses={**BODY_ERRORS, **CONFLICT},
 )
 def create_enterprise(body: EnterpriseCreate, identity: Identity, caller: Admin):
-    return stored(identity.create_enterprise, acting_user(caller), body.name, body.slug)
+    return stored(
+        identity.create_enterprise,
+        acting_user(caller),
+        body.name,
+        body.slug,
+        None if body.profile is None else stored_profile(body.profile),
+    )
+
+
+@admin_router.get(
+    "/enterprises/{enterprise_id}/profile",
+    response_model=EnterpriseProfileOut,
+    responses=NOT_FOUND,
+)
+def get_enterprise_profile(
+    enterprise_id: UUID, identity: Identity, response: Response
+) -> dict[str, Any]:
+    response.headers.update(NO_STORE)
+    return profile_view(identity.get_enterprise_profile(enterprise_id))
+
+
+@admin_router.put(
+    "/enterprises/{enterprise_id}/profile",
+    response_model=EnterpriseProfileOut,
+    responses={**BODY_ERRORS, **NOT_FOUND, **CONFLICT},
+)
+def put_enterprise_profile(
+    enterprise_id: UUID,
+    body: EnterpriseProfileReplace,
+    identity: Identity,
+    caller: Admin,
+    response: Response,
+) -> dict[str, Any]:
+    response.headers.update(NO_STORE)
+    return profile_view(
+        stored(
+            identity.put_enterprise_profile,
+            acting_user(caller),
+            enterprise_id,
+            stored_profile(body.profile),
+            body.expected_updated_at,
+        )
+    )
 
 
 @admin_router.patch(

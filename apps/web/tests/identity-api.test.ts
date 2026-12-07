@@ -254,6 +254,8 @@ test("admin and enterprise routes use the openapi paths, methods and bodies", as
           last_run_at: null,
           user_count: 1,
           active_key_count: 1,
+          declared_gpu_count: null,
+          declared_node_count: null,
         },
       ],
     },

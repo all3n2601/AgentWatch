@@ -24,6 +24,7 @@ export function EnterpriseTable({
 }) {
   return (
     <TableRegion
+      fill
       label="Enterprises table"
       caption="Enterprises and their totals"
     >
@@ -41,6 +42,9 @@ export function EnterpriseTable({
           </th>
           <th scope="col" className="text-right">
             Active keys
+          </th>
+          <th scope="col" className="text-right">
+            Declared GPUs
           </th>
         </tr>
       </thead>
@@ -79,6 +83,11 @@ export function EnterpriseTable({
             </td>
             <td className={NUMBER_CELL_CLASS}>{row.userCount}</td>
             <td className={NUMBER_CELL_CLASS}>{row.activeKeyCount}</td>
+            <td className={NUMBER_CELL_CLASS}>
+              {row.declaredGpuCount === null
+                ? "not declared"
+                : row.declaredGpuCount}
+            </td>
           </tr>
         ))}
       </tbody>

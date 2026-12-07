@@ -13,6 +13,11 @@ import {
   scriptedCustomerHealth,
   scriptedServerLoad,
 } from "./fixtures/admin-analysis";
+import {
+  enterpriseProfileSchema,
+  profileTotals,
+  type Cluster,
+} from "../lib/enterprise-profile";
 
 type JsonObject = Record<string, unknown>;
 type Respond = (status: number, body?: unknown) => void;
@@ -86,6 +91,20 @@ export const SEEDED_ENTERPRISE = {
 } as const;
 
 const SESSION_LIFETIME_MS = 60 * 60 * 1000;
+/**
+ * Local demos only (`FIXTURE_DEV_SESSION=1`, never set by the tests): the seeded admin always
+ * gets one fixed session token that lasts 30 days and is present again after the fixture
+ * restarts, so a browser that signed in once stays signed in. The token is synthetic.
+ */
+const DEV_SESSION = process.env.FIXTURE_DEV_SESSION === "1";
+const DEV_ADMIN_TOKEN = "aw_sess_TEST_DEV_ADMIN";
+/** The demo's enterprise member, in Acme Research, with a fixed session of its own. */
+export const DEV_MEMBER = {
+  email: "demo.member@acme.test",
+  password: "member-password-TEST-1",
+  token: "aw_sess_TEST_DEV_MEMBER",
+} as const;
+const DEV_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const AUDIT_DEFAULT_LIMIT = 50;
 const KEY_PREFIX_LENGTH = 16;
@@ -109,6 +128,14 @@ const text = (body: unknown, field: string) =>
 export function createIdentityFixture() {
   let users = new Map<string, User>();
   let enterprises = new Map<string, Enterprise>();
+  /** The declared profiles by enterprise, as the worker's `enterprise_profiles` table holds them. */
+  let profiles = new Map<string, { profile: JsonObject; updated_at: string }>();
+  let lastStampMs = 0;
+  /** An `updated_at` that always moves forward, so two quick saves never share a stamp. */
+  const profileStamp = () => {
+    lastStampMs = Math.max(lastStampMs + 1, Date.now());
+    return new Date(lastStampMs).toISOString();
+  };
   let sessions = new Map<string, Session>();
   let invites = new Map<string, Invite>();
   let resets = new Map<string, Reset>();
@@ -194,6 +221,7 @@ export function createIdentityFixture() {
   function reset() {
     users = new Map();
     enterprises = new Map();
+    profiles = new Map();
     sessions = new Map();
     invites = new Map();
     resets = new Map();
@@ -210,8 +238,31 @@ export function createIdentityFixture() {
       invite: 0,
       reset: 0,
     };
-    addUser(SEEDED_ADMIN.email, SEEDED_ADMIN.password, "platform_admin", null);
-    addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
+    const admin = addUser(
+      SEEDED_ADMIN.email,
+      SEEDED_ADMIN.password,
+      "platform_admin",
+      null,
+    );
+    const acme = addEnterprise(SEEDED_ENTERPRISE.name, SEEDED_ENTERPRISE.slug);
+    if (DEV_SESSION) {
+      sessions.set(DEV_ADMIN_TOKEN, {
+        user_id: admin.user_id,
+        expiresAtMs: Date.now() + DEV_SESSION_LIFETIME_MS,
+        expired: false,
+      });
+      const member = addUser(
+        DEV_MEMBER.email,
+        DEV_MEMBER.password,
+        "enterprise_member",
+        acme.enterprise_id,
+      );
+      sessions.set(DEV_MEMBER.token, {
+        user_id: member.user_id,
+        expiresAtMs: Date.now() + DEV_SESSION_LIFETIME_MS,
+        expired: false,
+      });
+    }
   }
   reset();
 
@@ -229,9 +280,17 @@ export function createIdentityFixture() {
   const keyView = ({ ...key }: Key) => key;
 
   function newSession(user: User) {
+    const fixedAdmin =
+      DEV_SESSION &&
+      user.email === SEEDED_ADMIN.email &&
+      user.role === "platform_admin";
     counters.session += 1;
-    const token = `aw_sess_TEST_${String(counters.session).padStart(4, "0")}`;
-    const expiresAtMs = Date.now() + SESSION_LIFETIME_MS;
+    const token = fixedAdmin
+      ? DEV_ADMIN_TOKEN
+      : `aw_sess_TEST_${String(counters.session).padStart(4, "0")}`;
+    const expiresAtMs =
+      Date.now() +
+      (DEV_SESSION ? DEV_SESSION_LIFETIME_MS : SESSION_LIFETIME_MS);
     sessions.set(token, { user_id: user.user_id, expiresAtMs, expired: false });
     return {
       session_token: token,
@@ -281,12 +340,96 @@ export function createIdentityFixture() {
     return found.principal;
   }
 
+  /** The declared clusters of a stored profile, or null when it declares none. */
+  function declaredClusters(
+    stored: { profile: JsonObject } | undefined,
+  ): JsonObject[] | null {
+    const infrastructure = stored?.profile.infrastructure;
+    const clusters = isObject(infrastructure) ? infrastructure.clusters : null;
+    return Array.isArray(clusters) && clusters.length > 0
+      ? (clusters as JsonObject[])
+      : null;
+  }
+
+  /** Unset optional fields the way the worker sends them: present, as null. */
+  const NULLABLE_FIELDS: Record<string, string[]> = {
+    company: [
+      "legal_name",
+      "industry",
+      "size_band",
+      "website",
+      "country",
+      "time_zone",
+      "tier",
+      "contract_start",
+    ],
+    people: [
+      "primary_admin",
+      "technical_owner",
+      "billing_contact",
+      "escalation",
+    ],
+    infrastructure: ["deployment_model", "orchestrator"],
+    workloads: ["expected_runs_per_day", "peak_concurrent_runs"],
+    limits: [
+      "max_active_keys",
+      "data_retention_days",
+      "default_sampling_interval_seconds",
+      "run_quota_per_day",
+      "gpu_hour_budget_per_month",
+      "data_residency_region",
+      "sso_required",
+    ],
+  };
+  function profileOut(enterpriseId: string) {
+    const stored = profiles.get(enterpriseId);
+    if (!stored)
+      return {
+        enterprise_id: enterpriseId,
+        schema_version: null,
+        profile: null,
+        totals: null,
+        updated_at: null,
+      };
+    const profile = Object.fromEntries(
+      Object.entries(stored.profile).map(([section, value]) => [
+        section,
+        {
+          ...Object.fromEntries(
+            (NULLABLE_FIELDS[section] ?? []).map((field) => [field, null]),
+          ),
+          ...(value as JsonObject),
+        },
+      ]),
+    );
+    const clusters = (declaredClusters(stored) ?? []) as unknown as Cluster[];
+    return {
+      enterprise_id: enterpriseId,
+      schema_version: 1,
+      profile,
+      totals: profileTotals(clusters),
+      updated_at: stored.updated_at,
+    };
+  }
+
   const enterpriseSummary = (enterprise: Enterprise) => {
     const members = [...users.values()].filter(
       (user) => user.enterprise_id === enterprise.enterprise_id,
     );
+    const clusters = declaredClusters(profiles.get(enterprise.enterprise_id));
     return {
       ...enterprise,
+      declared_gpu_count:
+        clusters === null
+          ? null
+          : clusters.reduce(
+              (sum, c) => sum + Number(c.node_count) * Number(c.gpus_per_node),
+              0,
+            ),
+      declared_node_count:
+        clusters === null
+          ? null
+          : clusters.reduce((sum, c) => sum + Number(c.node_count), 0),
       run_count: [...runEnterprise.values()].filter(
         (id) => id === enterprise.enterprise_id,
       ).length,
@@ -500,11 +643,23 @@ export function createIdentityFixture() {
           return respond(409, {
             detail: "An enterprise with that slug exists",
           });
+        const given = isObject(body) ? body.profile : undefined;
+        const profile =
+          given === undefined || given === null
+            ? undefined
+            : enterpriseProfileSchema.safeParse(given);
+        if (profile && !profile.success)
+          return respond(422, { detail: "The profile is not valid" });
         const enterprise = addEnterprise(name, slug);
+        if (profile?.success)
+          profiles.set(enterprise.enterprise_id, {
+            profile: profile.data as JsonObject,
+            updated_at: profileStamp(),
+          });
         record(actor, "enterprise.created", {
           enterpriseId: enterprise.enterprise_id,
           target: enterprise.enterprise_id,
-          detail: { name, slug },
+          detail: { name, slug, with_profile: profile !== undefined },
         });
         return respond(201, enterprise);
       }
@@ -524,6 +679,56 @@ export function createIdentityFixture() {
           detail: { status },
         });
         return respond(200, enterprise);
+      }
+      if (sub === "profile" && method === "GET")
+        return respond(200, profileOut(enterprise.enterprise_id));
+      if (sub === "profile" && method === "PUT") {
+        const parsed = isObject(body)
+          ? enterpriseProfileSchema.safeParse(body.profile)
+          : null;
+        if (!parsed?.success)
+          return respond(422, { detail: "The profile is not valid" });
+        const expected =
+          isObject(body) && typeof body.expected_updated_at === "string"
+            ? body.expected_updated_at
+            : null;
+        const current = profiles.get(enterprise.enterprise_id);
+        // A caller that read no profile may only create one; otherwise it must hand back the
+        // `updated_at` it read, or the edit made in between would be lost.
+        if (
+          (current === undefined && expected !== null) ||
+          (current !== undefined &&
+            (expected === null ||
+              Date.parse(expected) !== Date.parse(current.updated_at)))
+        )
+          return respond(409, {
+            detail: "The profile changed since it was read",
+          });
+        const next = parsed.data as JsonObject;
+        const sections = Object.keys(next)
+          .filter(
+            (key) =>
+              current === undefined ||
+              JSON.stringify(next[key]) !==
+                JSON.stringify(current.profile[key]),
+          )
+          .sort();
+        profiles.set(enterprise.enterprise_id, {
+          profile: next,
+          updated_at: profileStamp(),
+        });
+        record(
+          actor,
+          current === undefined
+            ? "enterprise.profile_created"
+            : "enterprise.profile_updated",
+          {
+            enterpriseId: enterprise.enterprise_id,
+            target: enterprise.enterprise_id,
+            detail: { sections },
+          },
+        );
+        return respond(200, profileOut(enterprise.enterprise_id));
       }
       if (method === "GET" && sub === "keys")
         return respond(200, {

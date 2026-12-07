@@ -19,12 +19,23 @@ from agentwatch_sdk.live import (
     RunStateCounts,
     State,
     StepEvent,
+    WhoAmI,
+    WhoAmIEnterprise,
+    WhoAmIKey,
 )
 from agentwatch_sdk.policy import RunPolicy
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
 from agentwatch_worker.attribution_api import attribute_after_ingest
-from agentwatch_worker.auth import AUTH_ERRORS, PLATFORM_KINDS, Caller, EnterpriseFilter, read_scope
+from agentwatch_worker.auth import (
+    AUTH_ERRORS,
+    PLATFORM_KINDS,
+    Caller,
+    EnterpriseFilter,
+    read_scope,
+    unauthenticated,
+)
+from agentwatch_worker.identity_api import NO_STORE, Identity
 from agentwatch_worker.live_limits import BODY_TIMEOUT_SECONDS, MAX_BODY_BYTES
 from agentwatch_worker.live_run_filter import RunFilter, normalized_search
 from agentwatch_worker.live_store import LiveStore, MissingRunError
@@ -47,22 +58,24 @@ WRITE_ERRORS = {
 RUN_STATE_COUNT = len(get_args(State))
 MISSING_RUN = {404: {"model": ErrorResponse, "description": "Selected live run does not exist"}}
 
-router = APIRouter(
-    prefix="/v1/live/runs",
-    tags=["live lifecycle"],
-    responses={
-        **AUTH_ERRORS,
-        422: {
-            "model": ErrorResponse,
-            "description": "Invalid request or semantic validation failure",
-        },
-        500: {"model": ErrorResponse, "description": "Unexpected internal storage failure"},
-        503: {
-            "model": ErrorResponse,
-            "description": "Database unavailable or statement/lock timeout",
-        },
+# Every live operation documents the same error set; the contract test checks the 422 entry.
+LIVE_ERRORS = {
+    **AUTH_ERRORS,
+    422: {
+        "model": ErrorResponse,
+        "description": "Invalid request or semantic validation failure",
     },
-)
+    500: {"model": ErrorResponse, "description": "Unexpected internal storage failure"},
+    503: {
+        "model": ErrorResponse,
+        "description": "Database unavailable or statement/lock timeout",
+    },
+}
+
+router = APIRouter(prefix="/v1/live/runs", tags=["live lifecycle"], responses=LIVE_ERRORS)
+
+# Outside `/v1/live/runs` so `GET /v1/live/runs/{run_id}` cannot take the path.
+whoami_router = APIRouter(prefix="/v1/live", tags=["live lifecycle"], responses=LIVE_ERRORS)
 
 
 def store(request: Request) -> LiveStore:
@@ -212,3 +225,51 @@ def holds_terminal_step_event(batch: LiveBatch) -> bool:
         isinstance(record, StepEvent) and record.state in TERMINAL_STATES
         for record in batch.records
     )
+
+
+@whoami_router.get(
+    "/whoami",
+    response_model=WhoAmI,
+    description="The identity the worker resolves for the presented credential: its kind, "
+    "enterprise and, for an SDK key, the key's id, name and visible prefix. The platform "
+    "service token and open mode without a credential report `platform_service` with no "
+    "enterprise: runs recorded with them are unassigned. A revoked or unknown key is 401 and a "
+    "key of a suspended enterprise is 403, as on every other live route. The response never "
+    "carries a token or its hash.",
+)
+def whoami(response: Response, caller: Caller, identity: Identity):
+    response.headers.update(NO_STORE)
+    if caller.kind == "sdk_key":
+        if caller.key_id is None:
+            raise unauthenticated()
+        key = identity.describe_key(caller.key_id)
+        if key is None:
+            raise unauthenticated()
+        return WhoAmI(
+            kind=caller.kind,
+            enterprise=WhoAmIEnterprise(
+                enterprise_id=key["enterprise_id"],
+                name=key["enterprise_name"],
+                status=key["enterprise_status"],
+            ),
+            key=WhoAmIKey(
+                key_id=key["key_id"], name=key["name"], visible_prefix=key["visible_prefix"]
+            ),
+        )
+    if caller.kind in ("member", "platform_admin"):
+        if caller.user_id is None:
+            raise unauthenticated()
+        profile = identity.describe_user(caller.user_id)
+        if profile is None:
+            raise unauthenticated()
+        enterprise = (
+            None
+            if profile["enterprise_id"] is None
+            else WhoAmIEnterprise(
+                enterprise_id=profile["enterprise_id"],
+                name=profile["enterprise_name"],
+                status=profile["enterprise_status"],
+            )
+        )
+        return WhoAmI(kind=caller.kind, enterprise=enterprise, key=None)
+    return WhoAmI(kind=caller.kind, enterprise=None, key=None)

@@ -1,34 +1,25 @@
-import { Gauge } from "lucide-react";
 import { ConcurrencyControls } from "@/components/concurrency-controls";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
-import { GlassPanel, PanelHeader } from "@/components/ui/glass-panel";
 
 /**
  * Concurrency controls on the workspace shell. The versioned-policy editor
- * (components/concurrency-controls.tsx) is built from the glass primitives.
+ * (components/concurrency-controls.tsx) fills the height under the header on a screen that fits
+ * the page to the window; its lists scroll inside themselves.
  */
 export function ControlsPage() {
   return (
     <WorkspacePage>
-      <div className="flex flex-col gap-4 fit:h-full fit:min-h-0">
+      <div className="flex flex-col gap-3 fit:h-full fit:min-h-0">
         <PageHeader
+          compact
           title="Controls"
-          description="Versioned manual concurrency limits for coding-agent runs"
-          scope="Policy API · changes apply to runs admitted after they are saved"
+          description="Platform setting for AgentWatch's own test runner, not an enterprise control"
+          info="Versioned manual concurrency limits for coding-agent runs. Enterprises cannot change them, and they do not limit an enterprise's own agents. A change applies to runs admitted after it is saved."
         />
-        <GlassPanel
-          as="section"
-          aria-labelledby="controls-policy"
-          className="min-w-0 fit:min-h-0 fit:flex-1 fit:overflow-y-auto"
-        >
-          <PanelHeader
-            titleId="controls-policy"
-            icon={Gauge}
-            title="Concurrency policy"
-          />
+        <div className="fit:min-h-0 fit:flex-1">
           <ConcurrencyControls />
-        </GlassPanel>
+        </div>
       </div>
     </WorkspacePage>
   );

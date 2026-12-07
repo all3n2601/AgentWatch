@@ -12,6 +12,9 @@ import json
 import os
 import re
 import signal
+import subprocess
+import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -482,6 +485,56 @@ def test_a_step_never_visible_is_counted_and_makes_the_result_inconclusive() -> 
     assert clock.now - 100.0 >= 60.0
 
 
+class StubWithUnsentRow(StubLiveApi):
+    """Also shows, in every run, a row for a step whose terminal event never went through the
+    proxy, as if the worker had attributed a step the tool could not see sent."""
+
+    def __call__(self, method: str, path: str, payload: bytes | None) -> bytes:
+        attributions = ATTRIBUTIONS.fullmatch(path.split("?", 1)[0])
+        if attributions:
+            run_id = attributions.group(1)
+            if all(row["record"]["step_id"] != "unsent-step" for row in self.rows[run_id]):
+                row = self.row(run_id, "unsent-step", "completed", len(self.rows[run_id]) + 1)
+                self.rows[run_id].append(row)
+        return super().__call__(method, path, payload)
+
+
+def test_a_row_for_a_step_never_seen_sent_makes_the_result_inconclusive() -> None:
+    report = measure(StubWithUnsentRow(), FakeLauncher(), runs_per_task=1)
+
+    assert report["status"] == "completed"
+    run_ids = [run["run_ids"][0] for run in report["agent_runs"]]
+    assert report["rows_without_terminal_sent"] == sorted(f"{run}/unsent-step" for run in run_ids)
+    # Every step the proxy saw was visible, but a step may be missing from the p95.
+    assert report["steps_never_visible"]["count"] == 0
+    assert report["client_latency_seconds"]["p95"] is not None
+    assert report["p95_within_limit"] is None
+
+
+class LauncherWithUnreadableBatch(FakeLauncher):
+    """Each agent also sends one records body the proxy cannot parse, before closing its run."""
+
+    def __call__(self, index: int, task: str, api_url: str) -> FakeAgent:
+        agent = super().__call__(index, task, api_url)
+
+        def unreadable() -> None:
+            path = f"/v1/live/runs/{agent.run_id}/records"
+            assert agent.proxy.handle("POST", path, b"{not json").status == 422
+
+        agent.actions.insert(len(agent.actions) - 1, unreadable)
+        return agent
+
+
+def test_a_body_the_proxy_cannot_parse_makes_the_result_inconclusive() -> None:
+    report = measure(StubLiveApi(), LauncherWithUnreadableBatch(), runs_per_task=1)
+
+    assert report["status"] == "completed"
+    assert report["proxy"]["unparsed_bodies"] == 2
+    assert report["rows_without_terminal_sent"] == []
+    assert report["steps_never_visible"]["count"] == 0
+    assert report["p95_within_limit"] is None
+
+
 @pytest.mark.parametrize(
     ("script", "message"),
     [
@@ -819,6 +872,119 @@ def test_sigterm_stops_the_current_agent_and_writes_a_failed_report() -> None:
     assert report["agent_runs"][0]["exit_code"] == -15
     assert [index for index, _, _ in launcher.started] == [0]
     assert signal.getsignal(signal.SIGTERM) == before
+
+
+def signal_during_revision() -> dict[str, object]:
+    """The report's git revision, read while a stop signal arrives (the terminal closing)."""
+    os.kill(os.getpid(), signal.SIGTERM)
+    return dict(REVISION)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_stop_signal_while_the_completed_report_is_built_does_not_lose_it() -> None:
+    stub, launcher, clock = StubLiveApi(), FakeLauncher(), FakeClock()
+
+    with stop_signals_raise() as stop_signals:
+        report = measure_agent_runs(
+            settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+            dict(PAIR),
+            dict(IDENTITY),
+            api=stub,
+            forward=stub.forward,
+            launch=launcher,
+            clock=clock,
+            sleep=clock.sleep,
+            revision=signal_during_revision,
+            serve=launcher.serve,
+            hold_stop_signals=stop_signals.hold,
+        )
+
+    assert report["status"] == "completed"
+    assert report["code_revision"] == REVISION
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_stop_signal_while_a_failed_report_is_built_keeps_the_first_error() -> None:
+    stub, launcher, clock = StubLiveApi(), FakeLauncher({0: {"exit_code": 2}}), FakeClock()
+
+    with stop_signals_raise() as stop_signals, pytest.raises(MeasurementAborted) as aborted:
+        measure_agent_runs(
+            settings(runs_per_task=1, tasks=("fix-mean-empty",)),
+            dict(PAIR),
+            dict(IDENTITY),
+            api=stub,
+            forward=stub.forward,
+            launch=launcher,
+            clock=clock,
+            sleep=clock.sleep,
+            revision=signal_during_revision,
+            serve=launcher.serve,
+            hold_stop_signals=stop_signals.hold,
+        )
+
+    report = aborted.value.report
+    assert report["status"] == "failed"
+    assert report["error"]["type"] == "AgentRunFailed"
+    assert report["code_revision"] == REVISION
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_only_the_first_stop_signal_interrupts_and_later_ones_are_ignored() -> None:
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+
+    with stop_signals_raise() as stop_signals:
+        with pytest.raises(agent_run_latency.SessionInterrupted):
+            os.kill(os.getpid(), signal.SIGHUP)
+            time.sleep(5)  # the handler interrupts this at once
+        # While the agent is being stopped and the report written, more stop signals arrive.
+        os.kill(os.getpid(), signal.SIGTERM)
+        os.kill(os.getpid(), signal.SIGHUP)
+        assert stop_signals.held
+
+    assert {number: signal.getsignal(number) for number in before} == before
+
+
+# A process that interrupts on the first stop signal, then takes a while to "write its report"
+# while the rest of its process group's signals arrive, as when a terminal closes (SIGHUP to the
+# group) and the wrapper also passes a signal on.
+GROUP_CHILD = """
+import sys, time
+from agentwatch_worker.agent_run_latency import SessionInterrupted, stop_signals_raise
+
+with stop_signals_raise():
+    try:
+        print("ready", flush=True)
+        while True:
+            time.sleep(0.01)
+    except SessionInterrupted as stopped:
+        time.sleep(0.5)
+        print(f"report written after {stopped}", flush=True)
+        sys.exit(1)
+"""
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
+def test_a_process_group_signalled_twice_still_writes_its_report() -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", GROUP_CHILD],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        os.killpg(child.pid, signal.SIGHUP)
+        os.killpg(child.pid, signal.SIGTERM)
+        os.killpg(child.pid, signal.SIGTERM)
+        out, err = child.communicate(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate()
+
+    assert child.returncode == 1, err
+    assert "report written after Stopped by SIG" in out
 
 
 def test_pages_read_before_a_failed_page_are_kept() -> None:

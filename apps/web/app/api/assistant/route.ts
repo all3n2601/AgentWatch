@@ -4,7 +4,7 @@ import {
   chatMessageSchema,
   MAX_HISTORY_MESSAGES,
 } from "@/lib/assistant-chat";
-import { requestSources } from "@/lib/assistant-sources";
+import { enterpriseSources, requestSources } from "@/lib/assistant-sources";
 import { insightConfig } from "@/lib/insights";
 import { guardedRoute } from "@/lib/route-guard";
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ let lastStart = 0;
 const STATUS = { unavailable: 503, rejected: 502, invalid_response: 502 };
 
 /** GET reports whether chat is configured, so the page can say so before anyone types. */
-export const GET = guardedRoute("admin", () => {
+export const GET = guardedRoute("session", () => {
   const config = insightConfig(process.env);
   return Response.json({
     enabled: config !== null,
@@ -35,10 +35,12 @@ export const GET = guardedRoute("admin", () => {
 
 /**
  * One chat turn. History comes from the browser; data always comes from the server's own
- * stores. Admin only: its tools read saved history and the dataset, which are platform data.
+ * stores. The scope comes from the session's role, never from the request: a platform admin's
+ * assistant reads the dataset and saved history (platform data); an enterprise member's reads
+ * only their own enterprise's live runs, through two tools (see `enterpriseSources`).
  */
 export const POST = guardedRoute(
-  "admin",
+  "session",
   async (request: Request, _context: unknown, session) => {
     const config = insightConfig(process.env);
     if (!config)
@@ -61,10 +63,13 @@ export const POST = guardedRoute(
       );
     lastStart = Date.now();
 
+    const enterprise = session.user.role !== "platform_admin";
     const result = await askAssistant(
       config,
       parsed.data.messages,
-      requestSources(session.user.role),
+      enterprise ? enterpriseSources() : requestSources(session.user.role),
+      fetch,
+      enterprise ? "enterprise" : "platform",
     );
     if (!result.ok)
       return Response.json(
