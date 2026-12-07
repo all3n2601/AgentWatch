@@ -9,13 +9,14 @@ model label `synthetic-drift-demo`, and the configuration digest SYNTHETIC_CONFI
 (the SHA-256 of SYNTHETIC_CONFIGURATION). The live registration (`RunCreate`) has no metadata
 field and refuses unknown keys, so the model label stands in for a `synthetic: true` marker.
 
-Targets: only the candidate Cloud Run service over https (`agentwatch-worker-candidate`, its
-service URL or a tagged revision URL such as
-`https://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app`) or a loopback worker. The
-allowlist is by service name only: a service of that name in any GCP project matches. The
-production service `agentwatch-worker` is always refused, as is any other host, before any
-network call. The token is read from the environment variable named by `--token-env`; it is
-never accepted on the command line and never printed.
+Targets: only the candidate Cloud Run service over https at its one registered host,
+CANDIDATE_HOST (no port, userinfo or path; tagged revision URLs are other hosts and are refused),
+or a loopback worker. The host is pinned exactly, not matched by service name: a Cloud Run
+hostname's hash does not name a project, so a service of the same name in another project would
+otherwise receive the candidate's platform token. The production service is refused by name, as
+is any other host, before any network call. The token is read from the environment variable
+named by `--token-env`; it is never accepted on the command line and never printed, and no
+proxy from the environment is ever used.
 
 The reference is `reference-stats.json` (`reference-stats-v1`, built by
 `agentwatch_model.reference_stats`); see `load_reference` for the fields this script reads. Only
@@ -69,8 +70,9 @@ attached steps had to fall back to a long execution. The planned runs are then s
 exactly as the monitor scores live rows (`deploy/model-monitor/run.py`'s `drift_request` specs,
 `agentwatch_worker.drift.bin_counts`, then `deploy/model-monitor/decide.py` under drift-v1.toml),
 and the per-feature PSI of these runs alone and that verdict are printed. Finally the worker's
-`GET /v1/live/attribution/model` must report a loaded pair serving the reference's feature
-version, or nothing is posted.
+`GET /v1/live/attribution/model` must report a loaded pair (state ready_promoted or
+ready_not_promoted) whose `classifier_sha256` is the reference's, computing the reference's
+feature version, or nothing is posted.
 
 ACCEPTANCE CRITERION, declared on 2026-12-07 before the result was evaluated and not to be changed
 afterwards: with the candidate lane's reference (`attribution-reference` m-008af1ca3879,
@@ -86,8 +88,13 @@ its 24 h window and reads the newest 200 runs. At STEPS_PER_RUN steps a run, `--
 exactly 500 steps, so one lost run would leave the check `insufficient_data`: use `--runs 30` or
 more. It counts every closed run in the window, baseline runs included.
 
+A cold candidate (scaled to zero) can take longer than REQUEST_TIMEOUT_SECONDS to answer its first
+request, which the script reports as a transport failure before anything is posted: warm it up
+(for example with a read of the model status) and rerun. For a local demo against a loopback
+worker, use a throwaway database: the runs it posts are synthetic and stay in it.
+
 Usage: AGENTWATCH_CANDIDATE_TOKEN=... uv run python deploy/diagnostics/demo_drift.py \\
-           --worker-url https://agentwatch-worker-candidate-abc.a.run.app \\
+           --worker-url https://agentwatch-worker-candidate-wpszzd7ura-uc.a.run.app \\
            --token-env AGENTWATCH_CANDIDATE_TOKEN --reference reference-stats.json \\
            --phase baseline --runs 30
 """
@@ -198,9 +205,11 @@ MONITOR = Path(__file__).resolve().parents[1] / "model-monitor"
 DRIFT_THRESHOLDS = MONITOR / "drift-v1.toml"
 MODEL_STATUS_PATH = "/v1/live/attribution/model"
 # Readings per bin (the missing count included) by which a planned baseline input may differ from
-# the reference's allocation. Rounding the measured share and the queue/execution pairing leave
-# the candidate lane's reference (m-008af1ca3879) at most one reading off at 10 to 30 runs and
-# queue_fraction two off at 50; more than this and the baseline no longer follows the reference.
+# the reference's allocation. This is a guard derived from observation, NOT the declared acceptance
+# criterion: it was set after the fact from the worst case seen on the candidate lane's reference
+# (m-008af1ca3879), which is at most one reading off at 10 to 30 runs and queue_fraction two off at
+# 50. It only refuses a baseline that has plainly stopped following its reference; the acceptance
+# criterion in the module docstring is what decides whether the demo works.
 ALLOCATION_TOLERANCE = 2
 # The numeric inputs whose bins this script draws from; each must be in the reference.
 DRAWN_INPUTS = (
@@ -240,12 +249,10 @@ BIN_DRAWN_INPUTS = (
     *COUNTER_FEATURES,
 )
 
-CANDIDATE_SERVICE = "agentwatch-worker-candidate"
-PRODUCTION_SERVICE = "agentwatch-worker"
-CLOUD_RUN_SUFFIX = ".run.app"
-TAG_SEPARATOR = "---"  # Cloud Run tagged URL: https://<tag>---<service>-<hash>...run.app
-TAG_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
-URL_HASH_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+# The only non-loopback hosts this script names. The candidate's is the one host that may receive
+# its platform token; the production host is listed only to refuse it with a clear message.
+CANDIDATE_HOST = "agentwatch-worker-candidate-wpszzd7ura-uc.a.run.app"
+PRODUCTION_HOST = "agentwatch-worker-wpszzd7ura-uc.a.run.app"
 LOOPBACK_NAMES = frozenset({"localhost"})
 TOKEN_ENV_PATTERN = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 
@@ -412,15 +419,11 @@ def load_reference(path: Path) -> Reference:
 def check_worker_url(url: str) -> str:
     """The worker's base URL, or DemoError when the target is not allowed. No network is used.
 
-    Allowed: http or https to a loopback host (localhost, 127.0.0.0/8, ::1), or https to the
-    candidate Cloud Run service: a host ending in `.run.app` whose first label, after an optional
-    `<tag>---` revision tag, is `agentwatch-worker-candidate-<hash>`. The production service
-    `agentwatch-worker-<hash>` shares the prefix `agentwatch-worker-` and is refused by name.
-    No userinfo, query, fragment or path beyond "/" is accepted.
-
-    The allowlist is by service name only: a service named `agentwatch-worker-candidate` in any
-    GCP project matches, since a Cloud Run hostname's hash does not name a project the script
-    could check. Point --worker-url at this project's candidate service.
+    Allowed: http or https to a loopback host (localhost, 127.0.0.0/8, ::1), or https to exactly
+    CANDIDATE_HOST on the default port. Matching the host exactly, not by service name, keeps a
+    lookalike Cloud Run service in another project from receiving the candidate's token. The
+    production host is refused by name. No userinfo, query, fragment or path beyond "/" is
+    accepted.
     """
     try:
         parts = urlsplit(url)
@@ -439,15 +442,15 @@ def check_worker_url(url: str) -> str:
     if parts.scheme != "https" and not is_loopback(host):
         # Plain http would send the token in cleartext before Cloud Run redirects to https.
         raise DemoError("--worker-url must use https for any host other than loopback")
-    if not (is_loopback(host) or is_candidate_service(host)):
-        if is_production_service(host):
-            raise DemoError(
-                f"refusing the production service {PRODUCTION_SERVICE}: this demo posts "
-                "synthetic runs only to the candidate service or a loopback worker"
-            )
+    if host == PRODUCTION_HOST:
         raise DemoError(
-            f"refusing host {host!r}: only the {CANDIDATE_SERVICE} Cloud Run service or a "
-            "loopback worker is allowed"
+            "refusing the production service agentwatch-worker: this demo posts synthetic runs "
+            "only to the candidate service or a loopback worker"
+        )
+    if not (is_loopback(host) or (host == CANDIDATE_HOST and port is None)):
+        raise DemoError(
+            f"refusing host {host!r}: only {CANDIDATE_HOST} (https, default port) or a loopback "
+            "worker is allowed"
         )
     netloc = f"[{host}]" if ":" in host else host
     if port is not None:
@@ -462,33 +465,6 @@ def is_loopback(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def cloud_run_service_label(host: str) -> str | None:
-    """The `<service>-<hash>` part of a Cloud Run host's first label, without a revision tag."""
-    if not host.endswith(CLOUD_RUN_SUFFIX):
-        return None
-    label = host.split(".", 1)[0]
-    tag, separator, rest = label.partition(TAG_SEPARATOR)
-    if not separator:
-        return label
-    return rest if TAG_PATTERN.fullmatch(tag) else None
-
-
-def has_service_prefix(host: str, service: str) -> bool:
-    label = cloud_run_service_label(host)
-    if label is None or not label.startswith(service + "-"):
-        return False
-    return URL_HASH_PATTERN.fullmatch(label.removeprefix(service + "-")) is not None
-
-
-def is_candidate_service(host: str) -> bool:
-    return has_service_prefix(host, CANDIDATE_SERVICE)
-
-
-def is_production_service(host: str) -> bool:
-    # Production's prefix is a prefix of the candidate's, so a candidate host is excluded first.
-    return has_service_prefix(host, PRODUCTION_SERVICE) and not is_candidate_service(host)
 
 
 def read_token(variable: str) -> str:
@@ -1007,12 +983,14 @@ class Monitor:
 def planned_inputs(plan_runs: Sequence[Sequence[StepPlan]]) -> list[dict[str, object]]:
     """The model input rows the worker computes from these runs' records."""
     preflight_run_id = UUID(int=1)
+    inputs: list[dict[str, object]] = []
     try:
-        return [
-            model_input_row(row)
-            for steps in plan_runs
-            for row in feature_rows(preflight_run_id, run_records(preflight_run_id, steps))
-        ]
+        for steps in plan_runs:
+            groups = run_records(preflight_run_id, steps)
+            # post_run batches the same groups; refuse an oversized step here, before any request.
+            batches(groups)
+            inputs.extend(model_input_row(row) for row in feature_rows(preflight_run_id, groups))
+        return inputs
     except ValueError as error:  # pydantic's ValidationError included
         raise DemoError(f"the planned steps are not valid live evidence: {error}") from None
 
@@ -1073,10 +1051,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib then raises the 3xx as an HTTPError
 
 
+def build_opener() -> urllib.request.OpenerDirector:
+    """A client that follows no redirect and uses no proxy: urllib would otherwise read HTTP_PROXY
+    and friends from the environment and send the bearer token to that proxy, in cleartext for a
+    loopback http target."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
 def default_post(
     url: str, body: bytes, headers: Mapping[str, str], timeout: float
 ) -> tuple[int, str]:
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = build_opener()
     request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -1087,7 +1072,7 @@ def default_post(
 
 
 def default_fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, str]:
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = build_opener()
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -1156,10 +1141,34 @@ class LiveWorker:
             raise DemoError(f"GET {path} returned an unexpected response body") from None
 
 
-def check_served_version(status: ModelStatusView, reference: Reference) -> str:
-    """The worker's feature version, or DemoError when it is not the reference's: rows computed
-    under another definition would not be the inputs this demo plans. A worker serving no pair
-    still computes step-features-v2 rows, so its state alone does not refuse it."""
+LOADED_PAIR_STATES = frozenset({"ready_promoted", "ready_not_promoted"})
+HASH_PREFIX_LENGTH = 12
+
+
+def check_served_model(status: ModelStatusView, reference: Reference) -> str:
+    """The worker's feature version, or DemoError unless the worker serves the reference's model.
+
+    The runs this demo posts are scored by the model the monitor's reference belongs to, so the
+    worker must serve a loaded pair (not not_configured, load_failed or not_promoted_refused)
+    whose classifier hash is the reference's, and compute the reference's feature version: rows
+    computed under another definition would not be the inputs this demo plans. A status with no
+    identity cannot be checked and is refused. Messages never hold the token."""
+    if status.state not in LOADED_PAIR_STATES:
+        raise DemoError(f"the worker serves no model (state {status.state}); nothing was posted")
+    expected = reference.document.get("classifier_sha256")
+    if not isinstance(expected, str):
+        raise DemoError("the reference records no classifier_sha256; nothing was posted")
+    if status.identity is None:
+        raise DemoError(
+            f"the worker reports no model identity (state {status.state}), so it cannot be "
+            "checked against the reference; nothing was posted"
+        )
+    if status.identity.classifier_sha256 != expected:
+        raise DemoError(
+            "the worker serves a different model: its classifier_sha256 is "
+            f"{status.identity.classifier_sha256[:HASH_PREFIX_LENGTH]}..., the reference's is "
+            f"{expected[:HASH_PREFIX_LENGTH]}...; nothing was posted"
+        )
     # A worker from before step-features-v3 omits the field; absent means step-features-v2.
     served = status.feature_version or FEATURE_VERSION_V2
     if served != reference.feature_version:
@@ -1271,8 +1280,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--worker-url",
         required=True,
-        help="candidate (https) or loopback worker URL; the candidate allowlist is by service "
-        "name only, so a service named agentwatch-worker-candidate in any GCP project matches",
+        help=f"https://{CANDIDATE_HOST} (the only candidate host accepted) or a loopback worker "
+        "URL",
     )
     parser.add_argument(
         "--token-env", required=True, help="NAME of the environment variable holding the token"
@@ -1328,11 +1337,11 @@ def main(
     print_plan(plan, reference, base_url, verdict)
     worker = LiveWorker(base_url, token, post, fetch)
     try:
-        served = check_served_version(worker.model_status(), reference)
+        served = check_served_model(worker.model_status(), reference)
     except DemoError as error:
         print(f"demo_drift: {error}", file=sys.stderr)
         return EXIT_FAILED
-    print(f"The worker computes {served} rows.")
+    print(f"The worker serves the reference's model and computes {served} rows.")
     try:
         for steps in plan.runs:
             run_id = post_run(worker, steps)

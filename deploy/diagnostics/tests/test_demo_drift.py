@@ -45,7 +45,11 @@ ACCEPTANCE_RUNS = 25
 
 TOKEN_ENV = "AGENTWATCH_DEMO_TOKEN"
 TOKEN = "aw_live_demo-secret-0123456789"
-CANDIDATE_URL = "https://agentwatch-worker-candidate-abc123xyz-uc.a.run.app"
+CANDIDATE_HOST = "agentwatch-worker-candidate-wpszzd7ura-uc.a.run.app"
+CANDIDATE_URL = f"https://{CANDIDATE_HOST}"
+PRODUCTION_HOST = "agentwatch-worker-wpszzd7ura-uc.a.run.app"
+# The classifier hash the fixture reference records, and the one a worker serving it reports.
+FIXTURE_CLASSIFIER_SHA256 = "0" * 64
 
 
 def numeric(edges, shares, missing_share=0.0):
@@ -117,11 +121,26 @@ def token(monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, TOKEN)
 
 
+def model_identity(classifier_sha256=FIXTURE_CLASSIFIER_SHA256):
+    return {
+        "training_version": "training-fixture",
+        "calibration_version": "calibration-fixture",
+        "classifier_sha256": classifier_sha256,
+        "regressor_sha256": "2" * 64,
+        "preprocessing_sha256": "3" * 64,
+        "calibration_sha256": "4" * 64,
+        "temperature": 1.0,
+        "abstention_threshold": 0.5,
+        "class_order": ["none", "queue"],
+        "blocks_promotion": False,
+    }
+
+
 def model_status(feature_version="step-features-v2", **overrides):
     status = {
         "state": "ready_not_promoted",
         "reason": None,
-        "identity": None,
+        "identity": model_identity(),
         "not_promoted": True,
         "serving_key": "rules-v1+model-fixture",
         "feature_version": feature_version,
@@ -294,10 +313,8 @@ def test_acceptance_on_the_real_candidate_reference():
 @pytest.mark.parametrize(
     "url",
     [
-        "https://agentwatch-worker-abc123xyz-uc.a.run.app",
-        "https://agentwatch-worker-123456789012.us-central1.run.app",
-        "https://v-0123456789ab---agentwatch-worker-abc123xyz-uc.a.run.app",
-        "https://AGENTWATCH-WORKER-abc123xyz-uc.a.run.app/",
+        f"https://{PRODUCTION_HOST}",
+        f"https://{PRODUCTION_HOST.upper()}/",
     ],
 )
 def test_the_production_service_is_refused_before_any_request(reference, capsys, url):
@@ -311,7 +328,15 @@ def test_the_production_service_is_refused_before_any_request(reference, capsys,
     "url",
     [
         "https://worker.example.com",
-        "https://agentwatch-worker-candidate-abc.a.run.app.example.com",
+        # A lookalike candidate service (another project's, or another host) must not receive the
+        # candidate's platform token: only the one pinned host is accepted.
+        "https://agentwatch-worker-candidate-evil-uc.a.run.app",
+        "https://agentwatch-worker-candidate-abc.attacker.run.app",
+        f"https://{CANDIDATE_HOST}.evil.com",
+        f"https://evil.com.{CANDIDATE_HOST}",
+        f"https://v-0123456789ab---{CANDIDATE_HOST}",
+        "https://agentwatch-worker-candidate-wpszzd7ura-uc.a.run.app.example.com",
+        "https://agentwatch-worker-candidate-123456789012.us-central1.run.app",
         "https://evil---agentwatch-worker-candidate-abc.example.com",
         "https://other-service-abc-uc.a.run.app",
         "https://10.0.0.1:8090",
@@ -328,8 +353,8 @@ def test_an_unknown_host_is_refused_before_any_request(reference, capsys, url):
 @pytest.mark.parametrize(
     "url",
     [
-        "http://agentwatch-worker-candidate-abc.a.run.app",
-        "http://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app",
+        f"http://{CANDIDATE_HOST}",
+        f"http://{CANDIDATE_HOST}:443",
     ],
 )
 def test_plain_http_to_the_candidate_is_refused_before_any_request(reference, capsys, url):
@@ -346,20 +371,29 @@ def test_plain_http_to_loopback_is_accepted(reference, url):
     assert len(worker.registrations()) == 1
 
 
-def test_a_candidate_name_without_a_hash_is_refused():
-    # Read as the production service with the hash "candidate"; refused either way.
+def test_the_pinned_candidate_host_is_the_registered_service():
+    assert demo_drift.CANDIDATE_HOST == CANDIDATE_HOST
+
+
+def test_a_candidate_name_without_the_pinned_hash_is_refused():
     with pytest.raises(demo_drift.DemoError, match="refusing"):
         demo_drift.check_worker_url("https://agentwatch-worker-candidate.a.run.app")
+
+
+def test_a_port_on_the_pinned_candidate_host_is_refused():
+    with pytest.raises(demo_drift.DemoError, match="refusing"):
+        demo_drift.check_worker_url(f"https://{CANDIDATE_HOST}:8443")
 
 
 @pytest.mark.parametrize(
     ("url", "message"),
     [
         ("ftp://127.0.0.1", "http or https"),
-        ("https://user:pass@agentwatch-worker-candidate-abc.a.run.app", "user information"),
+        (f"https://user:pass@{CANDIDATE_HOST}", "user information"),
         ("https://user@127.0.0.1", "user information"),
-        ("https://agentwatch-worker-candidate-abc.a.run.app/v1", "base URL"),
-        ("https://agentwatch-worker-candidate-abc.a.run.app?x=1", "base URL"),
+        (f"https://{CANDIDATE_HOST}/v1", "base URL"),
+        (f"https://evil.com/{CANDIDATE_HOST}", "base URL"),
+        (f"https://{CANDIDATE_HOST}?x=1", "base URL"),
         ("http://127.0.0.1:notaport", "not a valid URL"),
         ("http://[::1", "not a valid URL"),
     ],
@@ -373,14 +407,8 @@ def test_malformed_or_credentialed_urls_are_refused(url, message):
     ("url", "base"),
     [
         (CANDIDATE_URL, CANDIDATE_URL),
-        (
-            "https://v-0123456789ab---agentwatch-worker-candidate-abc123xyz-uc.a.run.app/",
-            "https://v-0123456789ab---agentwatch-worker-candidate-abc123xyz-uc.a.run.app",
-        ),
-        (
-            "https://agentwatch-worker-candidate-123456789012.us-central1.run.app",
-            "https://agentwatch-worker-candidate-123456789012.us-central1.run.app",
-        ),
+        (CANDIDATE_URL + "/", CANDIDATE_URL),
+        (f"https://{CANDIDATE_HOST.upper()}/", CANDIDATE_URL),
         ("http://localhost:8090", "http://localhost:8090"),
         ("http://127.0.0.1:8090/", "http://127.0.0.1:8090"),
         ("http://127.1.2.3", "http://127.1.2.3"),
@@ -391,11 +419,10 @@ def test_candidate_and_loopback_urls_are_accepted(url, base):
     assert demo_drift.check_worker_url(url) == base
 
 
-def test_a_tagged_candidate_url_receives_the_runs(reference):
-    url = "https://v-0123456789ab---agentwatch-worker-candidate-abc123xyz-uc.a.run.app"
-    code, worker = run_demo(reference, url=url, runs=1)
+def test_the_pinned_candidate_receives_the_runs(reference):
+    code, worker = run_demo(reference, url=CANDIDATE_URL, runs=1)
     assert code == 0
-    assert all(call["url"].startswith(url + "/v1/live/runs") for call in worker.calls)
+    assert all(call["url"].startswith(CANDIDATE_URL + "/v1/live/runs") for call in worker.calls)
 
 
 # Posted runs
@@ -456,6 +483,18 @@ def test_a_step_larger_than_a_batch_is_refused(monkeypatch):
     monkeypatch.setattr(demo_drift, "MAX_BATCH_RECORDS", 2)
     with pytest.raises(demo_drift.DemoError, match="more than a batch holds"):
         demo_drift.batches([[object(), object(), object()]])
+
+
+def test_a_step_larger_than_a_batch_is_refused_before_the_first_request(
+    reference, monkeypatch, capsys
+):
+    # A step's records are never split, so a plan holding one that exceeds a batch can only fail
+    # in post_run, after earlier runs were posted, unless the preflight batches it too.
+    monkeypatch.setattr(demo_drift, "MAX_BATCH_RECORDS", 2)
+    code, worker = run_demo(reference, runs=3)
+    assert code == demo_drift.EXIT_USAGE
+    assert worker.calls == [] and worker.fetches == []
+    assert "more than a batch holds" in capsys.readouterr().err
 
 
 def test_the_digest_is_the_sha256_of_the_documented_constant():
@@ -887,13 +926,50 @@ def test_the_model_status_is_read_once_before_any_post(reference):
     [
         model_status(feature_version=None),  # a worker from before step-features-v3
         {key: value for key, value in model_status().items() if key != "feature_version"},
-        model_status(state="not_configured", not_promoted=None),  # no pair: still v2 rows
+        model_status(state="ready_promoted", not_promoted=False),
     ],
 )
 def test_a_worker_computing_v2_rows_receives_the_runs(reference, status):
     code, worker = run_demo(reference, runs=1, worker=FakeWorker(status=(200, json.dumps(status))))
     assert code == 0
     assert len(worker.registrations()) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (
+            model_status(state="not_configured", identity=None, not_promoted=None),
+            "serves no model (state not_configured)",
+        ),
+        (
+            model_status(state="load_failed", reason="unreadable", identity=None),
+            "serves no model (state load_failed)",
+        ),
+        (
+            model_status(state="not_promoted_refused", not_promoted=True),
+            "serves no model (state not_promoted_refused)",
+        ),
+        (
+            model_status(identity=model_identity("f" * 64)),
+            "serves a different model: its classifier_sha256 is ffffffffffff",
+        ),
+        (
+            model_status(identity=None),
+            "reports no model identity",
+        ),
+    ],
+)
+def test_a_worker_not_serving_the_reference_model_is_refused_before_any_post(
+    reference, capsys, status, message
+):
+    code, worker = run_demo(reference, runs=1, worker=FakeWorker(status=(200, json.dumps(status))))
+    assert code == demo_drift.EXIT_FAILED
+    assert worker.calls == []
+    captured = capsys.readouterr()
+    assert message in captured.err
+    assert "nothing was posted" in captured.err
+    assert TOKEN not in captured.out + captured.err
 
 
 @pytest.mark.parametrize("version", ["step-features-v3", "step-features-v5"])
@@ -987,6 +1063,57 @@ def test_default_fetch_refuses_a_redirect(local_server):
     )
     assert status == 302
     assert LocalHandler.hits == ["/v1/live/attribution/model"]
+
+
+@pytest.fixture
+def listening_proxy(monkeypatch):
+    """A local server standing in for a proxy named by the environment; it records its hits."""
+    hits = []
+
+    class ProxyHandler(http.server.BaseHTTPRequestHandler):
+        def handle_any(self):
+            hits.append((self.command, self.path, self.headers.get("Authorization")))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = handle_any
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ProxyHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    proxy = f"http://127.0.0.1:{server.server_address[1]}"
+    for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, proxy)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        yield hits
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_default_post_never_uses_a_proxy_from_the_environment(local_server, listening_proxy):
+    status, _ = demo_drift.default_post(
+        local_server + "/redirect", b"{}", {"Authorization": f"Bearer {TOKEN}"}, 5
+    )
+    assert status == 302  # the local server answered, not the proxy
+    assert LocalHandler.hits == ["/redirect"]
+    assert listening_proxy == []  # the bearer never reached the proxy
+
+
+def test_default_fetch_never_uses_a_proxy_from_the_environment(local_server, listening_proxy):
+    status, _ = demo_drift.default_fetch(
+        local_server + "/v1/live/attribution/model", {"Authorization": f"Bearer {TOKEN}"}, 5
+    )
+    assert status == 302
+    assert LocalHandler.hits == ["/v1/live/attribution/model"]
+    assert listening_proxy == []
 
 
 def test_default_post_reads_at_most_the_response_bound(local_server):
