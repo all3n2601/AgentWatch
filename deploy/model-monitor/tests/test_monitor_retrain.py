@@ -87,6 +87,33 @@ def test_a_non_breach_candidate_reports_its_status_not_its_lane() -> None:
     assert "warn" in decide(verdict("warn", lane="candidate")).reason
 
 
+# --- one dispatch per run -------------------------------------------------------------------------
+
+
+def test_a_breach_after_a_dispatch_in_the_same_run_does_not_trigger_again() -> None:
+    decision = decide(verdict(lane="candidate"), allow_candidate=True, already_dispatched=True)
+    assert decision.trigger is False
+    assert decision.reason == "a retrain was already dispatched in this run"
+
+
+def test_already_dispatched_does_not_hide_why_a_verdict_never_triggers() -> None:
+    assert "warn" in decide(verdict("warn"), already_dispatched=True).reason
+    assert "dry run" in decide(verdict(dry_run=True), already_dispatched=True).reason
+    assert (
+        "retrain_on_candidate" in decide(verdict(lane="candidate"), already_dispatched=True).reason
+    )
+
+
+def test_the_cli_records_the_later_lane_as_not_triggered(tmp_path: Path, capsys) -> None:
+    document = verdict("breach", lane="candidate")
+    extra = ("--allow-candidate", "--already-dispatched")
+    assert cli(tmp_path, document, [], capsys, extra=extra) == 0
+    assert capsys.readouterr().out == "trigger=false\n"
+    result = json.loads((tmp_path / "out" / "retrain.json").read_text(encoding="utf-8"))
+    assert result == {"trigger": False, "reason": "a retrain was already dispatched in this run"}
+    assert not (tmp_path / "out" / "retrain-slack.json").exists()
+
+
 # --- cooldown: only Model pipeline workflow_dispatch runs count ---------------------------------
 
 

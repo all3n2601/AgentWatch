@@ -202,7 +202,7 @@ gcloud artifacts repositories add-iam-policy-binding agentwatch-models --locatio
   --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.reader
 gcloud artifacts repositories add-iam-policy-binding agentwatch-images --location=$LOCATION \
   --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.writer
-# The build source is staged in the project's Cloud Build bucket, which this account must write to
+# The build source is staged in the Cloud Build bucket of the project, which this account must write to
 gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
   --member="serviceAccount:$DEPLOY_SA" --role=roles/storage.objectAdmin
 gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
@@ -216,7 +216,7 @@ gcloud iam workload-identity-pools providers describe github --location=global \
   --workload-identity-pool=github --project=$PROJECT_ID --format='value(attributeCondition)'
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOY_SA"
 
-# 3. The candidate lane's own database, user and DATABASE_URL secret on the existing instance.
+# 3. The own database, user and DATABASE_URL secret of the candidate lane on the existing instance.
 #    The new user creates the database itself, so it owns it and nobody needs the `postgres`
 #    password. `gcloud sql connect` needs the Cloud SQL proxy binary; without it, allowlist this
 #    machine for a minute and use psql directly (and always clear the list afterwards).
@@ -469,14 +469,14 @@ The thresholds are declared in `drift-v1.toml` before any live evaluation and ar
 is a new file with a new version. A PSI of this kind says the inputs moved, not that predictions got
 worse, and an uncontrolled comparison like this one does not say why. Only measured values become
 metrics: `no_reference` publishes nothing and `insufficient_data` publishes only `rows`, never a
-zero that was not read. The monitor job fails only when the check could not run (setup, `gcloud`, the
-worker call, the Monitoring write, an upload); a `breach` is a result and leaves the job green. A
-failed previous-verdict lookup (`gh api`) is a warning and the run goes on as a first run. The
-separate `retrain` job fails when `gh run list`, an input file of `retrain.py` or the dispatch
-fails. Slack is told when either job breaks (before a verdict, after the verdict, or the retrain
-check). A lane with no model
-version label, such as `agentwatch-worker` until a champion is deployed, reports `no_reference` and
-is quiet.
+zero that was not read. The monitor job fails only when the check could not run (setup,
+authentication, `gcloud`, the worker call, the Monitoring write, an upload, a Slack post, or the job
+timeout); a `breach` is a result and leaves the job green. A failed previous-verdict lookup cannot
+fail the job: it is a warning and the run goes on as a first run. The separate `retrain` job fails
+when `download-artifact`, `gh run list`, an input file of `retrain.py`, the dispatch, an upload or a
+Slack step fails. Slack is told when either job breaks (before a verdict, after the verdict, or the
+retrain check). A lane with no model version label, such as `agentwatch-worker` until a champion is
+deployed, reports `no_reference` and is quiet.
 
 ### Dry run
 
@@ -520,6 +520,8 @@ the decision is [`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retr
   the same run. A red lane in the monitor job does not stop the other lane's decision, and a lane
   with no verdict is skipped. Both lanes are decided in one pass, so they dispatch at most once,
   and a concurrency group (`monitor-model-retrain`) keeps two workflow runs from deciding at once.
+  A concurrency group holds at most one running and one pending run, so a third waiting run replaces
+  the pending one and its verdicts may never be decided (the newest run's are).
 - **What it starts:** `gh workflow run model.yaml --ref main` (main only, no inputs). **The
   pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
   model; what is automated is the trigger path, not an improved model.** The pipeline's own gates
@@ -569,7 +571,7 @@ gcloud artifacts repositories add-iam-policy-binding agentwatch-models --locatio
   --role=roles/artifactregistry.reader
 
 # 2. Let GitHub Actions runs of this repository on main act as it (the same binding as the deploy
-#    account), then print the pool's attribute condition: it must name this repository and
+#    account), then print the attribute condition of the pool: it must name this repository and
 #    refs/heads/main.
 gcloud iam service-accounts add-iam-policy-binding "${MONITOR_SA}" --project="${PROJECT_ID}" \
   --role=roles/iam.workloadIdentityUser \

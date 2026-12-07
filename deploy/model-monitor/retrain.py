@@ -1,7 +1,7 @@
 """Decide whether a drift breach starts the Model pipeline workflow, at most once a day.
 
 Usage: python deploy/model-monitor/retrain.py --verdict PATH --runs PATH --output-dir DIR
-           [--allow-candidate]
+           [--allow-candidate] [--already-dispatched]
 Run from the repository root. --verdict is the lane's drift-verdict.json (`drift-verdict-v1`) and
 --runs the JSON of
 `gh run list --workflow model.yaml --event workflow_dispatch --json createdAt,event,status`. RUN_URL is
@@ -59,6 +59,7 @@ CANDIDATE_REFUSAL = (
     "candidate lane breaches are reported but never start a retrain "
     "unless retrain_on_candidate is set"
 )
+ALREADY_DISPATCHED = "a retrain was already dispatched in this run"
 LANE_LIMIT = 64
 RESULT_FILE = "retrain.json"
 SLACK_FILE = "retrain-slack.json"
@@ -99,11 +100,13 @@ def retrain_decision(
     now: datetime,
     cooldown_hours: int = COOLDOWN_HOURS,
     allow_candidate: bool = False,
+    already_dispatched: bool = False,
 ) -> RetrainDecision:
     """Whether to dispatch the Model pipeline workflow for this verdict.
 
     Only a breach of a real (not dry) run on a known lane retrains; the candidate lane only with
-    `allow_candidate`, and then at most one dispatch per `cooldown_hours`. `recent_runs` are the
+    `allow_candidate`, and then at most one dispatch per `cooldown_hours`. With
+    `already_dispatched` (an earlier lane of the same run dispatched), no further one is started. `recent_runs` are the
     Model pipeline `workflow_dispatch` runs as `gh run list` reports them.
     """
     status = document.get("status")
@@ -117,6 +120,8 @@ def retrain_decision(
             return RetrainDecision(False, CANDIDATE_REFUSAL)
     elif lane not in RETRAIN_LANES:
         return RetrainDecision(False, f"the lane {str(lane)[:LANE_LIMIT]!r} is not a known lane")
+    if already_dispatched:
+        return RetrainDecision(False, ALREADY_DISPATCHED)
     blocking = _blocking_dispatch(recent_runs, now, timedelta(hours=cooldown_hours))
     if blocking is not None:
         return RetrainDecision(
@@ -192,6 +197,11 @@ def main(
     parser.add_argument("--runs", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument(
+        "--already-dispatched",
+        action="store_true",
+        help="an earlier lane of this run already dispatched, so record this lane as not triggering",
+    )
+    parser.add_argument(
         "--allow-candidate",
         action="store_true",
         help="let a candidate-lane breach start a retrain (its traffic is synthetic demo traffic)",
@@ -202,7 +212,11 @@ def main(
         _clear_outputs(args.output_dir)
         document, runs = _read_inputs(args.verdict, args.runs)
         decision = retrain_decision(
-            document, runs, now=clock(), allow_candidate=args.allow_candidate
+            document,
+            runs,
+            now=clock(),
+            allow_candidate=args.allow_candidate,
+            already_dispatched=args.already_dispatched,
         )
         write_atomic(
             args.output_dir / RESULT_FILE,

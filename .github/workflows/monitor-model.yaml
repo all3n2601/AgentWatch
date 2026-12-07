@@ -203,6 +203,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: drift-verdict-${{ matrix.lane }}
+          overwrite: true # a re-run of the job uploads the same name again
           if-no-files-found: ignore
           retention-days: 30
           path: |
@@ -215,6 +216,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: drift-verdict-${{ matrix.lane }}-dry-run
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 30
           path: |
@@ -234,8 +236,8 @@ jobs:
 
       # Two fallbacks, split by whether the driver got as far as writing a verdict file. Neither
       # message names command output.
-      # No verdict file: authentication, setup, the previous-verdict lookup, the driver or a job
-      # timeout broke before this lane's check was reported.
+      # No verdict file: authentication, setup, the driver or a job timeout broke before this
+      # lane's check was reported.
       - name: Alert Slack that the check broke before a verdict
         if: ${{ (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) == '' }}
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
@@ -243,7 +245,7 @@ jobs:
           webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload: |
-            text: ":x: AgentWatch model drift check, ${{ matrix.lane }} lane, failed or was cancelled before it reported a verdict (authentication, setup, the previous-verdict lookup, the driver or a job timeout). Run: ${{ env.RUN_URL }}"
+            text: ":x: AgentWatch model drift check, ${{ matrix.lane }} lane, failed or was cancelled before it reported a verdict (authentication, setup, the driver or a job timeout). Run: ${{ env.RUN_URL }}"
       # A verdict file exists, so the verdict itself (and any alert it needed) was reported or is in
       # the artifact; a later step failed: the metric write, an upload, or a Slack post.
       - name: Alert Slack that a monitor step failed after the verdict
@@ -280,6 +282,8 @@ jobs:
     permissions:
       contents: read
       actions: write # dispatches the Model pipeline workflow; read access to its run list and the artifacts
+    # A group keeps one running and one pending run: a third waiting run replaces the pending one,
+    # so the verdicts of the replaced run are never decided (the newest run's are).
     concurrency:
       group: monitor-model-retrain
       cancel-in-progress: false
@@ -331,6 +335,10 @@ jobs:
             if [ "$lane" = "candidate" ] && [ "$RETRAIN_ON_CANDIDATE" = "true" ]; then
               args+=(--allow-candidate)
             fi
+            # One dispatch per run: a later lane is recorded as not triggering, not as a second one.
+            if [ "$trigger" = "true" ]; then
+              args+=(--already-dispatched)
+            fi
             result=$(uv run --no-project --python 3.13 python deploy/model-monitor/retrain.py "${args[@]}")
             echo "${lane}: ${result}"
             if [ "$result" = "trigger=true" ] && [ "$trigger" = "false" ]; then
@@ -364,6 +372,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: retrain-decision
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 30
           path: .data/model-monitor-retrain/*/retrain.json

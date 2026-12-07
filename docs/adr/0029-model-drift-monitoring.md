@@ -58,23 +58,30 @@ drift only**. Whether the model has decayed is a separate check that is not part
   fabricated telemetry. The decay check, a re-score of the serving model on newer labelled recorded
   evidence, is designed in the [spec](../superpowers/specs/2026-12-07-model-drift-monitoring-design.md)
   and was handed to a teammate as a separate PR.
-- **A breach can start retraining, at most once a day.** `deploy/model-monitor/retrain.py` decides;
-  on a real `breach` the workflow dispatches `model.yaml` on `main`, unless a Model pipeline
-  dispatch was created in the last 24 hours or one is queued or in progress. Nothing in the monitor
-  promotes or deploys a model: the pipeline's own gates decide eligibility and the existing deploy
-  workflow deploys only what the pipeline pushed. Until new data is versioned the pipeline
-  retrains from the pinned dataset and reproduces the same model, so **the trigger path is
-  automated, the data refresh is not**.
-- **State is a verdict file per run.** `drift-verdict-v1` is kept as an artifact for 30 days;
-  the next run reads the newest successful run's non-dry-run artifact as the previous state, so
-  Slack is told when the verdict changes and once a day while a `warn` or `breach` persists. A dry
-  run reads and decides but writes nothing and uploads under another name.
+- **A production breach can start retraining, at most once a day.** `deploy/model-monitor/retrain.py`
+  decides, in a separate `retrain` job of the monitor workflow that alone holds `actions: write`
+  (no Google Cloud identity; it reads only the run's verdict artifacts). A `breach` of a real run on
+  the `production` lane dispatches `model.yaml` on `main`; a `candidate` breach is reported but
+  starts nothing unless the manual `retrain_on_candidate` input is set, because the candidate lane
+  sees synthetic demo traffic. The 24 hour cooldown counts only `workflow_dispatch` runs of
+  `model.yaml`, whatever their status (a push or pull-request run never blocks), and a dispatch
+  whose creation time is unreadable blocks (it fails closed). Both lanes are decided in one pass
+  and dispatch at most once. Nothing in the monitor promotes or deploys a model: the pipeline's own
+  gates decide eligibility and the existing deploy workflow deploys only what the pipeline pushed.
+  Until new data is versioned the pipeline retrains from the pinned dataset and reproduces the same
+  model, so **the trigger path is automated, the data refresh is not**.
+- **State is a verdict file per run.** `drift-verdict-v1` is kept as an artifact for 30 days. The
+  next run reads the newest unexpired `drift-verdict-<lane>` artifact from a `schedule` or
+  `workflow_dispatch` run of the workflow on `main`, found by artifact name through `gh api`, so it
+  does not depend on that run having succeeded; Slack is told when the verdict changes and once a
+  day while a `warn` or `breach` persists. A dry run reads and decides but writes nothing and
+  uploads under another name.
 - **Monitor identity.** A separate service account on the existing workload-identity pool with its
   `main`-only condition, holding read access to the Cloud Run services and the models repository
   and permission to write custom metrics, nothing that changes a service. The owner runs the IAM
   steps ([runbook](../cloud-run-deployment.md#one-time-setup-the-owner-runs-these-nothing-here-was-run)).
 
-**Consequences.** The code is tested without the cloud: 475 unit tests of the monitor and deploy
+**Consequences.** The code is tested without the cloud: 516 unit tests of the monitor and deploy
 drivers with stubbed `gcloud`, worker and Monitoring calls (`uv run pytest deploy/model-monitor/tests
 deploy/model-deploy/tests -q`), the worker suite and the model pipeline suite (2070 passed against a
 dedicated PostgreSQL test database, none skipped), and `actionlint` on the workflows. **None of it

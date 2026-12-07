@@ -1972,11 +1972,13 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   (PSI warn 0.10 and breach 0.25 per feature, 3 breaching features, at least 500 steps from 10
   runs, a 24 hour window every 6 hours), writes a `drift-verdict-v1` file, publishes Cloud
   Monitoring metrics and alerts Slack; `.github/workflows/monitor-model.yaml` runs it every 6 hours
-  per lane; on a real breach `retrain.py` dispatches `model.yaml` at most once per 24 hours. The
+  per lane; on a production-lane breach (a candidate breach only with the manual `retrain_on_candidate`
+  input, since that lane sees demo traffic) `retrain.py`, in a separate job, dispatches `model.yaml`
+  at most once per 24 hours (only `workflow_dispatch` runs count toward the cooldown). The
   pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
   model: the trigger path is automated, the data refresh is not.
-  Ran (2026-12-07, local, commit `ce721f39`): `uv run pytest deploy/model-monitor/tests
-  deploy/model-deploy/tests -q`, 475 passed (stubbed `gcloud`, worker, Monitoring and `gh`);
+  Ran (2026-12-07, local, branch head after the final review fixes): `uv run pytest deploy/model-monitor/tests
+  deploy/model-deploy/tests -q`, 516 passed (stubbed `gcloud`, worker, Monitoring and `gh`);
   `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest services/worker/tests
   pipelines/model/tests -q -rs`, 2070 passed, none skipped (the drift endpoint's tests,
   `test_drift.py` and `test_drift_api.py`, use an isolated schema; the reference builder and the
@@ -1985,9 +1987,12 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   no findings (no shellcheck installed, so no shell lint).
   **Not verified, and not run:** the monitor workflow on GitHub (it cannot run before it is on
   `main` and has never run); the schedule; the monitor service account and its workload-identity
-  binding (the owner-run setup is not done); the `gh run download` of the previous verdict;
-  Cloud Monitoring writes and the alert policies (their `gcloud` commands are unverified); the
-  drift endpoint against Cloud SQL; a real breach; the retraining dispatch with the job's
+  binding (the owner-run setup is not done); the `gh api` lookup of the previous verdict by artifact
+  name (listing order, the artifact zip redirect, and `actions: read` sufficing for both);
+  `download-artifact` with the `drift-verdict-*` pattern when nothing matches and its
+  per-artifact subdirectory layout; whether a service-level `roles/run.viewer` binding covers
+  `gcloud run revisions describe`; Cloud Monitoring writes and the alert policies (their `gcloud`
+  commands are unverified); the drift endpoint against Cloud SQL; a real breach; the retraining dispatch with the job's
   `GITHUB_TOKEN` and the `workflow_run` deploy that should follow; and the training reference's
   step population against the completed-steps rule the endpoint counts. **No reference exists for
   any model already in the registry** (no backfill): the champion `m-a44672268ac2` and the candidate
