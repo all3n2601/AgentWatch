@@ -19,6 +19,15 @@ UPSTREAM_PORT=3298
 
 PID_FILE=/tmp/agentwatch-demo.pids
 
+# The dataset is DVC-tracked and so not in a git worktree. Data quality reads it from
+# AGENTWATCH_DATASET_DIR; when that is unset, use the main checkout's data/datasets if it has one.
+if [ -z "${AGENTWATCH_DATASET_DIR:-}" ]; then
+  main_checkout="$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')"
+  if [ -d "$main_checkout/data/datasets" ]; then
+    export AGENTWATCH_DATASET_DIR="$main_checkout/data/datasets"
+  fi
+fi
+
 # Runs a command again a second after it exits, until `stop` ends the loop recorded in PID_FILE.
 keep_alive() {
   local log="$1"; shift
