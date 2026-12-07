@@ -3797,6 +3797,17 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   the page fits and passes the accessibility scan at 390, 768, 1280 px and 200% zoom with the policy
   unavailable. Not scanned for accessibility: the page with a policy read (checked by screenshot at 1440
   x 900 and for sideways overflow at 390, 768 and 1280 px only).
+- [x] Health: Our stack tells its story with pictures first (2026-12-06). The service checks are tiles with
+  a pulsing status dot, one pill says whether the stack is answering, and Google Cloud is two dashed
+  "Not connected" tiles. Under them four tiles show what the server stored (reports with a per-day bar
+  strip, the busiest minute against a typical one, the top sender's share, the stored size and sample share).
+  The sentences these replace, and the "volume, not strain" caveat, sit behind an "i" and are still in the page
+  for screen readers; the hour chart names its busiest hour on the line (`markPoint`). Every figure is one the
+  views already held; nothing new is measured. Verified by `e2e/admin-analysis.spec.ts` (updated: the
+  headline and caveat are now checked as present, the story tiles as visible), `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/admin.spec.ts`, `e2e/analysis.spec.ts`, `e2e/responsive.spec.ts` (94 of 94) and by
+  screenshots of all four tabs at 1440 x 900 (the page does not scroll). Not redesigned: the Enterprises tab
+  of Health.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

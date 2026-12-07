@@ -87,12 +87,19 @@ test("an admin reads server load by keyboard and sees the storage estimate label
   await expect(
     page.getByRole("heading", { level: 1, name: "Health", exact: true }),
   ).toBeVisible();
+  // The headline sentence and the caveat are now told by the story tiles and an "i"; the
+  // sentences stay in the page for screen readers.
   await expect(
     page.getByText(
       /^The server stored 120,000 reports on 3 days in the last 90 days/,
     ),
-  ).toBeVisible();
-  await expect(page.getByText(/This is volume, not strain/)).toBeVisible();
+  ).toBeAttached();
+  await expect(page.getByText(/This is volume, not strain/)).toBeAttached();
+  const story = page.getByRole("region", { name: "What the server stored" });
+  await expect(story).toContainText("120,000");
+  await expect(story).toContainText("30,000");
+  await expect(story).toContainText("30 times a typical busy minute");
+  await expect(story).toContainText("92%");
 
   const daily = page.getByRole("group", { name: /Reports received per day/ });
   const days = daily.getByRole("img");
@@ -115,7 +122,10 @@ test("an admin reads server load by keyboard and sees the storage estimate label
     page.getByText(
       "Unassigned (platform producers) sent 92% of the 120,000 reports.",
     ),
-  ).toBeVisible();
+  ).toBeAttached();
+  await expect(
+    page.getByRole("region", { name: "Who sends it" }),
+  ).toContainText("110,000 reports");
   await expect(
     page
       .getByRole("region", { name: "Bursts: the busiest minutes" })

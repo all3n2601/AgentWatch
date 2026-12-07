@@ -635,6 +635,23 @@ export function hourlyAreaOption(
           },
         },
         emphasis: { disabled: true },
+        // The busiest hour, named on the line so the story does not need a sentence under it.
+        markPoint: volume.peak
+          ? {
+              symbolSize: 7,
+              itemStyle: { color: t.brand },
+              label: {
+                show: true,
+                position: "left",
+                color: t.ink,
+                fontSize: 11,
+                fontWeight: 600,
+                formatter: `Busiest hour: ${volume.peak.records.toLocaleString("en-US")}`,
+              },
+              data: [{ coord: [volume.peak.at, volume.peak.records] }],
+              animation: false,
+            }
+          : undefined,
       },
     ],
   };

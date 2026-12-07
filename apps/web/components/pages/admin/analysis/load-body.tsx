@@ -4,7 +4,7 @@ import { EmptyState } from "@/components/widgets/state-views";
 import type { ServerLoad } from "@/lib/admin-analysis-schema";
 import { plural } from "@/lib/analysis-format";
 import { serverLoadView } from "@/lib/server-load-view";
-import { Answer } from "./analysis-parts";
+import { LoadStory } from "../stack/load-story";
 import { HourlyPanel } from "../stack/hourly-panel";
 import { OverTime, SendersAndBursts, Storage, TimeOfDay } from "./load-views";
 
@@ -30,16 +30,7 @@ export function LoadBody({
       fill
       label="Server load views"
       initialTab={initialTab}
-      header={
-        <div className="space-y-1">
-          <Answer>{view.answer}</Answer>
-          <p className="text-[12px] text-ink-muted">
-            This is volume, not strain: the server records how many reports it
-            stored and when, but not how long requests took, rejected requests,
-            CPU or memory, so nothing here says it was slow.
-          </p>
-        </div>
-      }
+      header={<LoadStory view={view} windowDays={load.window.days} />}
       tabs={[
         {
           id: "time",

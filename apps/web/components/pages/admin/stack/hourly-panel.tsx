@@ -17,7 +17,6 @@ export function HourlyPanel({ load }: { load: ServerLoad }) {
   return (
     <ChartPanel
       fill
-      visibleNote
       id="load-hourly-chart"
       title="Last 7 days, hour by hour"
       note={`${sentence} Hours are UTC.`}

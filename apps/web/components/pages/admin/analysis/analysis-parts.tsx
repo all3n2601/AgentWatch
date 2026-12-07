@@ -46,6 +46,7 @@ export function AnalysisPanel({
   howToRead,
   actions,
   fill = false,
+  quietAnswer = false,
   className,
   children,
 }: {
@@ -61,6 +62,8 @@ export function AnalysisPanel({
    * body scroll inside the panel instead of the page scrolling.
    */
   fill?: boolean;
+  /** Keep the answer for screen readers only; the chart and the page's tiles say it visually. */
+  quietAnswer?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -107,7 +110,13 @@ export function AnalysisPanel({
         </p>
       )}
       {answer && (
-        <p className="mb-3 max-w-prose text-sm font-medium text-ink fit:shrink-0">
+        <p
+          className={
+            quietAnswer
+              ? "sr-only"
+              : "mb-3 max-w-prose text-sm font-medium text-ink fit:shrink-0"
+          }
+        >
           {answer}
         </p>
       )}
@@ -153,14 +162,19 @@ export type Figure = {
 export function FigureGrid({
   figures,
   label,
+  className,
 }: {
   figures: readonly Figure[];
   label: string;
+  className?: string;
 }) {
   return (
     <ul
       aria-label={label}
-      className="grid grid-cols-1 gap-2 min-[30rem]:grid-cols-2 lg:grid-cols-4"
+      className={cn(
+        "grid grid-cols-1 gap-2 min-[30rem]:grid-cols-2 lg:grid-cols-4",
+        className,
+      )}
     >
       {figures.map((figure) => {
         const Icon = FIGURE_ICONS[figure.id];

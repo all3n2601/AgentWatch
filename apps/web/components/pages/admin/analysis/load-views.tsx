@@ -19,7 +19,12 @@ export function OverTime({
 }) {
   return (
     <FillColumns
-      top={<FigureGrid figures={view.figures} label="Reports in this period" />}
+      top={
+        // The story tiles above the tabs carry these figures; they stay for screen readers.
+        <div className="sr-only">
+          <FigureGrid figures={view.figures} label="Reports in this period" />
+        </div>
+      }
     >
       {hourly}
       <AnalysisPanel
@@ -27,6 +32,7 @@ export function OverTime({
         id="load-daily"
         title="Reports received per day"
         description="Days in UTC, by the time the server received each batch."
+        quietAnswer
         answer={view.dailyAnswer}
         actions={<SeriesKey />}
         howToRead="each column is one day; teal is resource samples, violet on top is step events. Days with no column had no reports."
@@ -45,6 +51,7 @@ export function TimeOfDay({ view }: { view: LoadView }) {
       id="load-heat"
       title="When in the day it arrives"
       description="Hours from midnight UTC."
+      quietAnswer
       answer={view.heatAnswer}
       howToRead="rows are days that had reports, columns are hours from midnight UTC. A darker cell had more reports in that hour."
     >
@@ -78,6 +85,7 @@ export function SendersAndBursts({ view }: { view: LoadView }) {
         id="load-senders"
         title="Who sends it"
         description="Reports per company in this period, joined through each report's run."
+        quietAnswer
         answer={view.sendersAnswer}
         howToRead="bar length is the number of reports; the line under the number is the share of all reports and the stored payload size. Payload size is the sum of each payload's stored size, an approximation of disk use."
       >
@@ -114,6 +122,7 @@ export function SendersAndBursts({ view }: { view: LoadView }) {
         id="load-minutes"
         title="Bursts: the busiest minutes"
         description="Minutes in UTC; a typical busy minute is the middle minute of those with any reports."
+        quietAnswer
         answer={view.minutesAnswer}
         howToRead="each bar is one minute, on one scale; its caption names the runs that caused it. The black tick marks a typical busy minute."
       >
@@ -171,10 +180,25 @@ export function Storage({ view, asOf }: { view: LoadView; asOf: string }) {
     <FillColumns
       top={
         <div className="space-y-3">
-          <p className="max-w-prose text-base font-semibold text-ink">
-            {view.storageAnswer}
-          </p>
-          <FigureGrid figures={view.storageFigures} label="Storage figures" />
+          <p className="sr-only">{view.storageAnswer}</p>
+          {/* The story tiles above the tabs already show the stored size and the sample share;
+              they stay here for screen readers. */}
+          <div className="sr-only">
+            <FigureGrid
+              figures={view.storageFigures.filter(
+                (figure) =>
+                  figure.id === "payload" || figure.id === "sample-bytes",
+              )}
+              label="Stored size and sample share"
+            />
+          </div>
+          <FigureGrid
+            figures={view.storageFigures.filter(
+              (figure) => figure.id === "disk" || figure.id === "pace",
+            )}
+            label="Storage figures"
+            className="lg:grid-cols-2"
+          />
         </div>
       }
     >
