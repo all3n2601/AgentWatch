@@ -278,9 +278,19 @@ def bins_of(name, values):
 def check_acceptance(reference_path):
     """The declared criterion: 25 baseline runs `ok`; plus 25 shifted runs, `breach`."""
     document = json.loads(Path(reference_path).read_text())
-    code, baseline = run_demo(reference_path, phase="baseline", runs=ACCEPTANCE_RUNS)
+    # A worker serving the reference's own model, whose classifier hash the demo checks.
+    served = model_status(identity=model_identity(document["classifier_sha256"]))
+
+    def serving_worker():
+        return FakeWorker(status=(200, json.dumps(served)))
+
+    code, baseline = run_demo(
+        reference_path, phase="baseline", runs=ACCEPTANCE_RUNS, worker=serving_worker()
+    )
     assert code == 0
-    code, shifted = run_demo(reference_path, phase="shifted", runs=ACCEPTANCE_RUNS)
+    code, shifted = run_demo(
+        reference_path, phase="shifted", runs=ACCEPTANCE_RUNS, worker=serving_worker()
+    )
     assert code == 0
     baseline_rows, shifted_rows = posted_rows(baseline), posted_rows(shifted)
     alone = monitor_verdict(document, baseline_rows)
