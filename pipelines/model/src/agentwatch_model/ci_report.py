@@ -66,24 +66,45 @@ class ChampionRead(Enum):
 
     FOUND = "found"  # its registration.json was downloaded: compare against it
     NONE = "none"  # the registry was read and holds no champion version
-    UNKNOWN = "unknown"  # the registry could not be read: never promote on a guess
+    UNKNOWN = "unknown"  # a read was attempted and failed: never promote on a guess
+    NOT_READ = "not_read"  # no read was attempted (no push configured), so no decision was made
 
 
 NO_CHAMPION_REASON = "no champion exists yet"
 CHAMPION_UNKNOWN_REASON = (
     "the current champion could not be read from the registry, so the champion is kept"
 )
+CHAMPION_NOT_READ_REASON = (
+    "the registry was not read (no push configured), so no champion decision was made"
+)
 NOT_ELIGIBLE_REASON = "the model is not eligible, so it is not compared with the champion"
+
+
+# A downloaded champion record is untrusted input: bound its size and refuse a link.
+MAX_CHAMPION_RECORD_BYTES = 1_000_000
 
 
 def read_object(path: Path, what: str) -> dict:
     try:
         document = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:  # ValueError: bad JSON or undecodable bytes
         raise ReportError(f"{what} {path} could not be read: {error}") from error
     if not isinstance(document, dict):
         raise ReportError(f"{what} {path} is not a JSON object")
     return document
+
+
+def read_champion_record(path: Path) -> dict:
+    """The downloaded champion registration: a regular file of bounded size, or ReportError."""
+    what = "current champion registration"
+    try:
+        if path.is_symlink():
+            raise ReportError(f"{what} {path} is a symbolic link")
+        if path.stat().st_size > MAX_CHAMPION_RECORD_BYTES:
+            raise ReportError(f"{what} {path} is larger than {MAX_CHAMPION_RECORD_BYTES} bytes")
+    except OSError as error:
+        raise ReportError(f"{what} {path} could not be read: {error}") from error
+    return read_object(path, what)
 
 
 def require(document: Mapping, key: str, kind: type, where: str):
@@ -232,12 +253,16 @@ def slack_text(value: object) -> str:
     return str(value).translate(SLACK_ESCAPES)
 
 
-def champion_lines(decision: Mapping) -> list[str]:
-    """What happened to the champion, said plainly; nothing for a model that was not eligible."""
+def champion_lines(decision: Mapping, push_status: str) -> list[str]:
+    """What happened to the champion, said plainly; nothing for a model that was not eligible.
+
+    "Promoted" is claimed only when the push succeeded; otherwise the model merely would be.
+    """
     if not decision["eligible"]:
         return []
     if decision["champion_decision"]:
-        return [f"Champion: promoted ({decision['champion_reason']})"]
+        verb = "promoted" if push_status == "pushed" else "would be promoted"
+        return [f"Champion: {verb} ({decision['champion_reason']})"]
     return [f"Kept the current champion: {decision['champion_reason']}"]
 
 
@@ -271,7 +296,7 @@ def message(decision: Mapping, push_status: str, run_url: str) -> str:
         f"Bias check on test: {decision['bias_test_outcome'] or 'unavailable'}",
         f"Registry: {where}",
         *(f"• Not eligible: {reason}" for reason in decision["ineligible_because"]),
-        *champion_lines(decision),
+        *champion_lines(decision, push_status),
         f"Run: {run_url}",
     ]
     return "\n".join(slack_text(line) for line in lines)
@@ -280,16 +305,18 @@ def message(decision: Mapping, push_status: str, run_url: str) -> str:
 def decide_champion(
     registration: Mapping, read: ChampionRead, current_path: Path | None
 ) -> tuple[bool, str]:
-    """champion_decision for the workflow's three outcomes of reading the registry's champion."""
+    """champion_decision for what the workflow learned about the registry's champion."""
     if read is ChampionRead.NONE:
         current = None
     elif read is ChampionRead.UNKNOWN:
         return False, CHAMPION_UNKNOWN_REASON
+    elif read is ChampionRead.NOT_READ:
+        return False, CHAMPION_NOT_READ_REASON
     else:
         if current_path is None:
             raise ReportError("a found champion needs the path of its registration record")
         try:
-            current = read_object(current_path, "current champion registration")
+            current = read_champion_record(current_path)
         except ReportError as error:
             # An unreadable record means the champion is unknown, not absent: keep it, still stage.
             return False, f"{error}; the champion is kept"
@@ -327,7 +354,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     champion.add_argument(
         "--champion-unknown",
         action="store_true",
-        help="the registry could not be read; the champion package is not pushed",
+        help="reading the registry was attempted and failed; the champion package is not pushed",
+    )
+    champion.add_argument(
+        "--champion-not-read",
+        action="store_true",
+        help="no read was attempted (no push configured); the champion package is not pushed",
     )
     notify = commands.add_parser("message", help="write the Slack payload from the verdict")
     notify.add_argument("--output", type=Path, required=True, help="folder holding verdict.json")
@@ -344,8 +376,10 @@ def main(argv: list[str] | None = None) -> int:
                 read = ChampionRead.FOUND
             elif args.no_champion:
                 read = ChampionRead.NONE
-            else:
+            elif args.champion_unknown:
                 read = ChampionRead.UNKNOWN
+            else:
+                read = ChampionRead.NOT_READ
             decision = stage(args.root, args.output, read, args.current_champion)
             # key=value lines, appended to $GITHUB_OUTPUT by the workflow
             print(f"package_version={decision['package_version']}")

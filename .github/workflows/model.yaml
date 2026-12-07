@@ -107,10 +107,13 @@ jobs:
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
 
       # "The champion" is the newest version of the champion package by creation time, the rule
-      # deploy/model-deploy/decide.py uses to pick what to serve. Three outcomes, kept apart:
+      # deploy/model-deploy/decide.py uses to pick what to serve. Four outcomes, kept apart:
       # found (its registration.json is downloaded), none (the registry answered that the package
-      # does not exist in an existing repository, or holds no version) and unknown (anything else:
-      # a failed command, an unexpected answer, a missing repository). Unknown never promotes.
+      # does not exist in an existing repository, or holds no version), unknown (a read was
+      # attempted and failed: a failed or timed-out command, an unexpected answer, a missing
+      # repository) and not_read (no read was attempted: no push is configured). Only found and
+      # none can promote. This step is tested by pipelines/model/tests/test_champion_step.py, which
+      # runs its bash against a fake gcloud; keep it a single `run` block with id `champion`.
       - name: Read the registry's current champion
         id: champion
         env:
@@ -130,18 +133,19 @@ jobs:
           }
           if [ "$PUSH_TO_GCP" != "true" ]; then
             echo "The registry is not read: no push is configured for this run."
-            echo "mode=unknown" >> "$GITHUB_OUTPUT"
+            echo "mode=not_read" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           registry=(--repository="$GCP_ARTIFACT_REPOSITORY" --location="$GCP_LOCATION"
             --project="$GCP_PROJECT_ID")
 
-          if ! versions="$(gcloud artifacts versions list --package="$CHAMPION_PACKAGE" \
+          # A timeout (exit 124) is an error like any other: unknown, never none.
+          if ! versions="$(timeout 60 gcloud artifacts versions list --package="$CHAMPION_PACKAGE" \
               "${registry[@]}" --format=json 2> "$errors")"; then
             # Same test as deploy/model-deploy/run.py: the `<status>:` prefix gcloud prints for an
             # API error, so an unrelated message that contains "not found" is not a missing package.
             if grep -Eq '\b(NOT_FOUND|Not Found):' "$errors" \
-                && gcloud artifacts repositories describe "$GCP_ARTIFACT_REPOSITORY" \
+                && timeout 60 gcloud artifacts repositories describe "$GCP_ARTIFACT_REPOSITORY" \
                   --location="$GCP_LOCATION" --project="$GCP_PROJECT_ID" > /dev/null 2>&1; then
               echo "$CHAMPION_PACKAGE does not exist in $GCP_ARTIFACT_REPOSITORY: no champion yet."
               echo "mode=none" >> "$GITHUB_OUTPUT"
@@ -151,6 +155,7 @@ jobs:
           fi
 
           # Newest by creation time, ties broken by name; a row of an unexpected shape is unknown.
+          # The sort key keeps the fractional seconds (padded to 9 digits), like decide.newest.
           if ! count="$(jq -er 'if type == "array" then length else error("not a list") end' \
               <<< "$versions" 2> "$errors")"; then
             unknown "the version list is not a JSON list"
@@ -163,7 +168,8 @@ jobs:
           if ! newest="$(jq -er '
               if all(.[]; (.name | type) == "string" and (.createTime | type) == "string"
                   and (.createTime | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")))
-              then sort_by([(.createTime | sub("\\.[0-9]+Z$"; "Z")), .name])
+              then sort_by((.createTime | rtrimstr("Z") | split(".")) as $time
+                  | [$time[0], (($time[1] // "") + "000000000")[0:9], .name])
                 | last | .name | split("/") | last
               else error("unexpected version row") end' <<< "$versions" 2> "$errors")"; then
             unknown "a version row has no name or no UTC createTime"
@@ -172,9 +178,13 @@ jobs:
             unknown "the newest version name is not a plain name"
           fi
 
-          if ! gcloud artifacts generic download --package="$CHAMPION_PACKAGE" "${registry[@]}" \
-              --version="$newest" --name="$RECORD" --destination="$champion_dir" \
-              > /dev/null 2> "$errors"; then
+          # gcloud refuses a destination directory that does not exist.
+          if ! mkdir -p "$champion_dir"; then
+            unknown "could not create $champion_dir"
+          fi
+          if ! timeout 60 gcloud artifacts generic download --package="$CHAMPION_PACKAGE" \
+              "${registry[@]}" --version="$newest" --name="$RECORD" \
+              --destination="$champion_dir" > /dev/null 2> "$errors"; then
             unknown "downloading $newest failed: $(tail -c 500 "$errors")"
           fi
           if [ ! -f "$champion_dir/$RECORD" ]; then
@@ -183,6 +193,17 @@ jobs:
           echo "The current champion is $newest."
           echo "mode=found" >> "$GITHUB_OUTPUT"
           echo "path=$champion_dir/$RECORD" >> "$GITHUB_OUTPUT"
+
+      # The record the model was compared with is kept as evidence. It is its own artifact because
+      # adding its path to the one above would change that artifact's root folder.
+      - name: Keep the champion record the model was compared with
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-champion-compared-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: .data/model-ci/current-champion/registration.json
 
       - name: Decide what is eligible to push
         id: verdict
@@ -193,6 +214,7 @@ jobs:
           case "$CHAMPION_MODE" in
             found) champion=(--current-champion "$CHAMPION_PATH") ;;
             none) champion=(--no-champion) ;;
+            not_read) champion=(--champion-not-read) ;;
             *) champion=(--champion-unknown) ;;
           esac
           uv run --frozen --package agentwatch-model python -m agentwatch_model.ci_report stage \

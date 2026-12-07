@@ -9,8 +9,10 @@ from agentwatch_model.ci_report import (
     ChampionRead,
     ReportError,
     champion_decision,
+    decide_champion,
     main,
     message,
+    read_champion_record,
     stage,
     stage_upload,
     verdict,
@@ -425,7 +427,16 @@ def test_message_for_a_promoted_model_names_the_reason():
     assert "Champion: promoted (no champion exists yet)" in text
 
 
-# --- the stage CLI: exactly one of --current-champion PATH, --no-champion, --champion-unknown
+@pytest.mark.parametrize("push_status", ["skipped", "failed"])
+def test_message_does_not_claim_a_promotion_the_push_did_not_make(push_status):
+    text = message(verdict(registration(), PROMOTE), push_status, RUN_URL)
+
+    assert "Champion: would be promoted (no champion exists yet)" in text
+    assert "Champion: promoted" not in text
+
+
+# --- the stage CLI: exactly one of --current-champion PATH, --no-champion, --champion-unknown,
+# --champion-not-read
 
 
 def stage_output(tmp_path, *champion):
@@ -456,6 +467,9 @@ def test_cli_requires_exactly_one_champion_state(tmp_path):
         ["--no-champion", "--champion-unknown"],
         ["--no-champion", "--current-champion", str(champion)],
         ["--champion-unknown", "--current-champion", str(champion)],
+        ["--champion-not-read", "--champion-unknown"],
+        ["--champion-not-read", "--no-champion"],
+        ["--champion-not-read", "--current-champion", str(champion)],
     ):
         with pytest.raises(SystemExit) as exit_info:
             main([*base, *extra])
@@ -536,6 +550,57 @@ def test_cli_an_unreadable_current_champion_never_promotes_but_still_stages(
     assert code == 0
     assert "packages=attribution-candidate\n" in capsys.readouterr().out
     assert read_verdict(output)["champion_decision"] is False
+    assert (output / "upload" / "candidates" / "classifier.txt").is_file()
+
+
+def test_cli_an_undecodable_current_champion_never_promotes_but_still_stages(tmp_path, capsys):
+    path = tmp_path / "registration.json"
+    path.write_bytes(b'{"tags": "\xff\xfe"}')
+
+    code, output = stage_output(tmp_path, "--current-champion", str(path))
+
+    assert code == 0
+    assert "packages=attribution-candidate\n" in capsys.readouterr().out
+    decision = read_verdict(output)
+    assert decision["champion_decision"] is False
+    assert "could not be read" in decision["champion_reason"]
+
+
+def test_cli_a_symbolic_link_as_the_current_champion_never_promotes(tmp_path, capsys):
+    target = tmp_path / "real.json"
+    target.write_text(json.dumps(tagged(OTHER_IDENTITY, 0.1)))
+    link = tmp_path / "registration.json"
+    link.symlink_to(target)
+
+    code, output = stage_output(tmp_path, "--current-champion", str(link))
+
+    assert code == 0
+    assert "packages=attribution-candidate\n" in capsys.readouterr().out
+    assert "symbolic link" in read_verdict(output)["champion_reason"]
+
+
+def test_cli_an_oversized_current_champion_never_promotes(tmp_path, capsys):
+    path = tmp_path / "registration.json"
+    path.write_text(" " * 1_000_001)
+
+    code, output = stage_output(tmp_path, "--current-champion", str(path))
+
+    assert code == 0
+    assert "packages=attribution-candidate\n" in capsys.readouterr().out
+    assert "larger than 1000000 bytes" in read_verdict(output)["champion_reason"]
+
+
+def test_a_champion_record_at_the_size_limit_is_read(tmp_path):
+    path = tmp_path / "registration.json"
+    body = json.dumps(tagged())
+    path.write_text(body + " " * (1_000_000 - len(body)))
+
+    assert read_champion_record(path) == tagged()
+
+
+def test_a_found_champion_without_a_path_is_a_programming_error():
+    with pytest.raises(ReportError, match="needs the path"):
+        decide_champion(registration(), ChampionRead.FOUND, None)
 
 
 def test_cli_a_missing_current_champion_file_never_promotes(tmp_path, capsys):
@@ -544,6 +609,21 @@ def test_cli_a_missing_current_champion_file_never_promotes(tmp_path, capsys):
     assert code == 0
     assert "packages=attribution-candidate\n" in capsys.readouterr().out
     assert read_verdict(output)["champion_decision"] is False
+
+
+def test_cli_champion_not_read_never_pushes_the_champion_and_says_no_decision_was_made(
+    tmp_path, capsys
+):
+    code, output = stage_output(tmp_path, "--champion-not-read")
+
+    assert code == 0
+    assert "packages=attribution-candidate\n" in capsys.readouterr().out
+    decision = read_verdict(output)
+    assert decision["champion_decision"] is False
+    assert decision["champion_reason"] == (
+        "the registry was not read (no push configured), so no champion decision was made"
+    )
+    assert "could not be read" not in decision["champion_reason"]
 
 
 def test_an_ineligible_model_does_not_need_a_readable_champion(tmp_path):
@@ -555,5 +635,5 @@ def test_an_ineligible_model_does_not_need_a_readable_champion(tmp_path):
     assert "not eligible" in read_verdict(output)["champion_reason"]
 
 
-def test_champion_read_names_the_three_states():
-    assert {state.value for state in ChampionRead} == {"found", "none", "unknown"}
+def test_champion_read_names_the_four_states():
+    assert {state.value for state in ChampionRead} == {"found", "none", "unknown", "not_read"}

@@ -26,7 +26,7 @@ version, and the workflow skips an upload that already exists.
 | Package | Receives | Rule |
 |---|---|---|
 | `attribution-candidate` | every evaluated model | mirrors MLflow's `candidate` alias |
-| `attribution-champion` | only an **eligible** model that also beats the current champion (below) | no failed gate, no failed bias check on test, not blocking promotion ([`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)), and `champion_decision` agrees |
+| `attribution-champion` | only an **eligible** model that is also at least as good as the current champion (below) | no failed gate, no failed bias check on test, not blocking promotion ([`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)), and `champion_decision` agrees |
 | `attribution-reference` | the training reference of every model that is pushed, when the run produced one | same version as the model, so a model's reference is found by its version; never part of the model package or its identity |
 
 Each version holds `candidates/` (classifier, regressor, preprocessing, report), `calibration/`
@@ -62,10 +62,22 @@ says so, which is `registry-v2`'s rule applied across runs:
 Otherwise the champion is kept, the model still goes to `attribution-candidate`, and the Slack
 message says "eligible but was not promoted" with the reason and both values. Anything unreadable
 keeps the champion too: a failed `gcloud` call, an unexpected answer, a missing repository, or a
-registration without the dataset, split, identity or a finite macro F1. The CLI states which of
-three outcomes the workflow saw (`stage --current-champion PATH`, `--no-champion` or
-`--champion-unknown`, exactly one), so an unreadable registry is never mistaken for an empty one.
-Pull requests do not read the registry and report the champion as unknown.
+registration without the dataset, split, identity or a finite macro F1, or a downloaded record
+that is a symbolic link, over 1,000,000 bytes or not valid UTF-8 JSON. The CLI states which of
+four outcomes the workflow saw (`stage --current-champion PATH`, `--no-champion`,
+`--champion-unknown` for a read that was attempted and failed, or `--champion-not-read` for no read
+at all; exactly one), so an unreadable registry is never mistaken for an empty one. Pull requests,
+and runs with no push configured, do not read the registry and report "the registry was not read
+(no push configured), so no champion decision was made". Each gcloud call is bounded by
+`timeout 60`; a timeout counts as unreadable. The champion record a model was compared with is kept
+as the workflow artifact `model-champion-compared-<run id>` (its own artifact so the
+`model-pipeline-<run id>` layout is unchanged). Slack says a model "would be promoted" unless the
+push succeeded.
+
+Open: the registry read is a second, shell implementation of what
+`deploy/model-deploy/run.py` (`list_registry_versions`, `confirm_model_repository`) and
+`decide.newest` already do in Python. Moving it into a tested `ci_report read-champion` command
+that reuses them is the follow-up; until then the two must be kept in step by hand.
 
 **Rollback.** The champion package holds the models that passed that rule. Roll back by serving an
 earlier version (`gcloud artifacts versions list --package=attribution-champion ...`). There is no
@@ -151,13 +163,16 @@ credentials.
 
 ## Verification status
 
-- `ci_report.py`: 75 unit tests (`pipelines/model/tests/test_ci_report.py`, 2026-12-07, including
-  the champion rule and the three CLI champion states), plus `stage` and `message` run against real
+- `ci_report.py`: 83 unit tests (`pipelines/model/tests/test_ci_report.py`, 2026-12-07, including
+  the champion rule and the four CLI champion states), plus `stage` and `message` run against real
   output of `make model-pipeline-run` on 2026-11-15 (before the champion rule existed).
-- The workflow passes `actionlint`, and its champion-reading step was run locally against a fake
-  `gcloud` (found, package missing, empty list, listing or download failure, malformed rows, no
-  push configured). It has **not** run on GitHub, the champion read has **not** been run against a
-  real registry, and the GCP push and Slack delivery have **not** been exercised against a real
-  project or webhook.
+- The workflow passes `actionlint`. Its champion-reading step is covered only by a fake `gcloud`
+  (`pipelines/model/tests/test_champion_step.py`, 22 tests: found, none, unknown, not read, the
+  same-second tie-break). Its first version was **not** verified: it never created the download
+  destination, which real `gcloud artifacts generic download` requires, so a found champion would
+  always have read as unknown; the fix and its regression test came afterwards, and the fake models
+  that rule rather than proving it. Real `gcloud` has not run this step, the workflow has **not**
+  run on GitHub, the champion read has **not** been run against a real registry, and the GCP push
+  and Slack delivery have **not** been exercised against a real project or webhook.
 - The repository's required checks (`javascript`, `python`, `go`, `infrastructure`) are
   unchanged; this workflow is not required, so a failure here does not block merging.
