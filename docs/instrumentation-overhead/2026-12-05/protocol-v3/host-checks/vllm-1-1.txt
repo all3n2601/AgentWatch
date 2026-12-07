@@ -1,0 +1,26 @@
+== host check vllm-1
+utc: 2026-12-05T09:15:20Z
+power: line=Online battery=80%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 19.8% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  logioptionsplus_agent [202004] 8.12%
+  SystemSettings [194904] 1.83%
+  powershell [179148] 1.57%
+  LogiPluginService [201252] 0.35%
+  Code [204732] 0.33%
+  com.docker.backend [50024] 0.18%
+  explorer [187048] 0.16%
+  explorer [162260] 0.15%
+  explorer [13348] 0.15%
+  claude [124640] 0.14%
+windows open:
+  ApplicationFrameHost: <window title>
+  Code: <window title>
+  SystemSettings: <window title>
+  TextInputHost: <window title>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  dwm [2132] 3
+  Code [125400] 0.06
+RESULT: PASS

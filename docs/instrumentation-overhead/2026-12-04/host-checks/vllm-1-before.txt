@@ -1,0 +1,24 @@
+== host check before vllm attempt 1
+utc: 2026-12-04T23:18:58Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 11.7% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  powershell [189892] 1.65%
+  Code [200552] 0.67%
+  Code [77820] 0.59%
+  logioptionsplus_agent [204788] 0.4%
+  LogiPluginService [204752] 0.29%
+  python [148440] 0.14%
+  claude [193080] 0.13%
+  uihost [2564] 0.08%
+  Code [201900] 0.08%
+  explorer [162260] 0.08%
+windows open:
+  Code: <window title removed>
+  TextInputHost: <window title removed>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  Code [77820] 7.55
+  dwm [2132] 3.99
+RESULT: PASS

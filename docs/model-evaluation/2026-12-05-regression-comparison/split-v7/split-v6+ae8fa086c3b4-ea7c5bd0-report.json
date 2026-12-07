@@ -1,0 +1,904 @@
+{
+  "comparison": {
+    "macro_f1_all_classes": {
+      "model": 0.9086443912593072,
+      "rules": 0.21019581170339477
+    },
+    "macro_f1_defined_classes": {
+      "model": 0.9086443912593072,
+      "rules": 0.21019581170339477
+    },
+    "rows": 30450
+  },
+  "contract": {
+    "hash": "90a68610",
+    "status": "accepted",
+    "version": "eval-contract-v7"
+  },
+  "dataset_version": "steps-v1.5+6e19097f890b",
+  "evaluation": true,
+  "gates": {
+    "abstention": {
+      "outcome": "not_evaluated",
+      "reason": "M04 chooses the abstention threshold on the validation split."
+    },
+    "attribution_latency": {
+      "outcome": "not_evaluated",
+      "reason": "M04 (make calibrate) judges it from a latency report that measured the calibrated pair."
+    },
+    "baseline_and_clean_none_rate": {
+      "clean_steps": 9287,
+      "min_clean_steps": 100,
+      "outcome": "pass",
+      "steps": 21472,
+      "threshold": 0.95,
+      "value": 0.9992548435171386
+    },
+    "calibration": {
+      "outcome": "not_evaluated",
+      "reason": "M04 calibrates confidence on the validation split; raw LightGBM scores are not calibrated confidence."
+    },
+    "clean_none_rate": {
+      "clean_steps": 9287,
+      "min_clean_steps": 100,
+      "outcome": "pass",
+      "steps": 9287,
+      "threshold": 0.95,
+      "value": 0.9991385808118876
+    },
+    "gain_over_rules": {
+      "min_gain": 0.0,
+      "model": 0.9086443912593072,
+      "outcome": "pass",
+      "rules": 0.21019581170339477
+    },
+    "held_out_injection_method": {
+      "counted": [
+        "prefill-flood-openai-chat-v1"
+      ],
+      "methods": {
+        "prefill-flood-openai-chat-v1": {
+          "contended_classes": [
+            "inference"
+          ],
+          "counts": true,
+          "metrics": {
+            "model": {
+              "macro_f1_all_classes": null,
+              "macro_f1_defined_classes": 0.987012987012987,
+              "recall": {
+                "inference": 0.9642857142857143,
+                "none": 1.0
+              }
+            },
+            "rules": {
+              "macro_f1_all_classes": null,
+              "macro_f1_defined_classes": 0.24863387978142076,
+              "recall": {
+                "inference": 0.0,
+                "none": 0.47643979057591623
+              }
+            },
+            "single_class_steps": 275,
+            "steps": 275,
+            "support": {
+              "inference": 84,
+              "none": 191
+            }
+          },
+          "reason": null
+        }
+      },
+      "metrics_note": "Reported, not gated: the contract sets no per-group or per-method threshold. Single-class steps only; joint-only mixed steps are never scored.",
+      "only_in_test": [
+        "prefill-flood-openai-chat-v1"
+      ],
+      "outcome": "pass",
+      "required": 1,
+      "test_methods": [
+        "competing-ollama-generate-v1",
+        "cpu-spin-processes-v1",
+        "in-process-index-query-flood-v1",
+        "prefill-flood-openai-chat-v1"
+      ],
+      "train_and_validation_methods": [
+        "competing-ollama-generate-v1",
+        "cpu-spin-processes-v1",
+        "in-process-index-query-flood-v1"
+      ],
+      "trained_contended_classes": [
+        "cpu_sandbox",
+        "inference",
+        "retrieval"
+      ]
+    },
+    "instrumentation_overhead": {
+      "outcome": "not_evaluated",
+      "reason": "M04 (make calibrate) judges it from the declared A07 overhead verdicts."
+    },
+    "mixed_contention_gain": {
+      "min_gain": 0.1,
+      "min_steps": 30,
+      "model": 0.5114183710890728,
+      "outcome": "pass",
+      "resources": [
+        "cpu_sandbox",
+        "inference",
+        "retrieval"
+      ],
+      "rules": 0.035021888680425266,
+      "steps": 774
+    },
+    "regression_error": {
+      "constant_references": [
+        0.21669350166886478,
+        0.1764280462783665
+      ],
+      "outcome": "pass",
+      "threshold": 0.1,
+      "value": 0.07357253963989882
+    },
+    "unseen_tasks": {
+      "check": "Disjointness only: the test split shares no task group with training or validation, and test and training each hold at least two task groups. A pass says nothing about accuracy on the unseen groups; per_test_task_group reports that, ungated.",
+      "group_source": "task_group, or task_id for a row without one",
+      "metrics_note": "Reported, not gated: the contract sets no per-group or per-method threshold. Single-class steps only; joint-only mixed steps are never scored.",
+      "min_task_groups_per_split": 2,
+      "outcome": "pass",
+      "per_test_task_group": {
+        "fix-config-precedence": {
+          "model": {
+            "macro_f1_all_classes": 0.9143201978435254,
+            "macro_f1_defined_classes": 0.9143201978435254,
+            "recall": {
+              "cpu_sandbox": 0.7523809523809524,
+              "inference": 0.9613095238095238,
+              "none": 0.9818872334209757,
+              "retrieval": 0.9544827586206897
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.2021486448515292,
+            "macro_f1_defined_classes": 0.2021486448515292,
+            "recall": {
+              "cpu_sandbox": 0.05714285714285714,
+              "inference": 0.0,
+              "none": 0.7731522056675431,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 8117,
+          "steps": 8331,
+          "support": {
+            "cpu_sandbox": 210,
+            "inference": 336,
+            "none": 6846,
+            "retrieval": 725
+          }
+        },
+        "fix-duration-hours": {
+          "model": {
+            "macro_f1_all_classes": 0.9025171749425023,
+            "macro_f1_defined_classes": 0.9025171749425023,
+            "recall": {
+              "cpu_sandbox": 0.6896551724137931,
+              "inference": 0.9767441860465116,
+              "none": 0.9844332738770877,
+              "retrieval": 0.9301075268817204
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.21418784107109892,
+            "macro_f1_defined_classes": 0.21418784107109892,
+            "recall": {
+              "cpu_sandbox": 0.019704433497536946,
+              "inference": 0.0,
+              "none": 0.8667099075725636,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 7272,
+          "steps": 7489,
+          "support": {
+            "cpu_sandbox": 203,
+            "inference": 344,
+            "none": 6167,
+            "retrieval": 558
+          }
+        },
+        "fix-median-even": {
+          "model": {
+            "macro_f1_all_classes": 0.8998030691203631,
+            "macro_f1_defined_classes": 0.8998030691203631,
+            "recall": {
+              "cpu_sandbox": 0.5428571428571428,
+              "inference": 0.9752066115702479,
+              "none": 0.9965490797546013,
+              "retrieval": 0.975609756097561
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.20920487526018,
+            "macro_f1_defined_classes": 0.20920487526018,
+            "recall": {
+              "cpu_sandbox": 0.02857142857142857,
+              "inference": 0.0,
+              "none": 0.7787576687116564,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 2846,
+          "steps": 2878,
+          "support": {
+            "cpu_sandbox": 35,
+            "inference": 121,
+            "none": 2608,
+            "retrieval": 82
+          }
+        },
+        "fix-page-offset": {
+          "model": {
+            "macro_f1_all_classes": 0.9217503813710093,
+            "macro_f1_defined_classes": 0.9217503813710093,
+            "recall": {
+              "cpu_sandbox": 0.7766497461928934,
+              "inference": 1.0,
+              "none": 0.9840170484816196,
+              "retrieval": 0.9299610894941635
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.21594780839403802,
+            "macro_f1_defined_classes": 0.21594780839403802,
+            "recall": {
+              "cpu_sandbox": 0.025380710659898477,
+              "inference": 0.0,
+              "none": 0.8767536849582668,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 6667,
+          "steps": 6849,
+          "support": {
+            "cpu_sandbox": 197,
+            "inference": 325,
+            "none": 5631,
+            "retrieval": 514
+          }
+        },
+        "fix-window-count": {
+          "model": {
+            "macro_f1_all_classes": 0.8911246843900315,
+            "macro_f1_defined_classes": 0.8911246843900315,
+            "recall": {
+              "cpu_sandbox": 0.8304093567251462,
+              "inference": 0.972027972027972,
+              "none": 0.9626587005227782,
+              "retrieval": 0.9833333333333333
+            }
+          },
+          "rules": {
+            "macro_f1_all_classes": 0.20655331254159437,
+            "macro_f1_defined_classes": 0.20655331254159437,
+            "recall": {
+              "cpu_sandbox": 0.14035087719298245,
+              "inference": 0.0,
+              "none": 0.7607667413492656,
+              "retrieval": 0.0
+            }
+          },
+          "single_class_steps": 4774,
+          "steps": 4903,
+          "support": {
+            "cpu_sandbox": 171,
+            "inference": 286,
+            "none": 4017,
+            "retrieval": 300
+          }
+        }
+      },
+      "shared_with_training": [],
+      "test_task_groups": [
+        "fix-config-precedence",
+        "fix-duration-hours",
+        "fix-median-even",
+        "fix-page-offset",
+        "fix-window-count"
+      ],
+      "train_task_groups": [
+        "fix-export-separator",
+        "fix-fahrenheit-offset",
+        "fix-limit-default",
+        "fix-mean-empty",
+        "fix-password-minimum",
+        "fix-price-rounding",
+        "fix-slug-case",
+        "fix-tag-spaces"
+      ],
+      "validation_task_groups": [
+        "fix-export-separator",
+        "fix-fahrenheit-offset",
+        "fix-limit-default",
+        "fix-mean-empty",
+        "fix-password-minimum",
+        "fix-price-rounding",
+        "fix-rank-ties",
+        "fix-slug-case",
+        "fix-tag-spaces"
+      ]
+    }
+  },
+  "metrics": {
+    "model": {
+      "class_scores": {
+        "cpu_sandbox": {
+          "f1": 0.7578947368421053,
+          "precision": 0.7659574468085106,
+          "predicted": 799,
+          "recall": 0.75,
+          "support": 816
+        },
+        "inference": {
+          "f1": 0.9874776386404294,
+          "precision": 0.9978308026030369,
+          "predicted": 1383,
+          "recall": 0.9773371104815864,
+          "support": 1412
+        },
+        "none": {
+          "f1": 0.9845372079636356,
+          "precision": 0.9876543209876543,
+          "predicted": 25110,
+          "recall": 0.981439708734022,
+          "support": 25269
+        },
+        "retrieval": {
+          "f1": 0.9046679815910584,
+          "precision": 0.8657718120805369,
+          "predicted": 2384,
+          "recall": 0.9472234970169803,
+          "support": 2179
+        }
+      },
+      "confusion_matrix": {
+        "cpu_sandbox": {
+          "cpu_sandbox": 612,
+          "inference": 0,
+          "none": 176,
+          "retrieval": 28
+        },
+        "inference": {
+          "cpu_sandbox": 0,
+          "inference": 1380,
+          "none": 32,
+          "retrieval": 0
+        },
+        "none": {
+          "cpu_sandbox": 174,
+          "inference": 3,
+          "none": 24800,
+          "retrieval": 292
+        },
+        "retrieval": {
+          "cpu_sandbox": 13,
+          "inference": 0,
+          "none": 102,
+          "retrieval": 2064
+        }
+      },
+      "macro_f1": {
+        "all_classes": 0.9086443912593072,
+        "classes_below_minimum": [],
+        "defined_classes": 0.9086443912593072,
+        "interval": {
+          "groups": 5,
+          "high": 0.9176003796815112,
+          "level": 0.95,
+          "low": 0.8977895256008837,
+          "min_groups": 5,
+          "resamples": 2000,
+          "seed": 0,
+          "valid_resamples": 2000
+        },
+        "interval_of": "defined_classes",
+        "status": "reported"
+      },
+      "multi_resource": {
+        "classes": {
+          "cpu_sandbox": {
+            "f1": 0.6265938069216758,
+            "precision": 0.7862857142857143,
+            "predicted": 875,
+            "recall": 0.5208175624526874,
+            "support": 1321
+          },
+          "inference": {
+            "f1": 0.9864932466233116,
+            "precision": 0.9984810126582279,
+            "predicted": 1975,
+            "recall": 0.9747899159663865,
+            "support": 2023
+          },
+          "none": {
+            "f1": 0.9842441560503234,
+            "precision": 0.9870646766169154,
+            "predicted": 25125,
+            "recall": 0.981439708734022,
+            "support": 25269
+          },
+          "retrieval": {
+            "f1": 0.8298036195610319,
+            "precision": 0.8707070707070707,
+            "predicted": 2475,
+            "recall": 0.7925707980875322,
+            "support": 2719
+          }
+        },
+        "scoring": "mixed-scoring-v1",
+        "semantics": "One-vs-rest on label_resources: a step is a positive for every confirmed resource, so recall on mixed steps stays below 1 for a single prediction."
+      },
+      "slices": {
+        "by_condition": {
+          "baseline": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "inference": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 2,
+                "inference": 1,
+                "none": 12177,
+                "retrieval": 5
+              },
+              "retrieval": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              }
+            },
+            "steps": 12185
+          },
+          "clean": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "inference": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 3,
+                "inference": 2,
+                "none": 9279,
+                "retrieval": 3
+              },
+              "retrieval": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              }
+            },
+            "steps": 9287
+          },
+          "contended": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 612,
+                "inference": 0,
+                "none": 176,
+                "retrieval": 28
+              },
+              "inference": {
+                "cpu_sandbox": 0,
+                "inference": 1380,
+                "none": 32,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 169,
+                "inference": 0,
+                "none": 3344,
+                "retrieval": 284
+              },
+              "retrieval": {
+                "cpu_sandbox": 13,
+                "inference": 0,
+                "none": 102,
+                "retrieval": 2064
+              }
+            },
+            "steps": 8204
+          }
+        },
+        "mixed_contention": {
+          "hit_rate": 0.9806201550387597,
+          "joint_only": {
+            "named_a_member": 130,
+            "scored": false,
+            "steps": 165
+          },
+          "macro_f1": 0.5114183710890728,
+          "macro_f1_resources": [
+            "cpu_sandbox",
+            "inference",
+            "retrieval"
+          ],
+          "min_steps": 30,
+          "per_resource": {
+            "cpu_sandbox": {
+              "f1": 0.26161790017211706,
+              "precision": 1.0,
+              "predicted": 76,
+              "recall": 0.1504950495049505,
+              "support": 505
+            },
+            "inference": {
+              "f1": 0.9842061512884456,
+              "precision": 1.0,
+              "predicted": 592,
+              "recall": 0.9689034369885434,
+              "support": 611
+            },
+            "none": {
+              "f1": null,
+              "precision": 0.0,
+              "predicted": 15,
+              "recall": null,
+              "support": 0
+            },
+            "retrieval": {
+              "f1": 0.2884310618066561,
+              "precision": 1.0,
+              "predicted": 91,
+              "recall": 0.1685185185185185,
+              "support": 540
+            }
+          },
+          "scoring": "mixed-scoring-v1",
+          "status": "reported",
+          "steps": 774
+        }
+      }
+    },
+    "regression": {
+      "constant_references": {
+        "contract_max_mae": 0.1,
+        "mae_training_mean": 0.21669350166886478,
+        "mae_zero": 0.1764280462783665,
+        "training_mean": 0.18366481904204618
+      },
+      "mae": 0.07357253963989882
+    },
+    "rules": {
+      "class_scores": {
+        "cpu_sandbox": {
+          "f1": 0.01631494945912396,
+          "precision": 0.009537632179141614,
+          "predicted": 4823,
+          "recall": 0.056372549019607844,
+          "support": 816
+        },
+        "inference": {
+          "f1": 0.0,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0,
+          "support": 1412
+        },
+        "none": {
+          "f1": 0.8244682973544551,
+          "precision": 0.8313684464652155,
+          "predicted": 24853,
+          "recall": 0.8176817444299339,
+          "support": 25269
+        },
+        "retrieval": {
+          "f1": 0.0,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0,
+          "support": 2179
+        }
+      },
+      "confusion_matrix": {
+        "cpu_sandbox": {
+          "cpu_sandbox": 46,
+          "inference": 0,
+          "none": 770,
+          "retrieval": 0
+        },
+        "inference": {
+          "cpu_sandbox": 1,
+          "inference": 0,
+          "none": 1411,
+          "retrieval": 0
+        },
+        "none": {
+          "cpu_sandbox": 4607,
+          "inference": 0,
+          "none": 20662,
+          "retrieval": 0
+        },
+        "retrieval": {
+          "cpu_sandbox": 169,
+          "inference": 0,
+          "none": 2010,
+          "retrieval": 0
+        }
+      },
+      "macro_f1": {
+        "all_classes": 0.21019581170339477,
+        "classes_below_minimum": [],
+        "defined_classes": 0.21019581170339477,
+        "interval": {
+          "groups": 5,
+          "high": 0.2145702739719624,
+          "level": 0.95,
+          "low": 0.20451103485304492,
+          "min_groups": 5,
+          "resamples": 2000,
+          "seed": 0,
+          "valid_resamples": 2000
+        },
+        "interval_of": "defined_classes",
+        "status": "reported"
+      },
+      "multi_resource": {
+        "classes": {
+          "cpu_sandbox": {
+            "f1": 0.023979261179520418,
+            "precision": 0.015254586683158112,
+            "predicted": 4851,
+            "recall": 0.056018168054504165,
+            "support": 1321
+          },
+          "inference": {
+            "f1": 0.0,
+            "precision": null,
+            "predicted": 0,
+            "recall": 0.0,
+            "support": 2023
+          },
+          "none": {
+            "f1": 0.8123771329716127,
+            "precision": 0.8071409039415602,
+            "predicted": 25599,
+            "recall": 0.8176817444299339,
+            "support": 25269
+          },
+          "retrieval": {
+            "f1": 0.0,
+            "precision": null,
+            "predicted": 0,
+            "recall": 0.0,
+            "support": 2719
+          }
+        },
+        "scoring": "mixed-scoring-v1",
+        "semantics": "One-vs-rest on label_resources: a step is a positive for every confirmed resource, so recall on mixed steps stays below 1 for a single prediction."
+      },
+      "slices": {
+        "by_condition": {
+          "baseline": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "inference": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 1891,
+                "inference": 0,
+                "none": 10294,
+                "retrieval": 0
+              },
+              "retrieval": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              }
+            },
+            "steps": 12185
+          },
+          "clean": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "inference": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 1476,
+                "inference": 0,
+                "none": 7811,
+                "retrieval": 0
+              },
+              "retrieval": {
+                "cpu_sandbox": 0,
+                "inference": 0,
+                "none": 0,
+                "retrieval": 0
+              }
+            },
+            "steps": 9287
+          },
+          "contended": {
+            "confusion_matrix": {
+              "cpu_sandbox": {
+                "cpu_sandbox": 46,
+                "inference": 0,
+                "none": 770,
+                "retrieval": 0
+              },
+              "inference": {
+                "cpu_sandbox": 1,
+                "inference": 0,
+                "none": 1411,
+                "retrieval": 0
+              },
+              "none": {
+                "cpu_sandbox": 1240,
+                "inference": 0,
+                "none": 2557,
+                "retrieval": 0
+              },
+              "retrieval": {
+                "cpu_sandbox": 169,
+                "inference": 0,
+                "none": 2010,
+                "retrieval": 0
+              }
+            },
+            "steps": 8204
+          }
+        },
+        "mixed_contention": {
+          "hit_rate": 0.03617571059431524,
+          "joint_only": {
+            "named_a_member": 31,
+            "scored": false,
+            "steps": 165
+          },
+          "macro_f1": 0.035021888680425266,
+          "macro_f1_resources": [
+            "cpu_sandbox",
+            "inference",
+            "retrieval"
+          ],
+          "min_steps": 30,
+          "per_resource": {
+            "cpu_sandbox": {
+              "f1": 0.10506566604127579,
+              "precision": 1.0,
+              "predicted": 28,
+              "recall": 0.055445544554455446,
+              "support": 505
+            },
+            "inference": {
+              "f1": 0.0,
+              "precision": null,
+              "predicted": 0,
+              "recall": 0.0,
+              "support": 611
+            },
+            "none": {
+              "f1": null,
+              "precision": 0.0,
+              "predicted": 746,
+              "recall": null,
+              "support": 0
+            },
+            "retrieval": {
+              "f1": 0.0,
+              "precision": null,
+              "predicted": 0,
+              "recall": 0.0,
+              "support": 540
+            }
+          },
+          "scoring": "mixed-scoring-v1",
+          "status": "reported",
+          "steps": 774
+        }
+      }
+    }
+  },
+  "model": {
+    "best_iterations": {
+      "classifier": 84,
+      "regressor": 300
+    },
+    "class_order": [
+      "none",
+      "cpu_sandbox",
+      "inference",
+      "retrieval"
+    ],
+    "classes_absent_from_train": [],
+    "early_stopping": "validation",
+    "feature_versions": [
+      "step-features-v2"
+    ],
+    "label_version": "labels-v2+d803a9c6",
+    "label_versions": [
+      "labels-v2+d803a9c6"
+    ],
+    "lightgbm_version": "4.7.0",
+    "numpy_version": "2.5.4",
+    "regressor_early_stopping": "validation",
+    "settings": {
+      "classifier": {
+        "feature_fraction": 0.8,
+        "lambda_l2": 5.0,
+        "learning_rate": 0.1,
+        "min_data_in_leaf": 5,
+        "num_leaves": 31
+      },
+      "early_stopping_rounds": 30,
+      "num_boost_round": 300,
+      "regressor": {
+        "feature_fraction": 1.0,
+        "lambda_l2": 0.0,
+        "learning_rate": 0.03,
+        "min_data_in_leaf": 10,
+        "num_leaves": 15
+      },
+      "weight_by": "condition"
+    },
+    "train_rows_not_classified": 1368,
+    "validation_rows_dropped": 402,
+    "version": "training-v3+71c4dd58"
+  },
+  "rules": {
+    "covered_classes": [
+      "none",
+      "cpu_sandbox"
+    ],
+    "uncovered_classes": [
+      "inference",
+      "retrieval"
+    ],
+    "version": "rules-v1+1bf54c19"
+  },
+  "status": "evaluated",
+  "summary": {
+    "blocks_promotion": true,
+    "outcomes": {
+      "fail": 0,
+      "inconclusive": 0,
+      "not_evaluated": 4,
+      "pass": 7
+    }
+  }
+}
