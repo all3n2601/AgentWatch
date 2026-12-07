@@ -197,11 +197,14 @@ class FakeGcloud:
             )
         labels = dict(pair.split("=") for pair in self.flag(command, "--labels").split(","))
         tag = self.flag(command, "--tag")
-        previous = [
-            entry
-            for entry in (self.service or {}).get("status", {}).get("traffic", [])
-            if entry.get("tag") != tag
-        ]
+        # Like Cloud Run: a tag already on another revision moves to the new one, and a revision
+        # left with neither tag nor traffic drops out of the traffic list (it still exists).
+        previous = []
+        for entry in (self.service or {}).get("status", {}).get("traffic", []):
+            if entry.get("tag") == tag:
+                entry = {key: value for key, value in entry.items() if key not in ("tag", "url")}
+            if entry.get("tag") or entry["percent"] > 0:
+                previous.append(entry)
         self.deployed = True
         revision = f"{service_name}-{len(self.revision_labels) + 1:05d}"
         self.revision_labels[revision] = labels
@@ -247,15 +250,19 @@ class FakeGcloud:
         return ""
 
 
-def serving(name: str, version: str, pinned: bool = False) -> dict:
-    """A service whose only revision takes all traffic and carries the version label."""
+def serving(name: str, version: str, pinned: bool = False, *, tagged: bool = False) -> dict:
+    """A service whose only revision takes all traffic and carries the version label.
+
+    `tagged` also gives that revision the `v-<version>` tag a past deploy of it left behind.
+    """
     labels = {"model-version": version, "pinned": "true" if pinned else "false"}
+    entry = {"revisionName": f"{name}-00001", "percent": 100}
+    if tagged:
+        tag = f"v-{version.removeprefix('m-')}"
+        entry |= {"tag": tag, "url": f"https://{tag}---{name}-abc.a.run.app"}
     return {
         "metadata": {"labels": labels},
-        "status": {
-            "url": f"https://{name}-abc.a.run.app",
-            "traffic": [{"revisionName": f"{name}-00001", "percent": 100}],
-        },
+        "status": {"url": f"https://{name}-abc.a.run.app", "traffic": [entry]},
         "revision_labels": {f"{name}-00001": labels},
     }
 
@@ -319,6 +326,7 @@ def drive(
     requested: str | None = None,
     unpin: bool = False,
     manual: bool = False,
+    rebuild: bool = False,
     dry_run: bool = False,
     env: Mapping[str, str] = ENV,
     sleep: Callable[[float], None] = lambda _seconds: None,
@@ -333,6 +341,7 @@ def drive(
         requested=requested,
         unpin=unpin,
         manual=manual,
+        rebuild=rebuild,
         dry_run=dry_run,
         sleep=sleep,
     )
@@ -1311,3 +1320,188 @@ def test_unrelated_error_mentioning_not_found_is_a_failure_not_a_missing_service
     assert result.outcome == "failed"
     assert "agentwatch-x was not found" in result.reason
     assert gcloud.mutations() == []  # never read as "missing", so nothing was created or deleted
+
+
+# --- rebuild: redeploy the version that is already serving with the current worker code ---------
+
+CANDIDATE_SERVICE = "agentwatch-worker-candidate"
+TAGGED_NEW = f"https://v-bbbbbbbbbbbb---{CANDIDATE_SERVICE}-abc.a.run.app"
+SERVICE_URL = f"https://{CANDIDATE_SERVICE}-abc.a.run.app"
+
+
+def traffic_by_revision(gcloud: FakeGcloud) -> dict[str, int]:
+    return {e["revisionName"]: e["percent"] for e in gcloud.service["status"]["traffic"]}
+
+
+def rebuilding_candidate(**kwargs) -> FakeGcloud:
+    """A candidate service already serving the newest version, whose tag sits on that revision."""
+    return FakeGcloud(
+        "candidate", service=serving(CANDIDATE_SERVICE, NEW["name"], tagged=True), **kwargs
+    )
+
+
+def test_rebuild_of_the_serving_version_builds_deploys_checks_then_shifts_by_name() -> None:
+    gcloud = rebuilding_candidate()
+    result, fetch = drive("candidate", gcloud, manual=True, rebuild=True)
+
+    assert (result.outcome, result.version) == ("deployed", NEW["name"])
+    assert result.reason.startswith("rebuild requested: m-bbbbbbbbbbbb is serving")
+    assert gcloud.mutations() == ["builds submit", "run deploy", "run services update-traffic"]
+    events = [event for event in gcloud.events if event != "artifacts generic download"]
+    assert events[-5:] == [
+        "run deploy",
+        "run services describe",
+        f"fetch {TAGGED_NEW}/v1/live/attribution/model",
+        "run services update-traffic",
+        f"fetch {SERVICE_URL}/v1/live/attribution/model",
+    ]
+    deploy = deploy_command(gcloud)
+    assert "--no-traffic" in deploy
+    assert gcloud.flag(deploy, "--tag") == "v-bbbbbbbbbbbb"  # the tag moves to the new revision
+    assert gcloud.flag(deploy, "--image").endswith(":build-123")
+    shift = gcloud.commands[-1]
+    assert gcloud.flag(shift, "--to-revisions") == f"{CANDIDATE_SERVICE}-00002=100"
+    assert [headers for _, headers, _ in fetch.calls] == [{"Authorization": f"Bearer {TOKEN}"}] * 2
+    # The revision that was serving still exists, without traffic, so it can be returned to.
+    assert traffic_by_revision(gcloud)[f"{CANDIDATE_SERVICE}-00002"] == 100
+    assert traffic_by_revision(gcloud)[f"{CANDIDATE_SERVICE}-00001"] == 0
+    assert f"{CANDIDATE_SERVICE}-00001" in gcloud.revision_labels
+
+
+def test_rebuild_reports_the_rebuild_in_the_written_summary(tmp_path: Path) -> None:
+    gcloud = rebuilding_candidate()
+    exit_code = driver.main(
+        ["--lane", "candidate", "--manual", "--rebuild", "--output-dir", str(tmp_path)],
+        ENV,
+        runner=gcloud,
+        fetch=FakeFetch("candidate"),
+    )
+    assert exit_code == 0
+    assert "rebuild requested" in (tmp_path / "summary.md").read_text()
+    assert "rebuild requested" in json.loads((tmp_path / "slack.json").read_text())["text"]
+
+
+def test_rebuild_failing_the_tagged_check_leaves_traffic_on_the_serving_revision() -> None:
+    gcloud = rebuilding_candidate()
+    fetch = FakeFetch("candidate", bad_hosts=["v-"])
+    result, _ = drive("candidate", gcloud, fetch, manual=True, rebuild=True)
+
+    assert result.outcome == "failed"
+    assert "traffic was not moved" in result.reason
+    assert "run services update-traffic" not in gcloud.events
+    assert traffic_by_revision(gcloud)[f"{CANDIDATE_SERVICE}-00001"] == 100
+
+
+def test_rebuild_failing_the_service_check_rolls_back_to_the_previous_revision_by_name() -> None:
+    gcloud = rebuilding_candidate()
+    fetch = FakeFetch("candidate", bad_hosts=[CANDIDATE_SERVICE + "-abc"])
+    result, _ = drive("candidate", gcloud, fetch, manual=True, rebuild=True)
+
+    assert result.outcome == "rolled_back"
+    assert f"traffic is back on {CANDIDATE_SERVICE}-00001" in result.reason
+    shifts = [c for c in gcloud.commands if c[1:4] == ["run", "services", "update-traffic"]]
+    assert [gcloud.flag(shift, "--to-revisions") for shift in shifts] == [
+        f"{CANDIDATE_SERVICE}-00002=100",
+        f"{CANDIDATE_SERVICE}-00001=100",
+    ]
+    assert traffic_by_revision(gcloud)[f"{CANDIDATE_SERVICE}-00001"] == 100
+    assert traffic_by_revision(gcloud)[f"{CANDIDATE_SERVICE}-00002"] == 0
+
+
+def test_without_rebuild_a_manual_run_of_the_serving_version_still_skips() -> None:
+    gcloud = rebuilding_candidate()
+    result, fetch = drive("candidate", gcloud, manual=True)
+
+    assert (result.outcome, result.version) == ("skipped", NEW["name"])
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
+
+
+def test_rebuild_of_a_version_that_is_not_serving_is_a_normal_manual_deploy() -> None:
+    gcloud = FakeGcloud("candidate", service=serving(CANDIDATE_SERVICE, OLD["name"]))
+    result, _ = drive("candidate", gcloud, manual=True, rebuild=True)
+
+    assert (result.outcome, result.version) == ("deployed", NEW["name"])
+    assert "rebuild" not in result.reason
+    assert gcloud.mutations() == ["builds submit", "run deploy", "run services update-traffic"]
+
+
+def test_rebuild_without_manual_fails_before_any_change() -> None:
+    gcloud = rebuilding_candidate()
+    result, _ = drive("candidate", gcloud, rebuild=True)
+
+    assert result.outcome == "failed"
+    assert "manual" in result.reason
+    assert gcloud.mutations() == []
+
+
+def test_rebuild_of_an_unknown_version_fails_without_changes() -> None:
+    gcloud = rebuilding_candidate()
+    result, _ = drive("candidate", gcloud, requested="m-cccccccccccc", manual=True, rebuild=True)
+
+    assert result.outcome == "failed"
+    assert "m-cccccccccccc" in result.reason
+    assert gcloud.mutations() == []
+
+
+def test_rebuild_does_not_bypass_the_candidate_lanes_skip_of_an_eligible_model() -> None:
+    gcloud = rebuilding_candidate(registration=eligible_registration())
+    result, fetch = drive("candidate", gcloud, manual=True, rebuild=True)
+
+    assert result.outcome == "skipped"
+    assert "is eligible" in result.reason
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
+
+
+def test_rebuild_of_a_pinned_older_production_version_keeps_the_pin() -> None:
+    gcloud = FakeGcloud(
+        "production", service=serving("agentwatch-worker", OLD["name"], pinned=True, tagged=True)
+    )
+    result, _ = drive("production", gcloud, requested=OLD["name"], manual=True, rebuild=True)
+
+    assert (result.outcome, result.version) == ("deployed", OLD["name"])
+    labels = gcloud.flag(deploy_command(gcloud), "--labels")
+    assert f"model-version={OLD['name']}" in labels
+    assert labels.endswith("pinned=true")
+
+
+def test_rebuild_with_unpin_clears_the_pin_of_the_serving_older_version() -> None:
+    gcloud = FakeGcloud(
+        "production", service=serving("agentwatch-worker", OLD["name"], pinned=True, tagged=True)
+    )
+    result, _ = drive(
+        "production", gcloud, requested=OLD["name"], unpin=True, manual=True, rebuild=True
+    )
+
+    assert result.outcome == "deployed"
+    assert gcloud.flag(deploy_command(gcloud), "--labels").endswith("pinned=false")
+
+
+def test_dry_run_of_a_rebuild_reports_would_rebuild_and_builds_nothing() -> None:
+    gcloud = rebuilding_candidate()
+    result, fetch = drive("candidate", gcloud, manual=True, rebuild=True, dry_run=True)
+
+    assert result.outcome == "skipped"
+    assert result.reason.startswith("dry run, nothing changed; would rebuild m-bbbbbbbbbbbb: ")
+    assert "rebuild requested" in result.reason
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
+
+
+def test_main_rejects_rebuild_without_manual(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gcloud = rebuilding_candidate()
+    with pytest.raises(SystemExit) as exit_info:
+        driver.main(
+            ["--lane", "candidate", "--rebuild", "--output-dir", str(tmp_path)],
+            ENV,
+            runner=gcloud,
+            fetch=FakeFetch("candidate"),
+        )
+    assert exit_info.value.code == 2
+    usage_error = capsys.readouterr().err
+    assert "--rebuild" in usage_error and "--manual" in usage_error
+    assert gcloud.commands == []
+    assert not (tmp_path / "result.json").exists()

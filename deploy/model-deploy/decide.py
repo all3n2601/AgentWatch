@@ -53,6 +53,7 @@ def decide(
     requested: str | None,
     unpin: bool,
     manual: bool,
+    rebuild: bool = False,
 ) -> Decision:
     """Return whether to deploy and which version.
 
@@ -60,7 +61,13 @@ def decide(
     pinned by an earlier manual rollback. A manual run deploys the requested version (default
     the newest) and pins the service only when that version is not the newest, so the next
     automatic run does not undo the rollback; `unpin` or omitting the version clears the pin.
+
+    `rebuild` (manual runs only) deploys the target again when it is already serving, which is how
+    a worker code change reaches a service whose model version did not change; the pin rule is
+    unchanged. For any other target it has no effect.
     """
+    if rebuild and not manual:
+        raise DecisionError("rebuild is only for a manual run; an automatic run never rebuilds")
     package = PACKAGES[lane]
     names = {version.name for version in versions}
     if requested is not None and requested not in names:
@@ -75,6 +82,11 @@ def decide(
 
     target = requested or newest_name
     pin = requested is not None and target != newest_name and not unpin
+    if rebuild and target == serving.version:
+        reason = (
+            f"rebuild requested: {target} is serving; redeploying it with the current worker code"
+        )
+        return Decision("deploy", target, reason, pin)
     if target == serving.version and pin == serving.pinned:
         return Decision(
             "skip", target, f"requested version {target} is already serving with the same pin", pin

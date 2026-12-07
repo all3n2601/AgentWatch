@@ -1,7 +1,7 @@
 """Drive one lane's automated model deploy: pick the registry version, build, deploy, verify.
 
 Usage: python deploy/model-deploy/run.py --lane candidate|production [--version V] [--unpin]
-           [--manual] [--dry-run] --output-dir DIR
+           [--manual [--rebuild]] [--dry-run] --output-dir DIR
 Run from the repository root with GCP_PROJECT_ID and GCP_LOCATION set, plus
 AGENTWATCH_DEPLOY_CHECK_TOKEN (the bearer for the worker's model status route) for a real deploy.
 RUN_URL and GITHUB_RUN_ID are optional and only label the record.
@@ -9,7 +9,10 @@ RUN_URL and GITHUB_RUN_ID are optional and only label the record.
 The flow follows docs/superpowers/specs/2026-12-07-automated-model-deploy-design.md: decide from
 the registry package and the service's labels, build the image with `worker.yaml`, deploy a
 revision with no traffic, check its tagged URL, shift traffic, check the service URL, and send
-traffic back to the previous revision if that last check fails. gcloud cannot hold traffic back
+traffic back to the previous revision if that last check fails. `--rebuild` (manual runs only)
+runs the same flow for the version that is already serving, so a worker code change can reach it:
+the revision tag moves to the new revision, traffic is shifted and rolled back by revision name,
+and the revision that was serving stays available. gcloud cannot hold traffic back
 for a service it is creating (candidate lane only), so there the first revision serves before its
 check; if a check fails the new service is deleted rather than left serving an unchecked model. A skip, a dry run or a pin never
 builds or deploys. It writes result.json, summary.md and slack.json into --output-dir and exits 0
@@ -656,13 +659,16 @@ def prepare(
     return Prepared(expected, sha256, recorded, tag, labels, notes)
 
 
-def dry_run_result(lane: Lane, decision: Decision, prepared: Prepared) -> Result:
+def dry_run_result(
+    lane: Lane, decision: Decision, prepared: Prepared, *, rebuilding: bool
+) -> Result:
     source = "the registry's file metadata" if prepared.sha256_recorded else "the downloaded file"
     checked = (
         f"Read-only checks passed: registration.json is valid for the {lane} lane, the calibration "
         f"SHA-256 came from {source}, and revision tag {prepared.tag} and the labels are valid."
     )
-    reason = f"dry run, nothing changed; would deploy {decision.version}: {decision.reason}"
+    verb = "rebuild" if rebuilding else "deploy"
+    reason = f"dry run, nothing changed; would {verb} {decision.version}: {decision.reason}"
     return Result("skipped", lane, decision.version, reason, (checked, *prepared.notes))
 
 
@@ -874,6 +880,7 @@ def _run(
     requested: str | None,
     unpin: bool,
     manual: bool,
+    rebuild: bool,
     dry_run: bool,
     sleep: Callable[[float], None],
 ) -> Result:
@@ -888,7 +895,7 @@ def _run(
         if live_revision
         else Serving(None, False)
     )
-    decision = decide(lane, versions, serving, requested, unpin, manual)
+    decision = decide(lane, versions, serving, requested, unpin, manual, rebuild=rebuild)
     if decision.action == "skip":
         return Result("skipped", lane, decision.version, decision.reason)
     if service is None and lane == "production":
@@ -906,7 +913,8 @@ def _run(
         if isinstance(prepared, Result):
             return prepared
         if dry_run:
-            return dry_run_result(lane, decision, prepared)
+            rebuilding = rebuild and decision.version == serving.version
+            return dry_run_result(lane, decision, prepared, rebuilding=rebuilding)
         return deploy(
             gcp,
             lane,
@@ -931,6 +939,7 @@ def run(
     requested: str | None,
     unpin: bool,
     manual: bool,
+    rebuild: bool = False,
     dry_run: bool,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Result:
@@ -940,7 +949,7 @@ def run(
         return Result("failed", lane, requested, f"{', '.join(missing)} is not set")
     gcp = Gcp(runner, env["GCP_PROJECT_ID"], env["GCP_LOCATION"])
     try:
-        result = _run(lane, gcp, fetch, env, requested, unpin, manual, dry_run, sleep)
+        result = _run(lane, gcp, fetch, env, requested, unpin, manual, rebuild, dry_run, sleep)
     except EXPECTED_FAILURES as error:
         result = Result("failed", lane, requested, str(error))
     token = env.get(CHECK_TOKEN_ENV)
@@ -987,9 +996,16 @@ def main(
     parser.add_argument("--version", help="registry version to deploy; only used with --manual")
     parser.add_argument("--unpin", action="store_true", help="do not pin an older version")
     parser.add_argument("--manual", action="store_true", help="a person started this run")
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="with --manual, redeploy the target version even if it is already serving",
+    )
     parser.add_argument("--dry-run", action="store_true", help="decide only, change nothing")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.rebuild and not args.manual:
+        parser.error("--rebuild is only valid with --manual")
     result = run(
         args.lane,
         runner=runner,
@@ -998,6 +1014,7 @@ def main(
         requested=args.version,
         unpin=args.unpin,
         manual=args.manual,
+        rebuild=args.rebuild,
         dry_run=args.dry_run,
     )
     write_outputs(result, env.get("RUN_URL", ""), args.output_dir)

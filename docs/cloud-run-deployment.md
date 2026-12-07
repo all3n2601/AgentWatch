@@ -129,7 +129,26 @@ setup below was run on 2026-12-07 (steps 1 to 4).
   pipeline run that pushed nothing new resolves to the version already serving and does nothing.
 - By hand (**Actions > Deploy model > Run workflow**), one lane, from `main` only. Inputs: `lane`
   (`candidate` or `production`), `version` (a registry version name, `m-<12 hex>`; empty means the
-  newest), `dry_run` and `unpin`.
+  newest), `dry_run`, `unpin` and `rebuild`.
+
+### Redeploying after a code-only change
+
+An automatic or manual run deploys only when the target model version is not already serving, and
+the worker image is rebuilt only then, so a change to the worker's code (a new route, for example)
+does not reach a service whose model version did not change. To rebuild and redeploy the version
+that is serving with the current `main` code, run it by hand with `rebuild`:
+
+```sh
+gh workflow run deploy-model.yaml -f lane=candidate -f rebuild=true
+```
+
+`rebuild` is manual only and changes nothing else: it uses the same version and pin rule, a version
+that is not serving deploys as usual, an unknown version and the candidate lane's skip of an
+eligible model still apply, and `dry_run=true` reports "would rebuild" without building. The new
+revision takes the version's tag, is checked at that tag before traffic moves, and traffic goes
+back to the previous revision by name if the service check fails. **This path has not been run
+against Cloud Run**; the stubbed-`gcloud` tests cover it, and the tag moving off the serving
+revision is Cloud Run behaviour they only simulate.
 
 ### The two lanes
 

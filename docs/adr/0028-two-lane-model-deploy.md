@@ -78,7 +78,7 @@ exist.**
 **Consequences.** The candidate lane has run against Cloud Run (2026-12-07: a deploy, then a skip as
 already serving; [runbook](../cloud-run-deployment.md#automatic-deploys)). The production lane runs
 only against a stubbed `gcloud` in tests and is **unverified against a real champion**, and the
-missing-package error text is an assumption checked only against stubs. A deploy rebuilds the image (up to about half an hour). Two runs for
+missing-package error text is an assumption checked only against stubs. A deploy rebuilds the image (up to about half an hour), and only when the model version changes, so a worker code change reaches a running service only through a manual run with `rebuild`, which redeploys the serving version (not yet run live). Two runs for
 one lane never overlap, and a manual run queued behind a running one can be replaced by a newer
 queued run for the same lane. The deploy service account holds `roles/run.admin` at project level because the
 driver deletes a failed first service and `--allow-unauthenticated` sets an IAM policy. That lets it
