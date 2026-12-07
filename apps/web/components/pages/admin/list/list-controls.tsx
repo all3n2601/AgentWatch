@@ -117,9 +117,9 @@ export function ListTabs<T extends string>({
         const tab = tabs.find((candidate) => candidate.value === next);
         if (tab) onValueChange(tab.value);
       }}
-      className="gap-3"
+      className="gap-3 fit:min-h-0 fit:flex-1"
     >
-      <TabsList aria-label={label} variant="underline">
+      <TabsList aria-label={label} variant="underline" className="fit:shrink-0">
         {tabs.map((tab) => (
           <TabsTrigger key={tab.value} value={tab.value}>
             {tab.label}
@@ -129,10 +129,38 @@ export function ListTabs<T extends string>({
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value={value} className="space-y-3">
+      {/* On a fit screen the toolbar and pager keep their height and the rows between scroll. */}
+      <TabsContent
+        value={value}
+        className="space-y-3 fit:flex fit:min-h-0 fit:flex-1 fit:flex-col fit:gap-3 fit:space-y-0"
+      >
         {children}
       </TabsContent>
     </Tabs>
+  );
+}
+
+/**
+ * The cards view's scroll area. On a screen that fits the page to the window it takes the height
+ * between the toolbar and the pager and scrolls inside; the table view scrolls through
+ * `TableRegion fill` instead.
+ */
+export function ListBody({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      tabIndex={0}
+      className="min-w-0 rounded-xl focus-visible:ring-[3px] focus-visible:ring-brand/40 focus-visible:outline-none fit:min-h-0 fit:flex-1 fit:overflow-y-auto"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -224,7 +252,7 @@ export function ListToolbar({
   view: React.ReactNode;
 }) {
   return (
-    <GlassPanel padding="none" className="overflow-hidden">
+    <GlassPanel padding="none" className="overflow-hidden fit:shrink-0">
       <div role="search" aria-label={label} className="space-y-2.5 p-3">
         <div className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap">
           {controls}
@@ -273,7 +301,7 @@ export function ListFooter({
     label: String(size),
   }));
   return (
-    <GlassPanel padding="none" className="px-3 py-2">
+    <GlassPanel padding="none" className="px-3 py-2 fit:shrink-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label={`${noun} pages`} className="flex items-center gap-1">
           <Button

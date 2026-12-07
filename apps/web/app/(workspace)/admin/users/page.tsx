@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
 import { UsersBody } from "@/components/pages/admin/users/users-body";
+import { FillStack } from "@/components/pages/admin/analysis/fill-layout";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { loadAdminUsers } from "@/lib/admin-users-server";
@@ -29,17 +30,20 @@ export default async function AdminUsersPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-4">
-        <PageHeader
-          compact
-          title="Users"
-          description="Everyone with an account, across all enterprises"
-          info="Read from the worker when the page loads. A user list it cannot answer says so instead of showing none."
-        />
+      <FillStack
+        top={
+          <PageHeader
+            compact
+            title="Users"
+            description="Everyone with an account, across all enterprises"
+            info="Read from the worker when the page loads. A user list it cannot answer says so instead of showing none."
+          />
+        }
+      >
         <Suspense fallback={<SectionLoading label="Loading users" />}>
           <UsersPageBody />
         </Suspense>
-      </div>
+      </FillStack>
     </WorkspacePage>
   );
 }

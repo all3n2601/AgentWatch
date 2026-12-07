@@ -122,6 +122,38 @@ test("New enterprise opens the step-by-step flow", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("on a large screen the page does not scroll and the table takes the height that is left", async ({
+  page,
+  request,
+}) => {
+  await seedList(request);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAsAdmin(page);
+  await page.goto("/admin");
+  const table = enterprisesTable(page);
+  await expect(table).toBeVisible();
+  const layout = await page.evaluate(() => {
+    const main = document.querySelector("main");
+    const pager = document.querySelector('nav[aria-label="enterprises pages"]');
+    const region = document.querySelector(
+      '[role="region"][aria-label^="Enterprises table"]',
+    );
+    return {
+      pageScroll: document.documentElement.scrollHeight - window.innerHeight,
+      mainScroll: (main?.scrollHeight ?? 0) - (main?.clientHeight ?? 0),
+      // Three rows are about 150 px; the table must be taller, with the pager right under it.
+      tableHeight: region?.getBoundingClientRect().height ?? 0,
+      gapToPager:
+        (pager?.getBoundingClientRect().top ?? 0) -
+        (region?.getBoundingClientRect().bottom ?? 0),
+    };
+  });
+  expect(layout.pageScroll).toBeLessThanOrEqual(0);
+  expect(layout.mainScroll).toBeLessThanOrEqual(0);
+  expect(layout.tableHeight).toBeGreaterThan(250);
+  expect(layout.gapToPager).toBeLessThan(24);
+});
+
 test("at 390 pixels the cards stack and the page does not scroll sideways", async ({
   page,
   request,

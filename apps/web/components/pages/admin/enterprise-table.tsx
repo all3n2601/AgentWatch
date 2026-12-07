@@ -24,6 +24,7 @@ export function EnterpriseTable({
 }) {
   return (
     <TableRegion
+      fill
       label="Enterprises table"
       caption="Enterprises and their totals"
     >

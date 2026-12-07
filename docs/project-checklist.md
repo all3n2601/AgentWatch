@@ -3779,6 +3779,14 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `e2e/admin-enterprises.spec.ts` (same-row check), `e2e/admin-users.spec.ts`, `e2e/admin-keys.spec.ts`,
   `e2e/auth-layout.spec.ts` and `e2e/a11y.spec.ts` (78 of 78). Also fixed: the "Last report received"
   chip on Health: Our stack overflowed the page by 1 px at 768 px when its text was "under a minute ago".
+- [x] On a screen at least 1280 x 760 px the Enterprises, Users and SDK keys pages no longer scroll as a page
+  (2026-12-06): the header, summary row, tabs, search and pager keep their height and the table takes
+  the rest and scrolls inside itself under a header that stays put (the Cards view scrolls the same way).
+  On a smaller screen the page scrolls as before. Verified by a new large-screen test in
+  `e2e/admin-enterprises.spec.ts` (page and `main` do not scroll, table taller than 250 px, pager right
+  under it) and by a 40-row check in the browser on Enterprises and Users (only the table scrolled);
+  the same specs as above pass (96 of 96). Not checked in the browser: the SDK keys table with rows (the
+  scripted demo has no keys) and the Cards view at this size.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

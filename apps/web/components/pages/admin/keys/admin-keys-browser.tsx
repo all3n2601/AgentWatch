@@ -26,6 +26,7 @@ import { formatKeyTime } from "@/lib/own-keys";
 import { routes } from "@/lib/routes";
 import { CardGrid, EntityCard } from "../list/entity-card";
 import {
+  ListBody,
   ListFooter,
   ListTabs,
   ListToolbar,
@@ -217,13 +218,15 @@ export function AdminKeysBrowser({
       ) : view === "table" ? (
         <AdminKeysTable rows={shown.rows} />
       ) : (
-        <CardGrid label="SDK key cards">
-          {shown.rows.map((row) => (
-            <li key={row.keyId}>
-              <KeyCard row={row} />
-            </li>
-          ))}
-        </CardGrid>
+        <ListBody label="SDK key cards, scrolls">
+          <CardGrid label="SDK key cards">
+            {shown.rows.map((row) => (
+              <li key={row.keyId}>
+                <KeyCard row={row} />
+              </li>
+            ))}
+          </CardGrid>
+        </ListBody>
       )}
 
       <ListFooter

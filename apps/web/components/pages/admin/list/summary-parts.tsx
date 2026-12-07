@@ -90,7 +90,12 @@ export function ListTopRow({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("grid gap-3 md:grid-cols-2", ROW_COLUMNS[chartCount])}>
+    <div
+      className={cn(
+        "grid gap-3 md:grid-cols-2 fit:shrink-0",
+        ROW_COLUMNS[chartCount],
+      )}
+    >
       <div className="md:col-span-2 xl:col-span-1 [&>*]:h-full">{summary}</div>
       {children}
     </div>

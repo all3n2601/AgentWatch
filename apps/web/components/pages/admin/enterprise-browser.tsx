@@ -24,6 +24,7 @@ import { formatCount, plural } from "@/lib/analysis-format";
 import { routes } from "@/lib/routes";
 import { CardGrid, EntityCard } from "./list/entity-card";
 import {
+  ListBody,
   ListFooter,
   ListTabs,
   ListToolbar,
@@ -208,13 +209,15 @@ export function EnterpriseBrowser({
       ) : view === "table" ? (
         <EnterpriseTable enterprises={shown.rows} />
       ) : (
-        <CardGrid label="Enterprise cards">
-          {shown.rows.map((row) => (
-            <li key={row.enterpriseId}>
-              <EnterpriseCard row={row} />
-            </li>
-          ))}
-        </CardGrid>
+        <ListBody label="Enterprise cards, scrolls">
+          <CardGrid label="Enterprise cards">
+            {shown.rows.map((row) => (
+              <li key={row.enterpriseId}>
+                <EnterpriseCard row={row} />
+              </li>
+            ))}
+          </CardGrid>
+        </ListBody>
       )}
 
       <ListFooter

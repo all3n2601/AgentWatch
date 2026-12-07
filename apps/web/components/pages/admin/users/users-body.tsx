@@ -95,7 +95,7 @@ export function UsersBody({
       </AdminSection>
     );
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:gap-3 fit:space-y-0">
       <ListTopRow
         chartCount={2}
         summary={<UsersSummary totals={view.totals} />}

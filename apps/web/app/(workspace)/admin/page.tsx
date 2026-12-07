@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
 import { EnterpriseListSection } from "@/components/pages/admin/enterprise-list-section";
 import { Button } from "@/components/ui/button";
+import { FillStack } from "@/components/pages/admin/analysis/fill-layout";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
@@ -21,25 +22,28 @@ export default async function AdminPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-4">
-        <PageHeader
-          compact
-          title="Enterprises"
-          description="Create enterprises and manage their members and SDK keys"
-          info="Counts are read from the worker when the page loads."
-          actions={
-            <Button asChild>
-              <Link href={ADMIN_PATHS.newEnterprise}>
-                <Plus aria-hidden />
-                New enterprise
-              </Link>
-            </Button>
-          }
-        />
+      <FillStack
+        top={
+          <PageHeader
+            compact
+            title="Enterprises"
+            description="Create enterprises and manage their members and SDK keys"
+            info="Counts are read from the worker when the page loads."
+            actions={
+              <Button asChild>
+                <Link href={ADMIN_PATHS.newEnterprise}>
+                  <Plus aria-hidden />
+                  New enterprise
+                </Link>
+              </Button>
+            }
+          />
+        }
+      >
         <Suspense fallback={<SectionLoading label="Loading enterprises" />}>
           <EnterpriseListSection />
         </Suspense>
-      </div>
+      </FillStack>
     </WorkspacePage>
   );
 }

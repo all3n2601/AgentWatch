@@ -62,6 +62,7 @@ function LastUsed({ row }: { row: AdminKeyView }) {
 export function AdminKeysTable({ rows }: { rows: readonly AdminKeyView[] }) {
   return (
     <TableRegion
+      fill
       label="SDK keys table"
       caption="SDK keys across all enterprises, sorted by enterprise then newest first"
     >

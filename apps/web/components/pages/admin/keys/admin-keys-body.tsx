@@ -97,7 +97,7 @@ export async function AdminKeysBody() {
   const perWeek = labelled(weekEndingLabels(asOf, NEW_WEEKS), created.weeks);
   const usage = keyUsageBuckets(view.rows, asOf);
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:gap-3 fit:space-y-0">
       {view.rows.length > 0 ? (
         <ListTopRow chartCount={2} summary={<KeysSummary view={view} />}>
           <ChartPanel

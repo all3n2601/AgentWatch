@@ -32,6 +32,7 @@ import {
 } from "../table-region";
 import { CardGrid, EntityCard } from "../list/entity-card";
 import {
+  ListBody,
   ListFooter,
   ListTabs,
   ListToolbar,
@@ -198,6 +199,7 @@ export function UsersBrowser({
         />
       ) : view === "table" ? (
         <TableRegion
+          fill
           label="Users table"
           caption="Every user with their enterprise, role and status"
         >
@@ -218,13 +220,15 @@ export function UsersBrowser({
           </tbody>
         </TableRegion>
       ) : (
-        <CardGrid label="User cards">
-          {shown.rows.map((row) => (
-            <li key={row.userId}>
-              <UserCard row={row} />
-            </li>
-          ))}
-        </CardGrid>
+        <ListBody label="User cards, scrolls">
+          <CardGrid label="User cards">
+            {shown.rows.map((row) => (
+              <li key={row.userId}>
+                <UserCard row={row} />
+              </li>
+            ))}
+          </CardGrid>
+        </ListBody>
       )}
 
       <ListFooter

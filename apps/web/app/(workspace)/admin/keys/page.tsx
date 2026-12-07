@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminKeysBody } from "@/components/pages/admin/keys/admin-keys-body";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
+import { FillStack } from "@/components/pages/admin/analysis/fill-layout";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
 import { requirePageIdentityAdmin } from "@/lib/page-guards";
@@ -19,17 +20,20 @@ export default async function AdminKeysPage() {
   await requirePageIdentityAdmin();
   return (
     <WorkspacePage>
-      <div className="space-y-4">
-        <PageHeader
-          compact
-          title="SDK keys"
-          description="Every key across all enterprises, and which ones nobody uses"
-          info="Keys are read from the worker once per enterprise. An enterprise whose keys cannot be read is named and left out of the figures, never counted as having none."
-        />
+      <FillStack
+        top={
+          <PageHeader
+            compact
+            title="SDK keys"
+            description="Every key across all enterprises, and which ones nobody uses"
+            info="Keys are read from the worker once per enterprise. An enterprise whose keys cannot be read is named and left out of the figures, never counted as having none."
+          />
+        }
+      >
         <Suspense fallback={<SectionLoading label="Loading SDK keys" />}>
           <AdminKeysBody />
         </Suspense>
-      </div>
+      </FillStack>
     </WorkspacePage>
   );
 }
