@@ -109,6 +109,10 @@ features behind it.
 | model verdict `warn` | any feature warns or breaches, fewer than 3 breach |
 | zero-share floor in PSI | 0.0001 |
 
+Amended: `drift-v2.toml` adds `unscored_features` (`workload_iterations`, `tests_per_step`,
+`worker_capacity`, the inputs the worker has no live producer for) and changes no number above;
+`drift-v1.toml` was never evaluated live. Features that merely read missing live stay scored.
+
 PSI uses the reference's bins plus a missing bin; the floor keeps PSI finite.
 
 ### 4. Workflow `monitor-model.yaml`

@@ -39,7 +39,15 @@ drift only**. Whether the model has decayed is a separate check that is not part
   live steps from at least 10 runs (steps of one run are correlated), a 24 hour window checked every
   6 hours, at most 200 runs read per check, and a 0.0001 share floor so an empty bin keeps PSI
   finite. A change is a new file with a new version, not an edit. The owner approved the values
-  before any live evaluation.
+  before any live evaluation. `drift-v1.toml` was never evaluated live; `drift-v2.toml` (version
+  `drift-v2`, the file the monitor loads) keeps every one of those numbers and adds
+  `unscored_features`: `workload_iterations`, `tests_per_step` and `worker_capacity`, the inputs
+  with no live producer (the worker serves them as missing, `NOT_LIVE_INPUTS` in
+  `attribution.py`; a test pins the two lists together). A reference built from recorded training
+  evidence has real values for them, so they would always read as drift against live traffic, a
+  false signal about the monitor and not about the data. They take no part in the score and the
+  verdict lists them as `unscored`. A feature that merely reads missing in some live traffic is
+  still scored, because a feature that stops being measured live is real drift.
 - **Verdicts say what was and was not measured.** `ok`, `warn` and `breach` follow from the PSI
   values. `insufficient_data` (too few steps or runs) and `no_reference` (no model version label,
   no registered reference, a reference that does not match the served classifier, or a worker that

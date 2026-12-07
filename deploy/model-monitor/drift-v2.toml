@@ -1,0 +1,36 @@
+# Drift thresholds, declared before any live evaluation and never tuned afterwards
+# (docs/superpowers/specs/2026-12-07-model-drift-monitoring-design.md, section 3).
+# drift-v2 changes drift-v1 only by adding `unscored_features` below; every number is unchanged.
+# drift-v1.toml stays as the historical declaration. A change is a new file with a new version,
+# not an edit of this one.
+version = "drift-v2"
+
+# Per-feature population stability index: at or above warn is "warn", at or above breach is "breach".
+psi_warn = 0.10
+psi_breach = 0.25
+
+# Fewest live steps and distinct runs a verdict needs (steps of one run are correlated).
+min_steps = 500
+min_runs = 10
+
+# Most runs one check reads, newest first.
+max_runs = 200
+
+# Live window the check reads, and how often the scheduled check runs, in hours.
+window_hours = 24
+check_every_hours = 6
+
+# The model verdict is "breach" when at least this many features breach.
+breach_feature_count = 3
+
+# Shares are floored here before the PSI logarithm so an empty bin keeps PSI finite.
+psi_floor = 0.0001
+
+# Model inputs left out of the score because the worker has no live producer for them: it serves
+# them as missing (NOT_LIVE_INPUTS in services/worker/src/agentwatch_worker/attribution.py), while
+# a reference built from recorded training evidence has real values for them, so against live
+# traffic they would always read as drift. That would be a false signal about the monitor, not
+# about the data. A feature that is merely missing in some live traffic is not on this list: it
+# is still scored, since a feature that stops being measured live is real drift. A change to this
+# list is a new version file.
+unscored_features = ["workload_iterations", "tests_per_step", "worker_capacity"]

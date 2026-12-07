@@ -416,7 +416,7 @@ is in [the drift monitoring spec](superpowers/specs/2026-12-07-model-drift-monit
 the decisions are in [`deploy/model-monitor/run.py`](../deploy/model-monitor/run.py) (with
 `decide.py`, `alert.py` and `registry.py`), the metric write in
 [`publish_metrics.py`](../deploy/model-monitor/publish_metrics.py), and the thresholds in the
-declared, versioned [`drift-v1.toml`](../deploy/model-monitor/drift-v1.toml).
+declared, versioned [`drift-v2.toml`](../deploy/model-monitor/drift-v2.toml).
 
 **Status: this workflow has never run.** It cannot run until it is merged to `main` (a schedule and
 **Run workflow** both use the file on the default branch), and it needs the one-time setup below
@@ -465,8 +465,14 @@ the alert policies below exist only as configuration to run; nothing displays th
 | `insufficient_data` | fewer than 500 live steps or 10 runs in the window (or no counts) | quiet (job summary only) |
 | `no_reference` | no model version label, no registered reference for it, a reference that does not belong to the serving model, or a worker that refused to count | quiet (job summary only) |
 
-The thresholds are declared in `drift-v1.toml` before any live evaluation and are not tuned; a change
-is a new file with a new version. A PSI of this kind says the inputs moved, not that predictions got
+The thresholds are declared in `drift-v2.toml` before any live evaluation and are not tuned; a change
+is a new file with a new version (`drift-v1.toml` was never evaluated live and stays as the
+historical declaration). `drift-v2` leaves three inputs out of the score, `workload_iterations`,
+`tests_per_step` and `worker_capacity`, because the worker has no live producer for them (it serves
+them as missing), so a reference built from recorded training evidence would always show them as
+drift. The verdict lists them as `unscored`, and the job summary says so. A feature that merely
+reads missing in some live traffic is still scored: a feature that stops being measured live is
+real drift. A PSI of this kind says the inputs moved, not that predictions got
 worse, and an uncontrolled comparison like this one does not say why. Only measured values become
 metrics: `no_reference` publishes nothing and `insufficient_data` publishes only `rows`, never a
 zero that was not read. The monitor job fails only when the check could not run (setup,

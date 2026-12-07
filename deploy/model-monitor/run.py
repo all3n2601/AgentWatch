@@ -10,10 +10,11 @@ The flow follows docs/superpowers/specs/2026-12-07-model-drift-monitoring-design
 version the lane's Cloud Run revision serves, download the training reference registered under that
 version, ask the worker to count the live rows into the reference's bins (`POST /v1/live/drift`),
 check that the worker serves the model the reference describes, and decide the verdict with
-`decide.py` and the declared thresholds. It writes drift-verdict.json (`drift-verdict-v1`),
-metrics.json and summary.md into --output-dir (a dry run's verdict carries `"dry_run": true` and is
-ignored as a previous verdict), plus slack.json when an alert is due and this is not
-a dry run, and exits 0 for every verdict including `breach` (a breach is a result, not a job
+`decide.py` and the declared thresholds (`drift-v2.toml`, which leaves out the inputs the worker
+never serves live and lists them as `unscored` in the verdict). It writes drift-verdict.json
+(`drift-verdict-v1`), metrics.json and summary.md into --output-dir (a dry run's verdict carries
+`"dry_run": true` and is ignored as a previous verdict), plus slack.json when an alert is due and
+this is not a dry run, and exits 0 for every verdict including `breach` (a breach is a result, not a job
 failure) and 1 for a setup or transport error.
 
 `gcloud` runs through an injected `Runner` and the worker call through an injected `Post`. The
@@ -91,7 +92,7 @@ mapping_field = _registry.mapping_field
 Post = Callable[[str, Mapping[str, str], Mapping[str, Any], float], tuple[int, str]]
 
 DRIFT_PATH = "/v1/live/drift"
-THRESHOLDS_FILE = HERE / "drift-v1.toml"
+THRESHOLDS_FILE = HERE / "drift-v2.toml"
 TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
 WORKER_TIMEOUT_SECONDS = 30.0
 REASON_LIMIT = 300
@@ -205,6 +206,7 @@ def verdict_document(
             name: {"psi": feature.psi, "status": feature.status}
             for name, feature in verdict.features.items()
         },
+        "unscored": list(verdict.unscored),
         "generated_at": isoformat(generated_at),
         "run_url": run_url,
         "alerted_at": alerted_at,
@@ -307,23 +309,26 @@ def _drift_verdict(
     served = mapping_field(counts, "identity").get("classifier_sha256")
     if served != reference["classifier_sha256"]:
         return Verdict("no_reference", 0, 0, {}, "reference does not belong to the serving model")
-    _require_counts_shape(counts)
+    _require_counts_shape(counts, thresholds.unscored_features)
     try:
         return decide(reference, counts, thresholds)
     except (ValueError, KeyError, TypeError) as error:
         raise MonitorError(f"the drift counts were refused: {error}") from error
 
 
-def _require_counts_shape(counts: Mapping[str, Any]) -> None:
+def _require_counts_shape(counts: Mapping[str, Any], unscored: Sequence[str] = ()) -> None:
     """Refuse a 200 body that is not the documented response before `decide` reads it.
 
     The worker's contract is features: name -> {counts: list, missing: int}; `decide` checks the
-    numbers, this checks the containers it indexes into.
+    numbers, this checks the containers it indexes into. Unscored features are not read by
+    `decide`, so what the worker sent for them is not checked.
     """
     features = counts.get("features")
     if not isinstance(features, dict):
         raise MonitorError("the drift response has no features mapping")
     for name, feature in features.items():
+        if name in unscored:
+            continue
         if not isinstance(feature, dict) or not isinstance(feature.get("counts"), list):
             raise MonitorError(f"the drift response's feature {name!r} has no counts list")
         if "missing" not in feature:

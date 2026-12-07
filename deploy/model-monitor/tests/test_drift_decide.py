@@ -3,10 +3,12 @@ decisions over plain values; nothing here reads the worker or a registry."""
 
 import importlib.util
 import math
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from agentwatch_worker.attribution import NOT_LIVE_INPUTS
 
 MONITOR = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("model_monitor_decide", MONITOR / "decide.py")
@@ -20,6 +22,7 @@ load_thresholds = decide_module.load_thresholds
 psi = decide_module.psi
 
 THRESHOLDS = load_thresholds(MONITOR / "drift-v1.toml")
+THRESHOLDS_V2 = load_thresholds(MONITOR / "drift-v2.toml")
 FLOOR = THRESHOLDS.psi_floor
 
 
@@ -424,3 +427,146 @@ def test_untruncated_read_has_no_truncation_reason():
         reference_of(feature=uniform_ten()), counts_of(feature=matching_counts()), THRESHOLDS
     )
     assert verdict.truncated_by is None
+
+
+# drift-v2: inputs the worker never serves live are left out of the score.
+
+UNSCORED = ("workload_iterations", "tests_per_step", "worker_capacity")
+
+
+def test_v2_thresholds_pin_every_v1_number_and_the_unscored_list():
+    assert THRESHOLDS_V2 == Thresholds(
+        version="drift-v2",
+        psi_warn=0.10,
+        psi_breach=0.25,
+        min_steps=500,
+        min_runs=10,
+        max_runs=200,
+        window_hours=24,
+        check_every_hours=6,
+        breach_feature_count=3,
+        psi_floor=0.0001,
+        unscored_features=UNSCORED,
+    )
+
+
+def test_v1_file_still_loads_and_scores_every_feature():
+    assert THRESHOLDS.version == "drift-v1"
+    assert THRESHOLDS.unscored_features == ()
+    reference, counts = breaching_features(3)
+    verdict = decide(reference, counts, THRESHOLDS)
+    assert verdict.unscored == ()
+
+
+def test_declared_unscored_list_equals_the_inputs_the_worker_never_serves_live():
+    # The worker serves NOT_LIVE_INPUTS as missing; this fails if the two lists drift apart.
+    declared = tomllib.loads((MONITOR / "drift-v2.toml").read_text())["unscored_features"]
+    assert set(declared) == set(NOT_LIVE_INPUTS)
+    assert len(declared) == len(set(declared))
+
+
+def unscored_shifted_reference_and_counts(*, extra_shifted: int = 0, warned: bool = False):
+    """Three unscored inputs with a big training-vs-live shift; everything else matches."""
+    reference = {name: uniform_ten() for name in UNSCORED}
+    counts = {name: shifted_counts() for name in UNSCORED}
+    reference["scored"] = uniform_ten()
+    counts["scored"] = matching_counts()
+    for index in range(extra_shifted):
+        reference[f"shifted_{index}"] = uniform_ten()
+        counts[f"shifted_{index}"] = shifted_counts()
+    if warned:
+        reference["warned"] = uniform_ten()
+        counts["warned"] = {
+            "counts": [180, 20, 100, 100, 100, 100, 100, 100, 100, 100],
+            "missing": 0,
+        }
+    return reference_of(**reference), counts_of(**counts)
+
+
+def test_a_shift_only_in_unscored_inputs_is_ok_and_names_them():
+    reference, counts = unscored_shifted_reference_and_counts()
+    verdict = decide(reference, counts, THRESHOLDS_V2)
+    assert verdict.status == "ok"
+    assert verdict.unscored == tuple(sorted(UNSCORED))
+    assert set(verdict.features) == {"scored"}
+    # Under v1 the same data breaches, which is the false signal v2 removes.
+    assert decide(reference, counts, THRESHOLDS).status == "breach"
+
+
+def test_the_same_shift_on_scored_features_still_breaches():
+    reference, counts = unscored_shifted_reference_and_counts(extra_shifted=3)
+    verdict = decide(reference, counts, THRESHOLDS_V2)
+    assert verdict.status == "breach"
+    assert sum(f.status == "breach" for f in verdict.features.values()) == 3
+
+
+def test_the_same_shift_on_one_scored_feature_warns_or_breaches_but_unscored_never_count():
+    reference, counts = unscored_shifted_reference_and_counts(extra_shifted=2, warned=True)
+    verdict = decide(reference, counts, THRESHOLDS_V2)
+    assert verdict.status == "warn"  # two breaches plus a warning; the unscored three add none
+
+
+def test_an_unscored_name_absent_from_the_reference_is_not_listed():
+    reference = reference_of(feature=uniform_ten(), tests_per_step=uniform_ten())
+    counts = counts_of(feature=matching_counts(), tests_per_step=shifted_counts())
+    verdict = decide(reference, counts, THRESHOLDS_V2)
+    assert verdict.status == "ok"
+    assert verdict.unscored == ("tests_per_step",)
+
+
+def test_unscored_inputs_may_be_absent_from_the_live_counts():
+    reference = reference_of(feature=uniform_ten(), tests_per_step=uniform_ten())
+    verdict = decide(reference, counts_of(feature=matching_counts()), THRESHOLDS_V2)
+    assert verdict.status == "ok"
+
+
+def test_a_scored_feature_that_reads_missing_live_is_still_scored():
+    reference = reference_of(latency=uniform_ten(), tests_per_step=uniform_ten())
+    all_missing = {"counts": [0] * 10, "missing": 1000}
+    verdict = decide(reference, counts_of(latency=all_missing), THRESHOLDS_V2)
+    assert verdict.features["latency"].status == "breach"
+    assert verdict.status == "warn"
+
+
+def test_a_scored_feature_missing_from_the_live_counts_is_still_refused():
+    reference = reference_of(latency=uniform_ten(), tests_per_step=uniform_ten())
+    with pytest.raises(ValueError, match="latency"):
+        decide(reference, counts_of(tests_per_step=matching_counts()), THRESHOLDS_V2)
+
+
+def test_a_reference_with_only_unscored_features_has_nothing_to_compare():
+    reference = reference_of(tests_per_step=uniform_ten())
+    verdict = decide(reference, counts_of(tests_per_step=shifted_counts()), THRESHOLDS_V2)
+    assert verdict.status == "no_reference"
+    assert verdict.reason is not None
+    assert "unscored" in verdict.reason
+
+
+def v2_text_with(line: str) -> str:
+    text = (MONITOR / "drift-v2.toml").read_text()
+    start = text.index("\nunscored_features =") + 1
+    end = text.index("]", start) + 1
+    return text[:start] + line + text[end:]
+
+
+@pytest.mark.parametrize(
+    ("line", "error", "match"),
+    [
+        ('unscored_features = ["a", "a"]', ValueError, "unscored_features"),
+        ('unscored_features = ["a", 3]', TypeError, "unscored_features"),
+        ('unscored_features = [""]', TypeError, "unscored_features"),
+        ('unscored_features = "a"', TypeError, "unscored_features"),
+        ("unscored_features = [true]", TypeError, "unscored_features"),
+    ],
+)
+def test_thresholds_refuse_an_invalid_unscored_list(tmp_path, line, error, match):
+    path = tmp_path / "drift.toml"
+    path.write_text(v2_text_with(line))
+    with pytest.raises(error, match=match):
+        load_thresholds(path)
+
+
+def test_an_empty_unscored_list_is_accepted(tmp_path):
+    path = tmp_path / "drift.toml"
+    path.write_text(v2_text_with("unscored_features = []"))
+    assert load_thresholds(path).unscored_features == ()

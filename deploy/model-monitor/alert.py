@@ -5,7 +5,7 @@ verdict decides whether this one alerts, and the current one becomes metric poin
 payload and a job summary.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -158,6 +158,10 @@ def markdown_text(value: object) -> str:
     return "\\" + text if text[:1] in ("#", "|") else text
 
 
+def _names(names: Sequence[object]) -> str:
+    return ", ".join(markdown_text(name) for name in names)
+
+
 def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
     lines = [
         f"## Model drift: {document['lane']}",
@@ -175,6 +179,11 @@ def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
             else ""
         ),
         *([f"- Reason: {markdown_text(document['reason'])}"] if document["reason"] else []),
+        *(
+            [f"- Not scored (no live producer): {_names(document['unscored'])}"]
+            if document["unscored"]
+            else []
+        ),
         f"- Alert: {alert or 'none'}",
         f"- Run: {document['run_url'] or 'not available'}",
         *(

@@ -280,6 +280,7 @@ def test_matching_counts_give_an_ok_verdict_with_the_documented_shape(tmp_path):
         "status",
         "reason",
         "features",
+        "unscored",
         "generated_at",
         "run_url",
         "alerted_at",
@@ -290,7 +291,8 @@ def test_matching_counts_give_an_ok_verdict_with_the_documented_shape(tmp_path):
     assert verdict["model_package"] == "attribution-champion"
     assert verdict["model_version"] == MODEL_VERSION
     assert verdict["reference_version"] == f"reference-stats-v1+{MODEL_VERSION}"
-    assert verdict["thresholds_version"] == "drift-v1"
+    assert verdict["thresholds_version"] == "drift-v2"
+    assert verdict["unscored"] == []
     assert verdict["steps"] == 1000
     assert verdict["runs"] == 50
     assert verdict["generated_at"] == NOW.isoformat()
@@ -663,6 +665,7 @@ def verdict_with_features(**overrides) -> dict:
     document = current_verdict(
         "breach",
         steps=1000,
+        unscored=[],
         features={
             "a": {"psi": 0.30, "status": "breach"},
             "b": {"psi": 0.12, "status": "warn"},
@@ -1217,6 +1220,58 @@ def test_summary_markdown_escapes_truncated_by_even_if_it_were_unexpected():
     )  # fmt: skip
 
     assert "<b>" not in run.summary_markdown(document, None)
+
+
+def unscored_input_drive(tmp_path: Path):
+    """A reference and live counts where an input the worker never serves live has shifted."""
+    reference = reference_document()
+    reference["features"]["tests_per_step"] = dict(reference["features"]["latency_a"])
+    body = worker_response()
+    body["features"]["tests_per_step"] = {"counts": [1000, 0, 0, 0], "missing": 0}
+    return drive(tmp_path, FakeGcloud(reference=reference), FakePost(body=body))
+
+
+def test_an_input_with_no_live_producer_is_left_out_and_named(tmp_path):
+    code, output, _, _ = unscored_input_drive(tmp_path)
+
+    assert code == 0
+    verdict = read_verdict(output)
+    assert verdict["status"] == "ok"
+    assert verdict["unscored"] == ["tests_per_step"]
+    assert "tests_per_step" not in verdict["features"]
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+    assert "- Not scored (no live producer): tests_per_step" in summary
+
+
+def test_counts_the_worker_did_not_send_for_an_unscored_input_are_not_required(tmp_path):
+    reference = reference_document()
+    reference["features"]["tests_per_step"] = dict(reference["features"]["latency_a"])
+    body = worker_response()  # no entry at all for tests_per_step
+    code, output, _, _ = drive(tmp_path, FakeGcloud(reference=reference), FakePost(body=body))
+
+    assert code == 0
+    assert read_verdict(output)["status"] == "ok"
+    assert read_verdict(output)["unscored"] == ["tests_per_step"]
+
+
+def test_the_summary_escapes_unscored_names():
+    document = verdict_with_features(
+        unscored=["<b>x</b>"], truncated=False, reason=None, model_package="p", runs=1,
+        window_hours=24, run_url="",
+    )  # fmt: skip
+
+    summary = run.summary_markdown(document, None)
+
+    assert "<b>" not in summary
+    assert "&lt;b&gt;x&lt;/b&gt;" in summary
+
+
+def test_the_summary_has_no_unscored_line_when_every_input_is_scored():
+    document = verdict_with_features(
+        truncated=False, reason=None, model_package="p", runs=1, window_hours=24, run_url=""
+    )
+
+    assert "Not scored" not in run.summary_markdown(document, None)
 
 
 def test_a_dry_run_marks_its_verdict_and_a_normal_run_does_not(tmp_path):

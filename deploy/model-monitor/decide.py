@@ -5,7 +5,9 @@ counting endpoint and passes both in; nothing here talks to a registry or the wo
 is scored with the population stability index (PSI) over the reference's own bins plus a missing
 bin (and, for category features, an overflow bin for categories the reference never saw). A missing
 reading is its own bin, never counted as zero. Thresholds come from a committed file declared
-before any live evaluation (`drift-v1.toml`).
+before any live evaluation (`drift-v2.toml`; `drift-v1.toml` is the historical declaration and still
+loads). Inputs the thresholds declare `unscored_features` have no live producer, so they take no
+part in the score; a feature that merely reads missing live is still scored.
 """
 
 import math
@@ -31,6 +33,8 @@ class Thresholds:
     check_every_hours: int
     breach_feature_count: int
     psi_floor: float
+    # Inputs with no live producer; the reference may carry them, the score ignores them.
+    unscored_features: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,7 @@ class Verdict:
     features: dict[str, FeatureVerdict]
     reason: str | None
     truncated_by: str | None = None  # informational: why the read stopped early, if it did
+    unscored: tuple[str, ...] = ()  # declared-unscored inputs present in the reference, sorted
 
 
 _FLOAT_KEYS = ("psi_warn", "psi_breach", "psi_floor")
@@ -59,13 +64,14 @@ _INT_KEYS = (
     "breach_feature_count",
 )
 _KEYS = {"version", *_FLOAT_KEYS, *_INT_KEYS}
+_OPTIONAL_KEYS = {"unscored_features"}
 
 
 def load_thresholds(path: Path) -> Thresholds:
     """Read and validate a thresholds file; any unknown, missing or invalid key is an error."""
     with path.open("rb") as handle:
         raw = tomllib.load(handle)
-    unknown = sorted(set(raw) - _KEYS)
+    unknown = sorted(set(raw) - _KEYS - _OPTIONAL_KEYS)
     if unknown:
         raise ValueError(f"{path}: unknown threshold keys {unknown}")
     missing = sorted(_KEYS - set(raw))
@@ -96,7 +102,17 @@ def load_thresholds(path: Path) -> Thresholds:
             f"{path}: psi_warn ({values['psi_warn']}) must be below psi_breach "
             f"({values['psi_breach']})"
         )
+    values["unscored_features"] = _unscored_features(path, raw.get("unscored_features", []))
     return Thresholds(**values)
+
+
+def _unscored_features(path: Path, value: object) -> tuple[str, ...]:
+    """The declared unscored names: a list of unique, non-empty strings."""
+    if not isinstance(value, list) or not all(isinstance(name, str) and name for name in value):
+        raise TypeError(f"{path}: unscored_features must be a list of non-empty strings")
+    if len(set(value)) != len(value):
+        raise ValueError(f"{path}: unscored_features must not repeat a name, got {value!r}")
+    return tuple(value)
 
 
 def _is_number(value: object) -> bool:
@@ -209,8 +225,11 @@ def decide(
     `no_reference` when there is no reference to compare with; `insufficient_data` when there are
     no counts or too few steps or runs; otherwise `breach` when `breach_feature_count` or more
     features breach, `warn` when any feature warns or breaches, else `ok`. A truncated read still
-    gives a verdict from what was read. `counts` must carry `steps` and `runs`; a malformed payload
-    (missing keys, non-finite or negative counts, mismatched bins) raises instead of passing.
+    gives a verdict from what was read. Features named in `thresholds.unscored_features` have no
+    live producer: they take no part in the PSI, the breach count or the counts check, and the
+    verdict lists the ones the reference carries in `unscored`. `counts` must carry `steps` and
+    `runs`; a malformed payload (missing keys, non-finite or negative counts, mismatched bins)
+    raises instead of passing.
     """
     if not reference or not reference.get("features"):
         return Verdict("no_reference", 0, 0, {}, "no reference statistics for this model")
@@ -227,10 +246,15 @@ def decide(
     if shortfalls:
         return Verdict("insufficient_data", steps, runs, {}, "; ".join(shortfalls), truncated_by)
     live_features = counts["features"]
+    unscored = tuple(sorted(set(thresholds.unscored_features) & set(reference["features"])))
     features = {
         name: _feature_verdict(name, feature, live_features.get(name), thresholds)
         for name, feature in reference["features"].items()
+        if name not in thresholds.unscored_features
     }
+    if not features:
+        reason = "every reference feature is declared unscored, so there is nothing to compare"
+        return Verdict("no_reference", steps, runs, {}, reason, truncated_by, unscored)
     breached = sum(1 for feature in features.values() if feature.status == "breach")
     status: VerdictStatus
     if breached >= thresholds.breach_feature_count:
@@ -239,4 +263,4 @@ def decide(
         status = "warn"
     else:
         status = "ok"
-    return Verdict(status, steps, runs, features, None, truncated_by)
+    return Verdict(status, steps, runs, features, None, truncated_by, unscored)
