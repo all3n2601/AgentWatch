@@ -40,8 +40,12 @@ check fails on test), so only `attribution-candidate` fills and Slack reports "n
 **Rollback.** MLflow's database does not outlive a CI run, so the registry's "keep the champion
 unless the new model is at least as good" comparison is not applied across runs. The champion
 package holds every eligible model; roll back by serving an earlier version
-(`gcloud artifacts versions list --package=attribution-champion ...`). Open: a persisted
-registry or a champion pointer in the repository.
+(`gcloud artifacts versions list --package=attribution-champion ...`). There is no champion
+pointer: the [deploy workflow](cloud-run-deployment.md#automatic-deploys) treats the newest version
+(latest creation time) in a package as the one to serve, and a manual rollback to an earlier version
+pins it ([ADR 0028](adr/0028-two-lane-model-deploy.md)). No model has been eligible, so the
+`attribution-champion` package does not exist yet and that path has not run against a real champion.
+Still open: a persisted registry, so the comparison with the serving champion survives across CI runs.
 
 ## One-time GCP setup (you run these; nothing here ran against a real project)
 

@@ -23,3 +23,5 @@ apps
 .claude
 .playwright*
 *.pem
+# The Google Cloud credentials file google-github-actions/auth writes into the workspace.
+gha-creds-*.json

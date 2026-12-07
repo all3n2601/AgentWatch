@@ -1,0 +1,161 @@
+name: Deploy model
+
+# Deploys the newest model version the "Model pipeline" workflow pushed to the registry onto Cloud
+# Run, one lane at a time (candidate and production), checks it, and alerts Slack.
+# deploy/model-deploy/run.py holds all the decisions; this file only supplies identity, secrets and
+# reporting. docs/superpowers/specs/2026-12-07-automated-model-deploy-design.md describes the design
+# and the one-time GCP, secret and variable setup this workflow needs.
+#
+# Runs:
+# - automatically (both lanes) after a "Model pipeline" run for a push or a manual run on main
+#   finished successfully. A pull-request run, a run on another branch and a failed run never deploy.
+# - by hand (workflow_dispatch, one lane) from main only, for example to redeploy a pinned version,
+#   roll production back with an earlier champion `version`, or `dry_run` to see the decision.
+on:
+  workflow_run:
+    workflows: ["Model pipeline"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Which service to deploy to
+        type: choice
+        required: true
+        options:
+          - candidate
+          - production
+      version:
+        description: Registry version to deploy (empty means the newest; production needs a champion)
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: Decide and report only; change nothing and do not post to Slack
+        type: boolean
+        default: false
+      unpin:
+        description: Deploy the newest version even though an older one is pinned
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-model:
+    # A dispatch from another ref would be refused by the GCP identity provider (it admits only
+    # refs/heads/main), so it is refused here first. For workflow_run, the conclusion, branch and
+    # triggering event decide, and head_branch is the pipeline run's branch, not this file's ref.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+      && (github.event.workflow_run.event == 'push'
+      || github.event.workflow_run.event == 'workflow_dispatch'))
+    name: Deploy ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    # The image build alone can take about half an hour.
+    timeout-minutes: 60
+    defaults:
+      run:
+        # bash with pipefail; no step echoes a secret, and none turns on command tracing
+        shell: bash
+    permissions:
+      contents: read
+      id-token: write # lets this job exchange its GitHub OIDC token for GCP access (no key file)
+    # One deploy per lane at a time; a second run waits instead of cancelling a deploy half way.
+    concurrency:
+      group: deploy-model-${{ matrix.lane }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        # A dispatch deploys the chosen lane only; an automatic run deploys both.
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.lane) || '["candidate","production"]') }}
+    env:
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' && inputs.dry_run != true }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      OUTPUT_DIR: .data/model-deploy/${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The model pipeline run's own commit for an automatic run; the dispatched ref otherwise.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      # The driver uses only the standard library; uv just supplies Python 3.13.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      # The step exits 1 when the deploy failed or was rolled back, and that fails the job; there is
+      # no continue-on-error. Inputs reach the script only through the environment.
+      - name: Deploy the model
+        id: deploy
+        env:
+          LANE: ${{ matrix.lane }}
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION: ${{ inputs.version }}
+          UNPIN: ${{ inputs.unpin }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_LOCATION: ${{ vars.GCP_LOCATION }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          # Secret names are case-insensitive: this reads AGENTWATCH_DEPLOY_CHECK_TOKEN_CANDIDATE or
+          # AGENTWATCH_DEPLOY_CHECK_TOKEN_PRODUCTION. A missing secret is empty and the driver fails
+          # the lane without deploying.
+          AGENTWATCH_DEPLOY_CHECK_TOKEN: ${{ secrets[format('AGENTWATCH_DEPLOY_CHECK_TOKEN_{0}', matrix.lane)] }}
+        run: |
+          args=(--lane "$LANE" --output-dir "$OUTPUT_DIR")
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            args+=(--manual)
+            if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
+            if [ "$UNPIN" = "true" ]; then args+=(--unpin); fi
+            if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          fi
+          uv run --no-project --python 3.13 python deploy/model-deploy/run.py "${args[@]}"
+
+      - name: Add the result to the job summary
+        if: always() && hashFiles(format('.data/model-deploy/{0}/summary.md', matrix.lane)) != ''
+        run: cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the deploy record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-deploy-${{ matrix.lane }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            .data/model-deploy/${{ matrix.lane }}/result.json
+            .data/model-deploy/${{ matrix.lane }}/summary.md
+            .data/model-deploy/${{ matrix.lane }}/slack.json
+
+      - name: Alert Slack with the deploy outcome
+        if: always() && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-deploy/{0}/slack.json', matrix.lane)) != ''
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/model-deploy/${{ matrix.lane }}/slack.json
+
+      # The driver wrote nothing: authentication, setup or the driver itself broke before an
+      # outcome existed, or the job was cancelled or hit its timeout. The message names no command
+      # output.
+      - name: Alert Slack that the deploy broke before an outcome
+        if: (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-deploy/{0}/slack.json', matrix.lane)) == ''
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch model deploy, ${{ matrix.lane }} lane, failed or was cancelled before it reached an outcome (authentication, setup, the driver or a job timeout). Run: ${{ env.RUN_URL }}"

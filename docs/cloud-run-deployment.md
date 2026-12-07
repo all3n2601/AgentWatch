@@ -10,6 +10,7 @@ the Go control plane, the agent runner and GPU model serving are not deployed.
 |---|---|
 | Web app | Cloud Run service `agentwatch-web`, image `agentwatch-images/web` |
 | Worker | Cloud Run service `agentwatch-worker`, image `agentwatch-images/worker` (public URL, every route but sign-in needs a bearer) |
+| Candidate worker | Cloud Run service `agentwatch-worker-candidate`, created by the automatic deploys below; not set up yet |
 | Database | Cloud SQL `agentwatch-db` (PostgreSQL 16, `db-f1-micro`, 10 GB HDD), database `agentwatch` |
 | Images | Artifact Registry Docker repository `agentwatch-images` |
 | Model | `attribution-candidate` version `m-008af1ca3879`, baked into the worker image, served `ready_not_promoted`; calibration pinned to SHA-256 `4e6fe572…a3c8` (`blocks_promotion: true`) |
@@ -28,12 +29,23 @@ gcloud builds submit --project=$P --config deploy/cloudbuild/worker.yaml \
   --substitutions=_IMAGE=us-central1-docker.pkg.dev/$P/agentwatch-images/worker .
 ```
 
-The worker build downloads the model pair named by `_MODEL_VERSION` from the model registry and
-refuses to build unless `candidates/classifier.txt`, `regressor.txt` and `preprocessing.json` match
-the SHA-256 values the pair's own report records, and `calibration/calibration.json` matches
-`_CALIBRATION_SHA256` and records `blocks_promotion: true` (`deploy/cloudbuild/verify_model.py`). The
-worker labels predictions from that file, so the pin is what keeps the demo from presenting the
-pair as promoted. To build
+The worker build downloads the model pair named by `_MODEL_VERSION` from the registry package
+`_MODEL_PACKAGE` and checks it before building anything
+(`deploy/cloudbuild/verify_model.py`). It refuses to build unless:
+
+- `candidates/classifier.txt`, `regressor.txt` and `preprocessing.json` match the SHA-256 values the
+  pair's own report records;
+- `calibration/calibration.json` matches `_CALIBRATION_SHA256` and records the calibration version
+  that `registration.json` names, and `registration.json`'s identity is the one `_MODEL_VERSION`
+  derives from;
+- the pair suits `_LANE`. The default, `_LANE=candidate` (what the commands below build), needs
+  `calibration.json` to record `blocks_promotion: true`. `_LANE=production` (with
+  `_MODEL_PACKAGE=attribution-champion`; only the automatic deploys below use it) needs
+  `registration.json` to record `eligible: true` and `blocks_promotion: false`, and
+  `calibration.json` `blocks_promotion: false`.
+
+The worker labels predictions from `calibration.json`, so the candidate lane's check is what keeps
+the demo from presenting the pair as promoted. To build
 locally, put the pair under `./model/candidates` and `./model/calibration` (git-ignored) and run
 `docker build -f deploy/docker/worker.Dockerfile .`.
 
@@ -83,6 +95,295 @@ gcloud secrets delete agentwatch-admin-password --project=$P
 There is no command to reset the last admin's password when no admin session is left; see the
 [enterprise accounts runbook](enterprise-accounts.md).
 
+## Automatic deploys
+
+[`.github/workflows/deploy-model.yaml`](../.github/workflows/deploy-model.yaml) builds a model
+version from the registry into a worker image, deploys it to Cloud Run, checks it and reports the
+result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-deploy/run.py)
+(`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
+secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
+
+**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 140 unit tests with
+a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
+[checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
+**no `attribution-champion` package** (no model has ever been eligible), so the production lane
+reports "no champion" and skips; its logic is unverified against a real champion. The candidate lane
+is unverified against Cloud Run until the first live run. The one-time setup below was run on
+2026-12-07 (steps 1 to 4; see the checklist for what was and was not verified).
+
+### What triggers it
+
+- Automatically, both lanes, when a "Model pipeline" run finished successfully on `main` from a push
+  or a manual run. A pull-request run, a run on another branch and a failed run never deploy. A
+  pipeline run that pushed nothing new resolves to the version already serving and does nothing.
+- By hand (**Actions > Deploy model > Run workflow**), one lane, from `main` only. Inputs: `lane`
+  (`candidate` or `production`), `version` (a registry version name, `m-<12 hex>`; empty means the
+  newest), `dry_run` and `unpin`.
+
+### The two lanes
+
+| | Production | Candidate |
+|---|---|---|
+| Cloud Run service | `agentwatch-worker` | `agentwatch-worker-candidate` |
+| Registry package | `attribution-champion` | `attribution-candidate` |
+| Served as | `ready_promoted` (the build refuses a pair that is not eligible) | `ready_not_promoted`, with `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` |
+| Image | `agentwatch-images/worker` | `agentwatch-images/worker-candidate` |
+| Database secret | `agentwatch-database-url` (the existing one) | `agentwatch-candidate-database-url`, a separate database on `agentwatch-db` |
+| Service-token secret | `agentwatch-worker-service-token` | `agentwatch-candidate-worker-service-token` |
+| Service created by the driver | never; it fails before building if the service does not exist | yes, when missing |
+| Traffic | moves only after the tagged revision passes the check, to that revision by name (never "latest"); back to the previous revision if the check after the move fails | the first revision of a new service serves before its check (`gcloud` cannot hold traffic back for a new service), so a service created by a run is deleted again if anything fails before its check passes, including an unexpected error or a cancelled job; later revisions behave as production's |
+
+"Newest" is the version with the latest creation time in the package. What a service is serving is
+read from the labels of the revision that takes traffic: `model-package`, `model-version`,
+`deploy-run` and `pinned`. An automatic run skips when the newest version is already serving or the
+service is pinned. A manual run for a version that is not the newest **pins** the service, so the
+next automatic run does not undo it; a manual run with no `version`, or with `unpin`, clears the pin.
+The secret and service names are constants in `run.py`.
+
+**An eligible model is left to the production lane.** The model pipeline pushes an eligible model to
+*both* packages under the same version name, with `blocks_promotion: false`. The candidate lane
+serves models as not promoted and its build refuses a pair that does not block promotion, so when the
+newest candidate version's `registration.json` says `eligible` or `blocks_promotion: false` the
+candidate lane skips it ("candidate m-... is eligible; the production lane deploys it", or, for a
+version that is not eligible, that no lane deploys it) before building. A registration that is
+malformed or contradicts itself (`eligible` that is not true or false, or `eligible` together with
+`blocks_promotion: true`) fails instead of being skipped. **Limitation:** such a version is never
+shown on the candidate service, which keeps serving its last blocking version until a newer
+blocking candidate arrives.
+
+The check calls `GET /v1/live/attribution/model` on the revision's tagged URL, then on the service
+URL, with the service token as the bearer. It passes only when the response reports the lane's state
+and the classifier hash, calibration version and `blocks_promotion` that the version's
+`registration.json` records. The calibration hash that pins the build comes from the registry's file
+metadata for the same version (when the registry records none, the downloaded file is hashed and the
+job summary says the check is then self-consistency only), and `verify_model.py` cross-checks it
+with `registration.json`. This is a consistency check, not an independent pin: whoever can write
+the registry version can write both sides.
+
+### One-time setup (the owner runs these; nothing here ran against a real project)
+
+Replace the placeholders. It extends the [model CI setup](model-ci.md#one-time-gcp-setup-you-run-these-nothing-here-ran-against-a-real-project),
+which already created the workload-identity pool `github` and its provider (their `main`-only
+condition applies here too) and the repository variables `GCP_PROJECT_ID`, `GCP_LOCATION` and
+`GCP_WORKLOAD_IDENTITY_PROVIDER`.
+
+```sh
+PROJECT_ID=<your-project-id>
+LOCATION=us-central1
+GITHUB_REPO=all3n2601/AgentWatch
+PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+DEPLOY_SA=agentwatch-model-deploy@$PROJECT_ID.iam.gserviceaccount.com
+RUN_SA=agentwatch-run@$PROJECT_ID.iam.gserviceaccount.com
+
+# 1. The deploy service account and its roles
+gcloud iam service-accounts create agentwatch-model-deploy --project=$PROJECT_ID
+for ROLE in roles/run.admin roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer; do
+  gcloud projects add-iam-policy-binding $PROJECT_ID --member="serviceAccount:$DEPLOY_SA" \
+    --role=$ROLE --condition=None
+done
+gcloud iam service-accounts add-iam-policy-binding $RUN_SA --project=$PROJECT_ID \
+  --member="serviceAccount:$DEPLOY_SA" --role=roles/iam.serviceAccountUser
+gcloud artifacts repositories add-iam-policy-binding agentwatch-models --location=$LOCATION \
+  --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.reader
+gcloud artifacts repositories add-iam-policy-binding agentwatch-images --location=$LOCATION \
+  --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.writer
+# The build source is staged in the project's Cloud Build bucket, which this account must write to
+gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
+  --member="serviceAccount:$DEPLOY_SA" --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
+  --member="serviceAccount:$DEPLOY_SA" --role=roles/storage.legacyBucketReader
+
+# 2. Let GitHub Actions runs of this repository on main act as it
+gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA --project=$PROJECT_ID \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$GITHUB_REPO"
+gcloud iam workload-identity-pools providers describe github --location=global \
+  --workload-identity-pool=github --project=$PROJECT_ID --format='value(attributeCondition)'
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOY_SA"
+
+# 3. The candidate lane's own database, user and DATABASE_URL secret on the existing instance.
+#    The new user creates the database itself, so it owns it and nobody needs the `postgres`
+#    password. `gcloud sql connect` needs the Cloud SQL proxy binary; without it, allowlist this
+#    machine for a minute and use psql directly (and always clear the list afterwards).
+CANDIDATE_DB_PASSWORD=$(openssl rand -hex 24)
+gcloud sql users create agentwatch_candidate --instance=agentwatch-db --project=$PROJECT_ID \
+  --password="$CANDIDATE_DB_PASSWORD"
+printf '%s' "postgresql://agentwatch_candidate:$CANDIDATE_DB_PASSWORD@/agentwatch_candidate?host=/cloudsql/$PROJECT_ID:$LOCATION:agentwatch-db" \
+  | gcloud secrets create agentwatch-candidate-database-url --data-file=- --project=$PROJECT_ID
+MY_IP=$(curl -s https://api.ipify.org)
+INSTANCE_IP=$(gcloud sql instances describe agentwatch-db --project=$PROJECT_ID \
+  --format='value(ipAddresses[0].ipAddress)')
+gcloud sql instances patch agentwatch-db --project=$PROJECT_ID --authorized-networks="$MY_IP/32" --quiet
+PGPASSWORD="$CANDIDATE_DB_PASSWORD" psql \
+  "host=$INSTANCE_IP user=agentwatch_candidate dbname=postgres sslmode=require" <<'SQL'
+CREATE DATABASE agentwatch_candidate;
+SELECT d.datname, r.rolname AS owner FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
+  WHERE d.datname IN ('agentwatch', 'agentwatch_candidate');
+SQL
+gcloud sql instances patch agentwatch-db --project=$PROJECT_ID --clear-authorized-networks --quiet
+unset CANDIDATE_DB_PASSWORD
+
+# 4. One service token per service: a Secret Manager secret the service mounts as
+#    AGENTWATCH_SERVICE_TOKEN, and the same value as a GitHub secret for the check
+PRODUCTION_TOKEN=$(openssl rand -hex 24)   # the worker requires at least 16 characters
+printf '%s' "$PRODUCTION_TOKEN" | gcloud secrets create agentwatch-worker-service-token \
+  --data-file=- --project=$PROJECT_ID
+printf '%s' "$PRODUCTION_TOKEN" | gh secret set AGENTWATCH_DEPLOY_CHECK_TOKEN_PRODUCTION
+unset PRODUCTION_TOKEN
+CANDIDATE_TOKEN=$(openssl rand -hex 24)
+printf '%s' "$CANDIDATE_TOKEN" | gcloud secrets create agentwatch-candidate-worker-service-token \
+  --data-file=- --project=$PROJECT_ID
+printf '%s' "$CANDIDATE_TOKEN" | gh secret set AGENTWATCH_DEPLOY_CHECK_TOKEN_CANDIDATE
+unset CANDIDATE_TOKEN
+```
+
+Notes on the setup:
+
+- The attribute condition printed in step 2 must name this repository and `refs/heads/main`. For a
+  `workflow_run` run GitHub sets the job's ref to the default branch, so the condition should admit
+  it; that has not been observed.
+- **The candidate database must be owned by its user.** The worker migrates the empty database at
+  start-up and creates tables in its `public` schema. A database made with `gcloud sql databases
+  create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an ordinary user has no
+  `CREATE` on `public`, so the worker would fail its first start. Step 3 therefore has the new user
+  create the database (a user made through the Cloud SQL API may create databases, and the creator
+  owns it). Run on 2026-12-07: the query printed `agentwatch_candidate owner=agentwatch_candidate`.
+  The existing `agentwatch` database is owned by the `cloudsqlsuperuser` role, so it was made some
+  other way; the candidate setup does not copy it. The `DATABASE_URL` uses the same unix-socket form
+  and user-per-database shape as the existing `agentwatch-database-url`. Not yet observed: the
+  candidate worker starting against this database and running its migrations.
+- `CANDIDATE_DB_PASSWORD` is generated into a shell variable and never echoed or written to a file,
+  so it is not in your shell history (history records the variable name, not its value); it is
+  briefly visible in the local process list while `gcloud sql users create` runs, and it then lives
+  only in the Secret Manager secret.
+- `agentwatch-run` holds `secretmanager.secretAccessor`; confirm it covers the three new secrets
+  (the services' own account reads them, so the deploy service account is granted no Secret Manager
+  role).
+- `AGENTWATCH_ALERT_SLACK_WEBHOOK_URL` is the existing secret ([model CI](model-ci.md#slack-alerts));
+  without it the workflow runs and posts nothing.
+- The first production deploy replaces the existing hand-deployed `agentwatch-worker` revision (a
+  candidate pair served with `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1`); the production lane removes that
+  variable. Until a champion exists nothing touches it.
+- The workflow file must be on `main` before **Run workflow** appears.
+
+Role choices, and what is not verified:
+
+- `roles/run.admin` is bound at project level, so the deploy service account can modify or delete
+  **any** Cloud Run service in the project, `agentwatch-web` and `agentwatch-worker` included, and
+  set any service's IAM policy. That is broader than model CI's service account, which can only
+  write to the models repository. Anything that runs on `main` of this repository can act as it,
+  because the workload-identity binding is by repository (step 2). The driver deletes only a
+  service it created in the same run, and only ever names the candidate service constant
+  (`agentwatch-worker-candidate`) in a delete; the role does not enforce that, the code does. The
+  role is needed instead of `roles/run.developer` because the delete and `--allow-unauthenticated`
+  (a service IAM policy) both need it on a new service. **Follow-up:** once the first live run shows
+  which permissions are actually used, replace the project-level grant with a narrower role plus an
+  IAM condition on the resource name (the two worker services only).
+- `roles/cloudbuild.builds.editor` submits the build. The IAM policy troubleshooter (2026-12-07,
+  read-only, no build started) showed the account also lacked `serviceusage.services.use` and write
+  access to the Cloud Build staging bucket, so step 1 grants `roles/serviceusage.serviceUsageConsumer`
+  and object admin plus legacy bucket reader on `gs://<project>_cloudbuild` only. Reading build logs
+  (not needed with `logging: CLOUD_LOGGING_ONLY`) and Service Account User on the Cloud Build
+  account have **not** been verified; add what the first live run reports missing.
+- Artifact Registry reader on the models repository is what lists and downloads versions. Writer on
+  the images repository was specified but the driver never pushes an image (Cloud Build does), so it
+  may be unnecessary (unverified).
+- Secret Manager roles are deliberately not granted to the deploy account; whether
+  `gcloud run deploy --set-secrets` wants more has not been verified.
+
+### Dry run and run
+
+```sh
+gh workflow run deploy-model.yaml --ref main -f lane=candidate -f dry_run=true
+gh run watch
+gh workflow run deploy-model.yaml --ref main -f lane=candidate
+```
+
+A dry run reads the registry and the service, reports what it would do and changes nothing; it needs
+no service token and never posts to Slack. It also runs the read-only steps of a real run: it
+downloads `registration.json` to a temporary directory and checks it for the lane (including the
+candidate skip above), looks up the calibration hash, and validates the revision tag and labels. The
+job summary lists what passed. Nothing is built, deployed, shifted or deleted. **First live run order:** dry-run the candidate lane, then
+run it. When there is a version to deploy, the dry run reports `skipped` with "dry run, nothing
+changed; would deploy m-...". After a real run, confirm the labels and the status:
+
+```sh
+gcloud run services describe agentwatch-worker-candidate --project=$PROJECT_ID --region=$LOCATION \
+  --format='value(status.url)'
+gcloud run revisions list --service=agentwatch-worker-candidate --project=$PROJECT_ID \
+  --region=$LOCATION --format='table(metadata.name,metadata.labels)'
+```
+
+Then dry-run the production lane: with no champion it must report "no version in
+attribution-champion: no champion exists yet". The driver recognises a missing package from
+`gcloud`'s NOT_FOUND text and then confirms the models repository exists, so a wrong project,
+location or repository name fails the lane instead of reading as "no champion"; the exact error text
+is an assumption checked only against a stub.
+
+### Roll back
+
+Production, to an earlier champion version:
+
+```sh
+gcloud artifacts versions list --package=attribution-champion --repository=agentwatch-models \
+  --location=$LOCATION --project=$PROJECT_ID
+gh workflow run deploy-model.yaml --ref main -f lane=production -f version=m-<12 hex>
+```
+
+This rebuilds the older version through the same build and checks (the build can take about half an
+hour) and **pins** production, because it is not the newest: automatic runs skip the lane until a
+manual run with no `version`, or with `unpin=true`, clears the pin. Run it with `lane=candidate` to
+do the same for the candidate service. Sending traffic back by hand
+(`gcloud run services update-traffic ... --to-revisions=<revision>=100`) is faster but skips the
+check, and the revision's labels still say `pinned=false`, so the next automatic run can move traffic
+to the newest version again.
+
+A failed or timed-out traffic shift is read back from the service: if the checked revision holds all
+traffic the run goes on to the post-shift check, if it does not the run fails with traffic where it
+was, and if the service cannot be read the reason says "traffic state unknown" and names the
+revision, so check the service by hand.
+
+When a deploy fails its own check the driver rolls back for you: a tagged revision that fails never
+receives traffic (except the first revision of a newly created candidate service, which is deleted),
+and a failure after the move sends traffic back to the previous revision.
+
+### Read a result
+
+- **Job summary** of the run (one per lane): outcome, version, reason, the run link and notes, such as
+  "this deploy created the service" or "the check is self-consistency only".
+- **Artifact** `model-deploy-<lane>-<run id>` (kept 30 days): `result.json`, `summary.md`, `slack.json`.
+- **Slack**, if the webhook secret is set: one message per lane with the same outcome. A dry run
+  posts none. If authentication, setup or the driver breaks before an outcome exists, or the job is
+  cancelled or hits its timeout, a fixed message with the run link is posted instead.
+- **Cloud Run**: the labels above on each revision; logs stay in Cloud Logging.
+
+Outcomes: `deployed`; `skipped` (already serving, pinned, no champion, an eligible candidate left to
+the production lane, or a dry run); `rolled_back`
+(the check after the traffic move failed and traffic is back on the previous revision, so the job is
+red); `failed` (the build, a check or a setup problem; the job is red). When a lane has nothing to
+deploy it succeeds.
+
+### Limits and unverified assumptions
+
+- Per lane, runs queue one after another and never overlap. A run queued behind a running one can be
+  replaced by a newer queued run for the same lane (GitHub's concurrency behaviour, not observed
+  here), so a manual run queued behind a long build may not run.
+- A deploy is a full image build and the job times out at 60 minutes.
+- An automatic run builds the worker code of the commit the pipeline run tested (its `head_sha`),
+  not the tip of `main`; a manual run builds the commit it was dispatched on.
+- Each deploy leaves a revision tag `v-<12 hex>` on its service, and nothing removes old tags; delete
+  them by hand (`gcloud run services update-traffic ... --remove-tags=...`) if they accumulate.
+- `google-github-actions/auth` writes a `gha-creds-*.json` file into the workspace for `gcloud` to
+  use. `.gitignore` (which gcloud's source upload follows) and
+  `deploy/docker/worker.Dockerfile.dockerignore` exclude it, so it is neither uploaded to the build
+  bucket nor copied into the image; `deploy/model-deploy/tests/test_build_context.py` pins both.
+- Unverified: that `gcloud run deploy --labels` also labels the new revision (serving state is read
+  from the revision's labels); the shapes of the `gcloud` JSON the driver parses (checked against
+  stubs only); the exact Cloud Run tag-length limit (the driver enforces a conservative 46
+  characters for service name plus tag); the text of the missing-package error.
+- Production traffic moves only after a check, but the check proves the model identity and state, not
+  prediction quality; promotion gates are unchanged and nothing here promotes a model.
+
 ## Verified on 2026-12-06
 
 - Both images built locally and on Cloud Build. In local containers the worker answered 401
@@ -110,8 +411,8 @@ There is no command to reset the last admin's password when no admin session is 
   [2026-12-04 calibration](model-evaluation/2026-12-04/README.md), which records
   `blocks_promotion: false` and must not be served; the build refuses it.
 - The step-features-v5 pair from #146 is not in the registry yet, so the demo still serves the
-  step-features-v2 pair. The images are built by hand, not by CI, and nothing here is a required
-  check.
+  step-features-v2 pair. The images are built by hand; the workflow that would build them in CI
+  ([Automatic deploys](#automatic-deploys)) has not run, and nothing here is a required check.
 - The database is one zonal `db-f1-micro` instance with the default daily backup.
 
 ## Cost and teardown
