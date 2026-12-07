@@ -1,6 +1,6 @@
 # 0029: Monitor the serving model for input drift from a scheduled workflow
 
-Date: December 7, 2026. Status: proposed in the `feature/model-drift-monitoring` PR.
+Date: December 7, 2026. Status: proposed in the `feature/model-drift-monitoring` PR (merged as #154; live results of 2026-12-07 are in the consequences below).
 
 The two-lane deploy ([ADR 0028](0028-two-lane-model-deploy.md)) puts a model on Cloud Run, and
 nothing says whether the data it now scores still looks like the data it was trained on. The course
@@ -79,28 +79,44 @@ drift only**. Whether the model has decayed is a separate check that is not part
 - **Monitor identity.** A separate service account on the existing workload-identity pool with its
   `main`-only condition, holding read access to the Cloud Run services and the models repository
   and permission to write custom metrics, nothing that changes a service. The owner runs the IAM
-  steps ([runbook](../cloud-run-deployment.md#one-time-setup-the-owner-runs-these-nothing-here-was-run)).
+  steps ([runbook](../cloud-run-deployment.md#one-time-setup-for-the-monitor-the-owner-ran-these-on-2026-12-07)).
 
 **Consequences.** The code is tested without the cloud: 516 unit tests of the monitor and deploy
 drivers with stubbed `gcloud`, worker and Monitoring calls (`uv run pytest deploy/model-monitor/tests
 deploy/model-deploy/tests -q`), the worker suite and the model pipeline suite (2070 passed against a
 dedicated PostgreSQL test database, none skipped), and `actionlint` on the workflows. **None of it
-has run on GitHub or GCP.**
+has run on GitHub or GCP when it was written; what ran live afterwards is recorded in the next list.**
 
-- The monitor workflow has never run: it cannot run until it is merged to `main`, and the schedule,
-  the monitor service account and its workload-identity binding (not yet created), the previous
-  verdict lookup, the Cloud Monitoring write and the three alert policies are unobserved. The
-  alert-policy `gcloud` commands in the runbook are unverified.
+- **Run live on 2026-12-07** ([runbook](../cloud-run-deployment.md#live-results-on-2026-12-07)):
+  after #154 merged and the owner created the monitor service account and its workload-identity
+  binding, four dry runs and one real run (`lane=both`, 47928714475) succeeded. Both lanes read
+  `insufficient_data` with 0 steps and 0 runs, because no traffic has reached either worker, so
+  **no real drift measurement has been made and no `breach` observed**. The Monitoring write created
+  `custom.googleapis.com/agentwatch/drift/rows` (GAUGE/DOUBLE, one point per lane, confirmed through
+  the Monitoring API); no Slack message was sent; the `retrain` job's `download-artifact` with a
+  pattern worked and decided `trigger=false`. The first two dry runs failed for 2 to 3 minutes of IAM
+  propagation after the binding was created. Not yet observed: the schedule firing by itself, a real
+  breach and its Slack alert, the previous-verdict artifact download (no earlier real verdict
+  existed), `download-artifact` when no lane produced an artifact, the three alert policies (not
+  created; their `gcloud` commands in the runbook are unverified) and a dashboard (not built).
 - The drift endpoint has been tested only against the isolated test database, not against Cloud
   SQL volume.
 - No real breach has been seen, so the retraining dispatch (`gh workflow run` with the job's
   token) and the `workflow_run` deploy that should follow are unobserved.
-- A reference exists only for a model pushed after this change. There is no backfill: a version that
-  already exists is skipped on a rerun, so the serving champion `m-a44672268ac2` and the candidate
-  `m-008af1ca3879` have no reference, and their first real verdict is `no_reference`. Until a model
-  with a reference is deployed, no verdict is a measurement.
-- The candidate worker has its own empty database and nothing sends it real traffic, so its real
-  checks report `insufficient_data` until traffic exists.
+- A reference exists only for a model pushed after this change. There is no backfill command: a
+  version that already exists is skipped on a rerun. The candidate's reference `m-008af1ca3879` was
+  pushed by the Model pipeline after #154 merged (run 47920813687); the champion's was built from the
+  split-v10 training data and uploaded by hand (`m-a44672268ac2`; split and `steps.parquet` SHA-256
+  values matched the evaluation record, and a second build was byte-identical). Before it was
+  uploaded, production's first dry run read `no_reference`.
+- Inputs that are 100% missing in training (`workload_iterations`, `tests_per_step`,
+  `worker_capacity`) cannot read as drift against live traffic, and 24 of the champion's 57 inputs
+  are more than 50% missing in training. A local rehearsal (no cloud, synthetic references; not a
+  recorded run) read `ok` for a baseline and `breach` for a shifted phase against a matching-pattern
+  reference, but a baseline breached against a reference with real values for inputs a timings-only
+  feed cannot fill; a small shifted phase is diluted by the 24 hour window.
+- Neither worker receives real traffic (the candidate has its own empty database), so real checks
+  report `insufficient_data` until traffic exists.
 - Whether the training reference's step population matches the completed-steps rule is not
   confirmed.
 - The decay check and a synthetic-traffic demo of the verdicts are not built here; they are separate

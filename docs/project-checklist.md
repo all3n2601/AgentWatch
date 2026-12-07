@@ -1959,6 +1959,23 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `roles/run.admin` and its act-as grant on the Compute default account (Editor) are still broader
   than needed. Monitoring, drift detection and the retraining trigger are in the next item
   (`feature/model-drift-monitoring`, not merged).
+  2026-12-07 **production lane verified live, and `rebuild` run live** (the "production lane against
+  a real champion" gap above is closed; the other gaps stay open). Benoy's step-features-v5 pair was
+  uploaded **by hand** as `m-a44672268ac2` to `attribution-candidate` and `attribution-champion`:
+  all six file SHA-256 values matched his evaluation record, `verify_model.py --lane production`
+  passed, and the worker loader loads it as step-features-v5 with 57 inputs. Production dry run
+  47907389170 said "would deploy m-a44672268ac2"; the real run 47909004663 succeeded (revision
+  `agentwatch-worker-00002-fem`, 100% of traffic, labels `model-version` and `model-package`,
+  previous revision kept). The manual `rebuild` (#155, merged) ran live: candidate rebuild
+  47926478669 needed an explicit `version=m-008af1ca3879` because the newest candidate version is the
+  champion, which the candidate lane skips as eligible (the service is now pinned to
+  `m-008af1ca3879`, revision `agentwatch-worker-candidate-00002-xiq`); production rebuild 47927476889
+  produced revision `agentwatch-worker-00004-poj` at 100% of traffic. Both passed their checks.
+  **Still not verified:** an automatic run after the "Model pipeline" workflow (the `workflow_run`
+  identity condition; every live run was a manual dispatch); the champion reached the registry by
+  hand, not through the pipeline's push; a failed check after a traffic move and the return to the
+  previous revision; the Cloud Run tag-length limit; the missing-package error text. The item stays
+  open for those.
 - [ ] Monitor the serving model for input drift on a schedule, report it, and start retraining on a breach.
   2026-12-07 (branch `feature/model-drift-monitoring`, not merged; PR #154 draft;
   [ADR 0029](adr/0029-model-drift-monitoring.md), design
@@ -1985,7 +2002,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   package staging are in `test_reference_stats.py` and `test_ci_report.py`);
   `uvx --from actionlint-py actionlint` on `monitor-model.yaml`, `model.yaml` and `deploy-model.yaml`,
   no findings (no shellcheck installed, so no shell lint).
-  **Not verified, and not run:** the monitor workflow on GitHub (it cannot run before it is on
+  **Not verified, and not run at the time of writing (what has run since is in the 2026-12-07 live
+  paragraphs below):** the monitor workflow on GitHub (it cannot run before it is on
   `main` and has never run); the schedule; the monitor service account and its workload-identity
   binding (the owner-run setup is not done); the `gh api` lookup of the previous verdict by artifact
   name (listing order, the artifact zip redirect, and `actions: read` sufficing for both);
@@ -1994,19 +2012,75 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `gcloud run revisions describe`; Cloud Monitoring writes and the alert policies (their `gcloud`
   commands are unverified); the drift endpoint against Cloud SQL; a real breach; the retraining dispatch with the job's
   `GITHUB_TOKEN` and the `workflow_run` deploy that should follow; and the training reference's
-  step population against the completed-steps rule the endpoint counts. **No reference exists for
-  any model already in the registry** (no backfill): the champion `m-a44672268ac2` and the candidate
-  `m-008af1ca3879` have none, so their first real verdict is `no_reference`, and until a model with
-  a reference is deployed no verdict is a measurement. The candidate worker has no live traffic, so
+  step population against the completed-steps rule the endpoint counts. **No reference existed for
+  any model already in the registry** (no backfill; both have one now, below): the champion
+  `m-a44672268ac2` and the candidate `m-008af1ca3879` had none, so their first real verdict was to be
+  `no_reference`. The candidate worker has no live traffic, so
   its real checks report `insufficient_data`.
   **Scope change:** the decay re-score (plan task 8, `feature/model-decay-rescore`) and the synthetic
   drift demo (plan task 7, `feature/drift-demo-script`) were handed to a teammate as separate PRs;
   they are not merged and not verified here. With the decay check open, the "model performance" half
   of monitoring is not covered; input drift is. The retraining trigger (task 3 of the deploy plan)
   was added to this PR.
-  Open: merge to `main`, then run the monitor once per lane as a dry run and read the first real
-  verdicts; owner-run setup; backfill or a new model with a reference; the decay check and the demo;
-  a real breach through the retraining dispatch and the deploy that follows.
+  Open then: merge to `main`, then run the monitor once per lane as a dry run and read the first
+  real verdicts; owner-run setup; backfill or a new model with a reference; the decay check and the
+  demo; a real breach through the retraining dispatch and the deploy that follows.
+  2026-12-07 **monitor run live; no drift measurement yet.** #154 merged, and the owner ran the
+  monitor setup: service account `agentwatch-model-monitor` with `roles/monitoring.metricWriter`
+  (project), `roles/run.viewer` on each of `agentwatch-worker` and `agentwatch-worker-candidate`
+  and `roles/artifactregistry.reader` on `agentwatch-models`; a `roles/iam.workloadIdentityUser`
+  binding for `all3n2601/AgentWatch` (the pool condition names the repository and
+  `refs/heads/main`); the GitHub variable `GCP_MONITOR_SERVICE_ACCOUNT`. The Monitoring API was
+  already enabled; the token secrets and the Slack webhook already existed. Finding: the first two
+  dry runs failed with `iam.serviceAccounts.getAccessToken` denied for about 2 to 3 minutes after
+  the binding was created (IAM propagation); a retry passed. Dry runs (`dry_run=true`): 47921456399
+  (production passed with `no_reference` for `m-a44672268ac2`, expected then; the candidate failed on
+  the propagation error); 47921856964 (the candidate authenticated; the drift route returned HTTP
+  404 because the running worker image predated the route); 47927310383 (the candidate after the
+  rebuild: `insufficient_data`, 0 live steps); 47928346196 (production after the champion's reference
+  upload: `insufficient_data`). Real run 47928714475 (`lane=both`, `dry_run=false`): success for both
+  lanes and the `retrain` job; verdicts production `m-a44672268ac2` and candidate `m-008af1ca3879`,
+  both `insufficient_data` with 0 steps and 0 runs, since no traffic has reached either worker.
+  The metric `custom.googleapis.com/agentwatch/drift/rows` was created by the first write as
+  GAUGE/DOUBLE with one point per lane (value 0, labels `lane` and `model_version`), confirmed
+  through the Monitoring API. No Slack message was sent (no alert was due). The `retrain` job's
+  `download-artifact` with the `drift-verdict-*` pattern found both lane artifacts and put each in
+  its own subdirectory, and it decided `trigger=false` for both lanes (only a breach retrains). The
+  previous-verdict lookup step ran in both lanes with `actions: read` and found no earlier verdict
+  (as expected: no earlier real run; dry runs upload under another name), so the artifact download
+  inside the lookup was not exercised.
+  References: the candidate's `m-008af1ca3879` (18 inputs, 19,045 train rows) was pushed by the
+  Model pipeline run on `main` after #154 merged (47920813687) as `attribution-reference` version
+  `m-008af1ca3879`. The champion's was built from the split-v10 training data (57 inputs, 49,387
+  rows; the split SHA-256 `13b2d6c3…` and the `steps.parquet` SHA-256 `b68334bd…` matched the
+  evaluation record; a second build was byte-identical; the file's SHA-256 starts `e6210085`) and
+  uploaded **by hand** as `attribution-reference` version `m-a44672268ac2`; no backfill command
+  exists. The inputs `workload_iterations`, `tests_per_step` and `worker_capacity` are 100% missing in
+  the training data of both models, so they cannot read as drift against live traffic (#156, which
+  would have excluded them, was closed unmerged for that reason); 24 of the champion's 57 inputs
+  have more than 50% missing share in training.
+  Local rehearsal (no cloud; a real worker serving the champion locally, synthetic stand-in
+  references, a fake `gcloud` shim; **rehearsal evidence, not a recorded run**): a baseline read
+  `ok` and a shifted phase (5 times the queue and execution seconds) read `breach` against a
+  reference whose missing pattern matches what is posted; against a reference with real values for
+  inputs a timings-only feed cannot fill, even the baseline breached (this matters for the demo).
+  Timing-only runs leave 22 of 57 inputs missing; 19 can be filled by posting resource samples with
+  a declared sampling interval, 3 can never be live. The 24 hour window dilutes a small shifted
+  phase (14 shifted runs on 74 baseline runs read `ok`; equal volume read `breach`). One drift
+  request took about 48 ms per run (3.6 s for 74 runs) against the 20 s deadline. Rough edges: the
+  401 message does not say the monitor's bearer must equal the worker's `AGENTWATCH_SERVICE_TOKEN`,
+  and `summary.md` lists only 3 features.
+  **Still not verified:** a real `breach` and its Slack alert; the retrain dispatch with the job's
+  `GITHUB_TOKEN`, and whether the dispatched Model pipeline run then triggers the deploy through
+  `workflow_run`; the Cloud Monitoring alert policies (not created, their flags unverified); a
+  dashboard (not built); a reference backfill command (not built); the schedule firing by itself (it
+  had not fired when this was written); `download-artifact` when no lane produced an artifact (the
+  real run's `retrain` job ran after both lanes produced one); the previous-verdict artifact download
+  (no earlier real verdict existed); the decay re-score and the synthetic demo script (separate PRs
+  by Benoy, not merged); the drift endpoint under real traffic volume; whether the training
+  reference's step population matches the completed-steps rule the endpoint counts. Open: a real
+  `breach` through the retraining dispatch and the deploy that follows, alert policies and a
+  dashboard, backfill, the decay check and the demo.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.

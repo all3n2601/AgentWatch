@@ -10,10 +10,10 @@ the Go control plane, the agent runner and GPU model serving are not deployed.
 |---|---|
 | Web app | Cloud Run service `agentwatch-web`, image `agentwatch-images/web` |
 | Worker | Cloud Run service `agentwatch-worker`, image `agentwatch-images/worker` (public URL, every route but sign-in needs a bearer) |
-| Candidate worker | Cloud Run service `agentwatch-worker-candidate`, created by the automatic deploys below; not set up yet |
+| Candidate worker | Cloud Run service `agentwatch-worker-candidate`, created by the automatic deploys below (live since 2026-12-07) |
 | Database | Cloud SQL `agentwatch-db` (PostgreSQL 16, `db-f1-micro`, 10 GB HDD), database `agentwatch` |
 | Images | Artifact Registry Docker repository `agentwatch-images` |
-| Model | `attribution-candidate` version `m-008af1ca3879`, baked into the worker image, served `ready_not_promoted`; calibration pinned to SHA-256 `4e6fe572…a3c8` (`blocks_promotion: true`) |
+| Model | Until 2026-12-07, `attribution-candidate` version `m-008af1ca3879` baked into the worker image, served `ready_not_promoted`, calibration pinned to SHA-256 `4e6fe572…a3c8` (`blocks_promotion: true`); since then `agentwatch-worker` serves the `attribution-champion` version `m-a44672268ac2` (step-features-v5) built by the deploy workflow, and the candidate service serves `m-008af1ca3879` ([Automatic deploys](#automatic-deploys)) |
 | Secrets | Secret Manager: `agentwatch-db-password`, `agentwatch-database-url` (the worker's `DATABASE_URL`) |
 | Identity | Service account `agentwatch-run`, roles `cloudsql.client` and `secretmanager.secretAccessor` only |
 
@@ -103,7 +103,7 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** The candidate lane is verified live (2026-12-07); the production lane is not. Run
+**Status.** Both lanes and the manual `rebuild` are verified live (2026-12-07); the first paragraph below is the candidate lane, the later ones the production lane and the rebuilds. Run
 [47784179033](https://github.com/all3n2601/AgentWatch/actions/runs/47784179033)
 (`lane=candidate`, `dry_run=false`) built the image on Cloud Build, created
 `agentwatch-worker-candidate`, passed the first check on attempt 5 and ended `deployed`: version
@@ -116,11 +116,24 @@ deleted the service it created, and each exposed a real defect that is now fixed
 bucket (#151), the build identity (a grant), a corrupted candidate `DATABASE_URL` (a zsh slip;
 the setup commands now use braces) and the 401 during a new service's access-policy delay (#152).
 `agentwatch-web` and `agentwatch-worker` were never touched. The driver has 147 unit tests with a
-stubbed `gcloud`, and `actionlint` is clean on the workflow. The registry has **no
-`attribution-champion` package** (no model has been eligible in CI), so the production lane reports
-"no champion" and skips; its logic is unverified against a real champion. Also not observed: an
-automatic run after the "Model pipeline" workflow (only manual dispatches have run). The one-time
-setup below was run on 2026-12-07 (steps 1 to 4).
+stubbed `gcloud`, and `actionlint` is clean on the workflow. The one-time setup below was run on
+2026-12-07 (steps 1 to 4).
+
+**Production lane, live (2026-12-07).** When the candidate lane was verified the registry had no
+`attribution-champion` package, so the production lane could only report "no champion". Later that
+day the step-features-v5 pair from #146 (Benoy's evaluation record) was uploaded **by hand** as
+`m-a44672268ac2` to both `attribution-candidate` and `attribution-champion`: all six file SHA-256
+values matched his evaluation record, `verify_model.py --lane production` passed, and the worker
+loader loads it as step-features-v5 with 57 inputs. A production dry run,
+[47907389170](https://github.com/all3n2601/AgentWatch/actions/runs/47907389170), said "would deploy
+`m-a44672268ac2`"; the real run,
+[47909004663](https://github.com/all3n2601/AgentWatch/actions/runs/47909004663), succeeded: revision
+`agentwatch-worker-00002-fem` at 100% of traffic with the `model-version` and `model-package` labels,
+and the previous revision kept. The model reached the registry by hand, not by a Model pipeline
+push, so the chain from pipeline to registry to deploy is still not shown end to end.
+
+**Not observed:** an automatic run after the "Model pipeline" workflow (every live run was a manual
+dispatch on `main`).
 
 ### What triggers it
 
@@ -146,9 +159,21 @@ gh workflow run deploy-model.yaml -f lane=candidate -f rebuild=true
 that is not serving deploys as usual, an unknown version and the candidate lane's skip of an
 eligible model still apply, and `dry_run=true` reports "would rebuild" without building. The new
 revision takes the version's tag, is checked at that tag before traffic moves, and traffic goes
-back to the previous revision by name if the service check fails. **This path has not been run
-against Cloud Run**; the stubbed-`gcloud` tests cover it, and the tag moving off the serving
-revision is Cloud Run behaviour they only simulate.
+back to the previous revision by name if the service check fails.
+
+**Run live (2026-12-07).** Candidate rebuild
+[47926478669](https://github.com/all3n2601/AgentWatch/actions/runs/47926478669) needed an explicit
+`version=m-008af1ca3879`: the newest candidate version is the champion `m-a44672268ac2`, which the
+candidate lane skips as eligible, so a run without `version` would not have rebuilt the model the
+service serves. The service is now pinned to `m-008af1ca3879` (revision
+`agentwatch-worker-candidate-00002-xiq`). Production rebuild
+[47927476889](https://github.com/all3n2601/AgentWatch/actions/runs/47927476889) produced revision
+`agentwatch-worker-00004-poj` at 100% of traffic. Both runs passed their checks. The candidate
+rebuild was needed because its image predated the drift route: the monitor's candidate dry run
+[47921856964](https://github.com/all3n2601/AgentWatch/actions/runs/47921856964) authenticated but got
+HTTP 404 from the route, and the next candidate dry run after the rebuild did not
+([Monitoring](#live-results-on-2026-12-07)). Not observed: a rebuild whose service check
+fails and traffic going back to the previous revision.
 
 ### The two lanes
 
@@ -190,7 +215,7 @@ job summary says the check is then self-consistency only), and `verify_model.py`
 with `registration.json`. This is a consistency check, not an independent pin: whoever can write
 the registry version can write both sides.
 
-### One-time setup (the owner runs these; nothing here ran against a real project)
+### One-time setup (the owner runs these; run against the real project on 2026-12-07)
 
 Replace the placeholders. It extends the [model CI setup](model-ci.md#one-time-gcp-setup-you-run-these-nothing-here-ran-against-a-real-project),
 which already created the workload-identity pool `github` and its provider (their `main`-only
@@ -421,9 +446,12 @@ deploy it succeeds.
 - Verified live (2026-12-07, candidate lane): `gcloud run deploy --labels` labels the revision (run
   47784999587 read the serving state from it and skipped); the `gcloud` JSON the driver parses for
   build, deploy, services, revisions and traffic.
+- Verified live (2026-12-07, production lane and rebuilds): a deploy of a hand-uploaded champion
+  (run 47909004663), and the manual `rebuild` on both lanes (runs 47926478669 and 47927476889).
 - Unverified: the exact Cloud Run tag-length limit (the driver enforces a conservative 46
   characters for service name plus tag; the live tag was 14 characters); the text of the
-  missing-package error; the shape of the production lane's output.
+  missing-package error; an automatic deploy after the Model pipeline workflow; a failed check after
+  a traffic move and the return to the previous revision.
 - Production traffic moves only after a check, but the check proves the model identity and state, not
   prediction quality; promotion gates are unchanged and nothing here promotes a model.
 
@@ -437,15 +465,81 @@ the decisions are in [`deploy/model-monitor/run.py`](../deploy/model-monitor/run
 [`publish_metrics.py`](../deploy/model-monitor/publish_metrics.py), and the thresholds in the
 declared, versioned [`drift-v1.toml`](../deploy/model-monitor/drift-v1.toml).
 
-**Status: this workflow has never run.** It cannot run until it is merged to `main` (a schedule and
-**Run workflow** both use the file on the default branch), and it needs the one-time setup below
-first. What exists and is tested is the code: unit tests with a stubbed `gcloud`, worker call and
-Monitoring call, and `actionlint` on the workflow. Not observed: the schedule, the monitor service
-account's identity and roles, the `gh api` lookup and download of the previous verdict, the
-Monitoring write, the three alert policies, and any real verdict.
+**Status (2026-12-07).** The workflow has run on `main` after #154 merged and the owner ran the
+setup below: four dry runs and one real run, all recorded under
+[Live results on 2026-12-07](#live-results-on-2026-12-07). Every verdict so far is `no_reference`
+or `insufficient_data`; **no real drift measurement and no `breach` has been observed**, and no
+traffic has reached either worker. The schedule has not fired on its own yet. The code is also
+covered by unit tests with a stubbed `gcloud`, worker call and Monitoring call, and `actionlint`.
+Not observed: the schedule, a `breach` and its Slack alert, the retrain dispatch and what it
+triggers, and the three alert policies (not created).
 
-**Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** The metrics and
-the alert policies below exist only as configuration to run; nothing displays them yet.
+**Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** One of the metrics
+(`rows`) exists with a point per lane, and nothing displays it; the alert policies below are still
+only configuration to run.
+
+### Live results on 2026-12-07
+
+What ran, in order (Actions runs of `monitor-model.yaml`, `workflow_dispatch` on `main`):
+
+- **Owner-run setup** (the steps below). Cloud Monitoring's API was already enabled and the token
+  secrets and the Slack webhook already existed. The first two dry runs failed with
+  `iam.serviceAccounts.getAccessToken` denied for about 2 to 3 minutes after the workload-identity
+  binding was created (IAM propagation); a retry passed. Wait a few minutes after step 2 before the
+  first run.
+- **Dry runs** (`dry_run=true`):
+  [47921456399](https://github.com/all3n2601/AgentWatch/actions/runs/47921456399): production passed
+  with `no_reference` for `m-a44672268ac2` (expected then: no reference was registered); the
+  candidate failed on the propagation error above.
+  [47921856964](https://github.com/all3n2601/AgentWatch/actions/runs/47921856964): the candidate
+  authenticated, and the drift route returned HTTP 404 because the running candidate worker image
+  predated the route (fixed by the [rebuild](#redeploying-after-a-code-only-change)).
+  [47927310383](https://github.com/all3n2601/AgentWatch/actions/runs/47927310383): the candidate
+  after the rebuild, `insufficient_data` with 0 live steps.
+  [47928346196](https://github.com/all3n2601/AgentWatch/actions/runs/47928346196): production after
+  the champion's reference was uploaded, `insufficient_data`.
+- **Real run**
+  [47928714475](https://github.com/all3n2601/AgentWatch/actions/runs/47928714475) (`lane=both`,
+  `dry_run=false`): both lane jobs and the `retrain` job succeeded. Verdicts: production
+  `m-a44672268ac2` and candidate `m-008af1ca3879`, both `insufficient_data` with 0 steps and 0 runs
+  (no traffic has reached either worker). `custom.googleapis.com/agentwatch/drift/rows` was created
+  by its first write as a GAUGE of DOUBLE values with one point per lane (value 0, labels `lane` and
+  `model_version`), confirmed by reading it back through the Monitoring API. No Slack message was
+  sent: no alert was due. The previous-verdict lookup step ran in both lanes (the artifact listing
+  worked with `actions: read`, no warning) and found no earlier verdict, as expected for the first
+  real run: the dry runs upload under another name, so the artifact-download part of the lookup was
+  not exercised. The `retrain` job's `download-artifact` with the `drift-verdict-*` pattern found the
+  two lane artifacts and put each in its own subdirectory; its decision for each lane was
+  `trigger=false` (only a breach retrains). Both lanes' real runs read the serving model version from
+  the revision's `model-version` label, so a service-level `roles/run.viewer` was enough for that.
+
+The training references:
+
+- The candidate's `m-008af1ca3879` (18 inputs, 19,045 training rows) was pushed by the Model
+  pipeline run on `main` after #154 merged
+  ([47920813687](https://github.com/all3n2601/AgentWatch/actions/runs/47920813687)), as
+  `attribution-reference` version `m-008af1ca3879`.
+- The champion's was built by hand from the split-v10 training data (57 inputs, 49,387 rows). The
+  split SHA-256 (`13b2d6c3…`) and the `steps.parquet` SHA-256 (`b68334bd…`) matched the evaluation
+  record, a second build was byte-identical, and the file's SHA-256 starts `e6210085`. It was
+  uploaded by hand as `attribution-reference` version `m-a44672268ac2`; there is no backfill
+  command yet.
+- Three inputs, `workload_iterations`, `tests_per_step` and `worker_capacity`, are 100% missing in
+  the training data of both models, so they cannot read as drift against live traffic. (A change to
+  exclude them, #156, was closed unmerged for that reason.) 24 of the champion's 57 inputs have more
+  than 50% missing share in training.
+
+**Local rehearsal (not a recorded run, no cloud).** A real worker served the champion locally, with
+synthetic stand-in references and a fake `gcloud` shim. A baseline phase read `ok`, and a shifted
+phase (5 times the queue and execution seconds) read `breach` against a reference whose missing
+pattern matches what is posted. Against a reference with real values for inputs a timings-only feed
+cannot fill, even the baseline breached, which matters for any demo. Timing-only runs leave 22 of
+the 57 inputs missing; 19 of them can be filled by posting resource samples with a declared
+sampling interval, and 3 can never be live. The 24 hour window dilutes a small shifted phase: 14
+shifted runs on 74 baseline runs read `ok`, equal volume read `breach`. One drift request took about
+48 ms per run (3.6 s for 74 runs), against the 20 s deadline. Rough edges seen: the 401 message gives
+no hint that the monitor's bearer must equal the worker's `AGENTWATCH_SERVICE_TOKEN`, and
+`summary.md` lists only 3 features.
 
 ### What runs and when
 
@@ -507,16 +601,15 @@ gh run watch
 A dry run does everything except write: it reads the service, the reference and the live counts,
 shows the verdict in the job summary, and posts nothing to Slack, publishes no metric and records no
 state (its artifact is `drift-verdict-<lane>-dry-run`). Do this once per lane before relying on the
-schedule. **What a first run looks like:** both lanes report `no_reference` ("no training reference
-is registered for model version ..." for the candidate, which serves `m-008af1ca3879`, a version
-built before references existed; for production, which serves the champion `m-a44672268ac2`, also
-"no training reference is registered", since that model was pushed before references existed).
-The reference is pushed only with a model version the pipeline pushes; a version that already exists
-is skipped, so a version registered before references existed does not get one on a rerun.
-**Open: backfilling a reference for an already-registered version is not built.** Until a model
-with a reference is deployed, every verdict is `no_reference`. After that, the candidate worker has
-its own empty database and nothing sends it real traffic, so its real checks report
-`insufficient_data` until traffic exists.
+schedule. **What a first run looks like:** a lane whose model has no registered reference reports
+`no_reference`: on 2026-12-07 production's first dry run did, for `m-a44672268ac2`, which was pushed
+before references existed. The reference is pushed only with a model version the pipeline pushes; a
+version that already exists is skipped, so a version registered before references existed does not
+get one on a rerun. **Open: backfilling a reference for an already-registered version is not
+built**; the champion's was built and uploaded by hand
+([Live results](#live-results-on-2026-12-07)). With both references registered, both lanes report
+`insufficient_data`, because the candidate worker has its own empty database and nothing sends
+either worker real traffic; real checks stay `insufficient_data` until traffic exists.
 
 ### Retraining
 
@@ -555,16 +648,22 @@ the decision is [`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retr
 - **Limits:** a dispatch made by hand outside this workflow also starts the cooldown, by design. The
   Model pipeline workflow's own concurrency group (`model-pipeline-<ref>`, cancelling only
   pull-request runs) still serialises its runs.
-- **Status: never run live.** Tested are the decision (unit tests over the run list and verdict
-  files, no network), the previous-verdict lookup and the decide step run once each against stubbed
-  `gh`, and `actionlint` on the workflow. Not observed: a real `gh workflow run` from the job,
-  whether the Model pipeline run it starts then triggers the deploy workflow (`workflow_run` after a
-  run started with the job's token), `download-artifact` with a pattern, and any real breach.
+- **Status: the job has run once and never dispatched.** In the real run
+  [47928714475](https://github.com/all3n2601/AgentWatch/actions/runs/47928714475) the `retrain` job
+  downloaded the two lane verdicts, decided `trigger=false` for both (neither lane breached) and kept
+  the decision as an artifact. Tested otherwise: the decision (unit tests over the run list and
+  verdict files, no network), the previous-verdict lookup and the decide step against stubbed `gh`,
+  and `actionlint` on the workflow. Not observed: a real `gh workflow run` from the job, whether the
+  Model pipeline run it starts then triggers the deploy workflow (`workflow_run` after a run started
+  with the job's token), `download-artifact` with a pattern when no lane produced an artifact, and
+  any real breach.
 
-### One-time setup (the owner runs these; nothing here was run)
+### One-time setup for the monitor (the owner ran these on 2026-12-07)
 
-Set `PROJECT_ID` in your shell first (the commands stop if it is empty). It reuses the workload-identity pool `github` and its provider from the
-[deploy setup](#one-time-setup-the-owner-runs-these-nothing-here-ran-against-a-real-project), so its
+The owner ran these steps on 2026-12-07 (the service account, its roles, the workload-identity
+binding and `GCP_MONITOR_SERVICE_ACCOUNT`); the dry runs above show them working, after the IAM
+propagation delay noted there. Set `PROJECT_ID` in your shell first (the commands stop if it is empty). It reuses the workload-identity pool `github` and its provider from the
+[deploy setup](#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07), so its
 `main`-only attribute condition applies here too, and the existing repository variables
 `GCP_PROJECT_ID`, `GCP_LOCATION` and `GCP_WORKLOAD_IDENTITY_PROVIDER`. Braces around variables
 keep the commands correct in zsh (see the note in that setup).
@@ -732,13 +831,27 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
 
 ### Limits and unverified assumptions
 
-- The workflow, its schedule and identity, the previous-verdict lookup, the retrain job, the
-  Monitoring write and the alert policies have never run. The first scheduled or dry run is the first evidence.
+- Observed on 2026-12-07 ([Live results](#live-results-on-2026-12-07)): the manual workflow, the
+  monitor identity, the Monitoring write of `rows`, the previous-verdict lookup's listing step and
+  the retrain job's decision when nothing breached. **Not observed:** the schedule firing by itself,
+  a real `breach` and its Slack alert, the retrain dispatch with the job's `GITHUB_TOKEN` and the
+  `workflow_run` deploy it should start, the previous-verdict artifact download (no earlier real
+  verdict existed), `download-artifact` when no lane produced an artifact, the three alert policies
+  (not created; their flags unverified), a dashboard (not built), the drift endpoint under real
+  traffic volume, and whether the training reference's step population matches the endpoint's
+  completed-steps rule. The decay re-score and the synthetic demo script are separate PRs, not
+  merged.
 - The scheduled check reads at most 200 runs of the last 24 hours; a read that hit that limit or the
   worker's deadline is marked truncated in the verdict.
 - A check wakes both workers every 6 hours (a cold start of several seconds each) and reads the
   candidate worker's own empty database; real checks need traffic recorded into the lane.
-- Reference backfill for a model version registered before references existed is not built (open).
+- Reference backfill for a model version registered before references existed is not built (open);
+  the champion's reference was uploaded by hand.
+- Inputs that are 100% missing in training (`workload_iterations`, `tests_per_step`,
+  `worker_capacity`) cannot read as drift, and a feed that cannot fill an input the training data
+  has values for makes a baseline read as drift; see the local rehearsal above (not a recorded run).
+- Small rough edges: the worker's 401 message does not say that the monitor's bearer must equal its
+  `AGENTWATCH_SERVICE_TOKEN`, and `summary.md` lists only 3 features.
 - Weekly decay re-scoring (the design's section 5) is not part of this workflow.
 
 ## Verified on 2026-12-06
@@ -767,10 +880,11 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
   fitted on the validation split of `training-v3+71c4dd58`). It is not the
   [2026-12-04 calibration](model-evaluation/2026-12-04/README.md), which records
   `blocks_promotion: false` and must not be served; the build refuses it.
-- The step-features-v5 pair from #146 is not in the registry yet, so the demo still serves the
-  step-features-v2 pair. The images are built by hand; the workflow that builds them in CI
-  ([Automatic deploys](#automatic-deploys)) has deployed the candidate lane once (2026-12-07), and
-  nothing here is a required check.
+- The step-features-v5 pair from #146 was uploaded by hand to the registry on 2026-12-07 and
+  `agentwatch-worker` now serves it; the candidate service still serves the step-features-v2 pair.
+  The images are built by hand; the workflow that builds them in CI
+  ([Automatic deploys](#automatic-deploys)) has deployed both lanes (2026-12-07), and nothing here
+  is a required check.
 - The database is one zonal `db-f1-micro` instance with the default daily backup.
 
 ## Cost and teardown
