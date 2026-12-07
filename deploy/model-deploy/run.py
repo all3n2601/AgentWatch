@@ -564,20 +564,38 @@ class Prepared:
     notes: tuple[str, ...]
 
 
-def candidate_skip_reason(version: str, registration: Mapping) -> str | None:
-    """Why the candidate lane leaves a version to the production lane, if it does.
+def candidate_skip_reason(
+    version: str, registration: Mapping, expected: ExpectedModel
+) -> str | None:
+    """Why the candidate lane leaves a version alone, if it does.
 
-    The model pipeline pushes an eligible model to both packages as the same version. Its calibration
-    does not block promotion, which `verify_model.py` refuses for the candidate lane, so the build
-    would fail on every run. A malformed `model` section is left for `expected_from_registration`.
+    `expected` comes from `expected_from_registration`, so the registration is already known to
+    carry a boolean `blocks_promotion`; this adds the `eligible` flag's own check. A skip is only
+    ever a ruling on a consistent registration: an `eligible` that is not a boolean, or an
+    eligible model that blocks promotion (the model pipeline never registers one), raises
+    `ValueError` so the run fails instead of passing over a registry it cannot trust.
+
+    The model pipeline pushes an eligible model to both packages as the same version, and the
+    production lane deploys it. Its calibration does not block promotion, which `verify_model.py`
+    refuses for the candidate lane, so the build would fail on every run. A model that is not
+    eligible but does not block promotion is pushed only to the candidate package, so no lane
+    deploys it.
     """
     model = registration.get("model")
-    if not isinstance(model, Mapping):
-        return None
-    if model.get("eligible") is True or model.get("blocks_promotion") is False:
+    eligible = model.get("eligible") if isinstance(model, Mapping) else None
+    if eligible is not None and not isinstance(eligible, bool):
+        raise ValueError(f"{version}'s registration model.eligible is not true or false")
+    if eligible and expected.blocks_promotion:
+        raise ValueError(
+            f"{version}'s registration contradicts itself: model.eligible is true and "
+            "model.blocks_promotion is true"
+        )
+    if eligible:
+        return f"candidate {version} is eligible; the production lane deploys it"
+    if not expected.blocks_promotion:
         return (
-            f"candidate {version} is eligible or does not block promotion; the production lane "
-            "deploys it"
+            f"candidate {version} does not block promotion, and the candidate lane serves only "
+            "models that block promotion; this version is therefore not deployed by any lane"
         )
     return None
 
@@ -601,9 +619,11 @@ def prepare(
             f"{version}'s registration.json",
             dict,
         )
-        if lane == "candidate" and (reason := candidate_skip_reason(version, registration)):
-            return Result("skipped", lane, version, reason)
         expected = expected_from_registration(registration, lane)  # ValueError: nothing is built
+        if lane == "candidate" and (
+            reason := candidate_skip_reason(version, registration, expected)
+        ):
+            return Result("skipped", lane, version, reason)
         sha256, recorded = calibration_sha256(gcp, lane, version, Path(workdir))
     notes = ()
     if not recorded:

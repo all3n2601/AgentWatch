@@ -1897,8 +1897,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `attribution-candidate` version to a new `agentwatch-worker-candidate` service (candidate lane,
   served not promoted, own database and secrets); `deploy/cloudbuild/verify_model.py` and
   `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
-  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 134 unit tests with a stubbed `gcloud` and
-  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 134 passed) and `actionlint` v1.7.12
+  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 140 unit tests with a stubbed `gcloud` and
+  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 140 passed) and `actionlint` v1.7.12
   on the workflow (clean). **Not verified:** the workflow has not run on GitHub; neither lane has
   run against Cloud Run; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
   binding, `GCP_DEPLOY_SERVICE_ACCOUNT`, the candidate database and its secret, both service-token

@@ -988,23 +988,57 @@ def test_gcloud_runner_reports_a_missing_binary() -> None:
 
 
 @pytest.mark.parametrize(
-    "registration",
+    ("registration", "deployed_by"),
     [
-        eligible_registration(),  # what the pipeline registers for an eligible model
-        eligible_registration(eligible=False),  # not blocking promotion is enough
-        eligible_registration(blocks_promotion=True),  # eligible is enough
+        (eligible_registration(), "production lane deploys it"),  # what the pipeline registers
+        # Not eligible but not blocking: pushed only to the candidate package, so no lane serves it.
+        (eligible_registration(eligible=False), "not deployed by any lane"),
     ],
-    ids=["eligible", "non-blocking", "eligible-but-blocking"],
+    ids=["eligible", "non-blocking"],
 )
-def test_candidate_lane_leaves_an_eligible_version_to_the_production_lane(
-    registration: dict,
+def test_candidate_lane_skips_a_version_whose_calibration_does_not_block_promotion(
+    registration: dict, deployed_by: str
 ) -> None:
     gcloud = FakeGcloud("candidate", registration=registration)
     result, fetch = drive("candidate", gcloud)
 
     assert (result.outcome, result.version) == ("skipped", NEW["name"])
-    assert f"candidate {NEW['name']} is eligible" in result.reason
-    assert "production lane deploys it" in result.reason
+    assert deployed_by in result.reason
+    assert (f"candidate {NEW['name']} is eligible" in result.reason) == (
+        registration["model"]["eligible"] is True
+    )
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
+
+
+def test_skip_of_an_ineligible_candidate_does_not_credit_the_production_lane() -> None:
+    gcloud = FakeGcloud("candidate", registration=eligible_registration(eligible=False))
+    result, _ = drive("candidate", gcloud)
+    assert "candidate lane serves only models that block promotion" in result.reason
+    assert "production lane" not in result.reason
+
+
+@pytest.mark.parametrize(
+    ("registration", "named"),
+    [
+        ({"model": {"eligible": True}}, "calibration_version"),
+        (eligible_registration(eligible="true"), "eligible"),
+        (eligible_registration(blocks_promotion=True), "blocks_promotion"),
+    ],
+    ids=["fields-missing", "eligible-not-a-bool", "eligible-but-blocking"],
+)
+@pytest.mark.parametrize("dry_run", [False, True], ids=["deploy", "dry-run"])
+def test_candidate_lane_fails_instead_of_skipping_a_malformed_or_contradictory_registration(
+    registration: dict, named: str, dry_run: bool
+) -> None:
+    gcloud = FakeGcloud("candidate", registration=registration)
+    result, fetch = drive("candidate", gcloud, dry_run=dry_run)
+
+    assert (result.outcome, result.version) == ("failed", NEW["name"])
+    assert named in result.reason
+    if named != "calibration_version":  # the missing-fields message is smoke.py's, not versioned
+        assert NEW["name"] in result.reason
+    assert TOKEN not in result.reason
     assert gcloud.mutations() == []
     assert fetch.calls == []
 

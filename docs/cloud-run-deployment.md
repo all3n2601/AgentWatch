@@ -103,7 +103,7 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 134 unit tests with
+**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 140 unit tests with
 a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
 [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
 **no `attribution-champion` package** (no model has ever been eligible), so the production lane
@@ -144,9 +144,12 @@ The secret and service names are constants in `run.py`.
 *both* packages under the same version name, with `blocks_promotion: false`. The candidate lane
 serves models as not promoted and its build refuses a pair that does not block promotion, so when the
 newest candidate version's `registration.json` says `eligible` or `blocks_promotion: false` the
-candidate lane skips it ("candidate m-... is eligible or does not block promotion; the production
-lane deploys it") before building. **Limitation:** such a version is never shown on the candidate
-service, which keeps serving its last blocking version until a newer blocking candidate arrives.
+candidate lane skips it ("candidate m-... is eligible; the production lane deploys it", or, for a
+version that is not eligible, that no lane deploys it) before building. A registration that is
+malformed or contradicts itself (`eligible` that is not true or false, or `eligible` together with
+`blocks_promotion: true`) fails instead of being skipped. **Limitation:** such a version is never
+shown on the candidate service, which keeps serving its last blocking version until a newer
+blocking candidate arrives.
 
 The check calls `GET /v1/live/attribution/model` on the revision's tagged URL, then on the service
 URL, with the service token as the bearer. It passes only when the response reports the lane's state
