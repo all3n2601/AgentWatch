@@ -1,23 +1,36 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 
-/** The AgentWatch waveform mark on its glowing green tile. */
+/** Square icon artwork (64 by 64 viewBox) shown at the default `size-11`, 44 px. */
+const ICON_SIZE_PX = 44;
+
+/**
+ * The AgentWatch icon. The light artwork (darker green and ink) shows on the light theme and the
+ * dark artwork on the dark theme, switched by the `.dark` class like the rest of the app.
+ * Decorative: every placement sits next to the visible text "AgentWatch".
+ */
 export function BrandMark({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
-      className={cn(
-        "flex size-11 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-[#b9f39f] to-[#5fd63d] text-[#14400d] shadow-glow",
-        className,
-      )}
+      className={cn("relative block size-11 shrink-0", className)}
     >
-      <svg viewBox="0 0 32 32" className="size-7" fill="none">
-        <path
-          d="M3 18c3.5 0 3.5-10 7-10s3.5 16 7 16 3.5-13 7-13 3.5 7 5 7"
-          stroke="currentColor"
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-      </svg>
+      <Image
+        src="/brand/agentwatch-icon-light.svg"
+        alt=""
+        width={ICON_SIZE_PX}
+        height={ICON_SIZE_PX}
+        loading="eager"
+        className="size-full dark:hidden"
+      />
+      <Image
+        src="/brand/agentwatch-icon-dark.svg"
+        alt=""
+        width={ICON_SIZE_PX}
+        height={ICON_SIZE_PX}
+        loading="eager"
+        className="hidden size-full dark:block"
+      />
     </span>
   );
 }
