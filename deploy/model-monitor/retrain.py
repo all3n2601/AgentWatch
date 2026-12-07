@@ -1,15 +1,18 @@
 """Decide whether a drift breach starts the Model pipeline workflow, at most once a day.
 
 Usage: python deploy/model-monitor/retrain.py --verdict PATH --runs PATH --output-dir DIR
+           [--allow-candidate]
 Run from the repository root. --verdict is the lane's drift-verdict.json (`drift-verdict-v1`) and
---runs the JSON of `gh run list --workflow model.yaml --json createdAt,event,status`. RUN_URL is
+--runs the JSON of
+`gh run list --workflow model.yaml --event workflow_dispatch --json createdAt,event,status`. RUN_URL is
 optional and only labels the Slack message.
 
-A retrain is requested only by a `breach` of a real (not dry) run, and not while a recent run of
-the Model pipeline workflow already covers it: a manual dispatch (which is how an earlier breach
-started one) or a run still queued or in progress, created within the cooldown. The cooldown is the
-guard against retraining on every 6-hourly check while a breach persists; it does not serialise two
-lanes that breach in the same minute, which can both dispatch (docs/cloud-run-deployment.md).
+A retrain is requested only by a `breach` of a real (not dry) run on the `production` lane (the
+candidate lane sees synthetic demo traffic, so it counts only with --allow-candidate), and not
+while a Model pipeline `workflow_dispatch` run created within the cooldown exists, whatever its
+status; that list is `gh run list --workflow model.yaml --event workflow_dispatch`. A dispatch whose
+creation time cannot be trusted blocks (fail closed). The cooldown stops a retrain on every
+6-hourly check while a breach persists.
 
 It writes retrain.json (`{"trigger", "reason"}`) always and retrain-slack.json only when the
 workflow should be dispatched (a stale one is removed), prints `trigger=true` or `trigger=false` for
@@ -49,8 +52,13 @@ trusted_moment = _alert.trusted_moment
 write_atomic = _run.write_atomic
 
 COOLDOWN_HOURS = 24
-BLOCKING_EVENT = "workflow_dispatch"  # how this workflow starts a retrain, so a recent one counts
-ACTIVE_STATUSES = ("in_progress", "queued")
+DISPATCH_EVENT = "workflow_dispatch"  # how this workflow starts a retrain; only these runs count
+RETRAIN_LANES = ("production",)  # the lanes whose breach starts a retrain by default
+CANDIDATE_LANE = "candidate"  # sees synthetic demo traffic, so it retrains only when allowed
+CANDIDATE_REFUSAL = (
+    "candidate lane breaches are reported but never start a retrain "
+    "unless retrain_on_candidate is set"
+)
 LANE_LIMIT = 64
 RESULT_FILE = "retrain.json"
 SLACK_FILE = "retrain-slack.json"
@@ -62,17 +70,25 @@ class RetrainDecision:
     reason: str
 
 
-def _blocking_run(
+def _blocking_dispatch(
     recent_runs: Sequence[object], now: datetime, cooldown: timedelta
-) -> datetime | None:
-    """The creation time of a recent run that already covers a retrain, or None."""
+) -> str | None:
+    """Why a recent dispatch of the Model pipeline workflow blocks a retrain, or None.
+
+    Only `workflow_dispatch` runs count (a push, a pull request or a schedule run is a different
+    activity and says nothing about retraining), whatever their status. A dispatch whose time cannot
+    be trusted fails closed: it may be a recent one, and the cooldown exists to stop repeats.
+    """
     for entry in recent_runs:
-        if not isinstance(entry, Mapping):
+        if not isinstance(entry, Mapping) or entry.get("event") != DISPATCH_EVENT:
             continue
-        covers = entry.get("event") == BLOCKING_EVENT or entry.get("status") in ACTIVE_STATUSES
         created = trusted_moment(entry.get("createdAt"), now)
-        if covers and created is not None and now - created < cooldown:
-            return created
+        if created is None:
+            return (
+                "a Model pipeline dispatch has an unreadable creation time, so it counts as recent"
+            )
+        if now - created < cooldown:
+            return f"a Model pipeline dispatch was created at {_alert.isoformat(created)}"
     return None
 
 
@@ -82,29 +98,31 @@ def retrain_decision(
     *,
     now: datetime,
     cooldown_hours: int = COOLDOWN_HOURS,
+    allow_candidate: bool = False,
 ) -> RetrainDecision:
     """Whether to dispatch the Model pipeline workflow for this verdict.
 
-    An unreadable `createdAt` (naive, in the future, before 2020, over-long or not a string) is
-    ignored, so it neither crashes the check nor blocks a retrain: the cooldown is a guard against
-    repeats, and a value that cannot be trusted is not evidence of one.
+    Only a breach of a real (not dry) run on a known lane retrains; the candidate lane only with
+    `allow_candidate`, and then at most one dispatch per `cooldown_hours`. `recent_runs` are the
+    Model pipeline `workflow_dispatch` runs as `gh run list` reports them.
     """
     status = document.get("status")
     if status != "breach":
         return RetrainDecision(False, f"the verdict is {status!r}; only a breach retrains")
     if document.get("dry_run"):
         return RetrainDecision(False, "the verdict is from a dry run; a dry run starts nothing")
-    cooldown = timedelta(hours=cooldown_hours)
-    blocking = _blocking_run(recent_runs, now, cooldown)
+    lane = document.get("lane")
+    if lane == CANDIDATE_LANE:
+        if not allow_candidate:
+            return RetrainDecision(False, CANDIDATE_REFUSAL)
+    elif lane not in RETRAIN_LANES:
+        return RetrainDecision(False, f"the lane {str(lane)[:LANE_LIMIT]!r} is not a known lane")
+    blocking = _blocking_dispatch(recent_runs, now, timedelta(hours=cooldown_hours))
     if blocking is not None:
         return RetrainDecision(
-            False,
-            f"a Model pipeline run was started at {_alert.isoformat(blocking)}, within the last "
-            f"{cooldown_hours} hours; at most one retrain starts per {cooldown_hours} hours",
+            False, f"{blocking}; at most one retrain starts per {cooldown_hours} hours"
         )
-    return RetrainDecision(
-        True, "the verdict is a breach and no recent Model pipeline run covers it"
-    )
+    return RetrainDecision(True, "the verdict is a breach and no recent Model pipeline dispatch")
 
 
 def _escape(value: object) -> str:
@@ -114,10 +132,11 @@ def _escape(value: object) -> str:
 def slack_payload(document: Mapping[str, object], run_url: str) -> dict[str, str]:
     """The Slack message for a dispatched retrain; names the run and never a credential."""
     lane = str(document.get("lane"))[:LANE_LIMIT]
+    demo = " This is a candidate-lane (demo traffic) breach." if lane == CANDIDATE_LANE else ""
     lines = [
         (
             f"AgentWatch model drift breach on the {lane} lane: retraining was dispatched through"
-            " the Model pipeline workflow on main."
+            f" the Model pipeline workflow on main.{demo}"
         ),
         "The deploy workflow deploys the result only if the pipeline's gates admit it.",
         f"Run: {run_url or 'not available'}",
@@ -172,12 +191,19 @@ def main(
     parser.add_argument("--verdict", required=True, type=Path)
     parser.add_argument("--runs", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument(
+        "--allow-candidate",
+        action="store_true",
+        help="let a candidate-lane breach start a retrain (its traffic is synthetic demo traffic)",
+    )
     args = parser.parse_args(argv)
     run_url = (os.environ if env is None else env).get("RUN_URL", "")
     try:
         _clear_outputs(args.output_dir)
         document, runs = _read_inputs(args.verdict, args.runs)
-        decision = retrain_decision(document, runs, now=clock())
+        decision = retrain_decision(
+            document, runs, now=clock(), allow_candidate=args.allow_candidate
+        )
         write_atomic(
             args.output_dir / RESULT_FILE,
             _json_text({"trigger": decision.trigger, "reason": decision.reason}),

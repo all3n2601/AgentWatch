@@ -422,8 +422,11 @@ declared, versioned [`drift-v1.toml`](../deploy/model-monitor/drift-v1.toml).
 **Run workflow** both use the file on the default branch), and it needs the one-time setup below
 first. What exists and is tested is the code: unit tests with a stubbed `gcloud`, worker call and
 Monitoring call, and `actionlint` on the workflow. Not observed: the schedule, the monitor service
-account's identity and roles, the `gh run download` of the previous verdict, the Monitoring write,
-the three alert policies, and any real verdict.
+account's identity and roles, the `gh api` lookup and download of the previous verdict, the
+Monitoring write, the three alert policies, and any real verdict.
+
+**Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** The metrics and
+the alert policies below exist only as configuration to run; nothing displays them yet.
 
 ### What runs and when
 
@@ -441,11 +444,16 @@ the three alert policies, and any real verdict.
   deploy workflow (`AGENTWATCH_ALERT_SLACK_WEBHOOK_URL`; without it the workflow runs and posts
   nothing) when the verdict changes, and once a day while a `warn` or `breach` persists. The first
   run for a lane and model has no previous verdict and alerts only on `warn` or `breach`.
-- The previous verdict is the `drift-verdict-<lane>` artifact (30 days) of the newest successful run
-  of this workflow. Only a run that is not a dry run uploads that name; a dry run uploads
-  `drift-verdict-<lane>-dry-run`, so it never becomes the state the next run reads. A run counts as
-  successful only when both of its lanes were, so a run with one red lane gives the other lane no
-  state, and its next run may repeat an alert.
+- The previous verdict is the newest unexpired `drift-verdict-<lane>` artifact (kept 30 days) among
+  the newest 30 artifacts of that name, taken from a `schedule` or `workflow_dispatch` run of this
+  workflow on `main` (the runs API is asked for each candidate's event and workflow file). It is
+  found by artifact name, so it does not depend on whether that run was green: a red lane or a
+  failed later step in an earlier run does not hide the state another lane uploaded. Only a run
+  that is not a dry run uploads that name; a dry run uploads `drift-verdict-<lane>-dry-run`, so it
+  never becomes the state the next run reads. If none is found within the newest 30 artifacts (a
+  first run, or all expired) or the lookup fails (a warning, not a failure), the run continues as a
+  first run and may repeat an alert. Only the member `drift-verdict.json` is read from the
+  archive, with a 1 MiB limit.
 
 ### Verdicts
 
@@ -461,8 +469,12 @@ The thresholds are declared in `drift-v1.toml` before any live evaluation and ar
 is a new file with a new version. A PSI of this kind says the inputs moved, not that predictions got
 worse, and an uncontrolled comparison like this one does not say why. Only measured values become
 metrics: `no_reference` publishes nothing and `insufficient_data` publishes only `rows`, never a
-zero that was not read. The job fails only when the check could not run (setup, `gcloud`, the worker
-call, the Monitoring write); a `breach` is a result and leaves the job green. A lane with no model
+zero that was not read. The monitor job fails only when the check could not run (setup, `gcloud`, the
+worker call, the Monitoring write, an upload); a `breach` is a result and leaves the job green. A
+failed previous-verdict lookup (`gh api`) is a warning and the run goes on as a first run. The
+separate `retrain` job fails when `gh run list`, an input file of `retrain.py` or the dispatch
+fails. Slack is told when either job breaks (before a verdict, after the verdict, or the retrain
+check). A lane with no model
 version label, such as `agentwatch-worker` until a champion is deployed, reports `no_reference` and
 is quiet.
 
@@ -489,17 +501,25 @@ its own empty database and nothing sends it real traffic, so its real checks rep
 
 ### Retraining
 
-A `breach` can start the [Model pipeline](../.github/workflows/model.yaml) workflow; the decision is
-[`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retrain.py), run by the monitor workflow
-after the drift check.
+A `production` `breach` can start the [Model pipeline](../.github/workflows/model.yaml) workflow;
+the decision is [`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retrain.py), run by the
+`retrain` job of the monitor workflow after the lane checks.
 
-- **What triggers it:** a `breach` of a real run, nothing else. `warn`, `ok`, `insufficient_data`
-  and `no_reference` never retrain, and neither does a dry run. At most one retrain starts per
-  24 hours: it is declined while a Model pipeline run created in the last 24 hours was a manual
-  dispatch (how a retrain starts) or is still queued or in progress. A run that was only a push or a
-  pull request does not count. The check reads `gh run list --workflow model.yaml` with the job's
-  token (`actions: write` on the monitor job is what lets it dispatch), and a timestamp it cannot
-  trust (no time zone, in the future, before 2020, over-long) is ignored rather than blocking.
+- **What triggers it:** a `breach` of a real run on the `production` lane, nothing else. `warn`,
+  `ok`, `insufficient_data` and `no_reference` never retrain, and neither does a dry run. A
+  `candidate` breach is reported but starts no retrain, because the candidate lane sees synthetic
+  demo traffic; the manual run input `retrain_on_candidate` (default off, demo only) lets it
+  dispatch a real run. At most one retrain starts per 24 hours: it is declined while any manual
+  dispatch (`workflow_dispatch`) of the Model pipeline workflow was created in the last 24 hours,
+  whatever its status. Pushes, pull requests and schedule runs are not counted, so a pull request's
+  run never blocks it. A dispatch whose creation time cannot be trusted (no time zone, in the
+  future, before 2020, over-long, missing) counts as recent (it fails closed) and the reason says so.
+  The list is `gh run list --workflow model.yaml --event workflow_dispatch --limit 30`.
+- **Where it runs:** its own job, which is the only one with `actions: write` (needed to dispatch
+  with the job's token). It has no Google Cloud identity and reads only the verdict artifacts of
+  the same run. A red lane in the monitor job does not stop the other lane's decision, and a lane
+  with no verdict is skipped. Both lanes are decided in one pass, so they dispatch at most once,
+  and a concurrency group (`monitor-model-retrain`) keeps two workflow runs from deciding at once.
 - **What it starts:** `gh workflow run model.yaml --ref main` (main only, no inputs). **The
   pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
   model; what is automated is the trigger path, not an improved model.** The pipeline's own gates
@@ -507,28 +527,29 @@ after the drift check.
   [deploy workflow](../.github/workflows/deploy-model.yaml) deploys only what it pushed after a
   successful Model pipeline run on main. Nothing in the monitor promotes or deploys a model.
 - **Notifications:** Slack (the same webhook) at the breach, as before; again when the retrain is
-  dispatched (the message names the lane and the run and is posted only after the dispatch
-  succeeded); and the existing Model pipeline and deploy workflow messages when the pipeline and the
-  deploy finish. `retrain.json` (the decision and its reason) is kept with the verdict artifact.
-- **Known race:** both lanes can breach in the same minute and both read the run list before either
-  dispatch appears, so both dispatch. The Model pipeline workflow's concurrency group
-  (`model-pipeline-<ref>`, cancelling only pull-request runs) then runs one and queues the other,
-  which trains the same inputs and is gated the same way: a duplicate run, not a duplicate deploy.
+  dispatched (the message names the lane and the run, says so when it is a candidate-lane demo
+  traffic breach, and is posted only after the dispatch succeeded); a message if the retrain check
+  or dispatch fails; and the existing Model pipeline and deploy workflow messages when the pipeline
+  and the deploy finish. The decision and its reason are kept as the `retrain-decision` artifact.
+- **Limits:** a dispatch made by hand outside this workflow also starts the cooldown, by design. The
+  Model pipeline workflow's own concurrency group (`model-pipeline-<ref>`, cancelling only
+  pull-request runs) still serialises its runs.
 - **Status: never run live.** Tested are the decision (unit tests over the run list and verdict
-  files, no network) and `actionlint` on the workflow. Not observed: a real `gh workflow run` from
-  the monitor job, whether the Model pipeline run it starts then triggers the deploy workflow
-  (`workflow_run` after a run started with the job's token), and any real breach.
+  files, no network), the previous-verdict lookup and the decide step run once each against stubbed
+  `gh`, and `actionlint` on the workflow. Not observed: a real `gh workflow run` from the job,
+  whether the Model pipeline run it starts then triggers the deploy workflow (`workflow_run` after a
+  run started with the job's token), `download-artifact` with a pattern, and any real breach.
 
 ### One-time setup (the owner runs these; nothing here was run)
 
-Replace the placeholders. It reuses the workload-identity pool `github` and its provider from the
+Set `PROJECT_ID` in your shell first (the commands stop if it is empty). It reuses the workload-identity pool `github` and its provider from the
 [deploy setup](#one-time-setup-the-owner-runs-these-nothing-here-ran-against-a-real-project), so its
 `main`-only attribute condition applies here too, and the existing repository variables
 `GCP_PROJECT_ID`, `GCP_LOCATION` and `GCP_WORKLOAD_IDENTITY_PROVIDER`. Braces around variables
 keep the commands correct in zsh (see the note in that setup).
 
 ```sh
-PROJECT_ID=<your-project-id>
+: "${PROJECT_ID:?set PROJECT_ID to your project id first}"
 LOCATION=us-central1
 GITHUB_REPO=all3n2601/AgentWatch
 PROJECT_NUMBER=$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')
@@ -537,9 +558,11 @@ MONITOR_SA="agentwatch-model-monitor@${PROJECT_ID}.iam.gserviceaccount.com"
 # 1. The monitor service account: read the Cloud Run services and revision labels, read the
 #    models repository (the reference), write custom metrics. Nothing that changes a service.
 gcloud iam service-accounts create agentwatch-model-monitor --project="${PROJECT_ID}"
-for ROLE in roles/run.viewer roles/monitoring.metricWriter; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member="serviceAccount:${MONITOR_SA}" \
-    --role="${ROLE}" --condition=None
+gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member="serviceAccount:${MONITOR_SA}" \
+  --role=roles/monitoring.metricWriter --condition=None
+for SERVICE in agentwatch-worker agentwatch-worker-candidate; do
+  gcloud run services add-iam-policy-binding "${SERVICE}" --region="${LOCATION}" \
+    --project="${PROJECT_ID}" --member="serviceAccount:${MONITOR_SA}" --role=roles/run.viewer
 done
 gcloud artifacts repositories add-iam-policy-binding agentwatch-models --location="${LOCATION}" \
   --project="${PROJECT_ID}" --member="serviceAccount:${MONITOR_SA}" \
@@ -562,7 +585,8 @@ gh secret list | grep AGENTWATCH_DEPLOY_CHECK_TOKEN   # expect _CANDIDATE and _P
 
 Role choices, and what is not verified:
 
-- `roles/run.viewer` reads the service and its revisions; the monitor never changes a service. The
+- `roles/run.viewer` is granted on each of the two worker services, not project-wide: the driver
+  only reads the service and its revisions, and never changes a service. The
   deploy account also needed `roles/serviceusage.serviceUsageConsumer` for one command; if the
   first run reports `serviceusage.services.use` denied, grant it.
 - The metric descriptors are created by the first write (Cloud Monitoring creates a custom metric
@@ -574,8 +598,8 @@ Role choices, and what is not verified:
 
 #### Service alert policies
 
-Three policies for each worker service (5xx rate, p95 request latency, and an uptime check on
-`/healthz`). They are configuration, not code, and **not run and not verified**: the `gcloud`
+Three policies for each worker service (5xx rate, p95 request latency, and an optional uptime check
+on `/healthz`). They are configuration, not code, and **not run and not verified**: the `gcloud`
 command groups and flags below are written from memory of the Cloud Monitoring CLI and the
 AlertPolicy JSON, and the thresholds are **placeholders chosen without measurement**, not tuned
 values (the services scale to zero and a cold start takes several seconds, so the latency threshold
@@ -587,11 +611,15 @@ least sure of, with `--policy-from-file=FILE` the alternative.
 
 ```sh
 # A notification channel must exist first. Email is shown; Slack needs an OAuth step in the console.
+# Set NOTIFY_EMAIL in your shell before this block; each guard stops the paste if its value is unset.
 # (unverified flags)
+: "${PROJECT_ID:?set PROJECT_ID first}" "${LOCATION:?set LOCATION first}"
+: "${NOTIFY_EMAIL:?set NOTIFY_EMAIL first}"
 gcloud beta monitoring channels create --project="${PROJECT_ID}" --display-name="AgentWatch alerts" \
-  --type=email --channel-labels=email_address=<you@example.com>
+  --type=email --channel-labels=email_address="${NOTIFY_EMAIL}"
 gcloud beta monitoring channels list --project="${PROJECT_ID}" --format='value(name)'
-CHANNEL=<projects/.../notificationChannels/ID from the list>
+# Set CHANNEL to the full name printed above (projects/.../notificationChannels/ID), then continue.
+: "${CHANNEL:?set CHANNEL first}"
 
 for SERVICE in agentwatch-worker agentwatch-worker-candidate; do
   # 4. 5xx request rate above 0.02 per second for 5 minutes (placeholder threshold)
@@ -636,9 +664,11 @@ JSON
   gcloud alpha monitoring policies create --project="${PROJECT_ID}" \
     --notification-channels="${CHANNEL}" --policy="${POLICY}"
 
-  # 6. An uptime check on /healthz (public on the worker, no bearer needed) and a policy on it.
-  #    A check every 5 minutes wakes a scale-to-zero service each time, which costs a little and
-  #    removes the cold start the latency policy would otherwise see. (unverified flags)
+  # 6. OPTIONAL: an uptime check on /healthz (public on the worker, no bearer needed) and a policy
+  #    on it. Uptime checks poll from several regions, so a 5 minute period means a request every
+  #    1 to 2 minutes; that may keep the service from scaling to zero, which costs money and keeps
+  #    instances warm, and it removes the cold start the latency policy would otherwise see. Skip
+  #    this step if that is not wanted. (unverified flags)
   URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
     --format='value(status.url)')
   gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
@@ -646,7 +676,8 @@ JSON
     --protocol=https --path=/healthz --period=5
   gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
     --format='table(name,displayName)'
-  CHECK_ID=<the id after /uptimeCheckConfigs/ for this service's check>
+  # Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
+  : "${CHECK_ID:?set CHECK_ID first}"
   POLICY=$(cat <<JSON
 {
   "displayName": "${SERVICE} healthz uptime",
@@ -674,13 +705,14 @@ JSON
 done
 ```
 
-Step 6 needs `CHECK_ID` for each service's own uptime check, so run the loop one service at a time
-(set `SERVICE` by hand and stop at the `CHECK_ID` line to fill it in).
+Step 6 needs a `CHECK_ID` for each worker's own uptime check, so run the loop one service at a time
+(change the `for` line to name one service); it stops at the `CHECK_ID` guard until you set the
+value, then run the rest from that line on. Unset `CHECK_ID` before the next service.
 
 ### Limits and unverified assumptions
 
-- The workflow, its schedule and identity, the previous-verdict lookup, the Monitoring write and the
-  alert policies have never run. The first scheduled or dry run is the first evidence.
+- The workflow, its schedule and identity, the previous-verdict lookup, the retrain job, the
+  Monitoring write and the alert policies have never run. The first scheduled or dry run is the first evidence.
 - The scheduled check reads at most 200 runs of the last 24 hours; a read that hit that limit or the
   worker's deadline is marked truncated in the verdict.
 - A check wakes both workers every 6 hours (a cold start of several seconds each) and reads the

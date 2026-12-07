@@ -7,6 +7,11 @@ request. An empty list posts nothing and exits 0, because a verdict with no read
 `no_reference`) must not become a measured zero. The command exits 1 when a point is invalid, the
 access token cannot be had or the API refuses the write.
 
+A partly written batch is possible: the API can accept some series of the request and reject
+others, so a failed write may still have recorded some points, and the next run writes all of them
+again. Metric descriptors are created by the first write, as GAUGE metrics with DOUBLE values (not
+verified against the live API).
+
 The access token comes from `gcloud auth print-access-token` through an injected `Runner` and goes
 only into the request's Authorization header; it is never printed and never put in an error text.
 The HTTP call is an injected `Post` (the driver's `post_json`: bounded, no redirects).
