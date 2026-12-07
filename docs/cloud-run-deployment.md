@@ -193,6 +193,15 @@ printf '%s' "postgresql://agentwatch_candidate:$CANDIDATE_DB_PASSWORD@/agentwatc
   | gcloud secrets create agentwatch-candidate-database-url --data-file=- --project=$PROJECT_ID
 unset CANDIDATE_DB_PASSWORD
 
+# 3b. Make that user the owner of the new database (required, see the notes below). gcloud has no
+#     owner flag, so connect as the instance's `postgres` user; gcloud prompts for its password, so
+#     the password is not in your shell history. Needs the psql client installed locally.
+gcloud sql connect agentwatch-db --project=$PROJECT_ID --user=postgres \
+  --database=agentwatch_candidate <<'SQL'
+GRANT agentwatch_candidate TO postgres;
+ALTER DATABASE agentwatch_candidate OWNER TO agentwatch_candidate;
+SQL
+
 # 4. One service token per service: a Secret Manager secret the service mounts as
 #    AGENTWATCH_SERVICE_TOKEN, and the same value as a GitHub secret for the check
 PRODUCTION_TOKEN=$(openssl rand -hex 24)   # the worker requires at least 16 characters
@@ -212,10 +221,26 @@ Notes on the setup:
 - The attribute condition printed in step 2 must name this repository and `refs/heads/main`. For a
   `workflow_run` run GitHub sets the job's ref to the default branch, so the condition should admit
   it; that has not been observed.
-- Write the candidate `DATABASE_URL` in the same form as the existing `agentwatch-database-url`
-  secret. The unix-socket form above is the standard one and has not been run here. The worker
-  migrates the empty database at start-up, so the new user must be able to create tables in it; if
-  the first start fails with a permission error, make the user the database owner.
+- **The candidate database setup (steps 3 and 3b) is incomplete without 3b.** The worker migrates the
+  empty database at start-up and creates tables in its `public` schema. A database made with
+  `gcloud sql databases create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an
+  ordinary user has no `CREATE` on `public`, so without the ownership change the candidate worker
+  would probably fail its first start with a permission error. `GRANT agentwatch_candidate TO
+  postgres` is there because PostgreSQL lets a role reassign ownership only to a role it is a member
+  of. If `postgres`'s password is not to hand, set it with `gcloud sql users set-password postgres
+  --instance=agentwatch-db --project=$PROJECT_ID --prompt-for-password` (that changes the instance's
+  `postgres` password, so use it only if nothing else relies on it). **Not verified, and not copied
+  from the production pattern:** nothing in the repository records how the existing `agentwatch`
+  database or its user was created or what user the existing `agentwatch-database-url` names (the
+  runbook lists only the secrets `agentwatch-db-password` and `agentwatch-database-url`), so the
+  production pattern could not be determined. Steps 3 and 3b are the author's remedy, none of them
+  has been run, and the `DATABASE_URL` form (the standard unix-socket form, `host=/cloudsql/...`)
+  should match the existing secret's. If your existing user is the `postgres` user, that is a simpler
+  pattern to mirror for the candidate database.
+- `CANDIDATE_DB_PASSWORD` is generated into a shell variable and never echoed or written to a file,
+  so it is not in your shell history (history records the variable name, not its value); it is
+  briefly visible in the local process list while `gcloud sql users create` runs, and it then lives
+  only in the Secret Manager secret.
 - `agentwatch-run` holds `secretmanager.secretAccessor`; confirm it covers the three new secrets
   (the services' own account reads them, so the deploy service account is granted no Secret Manager
   role).

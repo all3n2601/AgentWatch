@@ -1910,6 +1910,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   conservative 46 characters for service name plus tag); the text of the missing-package error;
   the deploy service account's roles, including what `gcloud builds submit` needs beyond Cloud
   Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
+  The candidate database setup (the ownership change in runbook step 3b, needed on PostgreSQL 16)
+  is unrun, and how the existing production database user was created is not recorded in the repo.
   The calibration check is a consistency check against the same registry version, not an
   independent pin. Open: the owner's setup, the first live runs (dry-run candidate, then
   candidate), a real champion, and a measured deploy duration.
