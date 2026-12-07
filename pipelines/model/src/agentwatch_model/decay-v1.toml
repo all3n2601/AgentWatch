@@ -1,0 +1,18 @@
+# decay-v1: when a re-score of the serving pair on newer labelled recorded evidence counts as
+# decay. Declared before the re-score (decay_rescore.py) is run on any real evidence; the values
+# must not be moved after a result is seen.
+#
+# Live runs carry no labels, so their F1 cannot be measured. Instead the pair is re-scored on
+# labelled replay evidence from experiments it never saw (none of them in its training release)
+# recorded after that release was built, and the re-scored four-class macro F1 is compared with
+# the test macro F1 the pair's own report registered.
+version = "decay-v1"
+
+[thresholds]
+# Breach when the re-scored macro F1 is more than this far below the registered test macro F1.
+# A drop exactly at the limit is not a breach.
+max_macro_f1_drop = 0.05
+# Fewer labelled steps scored, or fewer distinct experiments, than these is too little evidence
+# to judge: the status is then no_new_evidence, never ok or breach.
+min_labelled_steps = 1000
+min_experiments = 3
