@@ -1,0 +1,43 @@
+# Builds the worker image with the registry's attribution model pair baked in, for linux/amd64.
+#   gcloud builds submit --config deploy/cloudbuild/worker.yaml \
+#     --substitutions=_IMAGE=us-central1-docker.pkg.dev/<project>/agentwatch-images/worker .
+# The model pair is fetched here, from the version named by _MODEL_VERSION, and checked against
+# the SHA-256 values its own report records, and the calibration against _CALIBRATION_SHA256
+# (verify_model.py), before anything is built; nothing is committed. Change both substitutions
+# together when serving a different pair.
+substitutions:
+  _IMAGE: ""
+  _MODEL_VERSION: m-008af1ca3879
+  # calibration/calibration.json of that version: blocks_promotion true, so it is served not promoted.
+  _CALIBRATION_SHA256: 4e6fe572cbeaaaaf16811576ef38fc38e5c5e985fd216bd3007a30491ff9a3c8
+  _MODEL_REPOSITORY: agentwatch-models
+  _MODEL_PACKAGE: attribution-candidate
+  _LOCATION: us-central1
+steps:
+  - id: fetch-model
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        fetch() {
+          mkdir -p "model/$$(dirname "$$1")"
+          gcloud artifacts generic download --package="$_MODEL_PACKAGE" --version="$_MODEL_VERSION" \
+            --repository="$_MODEL_REPOSITORY" --location="$_LOCATION" --project="$PROJECT_ID" \
+            --name="$$1" --destination="model/$$(dirname "$$1")"
+        }
+        for f in candidates/classifier.txt candidates/regressor.txt candidates/preprocessing.json \
+                 candidates/report.json calibration/calibration.json calibration/report.json; do
+          fetch "$$f"
+        done
+  - id: verify-model
+    name: python:3.13-slim-bookworm
+    entrypoint: python
+    args: ["deploy/cloudbuild/verify_model.py", "model", "$_CALIBRATION_SHA256"]
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"]
+    args: ["build", "-f", "deploy/docker/worker.Dockerfile", "-t", "$_IMAGE:$BUILD_ID", "-t", "$_IMAGE:latest", "."]
+images: ["$_IMAGE:$BUILD_ID", "$_IMAGE:latest"]
+options:
+  logging: CLOUD_LOGGING_ONLY

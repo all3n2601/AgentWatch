@@ -27,3 +27,6 @@ bin/
 .idea/
 .vscode/
 
+
+# Model pair staged for the worker image (deploy/docker/worker.Dockerfile); fetched from the registry, never committed.
+/model/
