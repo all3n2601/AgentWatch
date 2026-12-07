@@ -159,9 +159,14 @@ These are the author's calls, made after a reviewer read the draft; each can be 
    candidate with `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` and feeds the web app? Proposed: leave
    its current revision untouched until the first champion exists; the production lane then
    replaces it. The candidate lane creates the new `agentwatch-worker-candidate` service.
-2. The verification step needs a bearer. Proposed: one dedicated, lowest-role check account per
-   database (candidate and production), each password in its own GitHub secret. The production
-   one adds a synthetic account to the database that holds real accounts.
+2. The verification step needs a bearer. The owner approved one dedicated check account per
+   database. **Superseded while writing the plan:** the worker already accepts
+   `AGENTWATCH_SERVICE_TOKEN` (at least 16 characters) as a `platform_service` principal, and
+   `GET /v1/live/attribution/model` accepts any platform principal. So each service gets a
+   service-token secret from Secret Manager and the workflow holds the same value as a GitHub
+   secret. No account is added to either database, which removes the one cost the owner
+   accepted. The identity CLI can only create platform administrators, so an account would have
+   been the highest role, not the lowest.
 
 ## Left to the builder
 
