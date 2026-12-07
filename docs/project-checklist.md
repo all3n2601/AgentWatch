@@ -1900,8 +1900,10 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 134 unit tests with a stubbed `gcloud` and
   stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 134 passed) and `actionlint` v1.7.12
   on the workflow (clean). **Not verified:** the workflow has not run on GitHub; neither lane has
-  run against Cloud Run; the owner's one-time setup (service account, workload identity binding,
-  candidate database, two service-token secrets, `GCP_DEPLOY_SERVICE_ACCOUNT`) is not recorded as done.
+  run against Cloud Run; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
+  binding, `GCP_DEPLOY_SERVICE_ACCOUNT`, the candidate database and its secret, both service-token
+  secrets in Secret Manager and GitHub); its permissions were checked with the read-only IAM policy
+  troubleshooter, not by running a deploy.
   The registry has no `attribution-champion` package, so the production lane can only report "no
   champion" and is **unverified against a real champion**; the candidate lane is unverified against
   Cloud Run until the first dry run and live run. Unverified assumptions: that
@@ -1910,8 +1912,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   conservative 46 characters for service name plus tag); the text of the missing-package error;
   the deploy service account's roles, including what `gcloud builds submit` needs beyond Cloud
   Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
-  The candidate database setup (the ownership change in runbook step 3b, needed on PostgreSQL 16)
-  is unrun, and how the existing production database user was created is not recorded in the repo.
+  The candidate database was created and owned by its own user on 2026-12-07 (query output in the
+  runbook); the candidate worker has not yet started against it.
   The final review's fixes are in (2026-12-07): the candidate lane skips an eligible model, a dry run
   runs the read-only checks, traffic moves to the checked revision by name, a created service is
   deleted on any failure before its check passes, and `gha-creds-*.json` is excluded from the build

@@ -108,7 +108,8 @@ a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see th
 [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
 **no `attribution-champion` package** (no model has ever been eligible), so the production lane
 reports "no champion" and skips; its logic is unverified against a real champion. The candidate lane
-is unverified against Cloud Run until the owner runs the one-time setup below and the first live run.
+is unverified against Cloud Run until the first live run. The one-time setup below was run on
+2026-12-07 (steps 1 to 4; see the checklist for what was and was not verified).
 
 ### What triggers it
 
@@ -173,7 +174,7 @@ RUN_SA=agentwatch-run@$PROJECT_ID.iam.gserviceaccount.com
 
 # 1. The deploy service account and its roles
 gcloud iam service-accounts create agentwatch-model-deploy --project=$PROJECT_ID
-for ROLE in roles/run.admin roles/cloudbuild.builds.editor; do
+for ROLE in roles/run.admin roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer; do
   gcloud projects add-iam-policy-binding $PROJECT_ID --member="serviceAccount:$DEPLOY_SA" \
     --role=$ROLE --condition=None
 done
@@ -183,6 +184,11 @@ gcloud artifacts repositories add-iam-policy-binding agentwatch-models --locatio
   --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.reader
 gcloud artifacts repositories add-iam-policy-binding agentwatch-images --location=$LOCATION \
   --project=$PROJECT_ID --member="serviceAccount:$DEPLOY_SA" --role=roles/artifactregistry.writer
+# The build source is staged in the project's Cloud Build bucket, which this account must write to
+gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
+  --member="serviceAccount:$DEPLOY_SA" --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://${PROJECT_ID}_cloudbuild \
+  --member="serviceAccount:$DEPLOY_SA" --role=roles/storage.legacyBucketReader
 
 # 2. Let GitHub Actions runs of this repository on main act as it
 gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA --project=$PROJECT_ID \
@@ -192,23 +198,27 @@ gcloud iam workload-identity-pools providers describe github --location=global \
   --workload-identity-pool=github --project=$PROJECT_ID --format='value(attributeCondition)'
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOY_SA"
 
-# 3. The candidate lane's own database, user and DATABASE_URL secret on the existing instance
+# 3. The candidate lane's own database, user and DATABASE_URL secret on the existing instance.
+#    The new user creates the database itself, so it owns it and nobody needs the `postgres`
+#    password. `gcloud sql connect` needs the Cloud SQL proxy binary; without it, allowlist this
+#    machine for a minute and use psql directly (and always clear the list afterwards).
 CANDIDATE_DB_PASSWORD=$(openssl rand -hex 24)
-gcloud sql databases create agentwatch_candidate --instance=agentwatch-db --project=$PROJECT_ID
 gcloud sql users create agentwatch_candidate --instance=agentwatch-db --project=$PROJECT_ID \
   --password="$CANDIDATE_DB_PASSWORD"
 printf '%s' "postgresql://agentwatch_candidate:$CANDIDATE_DB_PASSWORD@/agentwatch_candidate?host=/cloudsql/$PROJECT_ID:$LOCATION:agentwatch-db" \
   | gcloud secrets create agentwatch-candidate-database-url --data-file=- --project=$PROJECT_ID
-unset CANDIDATE_DB_PASSWORD
-
-# 3b. Make that user the owner of the new database (required, see the notes below). gcloud has no
-#     owner flag, so connect as the instance's `postgres` user; gcloud prompts for its password, so
-#     the password is not in your shell history. Needs the psql client installed locally.
-gcloud sql connect agentwatch-db --project=$PROJECT_ID --user=postgres \
-  --database=agentwatch_candidate <<'SQL'
-GRANT agentwatch_candidate TO postgres;
-ALTER DATABASE agentwatch_candidate OWNER TO agentwatch_candidate;
+MY_IP=$(curl -s https://api.ipify.org)
+INSTANCE_IP=$(gcloud sql instances describe agentwatch-db --project=$PROJECT_ID \
+  --format='value(ipAddresses[0].ipAddress)')
+gcloud sql instances patch agentwatch-db --project=$PROJECT_ID --authorized-networks="$MY_IP/32" --quiet
+PGPASSWORD="$CANDIDATE_DB_PASSWORD" psql \
+  "host=$INSTANCE_IP user=agentwatch_candidate dbname=postgres sslmode=require" <<'SQL'
+CREATE DATABASE agentwatch_candidate;
+SELECT d.datname, r.rolname AS owner FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
+  WHERE d.datname IN ('agentwatch', 'agentwatch_candidate');
 SQL
+gcloud sql instances patch agentwatch-db --project=$PROJECT_ID --clear-authorized-networks --quiet
+unset CANDIDATE_DB_PASSWORD
 
 # 4. One service token per service: a Secret Manager secret the service mounts as
 #    AGENTWATCH_SERVICE_TOKEN, and the same value as a GitHub secret for the check
@@ -229,22 +239,16 @@ Notes on the setup:
 - The attribute condition printed in step 2 must name this repository and `refs/heads/main`. For a
   `workflow_run` run GitHub sets the job's ref to the default branch, so the condition should admit
   it; that has not been observed.
-- **The candidate database setup (steps 3 and 3b) is incomplete without 3b.** The worker migrates the
-  empty database at start-up and creates tables in its `public` schema. A database made with
-  `gcloud sql databases create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an
-  ordinary user has no `CREATE` on `public`, so without the ownership change the candidate worker
-  would probably fail its first start with a permission error. `GRANT agentwatch_candidate TO
-  postgres` is there because PostgreSQL lets a role reassign ownership only to a role it is a member
-  of. If `postgres`'s password is not to hand, set it with `gcloud sql users set-password postgres
-  --instance=agentwatch-db --project=$PROJECT_ID --prompt-for-password` (that changes the instance's
-  `postgres` password, so use it only if nothing else relies on it). **Not verified, and not copied
-  from the production pattern:** nothing in the repository records how the existing `agentwatch`
-  database or its user was created or what user the existing `agentwatch-database-url` names (the
-  runbook lists only the secrets `agentwatch-db-password` and `agentwatch-database-url`), so the
-  production pattern could not be determined. Steps 3 and 3b are the author's remedy, none of them
-  has been run, and the `DATABASE_URL` form (the standard unix-socket form, `host=/cloudsql/...`)
-  should match the existing secret's. If your existing user is the `postgres` user, that is a simpler
-  pattern to mirror for the candidate database.
+- **The candidate database must be owned by its user.** The worker migrates the empty database at
+  start-up and creates tables in its `public` schema. A database made with `gcloud sql databases
+  create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an ordinary user has no
+  `CREATE` on `public`, so the worker would fail its first start. Step 3 therefore has the new user
+  create the database (a user made through the Cloud SQL API may create databases, and the creator
+  owns it). Run on 2026-12-07: the query printed `agentwatch_candidate owner=agentwatch_candidate`.
+  The existing `agentwatch` database is owned by the `cloudsqlsuperuser` role, so it was made some
+  other way; the candidate setup does not copy it. The `DATABASE_URL` uses the same unix-socket form
+  and user-per-database shape as the existing `agentwatch-database-url`. Not yet observed: the
+  candidate worker starting against this database and running its migrations.
 - `CANDIDATE_DB_PASSWORD` is generated into a shell variable and never echoed or written to a file,
   so it is not in your shell history (history records the variable name, not its value); it is
   briefly visible in the local process list while `gcloud sql users create` runs, and it then lives
@@ -272,9 +276,12 @@ Role choices, and what is not verified:
   (a service IAM policy) both need it on a new service. **Follow-up:** once the first live run shows
   which permissions are actually used, replace the project-level grant with a narrower role plus an
   IAM condition on the resource name (the two worker services only).
-- `roles/cloudbuild.builds.editor` submits the build. Whether `gcloud builds submit` also needs a
-  Cloud Storage role for the staged source, a role to read build logs, or Service Account User on
-  the Cloud Build account has **not** been verified; add what the first live run reports missing.
+- `roles/cloudbuild.builds.editor` submits the build. The IAM policy troubleshooter (2026-12-07,
+  read-only, no build started) showed the account also lacked `serviceusage.services.use` and write
+  access to the Cloud Build staging bucket, so step 1 grants `roles/serviceusage.serviceUsageConsumer`
+  and object admin plus legacy bucket reader on `gs://<project>_cloudbuild` only. Reading build logs
+  (not needed with `logging: CLOUD_LOGGING_ONLY`) and Service Account User on the Cloud Build
+  account have **not** been verified; add what the first live run reports missing.
 - Artifact Registry reader on the models repository is what lists and downloads versions. Writer on
   the images repository was specified but the driver never pushes an image (Cloud Build does), so it
   may be unnecessary (unverified).
