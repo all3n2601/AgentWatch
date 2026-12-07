@@ -1,0 +1,386 @@
+name: Monitor model
+
+# Checks every 6 hours whether the live inputs of the serving model (Cloud Run revision of each
+# lane) still look like the data it was trained on, publishes the result as Cloud Monitoring custom
+# metrics and alerts Slack when the verdict changes or a warning or breach persists. A production
+# breach also starts the "Model pipeline" workflow on main, at most once in 24 hours; that runs in
+# the separate `retrain` job, so only it holds `actions: write`.
+# deploy/model-monitor/run.py holds all the decisions, deploy/model-monitor/retrain.py the retrain
+# decision and deploy/model-monitor/publish_metrics.py the metric write; this file only supplies
+# identity, secrets, the previous verdict, the dispatch and reporting.
+# docs/superpowers/specs/2026-12-07-model-drift-monitoring-design.md describes the design and
+# docs/cloud-run-deployment.md ("Monitoring") the one-time GCP and variable setup it needs.
+#
+# This workflow has never run: it cannot run until it is merged to main (a schedule and a manual
+# run both use the file on the default branch), and it needs that setup first.
+#
+# Runs:
+# - on a schedule (both lanes) and by hand (workflow_dispatch: one lane or both), from main only.
+#   `dry_run` decides and reports but posts nothing, publishes no metric, records no state and
+#   never retrains. `retrain_on_candidate` lets a candidate-lane breach retrain too (demo only).
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Which lane to check
+        type: choice
+        required: true
+        default: both
+        options:
+          - candidate
+          - production
+          - both
+      dry_run:
+        description: Decide and report only; publish no metric and do not post to Slack
+        type: boolean
+        default: false
+      retrain_on_candidate:
+        description: >-
+          Let a candidate-lane breach dispatch a real Model pipeline run (demo only: the candidate
+          lane sees synthetic demo traffic)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-model:
+    # The GCP identity provider admits only refs/heads/main, so another ref is refused here first.
+    if: github.ref == 'refs/heads/main'
+    name: Monitor ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # bash with pipefail; no step echoes a secret, and none turns on command tracing
+        shell: bash
+    permissions:
+      contents: read
+      id-token: write # lets this job exchange its GitHub OIDC token for GCP access (no key file)
+      actions: read # looks up and downloads the previous verdict artifact; nothing here dispatches
+    # One check per lane at a time; a second run waits instead of cancelling one half way.
+    concurrency:
+      group: monitor-model-${{ matrix.lane }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        # A dispatch for one lane checks that lane only; a schedule or `both` checks both.
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.lane != 'both' && format('["{0}"]', inputs.lane) || '["candidate","production"]') }}
+    env:
+      DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' && inputs.dry_run != true }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # Fresh for every run: a stale slack.json or verdict must never be mistaken for this run's.
+      OUTPUT_DIR: .data/model-monitor/${{ matrix.lane }}
+      PREVIOUS_DIR: .data/model-monitor-previous/${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The scripts use only the standard library; uv just supplies Python 3.13.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_MONITOR_SERVICE_ACCOUNT }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      - name: Start from empty working directories
+        run: |
+          rm -rf -- "$OUTPUT_DIR" "$PREVIOUS_DIR"
+          mkdir -p -- "$OUTPUT_DIR" "$PREVIOUS_DIR"
+
+      # The alert state (what was alerted and when) is the previous verdict, kept as an artifact.
+      # It is found by artifact name, not by the newest successful run, so one red lane or one red
+      # step in an earlier run does not hide the state the other lane uploaded: of the newest 30
+      # unexpired `drift-verdict-<lane>` artifacts of this repository, the newest one that came from
+      # a schedule or workflow_dispatch run of this workflow on main is used (the run is checked
+      # through the runs API, so a pull-request run, even one from a branch named main, never
+      # counts). A dry run uploads `drift-verdict-<lane>-dry-run`, which this name never matches, and
+      # run.py also ignores a verdict marked `dry_run` as a backstop. None found (a first run, none
+      # within the newest 30 artifacts, or all expired after 30 days) is not an error: the first
+      # verdict alerts only on `warn` or `breach`. A failed lookup is reported as a warning and
+      # treated the same way. Only the one member `drift-verdict.json` is read from the zip, with a
+      # size limit; nothing from the archive is written under its own name.
+      - name: Find the previous verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LANE: ${{ matrix.lane }}
+          LOOKUP_DEPTH: "30"
+        run: |
+          warn() { echo "::warning::$1; continuing without a previous verdict."; }
+          if ! listing=$(gh api "repos/${GH_REPO}/actions/artifacts?name=drift-verdict-${LANE}&per_page=${LOOKUP_DEPTH}"); then
+            warn "Could not list the earlier verdict artifacts"; exit 0
+          fi
+          if ! candidates=$(jq -r '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")]
+            | sort_by(.created_at) | reverse | .[] | "\(.id) \(.workflow_run.id)"' <<< "$listing"); then
+            warn "The artifact listing was not the expected JSON"; exit 0
+          fi
+          scratch=$(mktemp -d)
+          while read -r artifact_id run_id; do
+            # Ids are used in a URL only after they are known to be digits.
+            [[ "$artifact_id" =~ ^[0-9]+$ && "$run_id" =~ ^[0-9]+$ ]] || continue
+            if ! origin=$(gh api "repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.event, .path] | @tsv'); then
+              continue
+            fi
+            IFS=$'\t' read -r run_event run_path <<< "$origin"
+            case "$run_event" in schedule | workflow_dispatch) ;; *) continue ;; esac
+            [[ "$run_path" == .github/workflows/monitor-model.yaml* ]] || continue
+            gh api "repos/${GH_REPO}/actions/artifacts/${artifact_id}/zip" > "$scratch/previous.zip" 2> /dev/null || continue
+            if python3 - "$scratch/previous.zip" "$PREVIOUS_DIR/drift-verdict.json" 2> /dev/null << 'PY'
+          import sys, zipfile
+          LIMIT = 1 << 20
+          source, target = sys.argv[1:]
+          with zipfile.ZipFile(source) as archive:
+              info = archive.getinfo("drift-verdict.json")
+              if info.file_size > LIMIT:
+                  raise SystemExit(1)
+              with archive.open(info) as member:
+                  data = member.read(LIMIT + 1)
+          if len(data) > LIMIT:
+              raise SystemExit(1)
+          with open(target, "wb") as stream:
+              stream.write(data)
+          PY
+            then
+              echo "Previous verdict for ${LANE} comes from run ${run_id} (artifact ${artifact_id})."
+              exit 0
+            fi
+            rm -f -- "$PREVIOUS_DIR/drift-verdict.json"
+          done <<< "$candidates"
+          echo "No previous verdict for ${LANE} (a first run, none within the newest ${LOOKUP_DEPTH} artifacts, or all expired)."
+
+      # run.py exits 0 for every verdict (a breach is a result, not a failure) and 1 for a setup or
+      # transport error, which fails the job; there is no continue-on-error. Inputs reach the
+      # script only through the environment.
+      - name: Check the model for drift
+        id: drift
+        env:
+          LANE: ${{ matrix.lane }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_LOCATION: ${{ vars.GCP_LOCATION }}
+          # Secret names are case-insensitive: this reads AGENTWATCH_DEPLOY_CHECK_TOKEN_CANDIDATE or
+          # AGENTWATCH_DEPLOY_CHECK_TOKEN_PRODUCTION, the service tokens the deploy check uses. A
+          # missing secret is empty and the driver fails the lane.
+          AGENTWATCH_DEPLOY_CHECK_TOKEN: ${{ secrets[format('AGENTWATCH_DEPLOY_CHECK_TOKEN_{0}', matrix.lane)] }}
+        run: |
+          args=(--lane "$LANE" --output-dir "$OUTPUT_DIR")
+          if [ -f "$PREVIOUS_DIR/drift-verdict.json" ]; then
+            args+=(--previous "$PREVIOUS_DIR/drift-verdict.json")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          uv run --no-project --python 3.13 python deploy/model-monitor/run.py "${args[@]}"
+
+      # A dry run publishes nothing. An empty metrics.json (no reading, such as `no_reference`)
+      # publishes nothing either, by design. The script asks gcloud for its own access token.
+      - name: Publish the metrics to Cloud Monitoring
+        if: steps.drift.outcome == 'success' && env.DRY_RUN != 'true'
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: >-
+          uv run --no-project --python 3.13 python deploy/model-monitor/publish_metrics.py
+          --metrics "$OUTPUT_DIR/metrics.json" --project "$GCP_PROJECT_ID"
+
+      - name: Add the result to the job summary
+        if: always() && hashFiles(format('.data/model-monitor/{0}/summary.md', matrix.lane)) != ''
+        run: cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The alert state for the next run, and the verdict the `retrain` job reads. Only a verdict
+      # this run wrote is kept, and slack.json is never uploaded.
+      - name: Keep the verdict as the next run's previous verdict
+        if: always() && env.DRY_RUN != 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-verdict-${{ matrix.lane }}
+          overwrite: true # a re-run of the job uploads the same name again
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            .data/model-monitor/${{ matrix.lane }}/drift-verdict.json
+            .data/model-monitor/${{ matrix.lane }}/metrics.json
+            .data/model-monitor/${{ matrix.lane }}/summary.md
+      # A dry run's record carries a different name, which the previous-verdict lookup never reads.
+      - name: Keep the dry run's record
+        if: always() && env.DRY_RUN == 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-verdict-${{ matrix.lane }}-dry-run
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            .data/model-monitor/${{ matrix.lane }}/drift-verdict.json
+            .data/model-monitor/${{ matrix.lane }}/metrics.json
+            .data/model-monitor/${{ matrix.lane }}/summary.md
+
+      # A failed metric write does not hold back the alert: it needs only the verdict the driver
+      # wrote.
+      - name: Alert Slack with the drift verdict
+        if: ${{ !cancelled() && steps.drift.outcome == 'success' && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-monitor/{0}/slack.json', matrix.lane)) != '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/model-monitor/${{ matrix.lane }}/slack.json
+
+      # Two fallbacks, split by whether the driver got as far as writing a verdict file. Neither
+      # message names command output.
+      # No verdict file: authentication, setup, the driver or a job timeout broke before this
+      # lane's check was reported.
+      - name: Alert Slack that the check broke before a verdict
+        if: ${{ (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) == '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch model drift check, ${{ matrix.lane }} lane, failed or was cancelled before it reported a verdict (authentication, setup, the driver or a job timeout). Run: ${{ env.RUN_URL }}"
+      # A verdict file exists, so the verdict itself (and any alert it needed) was reported or is in
+      # the artifact; a later step failed: the metric write, an upload, or a Slack post.
+      - name: Alert Slack that a monitor step failed after the verdict
+        if: ${{ (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) != '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":warning: AgentWatch model drift check, ${{ matrix.lane }} lane: a monitor step failed after the verdict was written (the metric write, an upload or a Slack post), so a metric may be missing. Run: ${{ env.RUN_URL }}"
+
+  # The only job with `actions: write`, so a compromised monitor step cannot dispatch anything. It
+  # reads the verdict artifacts the monitor job uploaded (no GCP identity, no secret but the Slack
+  # webhook) and, when the retrain decision says so, dispatches the Model pipeline workflow on main,
+  # which retrains from the pinned dataset and pushes the model only if its gates admit it;
+  # deploy-model.yaml then deploys what was pushed, so nothing here promotes a model.
+  #
+  # One job for both lanes, so the two verdicts are decided against one run list and dispatch at
+  # most once; its concurrency group keeps two workflow runs from deciding at the same time, so a
+  # dispatch from an earlier run is already in the list when a later run reads it. Only the
+  # `workflow_dispatch` runs of the Model pipeline workflow count toward the 24 hour cooldown (see
+  # retrain.py), so a pull request's run of it never blocks a retrain. The Model pipeline
+  # workflow's own group (model-pipeline-<ref>) still serialises its runs. A red lane in the monitor
+  # job does not stop the other lane's decision; a lane with no verdict artifact is skipped.
+  retrain:
+    needs: monitor-model
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.monitor-model.result != 'skipped' }}
+    name: Retrain after a breach
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: write # dispatches the Model pipeline workflow; read access to its run list and the artifacts
+    # A group keeps one running and one pending run: a third waiting run replaces the pending one,
+    # so the verdicts of the replaced run are never decided (the newest run's are).
+    concurrency:
+      group: monitor-model-retrain
+      cancel-in-progress: false
+    env:
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      VERDICT_DIR: .data/model-monitor-verdicts
+      DECISION_DIR: .data/model-monitor-retrain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The scripts use only the standard library; uv just supplies Python 3.13.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+      # This run's verdicts, one directory per lane (`drift-verdict-<lane>/drift-verdict.json`). A
+      # dry run uploads under another name and never reaches this job; a lane whose check failed
+      # before a verdict has no artifact and is skipped below.
+      - name: Download this run's verdicts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: drift-verdict-*
+          path: ${{ env.VERDICT_DIR }}
+
+      # The verdict files are data and reach retrain.py only as paths. Production is decided first,
+      # so the Slack message names it when both lanes breach.
+      - name: Decide whether to retrain
+        id: retrain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RETRAIN_ON_CANDIDATE: ${{ inputs.retrain_on_candidate == true && 'true' || 'false' }}
+        run: |
+          rm -rf -- "$DECISION_DIR"
+          mkdir -p -- "$DECISION_DIR"
+          gh run list --workflow model.yaml --event workflow_dispatch --limit 30 \
+            --json createdAt,event,status > "$RUNNER_TEMP/model-runs.json"
+          trigger=false
+          slack_file=""
+          for lane in production candidate; do
+            verdict="$VERDICT_DIR/drift-verdict-${lane}/drift-verdict.json"
+            if [ ! -f "$verdict" ]; then
+              echo "No verdict for the ${lane} lane in this run; nothing to decide."
+              continue
+            fi
+            args=(--verdict "$verdict" --runs "$RUNNER_TEMP/model-runs.json" --output-dir "$DECISION_DIR/${lane}")
+            if [ "$lane" = "candidate" ] && [ "$RETRAIN_ON_CANDIDATE" = "true" ]; then
+              args+=(--allow-candidate)
+            fi
+            # One dispatch per run: a later lane is recorded as not triggering, not as a second one.
+            if [ "$trigger" = "true" ]; then
+              args+=(--already-dispatched)
+            fi
+            result=$(uv run --no-project --python 3.13 python deploy/model-monitor/retrain.py "${args[@]}")
+            echo "${lane}: ${result}"
+            if [ "$result" = "trigger=true" ] && [ "$trigger" = "false" ]; then
+              trigger=true
+              slack_file="$DECISION_DIR/${lane}/retrain-slack.json"
+            fi
+          done
+          {
+            echo "trigger=${trigger}"
+            echo "slack_file=${slack_file}"
+          } >> "$GITHUB_OUTPUT"
+      # main only (the job's `if`), no inputs: the pipeline reads nothing from this run.
+      - name: Start the Model pipeline workflow
+        id: dispatch
+        if: steps.retrain.outputs.trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run model.yaml --ref main
+      # Only after the dispatch succeeded, so the message never claims a retrain that did not start.
+      - name: Tell Slack that retraining was dispatched
+        if: ${{ steps.dispatch.outcome == 'success' && env.SEND_SLACK == 'true' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ steps.retrain.outputs.slack_file }}
+      # The decision and its reason, for later inspection (the verdict artifacts are separate).
+      - name: Keep the retrain decision
+        if: ${{ !cancelled() && hashFiles('.data/model-monitor-retrain/*/retrain.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrain-decision
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
+          path: .data/model-monitor-retrain/*/retrain.json
+      - name: Alert Slack that the retrain check failed
+        if: ${{ failure() && env.SEND_SLACK == 'true' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch model drift: the retrain check or the Model pipeline dispatch failed, so a retrain may not have started. Run: ${{ env.RUN_URL }}"

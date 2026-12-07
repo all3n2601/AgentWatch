@@ -23,14 +23,16 @@ step's terminal event was received, `committed_at` when the attribution row was 
 
 import json
 import logging
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from uuid import UUID
 
 from agentwatch_attribution.hashing import canonical_sha256
+from agentwatch_attribution.inputs import INPUTS_BY_FEATURE_VERSION
 from agentwatch_attribution.rules import Rules
 from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2
 from agentwatch_sdk.live import TERMINAL_STATES
@@ -40,10 +42,20 @@ from psycopg.types.json import Jsonb
 from agentwatch_worker.attribution import (
     PredictionDeferredError,
     build_attribution,
+    model_input_row,
     predict_batch,
 )
 from agentwatch_worker.attribution_model import ModelService
 from agentwatch_worker.auth import Scope
+from agentwatch_worker.drift import (
+    DRIFT_DEADLINE_SECONDS,
+    DriftRefusal,
+    DriftRequest,
+    FeatureSpec,
+    TruncationReason,
+    UnknownFeatureError,
+    bin_counts,
+)
 from agentwatch_worker.live_features import live_feature_rows
 from agentwatch_worker.live_store import LiveStore, MissingRunError
 from agentwatch_worker.store import RunStore
@@ -232,7 +244,7 @@ class AttributionStore:
             if self.model.served is None
             else predict_batch(
                 self.model.served,
-                [row for row in rows if steps[row.step_id].state == SCORED_STEP_STATE],
+                self.scored_rows(rows, steps),
             )
         )
         inserted = 0
@@ -313,6 +325,128 @@ class AttributionStore:
             "attributions": rows[:limit],
             "next_cursor": rows[limit - 1]["sequence"] if len(rows) > limit else None,
         }
+
+    @staticmethod
+    def scored_rows(rows: list[FeatureRowV2], steps: dict[str, StepState]) -> list[FeatureRowV2]:
+        """The rows of steps the model scores (`SCORED_STEP_STATE`): the one filter that the
+        attribution pass and the drift counts share."""
+        return [
+            row
+            for row in rows
+            if (step := steps.get(row.step_id)) and step.state == SCORED_STEP_STATE
+        ]
+
+    def run_scored_inputs(self, run_id: UUID) -> list[dict[str, object]]:
+        """Model inputs of the run's scored steps, from a read that takes no run lock."""
+        rows = live_feature_rows(
+            self.store,
+            run_id,
+            self.declared_interval_seconds(run_id),
+            lock=False,
+            isolate_invalid_steps=True,
+            feature_version=self.feature_version,
+        ).rows
+        # Read after the rows, so every terminal step of `rows` is in `steps`.
+        with self.session() as conn, self.transaction(conn):
+            steps = self.terminal_steps(conn, run_id)
+        return [model_input_row(row) for row in self.scored_rows(rows, steps)]
+
+    def drift_counts(
+        self,
+        request: DriftRequest,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        deadline_seconds: float = DRIFT_DEADLINE_SECONDS,
+    ) -> dict[str, object]:
+        """Count the serving model's live feature rows into the caller's bins; decide nothing.
+
+        Reads the rows of the scored (completed) steps of at most `request.max_runs` runs closed
+        within the window, newest closed first, without locking runs so ingest is never delayed.
+        Steps with invalid evidence are not counted. A run whose evidence cannot become feature
+        rows, or that vanished since it was listed, is skipped and reported in `skipped_runs`,
+        not hidden in the counts. The read stops before the first run it would start after
+        `deadline_seconds` of `clock` (a monotonic clock, injectable for tests) and says so in
+        `truncated_by`. Nothing here holds a reference, computes PSI or applies a threshold.
+
+        Raises `DriftRefusal` when no model is served (rows would not be the ones a reference
+        describes) or when `request.feature_version` is not the served one, before any run is
+        listed or read; `UnknownFeatureError` for a feature that is no input of the served
+        feature version. The log carries counts, never row values.
+        """
+        if self.model.served is None:
+            raise DriftRefusal("no_model", "No serving model: there are no live rows to compare")
+        if request.feature_version != self.feature_version:
+            raise DriftRefusal(
+                "feature_version_mismatch",
+                f"The reference is for {request.feature_version}; this worker serves "
+                f"{self.feature_version}",
+            )
+        inputs = INPUTS_BY_FEATURE_VERSION[self.feature_version]
+        unknown = [spec.name for spec in request.features if spec.name not in inputs]
+        if unknown:
+            raise UnknownFeatureError(
+                f"Not inputs of {self.feature_version}: {', '.join(sorted(unknown))}"
+            )
+        deadline = clock() + deadline_seconds
+        listed = self.live.closed_runs_since(
+            timedelta(hours=request.window_hours), request.max_runs + 1
+        )
+        run_ids = listed[: request.max_runs]
+        counts = {spec.name: ([0] * self.bin_count(spec), 0) for spec in request.features}
+        read = steps = skipped = 0
+        truncated_by: TruncationReason | None = None
+        for run_id in run_ids:
+            if clock() >= deadline:
+                truncated_by = "deadline"
+                break
+            read += 1
+            try:
+                inputs_by_row = self.run_scored_inputs(run_id)
+            except (ValueError, MissingRunError) as error:
+                skipped += 1
+                # The message can quote producer values; log the type only.
+                logger.warning("Drift counts skipped one run: type=%s", type(error).__name__)
+                continue
+            steps += len(inputs_by_row)
+            for spec in request.features:
+                run_counts, run_missing = bin_counts(
+                    [row[spec.name] for row in inputs_by_row], spec
+                )
+                total, missing = counts[spec.name]
+                counts[spec.name] = (
+                    [sum(pair) for pair in zip(total, run_counts, strict=True)],
+                    missing + run_missing,
+                )
+        if truncated_by is None and len(listed) > request.max_runs:
+            truncated_by = "max_runs"
+        logger.info(
+            "Drift counts: runs=%d skipped_runs=%d steps=%d features=%d truncated_by=%s",
+            read - skipped,
+            skipped,
+            steps,
+            len(request.features),
+            truncated_by,
+        )
+        return {
+            "feature_version": self.feature_version,
+            "serving_key": self.serving_key,
+            "identity": None if self.identity is None else dict(self.identity),
+            "window_hours": request.window_hours,
+            "runs": read - skipped,
+            "skipped_runs": skipped,
+            "steps": steps,
+            "truncated": truncated_by is not None,
+            "truncated_by": truncated_by,
+            "features": {
+                name: {"counts": bins, "missing": missing}
+                for name, (bins, missing) in counts.items()
+            },
+        }
+
+    @staticmethod
+    def bin_count(spec: FeatureSpec) -> int:
+        """How many bins `bin_counts` returns for `spec`: one more than its edges or categories."""
+        return 1 + (len(spec.edges) if spec.kind == "numeric" else len(spec.categories))
 
     def declared_interval_seconds(self, run_id: UUID) -> float | None:
         """The registration's sampling interval, or None when the run was registered without it."""

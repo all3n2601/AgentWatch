@@ -9,6 +9,7 @@ from agentwatch_model.ci_report import (
     ReportError,
     main,
     message,
+    stage,
     stage_upload,
     verdict,
 )
@@ -112,6 +113,55 @@ def test_stage_refuses_a_model_without_its_classifier(tmp_path):
         stage_upload(tmp_path / "outputs", record, tmp_path / "upload")
 
 
+def write_reference(root):
+    (root / "reference").mkdir()
+    (root / "reference" / "reference-stats.json").write_text('{"features": {}}')
+
+
+def test_reference_is_staged_when_present(tmp_path):
+    lay_out_outputs(tmp_path / "outputs")
+    write_reference(tmp_path / "outputs")
+
+    decision = stage(tmp_path / "outputs", tmp_path / "ci")
+
+    staged = tmp_path / "ci" / "upload-reference" / "reference-stats.json"
+    assert decision["reference_staged"] is True
+    assert staged.read_text() == '{"features": {}}'
+    assert json.loads((tmp_path / "ci" / "verdict.json").read_text())["reference_staged"] is True
+
+
+def test_missing_reference_is_not_an_error(tmp_path):
+    lay_out_outputs(tmp_path / "outputs")
+
+    decision = stage(tmp_path / "outputs", tmp_path / "ci")
+
+    assert decision["reference_staged"] is False
+    assert not (tmp_path / "ci" / "upload-reference").exists()
+    assert (tmp_path / "ci" / "upload" / "candidates" / "classifier.txt").is_file()
+
+
+def test_reference_never_enters_the_model_upload(tmp_path):
+    lay_out_outputs(tmp_path / "outputs")
+    write_reference(tmp_path / "outputs")
+
+    stage(tmp_path / "outputs", tmp_path / "ci")
+
+    model_files = sorted(
+        path.relative_to(tmp_path / "ci" / "upload").as_posix()
+        for path in (tmp_path / "ci" / "upload").rglob("*")
+        if path.is_file()
+    )
+    assert "reference-stats.json" not in " ".join(model_files)
+    assert model_files == [
+        "calibration/calibration.json",
+        "calibration/report.json",
+        "candidates/classifier.txt",
+        "candidates/regressor.txt",
+        "candidates/report.json",
+        "registration.json",
+    ]
+
+
 def test_message_reports_an_eligible_model_that_was_pushed():
     text = message(verdict(registration()), "pushed", RUN_URL)
 
@@ -175,6 +225,7 @@ def test_cli_stages_then_writes_the_slack_payload(tmp_path, capsys):
         "package_version=m-ab12cd34ef56",
         "eligible=true",
         "packages=attribution-candidate attribution-champion",
+        "reference_staged=false",
     ]
 
     arguments = ["message", "--output", str(output), "--push-status", "pushed"]

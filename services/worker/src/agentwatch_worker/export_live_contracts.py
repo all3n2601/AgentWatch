@@ -56,8 +56,8 @@ def attribution_openapi_document() -> dict:
         description="UUID-specific polling of stored step attributions and the serving model's "
         "status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. "
         + BEARER_NOTE
-        + " `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member "
-        "sessions get 403 there.",
+        + " `GET /v1/live/attribution/model` and `POST /v1/live/drift` are platform-only: SDK keys "
+        "and enterprise member sessions get 403 there.",
     )
 
 

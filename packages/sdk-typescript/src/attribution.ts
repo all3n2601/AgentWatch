@@ -29,6 +29,38 @@ export interface AttributionRecord {
   model: ModelPredictionView;
 }
 
+export interface DriftRequest {
+  feature_version: string;
+  window_hours: number;
+  max_runs: number;
+  features: Array<FeatureSpec>;
+}
+
+export interface DriftResponse {
+  feature_version: string;
+  serving_key: string;
+  identity: ModelIdentityView | null;
+  window_hours: number;
+  runs: number;
+  skipped_runs: number;
+  steps: number;
+  truncated: boolean;
+  truncated_by: "max_runs" | "deadline" | null;
+  features: Record<string, FeatureCounts>;
+}
+
+export interface FeatureCounts {
+  counts: Array<number>;
+  missing: number;
+}
+
+export interface FeatureSpec {
+  name: string;
+  kind: "numeric" | "category";
+  edges?: Array<number>;
+  categories?: Array<string>;
+}
+
 export interface ModelIdentityView {
   training_version: string;
   calibration_version: string;
