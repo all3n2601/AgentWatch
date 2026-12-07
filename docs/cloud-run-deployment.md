@@ -103,18 +103,24 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** No run has passed yet. The first live candidate run on GitHub (2026-12-07, run
-47772165157) failed at `builds submit`, before any deploy; see Role choices below for the cause and
-fix. Three later runs the same day got further and each failed and deleted the service it created
-(details in the [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration));
-the last reached a started worker and failed its first check during the access-policy delay described in
-the lane table. The driver has 147 unit tests with
-a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
-[checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
-**no `attribution-champion` package** (no model has ever been eligible), so the production lane
-reports "no champion" and skips; its logic is unverified against a real champion. The candidate lane
-is unverified against Cloud Run until the first live run. The one-time setup below was run on
-2026-12-07 (steps 1 to 4; see the checklist for what was and was not verified).
+**Status.** The candidate lane is verified live (2026-12-07); the production lane is not. Run
+[47784179033](https://github.com/all3n2601/AgentWatch/actions/runs/47784179033)
+(`lane=candidate`, `dry_run=false`) built the image on Cloud Build, created
+`agentwatch-worker-candidate`, passed the first check on attempt 5 and ended `deployed`: version
+`m-008af1ca3879`, 100% of traffic, tag `v-008af1ca3879`, labels `deploy-run`, `model-package`,
+`model-version` and `pinned=false`. The deploy step took 4 min 1 s (the job 4 min 33 s). Run
+[47784999587](https://github.com/all3n2601/AgentWatch/actions/runs/47784999587) then ended
+`skipped` ("already serving with the same pin") in 37 s with no build. Four earlier runs failed, each
+deleted the service it created, and each exposed a real defect that is now fixed (details in the
+[checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)): the staging
+bucket (#151), the build identity (a grant), a corrupted candidate `DATABASE_URL` (a zsh slip;
+the setup commands now use braces) and the 401 during a new service's access-policy delay (#152).
+`agentwatch-web` and `agentwatch-worker` were never touched. The driver has 147 unit tests with a
+stubbed `gcloud`, and `actionlint` is clean on the workflow. The registry has **no
+`attribution-champion` package** (no model has been eligible in CI), so the production lane reports
+"no champion" and skips; its logic is unverified against a real champion. Also not observed: an
+automatic run after the "Model pipeline" workflow (only manual dispatches have run). The one-time
+setup below was run on 2026-12-07 (steps 1 to 4).
 
 ### What triggers it
 
@@ -250,7 +256,7 @@ Notes on the setup:
 
 - The attribute condition printed in step 2 must name this repository and `refs/heads/main`. For a
   `workflow_run` run GitHub sets the job's ref to the default branch, so the condition should admit
-  it; that has not been observed.
+  it; that has not been observed (every live run so far was a manual dispatch on `main`).
 - **The candidate database must be owned by its user.** The worker migrates the empty database at
   start-up and creates tables in its `public` schema. A database made with `gcloud sql databases
   create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an ordinary user has no
@@ -285,8 +291,8 @@ Role choices, and what is not verified:
   service it created in the same run, and only ever names the candidate service constant
   (`agentwatch-worker-candidate`) in a delete; the role does not enforce that, the code does. The
   role is needed instead of `roles/run.developer` because the delete and `--allow-unauthenticated`
-  (a service IAM policy) both need it on a new service. **Follow-up:** once the first live run shows
-  which permissions are actually used, replace the project-level grant with a narrower role plus an
+  (a service IAM policy) both need it on a new service. **Follow-up (still open after the passing run):**
+  replace the project-level grant with a narrower role plus an
   IAM condition on the resource name (the two worker services only).
 - `roles/cloudbuild.builds.editor` submits the build. The IAM policy troubleshooter (2026-12-07,
   read-only, no build started) showed the account also lacked `serviceusage.services.use` and write
@@ -296,15 +302,16 @@ Role choices, and what is not verified:
   because without it `gcloud builds submit` also runs a project-wide `buckets.list` to prove the
   default staging bucket belongs to the project, which the account does not have; with the explicit
   directory the bucket-only grants are enough and `storage.buckets.list` is **not** needed. This was
-  found by the first live run on 2026-12-07 (run 47772165157), not by reasoning, and the fix has not
-  yet been confirmed by a passing run. Reading build logs (not needed with
+  found by the first live run on 2026-12-07 (run 47772165157), not by reasoning, and confirmed by
+  the passing run 47784179033. Reading build logs (not needed with
   `logging: CLOUD_LOGGING_ONLY`) and Service Account User on the Cloud Build account have **not**
   been verified; add what the next live run reports missing.
 - Artifact Registry reader on the models repository is what lists and downloads versions. Writer on
   the images repository was specified but the driver never pushes an image (Cloud Build does), so it
   may be unnecessary (unverified).
 - Secret Manager roles are deliberately not granted to the deploy account; whether
-  `gcloud run deploy --set-secrets` wants more has not been verified.
+  `gcloud run deploy --set-secrets` wants more: run 47784179033 deployed a service with secrets
+  without them, so the account does not need any.
 
 ### Dry run and run
 
@@ -392,10 +399,12 @@ deploy it succeeds.
   use. `.gitignore` (which gcloud's source upload follows) and
   `deploy/docker/worker.Dockerfile.dockerignore` exclude it, so it is neither uploaded to the build
   bucket nor copied into the image; `deploy/model-deploy/tests/test_build_context.py` pins both.
-- Unverified: that `gcloud run deploy --labels` also labels the new revision (serving state is read
-  from the revision's labels); the shapes of the `gcloud` JSON the driver parses (checked against
-  stubs only); the exact Cloud Run tag-length limit (the driver enforces a conservative 46
-  characters for service name plus tag); the text of the missing-package error.
+- Verified live (2026-12-07, candidate lane): `gcloud run deploy --labels` labels the revision (run
+  47784999587 read the serving state from it and skipped); the `gcloud` JSON the driver parses for
+  build, deploy, services, revisions and traffic.
+- Unverified: the exact Cloud Run tag-length limit (the driver enforces a conservative 46
+  characters for service name plus tag; the live tag was 14 characters); the text of the
+  missing-package error; the shape of the production lane's output.
 - Production traffic moves only after a check, but the check proves the model identity and state, not
   prediction quality; promotion gates are unchanged and nothing here promotes a model.
 
@@ -426,8 +435,9 @@ deploy it succeeds.
   [2026-12-04 calibration](model-evaluation/2026-12-04/README.md), which records
   `blocks_promotion: false` and must not be served; the build refuses it.
 - The step-features-v5 pair from #146 is not in the registry yet, so the demo still serves the
-  step-features-v2 pair. The images are built by hand; the workflow that would build them in CI
-  ([Automatic deploys](#automatic-deploys)) has not run, and nothing here is a required check.
+  step-features-v2 pair. The images are built by hand; the workflow that builds them in CI
+  ([Automatic deploys](#automatic-deploys)) has deployed the candidate lane once (2026-12-07), and
+  nothing here is a required check.
 - The database is one zonal `db-f1-micro` instance with the default daily backup.
 
 ## Cost and teardown
