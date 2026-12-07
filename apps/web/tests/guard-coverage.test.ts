@@ -45,8 +45,8 @@ test("every admin page requires a platform admin first", () => {
   const pages = files(path.join(APP, "(workspace)", "admin"), /^page\.tsx$/);
   assert.equal(
     pages.length,
-    6,
-    "admin, enterprise detail, overview, customer health, server load and audit pages",
+    9,
+    "admin, new enterprise, enterprise detail, overview, users, SDK keys, customer health, server load and audit pages",
   );
   for (const page of pages) {
     const source = read(page);
@@ -102,7 +102,6 @@ test("every API route handler is wrapped in the shared route guard", () => {
 
 test("admin-only API routes ask for the admin access level", () => {
   for (const route of [
-    "assistant/route.ts",
     "experiments/route.ts",
     "experiments/[kind]/artifact/route.ts",
     "insights/route.ts",
@@ -113,6 +112,17 @@ test("admin-only API routes ask for the admin access level", () => {
     for (const call of source.match(/guardedRoute\([^,]+/g) ?? [])
       assert.match(call, /"admin"/, `${route}: ${call}`);
   }
+});
+
+test("the assistant route is open to any signed-in session and takes its scope from the session's role", () => {
+  const source = read(path.join(APP, "api", "assistant", "route.ts"));
+  for (const call of source.match(/guardedRoute\([^,]+/g) ?? [])
+    assert.match(call, /"session"/, call);
+  assert.doesNotMatch(source, /"admin"/);
+  // A member gets the enterprise-only sources and tools; the request cannot choose otherwise.
+  assert.match(source, /session\.user\.role !== "platform_admin"/);
+  assert.match(source, /enterpriseSources\(\)/);
+  assert.doesNotMatch(source, /searchParams|nextUrl|parsed\.data\.scope/);
 });
 
 test("the SDK wheel download is open to any signed-in session, with no path of its own", () => {

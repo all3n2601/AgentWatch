@@ -1,4 +1,12 @@
 import Link from "next/link";
+import {
+  Building2,
+  KeyRound,
+  Mail,
+  Play,
+  Repeat,
+  UserCheck,
+} from "lucide-react";
 import * as React from "react";
 import { StatusBadge, TONE_DOT, TONE_TEXT } from "@/components/ui/status-badge";
 import { formatCount, percentWords } from "@/lib/analysis-format";
@@ -80,9 +88,16 @@ function AlsoActions({ items }: { items: readonly Advice[] }) {
 }
 
 /** One row per company, worst first, with the rule that decided its status. */
-export function StatusTable({ view }: { view: HealthView }) {
+export function StatusTable({
+  view,
+  fill = false,
+}: {
+  view: HealthView;
+  fill?: boolean;
+}) {
   return (
     <AnalysisPanel
+      fill={fill}
       id="health-status"
       title="Who needs help"
       description="One row per company, worst first, with the rule that decided its status."
@@ -154,10 +169,25 @@ export function StatusTable({ view }: { view: HealthView }) {
   );
 }
 
-function Funnel({ view }: { view: HealthView }) {
+const FUNNEL_ICONS = [Building2, Mail, UserCheck, KeyRound, Play, Repeat];
+
+/** The icon of the funnel's step by its place; decoration, the step's name is written beside it. */
+function FunnelIcon({
+  index,
+  className,
+}: {
+  index: number;
+  className?: string;
+}) {
+  const Icon = FUNNEL_ICONS[index] ?? Building2;
+  return <Icon className={className} aria-hidden />;
+}
+
+function Funnel({ view, fill }: { view: HealthView; fill: boolean }) {
   const total = view.rows.length;
   return (
     <AnalysisPanel
+      fill={fill}
       id="health-funnel"
       title="Adoption funnel"
       description="How many companies have reached each step, and how long the step usually took."
@@ -171,17 +201,23 @@ function Funnel({ view }: { view: HealthView }) {
               key={step.label}
               className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-3 text-[13px]"
             >
-              <div>
-                <p className="font-semibold text-ink">{step.label}</p>
-                <p className="text-[12px] text-ink-muted">
-                  {index === 0
-                    ? "every company starts here"
-                    : index === view.funnel.length - 1
-                      ? "ran this week and last week"
-                      : step.typicalGap
-                        ? `typically ${step.typicalGap} after the step before`
-                        : "no company has reached it yet"}
-                </p>
+              <div className="flex items-start gap-2">
+                <FunnelIcon
+                  index={index}
+                  className="mt-0.5 size-4 shrink-0 text-brand-ink"
+                />
+                <div>
+                  <p className="font-semibold text-ink">{step.label}</p>
+                  <p className="text-[12px] text-ink-muted">
+                    {index === 0
+                      ? "every company starts here"
+                      : index === view.funnel.length - 1
+                        ? "ran this week and last week"
+                        : step.typicalGap
+                          ? `typically ${step.typicalGap} after the step before`
+                          : "no company has reached it yet"}
+                  </p>
+                </div>
               </div>
               <div aria-hidden className="h-3 rounded-full bg-bar-track">
                 <div
@@ -263,15 +299,28 @@ function JourneyStrip({ row }: { row: HealthRow }) {
 }
 
 /** Funnel across companies, then each company's own steps with the real time between them. */
-export function JourneyViews({ view }: { view: HealthView }) {
+export function JourneyViews({
+  view,
+  fill = false,
+}: {
+  view: HealthView;
+  fill?: boolean;
+}) {
   return (
-    <div className="space-y-4">
-      <p className="max-w-prose text-base font-semibold text-ink">
+    <div
+      className={cn(
+        "space-y-4",
+        fill &&
+          "fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:gap-3 fit:space-y-0",
+      )}
+    >
+      <p className="max-w-prose text-base font-semibold text-ink fit:max-w-none fit:shrink-0 fit:text-sm">
         {view.journeyAnswer}
       </p>
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <Funnel view={view} />
+      <div className="grid grid-cols-1 items-stretch gap-4 fit:min-h-0 fit:flex-1 xl:grid-cols-2">
+        <Funnel view={view} fill={fill} />
         <AnalysisPanel
+          fill={fill}
           id="health-journeys"
           title="Journey of each company"
           description="Steps: company created, person invited, invite accepted, SDK key made, first run, runs every week. The time above each line is the real time since the step before."
@@ -392,7 +441,13 @@ function UnassignedActivity({
 }
 
 /** This week against last week and against the company's own usual failure rate. */
-export function ActivityTable({ view }: { view: HealthView }) {
+export function ActivityTable({
+  view,
+  fill = false,
+}: {
+  view: HealthView;
+  fill?: boolean;
+}) {
   const active = view.rows.filter((row) => row.active);
   const most = Math.max(
     0,
@@ -409,6 +464,7 @@ export function ActivityTable({ view }: { view: HealthView }) {
   );
   return (
     <AnalysisPanel
+      fill={fill}
       id="health-activity"
       title="Activity of companies that have keys or runs"
       description="A week is the 7 days ending now; last week is the 7 days before that."
@@ -474,9 +530,16 @@ export function ActivityTable({ view }: { view: HealthView }) {
 }
 
 /** The rules exactly as the worker applies them; the first that matches sets the status. */
-export function RulesList({ view }: { view: HealthView }) {
+export function RulesList({
+  view,
+  fill = false,
+}: {
+  view: HealthView;
+  fill?: boolean;
+}) {
   return (
     <AnalysisPanel
+      fill={fill}
       id="health-rules"
       title="Why this status?"
       description={`The first rule that matches sets the status; key risks are added beside any status. Judged on the real calendar at ${new Date(view.asOf).toISOString().slice(11, 16)} UTC.`}

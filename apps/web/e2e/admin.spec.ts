@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  createEnterpriseViaFlow,
   mainNavigation,
   MEMBER_PASSWORD,
   newSignedOutPage,
@@ -50,23 +51,23 @@ test("an admin creates an enterprise and invites a member whose link is shown on
 }, testInfo) => {
   await signInAsAdmin(page);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform admin" }),
+    page.getByRole("heading", { level: 1, name: "Enterprises" }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: SEEDED_ENTERPRISE.name }),
   ).toBeVisible();
   const navigation = mainNavigation(page);
-  for (const name of ["Experiments", "Controls", "Admin"])
+  for (const name of ["Overview", "Enterprises", "Users", "Controls", "Health"])
     await expect(
       navigation.getByRole("link", { name, exact: true }),
     ).toBeVisible();
+  // The admin's sidebar is the admin pages only; the workspace pages are the members'.
+  for (const name of ["Home", "Runs", "Experiments"])
+    await expect(
+      navigation.getByRole("link", { name, exact: true }),
+    ).toHaveCount(0);
 
-  await page.getByLabel("Name", { exact: true }).fill("Globex Labs");
-  await page.getByLabel("Slug").fill("globex-labs");
-  await page.getByRole("button", { name: "Create enterprise" }).click();
-  await page
-    .getByRole("link", { name: "Open it to invite its first member" })
-    .click();
+  await createEnterpriseViaFlow(page, "Globex Labs", "globex-labs");
   await expect(page).toHaveURL(/\/admin\/enterprises\/[0-9a-f-]{36}$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Globex Labs" }),
@@ -282,6 +283,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   // The users table has an Email column and the actions in their own column on the right.
   const users = page.getByRole("region", { name: /^Users table/ });
   await expect(users.getByRole("columnheader")).toHaveText([
+    "", // the select-all box
     "Email",
     "Status",
     "Role",
@@ -306,6 +308,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
       `${MEMBER_EMAIL} is deactivated and signed out. 1 SDK key they created was revoked.`,
     ),
   ).toBeVisible();
+  await page.getByRole("tab", { name: /SDK keys/ }).click();
   const keys = page.getByRole("region", { name: /SDK key table/ });
   await expect(keys.getByRole("row", { name: /ci-pipeline/ })).toContainText(
     "Revoked",
@@ -315,6 +318,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   );
 
   // Reactivated with no active key left, the dialog says there is nothing to revoke.
+  await page.getByRole("tab", { name: /^Users/ }).click();
   await page
     .getByRole("button", { name: `Reactivate ${MEMBER_EMAIL}` })
     .click();
@@ -341,15 +345,14 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
   await again.context.close();
 
   await page.reload();
+  await page.getByRole("tab", { name: /^Users/ }).click();
   await page
     .getByRole("button", { name: `Deactivate ${MEMBER_EMAIL}` })
     .click();
   await expect(
-    page
-      .getByRole("dialog")
-      .getByRole("checkbox", {
-        name: "Also revoke the 1 SDK key they created",
-      }),
+    page.getByRole("dialog").getByRole("checkbox", {
+      name: "Also revoke the 1 SDK key they created",
+    }),
   ).not.toBeChecked();
   await page
     .getByRole("dialog")
@@ -360,6 +363,7 @@ test("deactivating keeps the member's keys unless the admin ticks the counted op
       `${MEMBER_EMAIL} is deactivated and signed out. The SDK keys they created still work.`,
     ),
   ).toBeVisible();
+  await page.getByRole("tab", { name: /SDK keys/ }).click();
   await expect(keys.getByRole("row", { name: /batch-jobs/ })).toContainText(
     "Active",
   );
@@ -407,7 +411,7 @@ test("an admin sees a member's key by prefix only and can revoke it", async ({
   const member = await memberSession(browser, baseUrlOf(testInfo), request);
   await createKey(member.page, "ci-pipeline");
   await signInAsAdmin(page);
-  await page.goto(ACME_PAGE);
+  await page.goto(`${ACME_PAGE}?view=keys`);
 
   const keys = page.getByRole("region", { name: "SDK key table" });
   const row = keys.getByRole("row", { name: /ci-pipeline/ });
@@ -441,7 +445,7 @@ test("the audit log records the actions and never a token or password", async ({
   await createKey(member.page, "ci-pipeline");
   await member.context.close();
   await signInAsAdmin(page);
-  await page.goto(ACME_PAGE);
+  await page.goto(`${ACME_PAGE}?view=keys`);
   await page.getByRole("button", { name: "Revoke key ci-pipeline" }).click();
   await page
     .getByRole("dialog")
@@ -451,8 +455,7 @@ test("the audit log records the actions and never a token or password", async ({
     page.getByText("Key “ci-pipeline” was revoked.").first(),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Admin", exact: true }).first().click();
-  await page.getByRole("link", { name: "Audit log" }).click();
+  await mainNavigation(page).getByRole("link", { name: "Audit log" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Audit log" }),
   ).toBeVisible();
@@ -488,14 +491,7 @@ test("an enterprise page lists only that enterprise's runs", async ({
 }) => {
   const globex = await (async () => {
     await signInAsAdmin(page);
-    await page.getByLabel("Name", { exact: true }).fill("Globex Labs");
-    await page.getByLabel("Slug").fill("globex-labs");
-    await page.getByRole("button", { name: "Create enterprise" }).click();
-    await page
-      .getByRole("link", { name: "Open it to invite its first member" })
-      .click();
-    await expect(page).toHaveURL(/\/admin\/enterprises\/([0-9a-f-]{36})$/);
-    return /([0-9a-f-]{36})$/.exec(page.url())![1];
+    return createEnterpriseViaFlow(page, "Globex Labs", "globex-labs");
   })();
   const acmeRun = await registerEnterpriseRun(
     request,
@@ -504,7 +500,7 @@ test("an enterprise page lists only that enterprise's runs", async ({
   );
   const globexRun = await registerEnterpriseRun(request, globex, 2);
 
-  await page.goto(`/admin/enterprises/${globex}`);
+  await page.goto(`/admin/enterprises/${globex}?view=runs`);
   const runs = page.getByRole("region", { name: /recent runs/i }).first();
   await expect(runs).toContainText(globexRun.slice(0, 8));
   await expect(runs).not.toContainText(acmeRun.slice(0, 8));

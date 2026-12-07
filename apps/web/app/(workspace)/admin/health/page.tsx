@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
+import { HealthSections } from "@/components/pages/admin/health-sections";
 import { HealthBody } from "@/components/pages/admin/analysis/health-body";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -12,7 +12,7 @@ import { requirePageIdentityAdmin } from "@/lib/page-guards";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Customer health",
+  title: "Health: enterprises",
   description:
     "Where each company is in its journey and how its runs compare with its own usual",
 };
@@ -43,11 +43,12 @@ export default async function CustomerHealthPage({
       <div className="flex flex-col gap-4 fit:h-full fit:min-h-0">
         <div className="shrink-0 space-y-4">
           <PageHeader
-            title="Customer health"
-            description="Who needs help, and where each company is in its journey"
+            compact
+            title="Health"
+            description="How our customers are doing, and how our own stack is running"
             info="Judged on the real calendar by fixed rules, listed under Why this status?. Runs record neither the person nor the key that sent them."
           />
-          <AdminSubnav current="health" />
+          <HealthSections current="enterprises" />
         </div>
         <div className="min-w-0 fit:min-h-0 fit:flex-1">
           <Suspense

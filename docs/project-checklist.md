@@ -3687,6 +3687,306 @@ health analysis and the first audit page only, so there is no worker or API chan
   390, 768, 1280 px and 200% zoom, including the accessibility scan.
 - [x] Local checks on this branch: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
   776 of 776; Playwright `admin-overview`, `admin-analysis` and `admin` specs 20 of 20.
+- [x] The Overview was matched to the admin mockup (2026-12-05): title "Overview", a joined four-cell
+  summary, Needs attention beside a sentence-style Recent admin activity feed, the weekly chart beside
+  a Share of runs card. The weekly table moved under "Show the
+  numbers". The mockup's period selector, daily chart and expired-invite and no-key counts are not
+  built: the worker has no such data. Verified by `tests/admin-activity-view.test.ts`,
+  `tests/admin-overview-view.test.ts` (824 of 824 unit tests), and `e2e/admin-overview.spec.ts` plus
+  the layout and accessibility scan (134 of 134 `auth-chromium` and `auth-layout-*` tests).
+- [x] The workspace page's scrollbar moved to the window's right edge (2026-12-05): on `fit` screens
+  `<main>` grows into the frame's padding and takes it back inside, so the thin scrollbar no longer
+  runs between the cards; a page with a rail is unchanged, and the empty rail column and gap are
+  gone when there is no rail. Shared layout (`components/shell/app-shell.tsx`, all 21 pages). The
+  full Playwright suite passed on this branch for the first time (274 of 274).
+- [x] Unassigned history is no longer shown on the admin landing pages (2026-12-05): the owner expects
+  every run to arrive through an SDK key, so the Unassigned history card on the Overview and the
+  Unassigned section on `/admin` (Enterprises) are gone, with `unassigned-note.tsx` and the overview
+  view-model's unassigned figures. Still available, unchanged: the Unassigned choice in the Runs and
+  Home enterprise selector, and the Unassigned rows in Customer health and Server load, because
+  history recorded before accounts existed stays in the worker. The overview totals still exclude it.
 - [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
   fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
 - [ ] Still open: CI and review. The full Playwright suite was not run on this branch.
+
+### Platform-admin Users and SDK keys pages — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stacked on the Overview page
+(`feature/admin-overview`), so it merges after it. No worker, API or database change.
+
+- [x] `/admin/users`: every user from `GET /v1/admin/users` with enterprise, role, status and creation
+  time; search and enterprise, role and status filters; read only (deactivate and password reset stay
+  on the enterprise page, linked as Manage). `/admin/keys`: every key from the per-enterprise keys
+  endpoint, read once per enterprise with at most 6 in flight; prefix only, creator email, last used
+  ("Never used" when null), stale rule (active and never used or unused 30+ days); an enterprise whose
+  keys cannot be read is listed and kept out of the totals, never counted as having zero keys.
+- [x] The admin pages moved into the sidebar (2026-12-05): a signed-in platform admin's main navigation is
+  the "Admin" group (Overview, Enterprises, Users, SDK keys, Data quality, Controls, Health, Audit log),
+  then Settings. Health is one entry for Customer health and Server load, which link to each other.
+  The workspace pages (Home, Runs, ...) are the members' sidebar. Model and DVC Registry and Reports and
+  feedback are not listed: they have no page yet. The single "Admin" item and the
+  pill row on every admin page are gone. Data quality and Controls are the workspace's existing pages,
+  unchanged, listed in that group once there is a real sign-in (with web auth off they stay among the
+  workspace pages and the group is absent). `/admin` is now titled "Enterprises". The workspace
+  pages themselves are untouched. Verified by `tests/navigation.test.ts` and the admin,
+  layout, home-live, accessibility and keyboard Playwright specs (80 of 80 plus the admin specs 45 of 45).
+- [x] Enterprises, Users and SDK keys share one list layout (2026-12-06), taken from the owner's
+  reference screenshot: a joined three-cell summary panel, status or role tabs with counts, a search and
+  filter panel with a sort and quick filters, a Table / Cards switch, and a pager with rows per page
+  (10, 25, 50, 100). Every figure is derived from the rows the worker returned: "Recording" is a last
+  run inside 7 days (an enterprise with no run is "Never recorded", not zero), and "New ..." counts
+  `created_at` per week over the last 12 weeks. The summary pieces are shared with the Overview. The
+  Board view in the reference is not built. The Users role filter became tabs, the SDK keys status filter
+  became tabs, and the summary lists are now regions. Verified by the new `tests/admin-list-page.test.ts`,
+  `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
+  (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
+  specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
+- [x] The Overview has richer charts (2026-12-06), drawn with Apache ECharts (ADR 0023, a new
+  dependency, loaded on demand): the weekly runs chart is now a tooltip chart, and two new cards,
+  "Activity by enterprise" (a heatmap of runs per week for the 12 busiest enterprises) and "How runs
+  ended" (finished, failed and not finished per week, all enterprises together), read the same
+  Customer health analysis. Each carries its numbers in a table under "Show the numbers". The Server
+  load and Customer health charts are unchanged: their keyboard readouts have no ECharts equivalent.
+  Verified by `tests/admin-chart-options.test.ts`, new grid and outcomes tests in
+  `tests/admin-overview-view.test.ts` (858 unit tests) and a new step in `e2e/admin-overview.spec.ts`;
+  `auth-chromium` and `auth-layout-*` for the Overview and layout specs 146 of 146 with the
+  accessibility scan. Not verified: the charts in dark mode in a browser, and with a screen reader.
+- [x] Health and the three lists have more charts, added beside the existing ones (2026-12-06, ADR 0023):
+  Enterprises ("New enterprises per week", "When enterprises last recorded a run"), Users ("New users
+  per week", "Users per enterprise"), SDK keys ("New keys per week", "When active keys were last used"),
+  Health: Enterprises ("Companies by status" donut, "Time from creation to first run", "Companies
+  recording each week") and Health: Our stack ("Last 7 days, hour by hour"). Bars print their values and
+  every chart's numbers are also written out for a screen reader; the sparkline bars in the lists'
+  summary cells were dropped because the new weekly charts replace them. No existing Server load or
+  Customer health chart was changed. A company with no run, a key never used and an enterprise that
+  never recorded are their own bars, never zero-length waits. Verified by `tests/admin-chart-data.test.ts`,
+  `tests/admin-chart-options.test.ts` and chart steps in the four admin Playwright specs. Not verified:
+  with a screen reader, and in dark mode on these pages.
+- [x] The admin charts were restyled (2026-12-06): gradient fills, rounded caps, faint dashed grid lines,
+  a frosted tooltip, a donut with rounded ends and the total in its middle, a smooth glowing line with a
+  soft fill, and a short staggered entrance (cards rise in one after another). The reference repo
+  (oncosys-cohort-studio) draws its own SVG and canvas and animates with GSAP; this keeps ECharts and
+  uses its animation and CSS, so no dependency was added. Colour tokens are read through the browser so
+  a token written as `oklch(...)` still blends. The Playwright config now sets `reducedMotion: "reduce"`
+  so screenshots, scans and geometry checks never meet a half-played entrance. Verified by
+  `tests/admin-chart-options.test.ts` (871 unit tests in all) and the chart, admin and layout Playwright
+  specs, 150 of 150. Not verified: animation timing on a slow device, and dark mode on every chart.
+- [x] New enterprises are onboarded one chapter at a time (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-enterprise-onboarding-design.md`. The worker gained migration
+  `0010_enterprise_profile.sql` (additive; one table, droppable), `GET` and `PUT
+  /v1/admin/enterprises/{id}/profile` (a stale `expected_updated_at` is refused with 409), an optional
+  `profile` on `POST /v1/admin/enterprises` (stored in the same transaction, so a profile that cannot be
+  stored creates nothing), `declared_gpu_count` and `declared_node_count` on the enterprise list, audit
+  events that name changed sections only, and a 64 KiB body cap for those routes; `api/openapi/identity.json`
+  is regenerated. The web app has `/admin/enterprises/new` (a storyboard of six chapters with a live card,
+  a draft kept in this browser, review, and one-time invite links), a "Declared profile" section on the
+  enterprise page and a Declared GPUs column and chart on the list. The profile is declared by an admin,
+  labelled so, and never mixed with measured data; a field left out is "not provided", never zero.
+  Verified: worker `pytest` against a disposable PostgreSQL (`services/worker/tests/test_enterprise_profile.py`,
+  the migration list, the contract export and body caps; 1,169 passed, 2 skipped), `ruff check`, web unit tests
+  (`enterprise-draft`, `enterprise-profile-view`, the create action) and the new `e2e/admin-onboarding.spec.ts`.
+- [ ] Not built: enforcing any limit
+  in the worker, and reading GPU inventory from customer systems.
+- [x] The two Health halves fit the window and the admin pages are smaller (2026-12-06). On a screen that
+  fits the page to the window, no Health tab scrolls the page: panels scroll inside themselves (each scroller
+  is a keyboard tab stop). The Server load views gained a "Time of day" tab. Platform-admin pages now read at
+  one step smaller, set once in `app/globals.css` from a marker the admin layout renders (spacing, type scale
+  and radii; the sidebar and top bar shrink with them). Words moved behind an "i" and icons added: tab and
+  section icons, service-check and Google Cloud icons with the measured figure beside them, funnel step icons,
+  figure icons, chart notes and panel explanations (also written for screen readers, not removed), and
+  slimmer chart cards on Enterprises, Users and SDK keys. Verified by the no-page-scroll Playwright test at
+  1440 by 900 and by measuring all eight tabs at 1280 by 800, 1440 by 900 and 1920 by 1080 (no overflow).
+- [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
+  (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
+  that gives every request the scripted worker's synthetic admin session and redirects `/login` to the
+  console. The app and its auth code are unchanged, and the token is accepted only by the scripted
+  worker. `DEMO_AUTOLOGIN=0` turns it off to try the sign-in page. Checked with curl (no cookie, a stale
+  cookie, `/login`) and in the Zen tab.
+- [x] Health has two sections, Enterprises and Our stack (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-admin-health-stack-design.md`. Our stack (`/admin/load`) now
+  leads with service checks measured by the web server when the page loads: the worker's `/healthz`
+  (with the elapsed time, monotonic clock, 3 s limit), `/readyz` (database reachable; a 503 is "Not
+  reachable", and an unanswered API leaves the database "Unknown"), and the time of the last stored
+  report (shown, not judged). The Server load views follow unchanged. The sidebar's Health item is now
+  also active on `/admin/load` (a path in `alsoActiveUnder` was ignored for non-exact items). Verified
+  by `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` (850 of 850 unit tests) and new
+  steps in `e2e/admin-analysis.spec.ts`; the scripted worker now answers `/healthz` and `/readyz`.
+- [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
+  no figures. They need a read-only Cloud Monitoring service account, a server route, declared
+  thresholds and an ADR. The Go control plane is not probed.
+- [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
+  titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
+  figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and
+  `TabbedView`, `density="compact"` on the summary panel, a new `underline` tab style), so the enterprise
+  pages keep their size. `auth-chromium` and `auth-layout-*` 142 of 142 after the change.
+- [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
+  `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
+  `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%
+  zoom with the accessibility scan. Local: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 819 of 819; the five admin Playwright specs 32 of 32 and the admin layout specs 12 of 12.
+- [ ] Not verified: the "users unavailable" and "one enterprise's keys unavailable" states in the browser
+  (the scripted worker has no control to fail them; unit-tested only); the 30-day idle key path in the
+  browser (the scripted worker never records a key as used); SDK keys' table is 59 px wider than its
+  scroll region at 1280 px, so its last column scrolls inside the labelled region.
+- [ ] Not built, no backend yet: Model and DVC registry, Reports and feedback, tenant-scoped Controls,
+  Experiments and roles. Each needs its own design.
+- [ ] Still open: CI and review.
+
+### Enterprise pages: charts and motion (in progress)
+
+- [x] Home, Runs and a run's Summary tab have charts (2026-12-06), drawn with the same ECharts setup as the
+  admin console; the 3D campus on Home is unchanged. Home shows six counts (runs, completed, failed, in
+  progress, failure share, queue share) that count up, a "How runs ended" ring, runs per model, and where
+  step time goes, from the Home overview the page already loaded (`lib/live-home-rail.ts`). Runs shows runs
+  per day, split done / need attention / in progress, for the runs that match the filters
+  (`lib/runs-trend.ts`). A run's Summary tab shows queue and execution seconds per step and steps by type
+  (`lib/run-step-charts.ts`). A timing the worker did not measure is left out and counted in a note, never
+  drawn as zero; every chart's numbers are also written as text.
+- [x] Verified by `tests/live-home-rail.test.ts` (5), `tests/runs-trend.test.ts` (4),
+  `tests/run-step-charts.test.ts` (3), and the existing `e2e/home-live.spec.ts`, `e2e/auth-layout.spec.ts`
+  (390, 768, 1280 px and 200% zoom with the accessibility scan), `e2e/a11y.spec.ts`, `e2e/runs-filters.spec.ts`,
+  `e2e/run-evidence.spec.ts`, `e2e/keyboard.spec.ts`, `e2e/large-runs.spec.ts`. Local: `pnpm lint`,
+  `pnpm typecheck` clean; `pnpm test` 903 of 903; those Playwright specs 124 of 124.
+- [ ] Not verified: the new charts have no Playwright assertions of their own (the existing specs only prove
+  the pages still fit and pass the accessibility scan); the Home rail was checked by screenshot at
+  1440 x 900 only.
+- [x] Data quality, Controls, Experiments and an admin's Settings are drawn at the admin scale like the
+  `/admin` pages (2026-12-06): they live outside `/admin`, so each renders `AdminPageMarker`; a member's
+  Settings is not scaled. Verified by screenshot at 1440 x 900 and by `e2e/concurrency-controls.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/auth-layout.spec.ts`, `e2e/responsive.spec.ts`, `e2e/keyboard.spec.ts`,
+  `e2e/long-labels.spec.ts`, `e2e/admin.spec.ts`, `e2e/auth.spec.ts`, `e2e/sdk.spec.ts` (121 of 121).
+- [x] The Enterprises, Users and SDK keys pages show the summary and two or three compact charts in one row
+  (2026-12-06) instead of a summary strip over a row of charts: the summary's two cells stack on the left
+  (`ListTopRow`, `SummaryPanel columns={1}`), the weekly and recency charts sit beside it, and the separate
+  "New ..." count cell is gone (the count is in the weekly chart's note). Below 1280 px the summary takes its
+  own row. A bar with no value prints no "0" in the compact charts. Verified by
+  `e2e/admin-enterprises.spec.ts` (same-row check), `e2e/admin-users.spec.ts`, `e2e/admin-keys.spec.ts`,
+  `e2e/auth-layout.spec.ts` and `e2e/a11y.spec.ts` (78 of 78). Also fixed: the "Last report received"
+  chip on Health: Our stack overflowed the page by 1 px at 768 px when its text was "under a minute ago".
+- [x] On a screen at least 1280 x 760 px the Enterprises, Users and SDK keys pages no longer scroll as a page
+  (2026-12-06): the header, summary row, tabs, search and pager keep their height and the table takes
+  the rest and scrolls inside itself under a header that stays put (the Cards view scrolls the same way).
+  On a smaller screen the page scrolls as before. Verified by a new large-screen test in
+  `e2e/admin-enterprises.spec.ts` (page and `main` do not scroll, table taller than 250 px, pager right
+  under it) and by a 40-row check in the browser on Enterprises and Users (only the table scrolled);
+  the same specs as above pass (96 of 96). Not checked in the browser: the SDK keys table with rows (the
+  scripted demo has no keys) and the Cards view at this size.
+- [x] Controls (2026-12-06) has a status strip (status and Read again, model-request limit, test-job limit,
+  version), the limits form on the left, and the details and a scrolling version history on the right; on
+  a screen at least 1280 x 760 px the page does not scroll. Its subtitle now says it is a platform setting
+  for AgentWatch's own test runner, not an enterprise control. The local demo's scripted worker gained an
+  in-memory policy API (`e2e/fixture-policy.ts`, demo only, synthetic, resets on restart), so the page reads
+  instead of showing "Unavailable". Verified by the existing `e2e/concurrency-controls.spec.ts` and
+  `e2e/run-policy.spec.ts` (unchanged, passing), and by a new step in `e2e/auth-layout.spec.ts` that checks
+  the page fits and passes the accessibility scan at 390, 768, 1280 px and 200% zoom with the policy
+  unavailable. Not scanned for accessibility: the page with a policy read (checked by screenshot at 1440
+  x 900 and for sideways overflow at 390, 768 and 1280 px only).
+- [x] Health: Our stack tells its story with pictures first (2026-12-06). The service checks are tiles with
+  a pulsing status dot, one pill says whether the stack is answering, and Google Cloud is two dashed
+  "Not connected" tiles. Under them four tiles show what the server stored (reports with a per-day bar
+  strip, the busiest minute against a typical one, the top sender's share, the stored size and sample share).
+  The sentences these replace, and the "volume, not strain" caveat, sit behind an "i" and are still in the page
+  for screen readers; the hour chart names its busiest hour on the line (`markPoint`). Every figure is one the
+  views already held; nothing new is measured. Verified by `e2e/admin-analysis.spec.ts` (updated: the
+  headline and caveat are now checked as present, the story tiles as visible), `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/admin.spec.ts`, `e2e/analysis.spec.ts`, `e2e/responsive.spec.ts` (94 of 94) and by
+  screenshots of all four tabs at 1440 x 900 (the page does not scroll). Not redesigned: the Enterprises tab
+  of Health.
+- [x] Every platform-admin page title is the same size (2026-12-06): 20.8 px with a 12.5 px subtitle, the
+  SDK keys size, measured on Overview, Enterprises, Users, SDK keys, Health, Audit log, Data quality,
+  Controls, Experiments and an admin's Settings. One rule in `app/globals.css` sets it for any
+  `PageHeader` under the admin scale (the header marks its title and subtitle with `data-slot`), and the
+  scope line under a title now follows `compact` too. Verified by those measurements in the browser and by
+  134 of 134 admin, layout and accessibility specs. Not measured: the enterprise detail and New enterprise
+  pages (they already pass `compact`).
+- [x] Health: Our stack, Time of day (2026-12-06) has larger rounded cells (40 px tall) that print their
+  count when they have reports (for example "90K"), and under the grid a strip of bars adds the days together by
+  hour of day, so a few days still show when reports tend to arrive; the legend and the keyboard readout share
+  one footer. The grid is still one tab stop read by the arrow keys, and the hour-of-day totals are also written
+  for screen readers. Verified by screenshots in light and dark at 1440 x 900 (columns of the grid, the axis and
+  the bars line up) and by 82 of 82 `e2e/admin-analysis.spec.ts`, `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/responsive.spec.ts` and `e2e/keyboard.spec.ts` checks. Not checked: the tab at
+  390 px by eye (the grid scrolls sideways inside its labelled region there, and the layout specs pass).
+- [x] The enterprise page is redesigned and has advanced controls (2026-12-06). Header with a copy-ID chip,
+  one row of figures (status with Suspend or Reactivate, runs, users, active keys, declared GPUs), tabs for
+  Users, SDK keys, Recent runs and the whole Declared profile, and a side column with a short declared
+  profile and the invite form. On a screen at least 1280 x 760 px the page does not scroll; the lists scroll
+  inside their tab. New controls: search and Active / Deactivated and Active / Revoked filters on the users and
+  keys; tick rows and Deactivate, Reactivate or Revoke them together (one after another, a failure is named and
+  never stops the rest, `lib/bulk-run.ts`); and **Edit profile**, a drawer with the new-enterprise chapters that
+  saves through the existing `PUT /v1/admin/enterprises/{id}/profile` with the time the editor read it, so a save
+  over another admin's newer one is refused and says so (`saveEnterpriseProfileAction`, `profileToDraft`,
+  `checkedProfileEdit`). A profile that cannot be read cannot be edited. The profile stays declared, not measured,
+  and its limits are still not enforced. Verified by `tests/bulk-run.test.ts` (4), new cases in
+  `tests/enterprise-draft.test.ts` and `tests/admin-actions.test.ts`, the new `e2e/admin-enterprise-controls.spec.ts`
+  (6: search and filters, bulk deactivate and reactivate, bulk revoke, add and edit with validation, the stale-save
+  refusal, no page scroll at 1440 x 900, and an accessibility scan with the bulk bar and the editor open), the
+  specs updated for the tabs, and the full Playwright suite (306 of 306; the one `✘` is the declared F04
+  `test.fail()`). The scan also found "optional" tags at contrast 4.45; they now use the muted ink. Unit tests
+  914 of 914. Not verified: a bulk batch that partly fails (unit-tested only; the scripted worker cannot fail one
+  user of several), dark mode and phone width of the page by eye, and the editor against a real worker with two
+  admins.
+- [x] The local demo has an enterprise sign-in bypass like the admin one (2026-12-06): `e2e/demo.sh start` also
+  serves 127.0.0.1:3398, signed in as `demo.member@acme.test`, a member of Acme Research with a fixed synthetic
+  session in the scripted worker (`FIXTURE_DEV_SESSION=1` only; the tests never set it), and seeds 28 synthetic runs
+  and a declared profile (`e2e/demo-seed.ts`; made-up data, gone when the demo's worker restarts). 3198 is still the
+  admin. Checked by signing in on both ports (member lands on Home with the member sidebar, admin on Overview; the
+  member gets a 404 on `/admin/overview`) and by `e2e/auth.spec.ts` and the new controls spec passing unchanged.
+- [x] The enterprise pages follow the admin rules (2026-12-06). Every page title and subtitle is 20.8 px and 12.5 px
+  (one rule in `app/globals.css` with fixed sizes, so it holds with and without the admin scale; measured on Home,
+  Runs, Analysis, Compare, Live, a run and Settings). The summary and its chart(s) share one row on Runs and on a run's
+  Summary tab (`StatStrip stacked` with `ListTopRow`), and the Analysis summary cards are shorter. The dataset Home
+  (the admin's "All enterprises" Home, which I had not restyled) now has the live Home's layout: the 3D campus beside
+  a rail of six figures (runs, measured steps, passed, failed, largest slowdown, host telemetry as a share of steps) and
+  the run-outcome ring, call-type and excess-wait bars, replacing the callouts over the scene and the evidence panel
+  (`lib/model-overview-rail.ts`, `components/pages/home/model-overview-rail.tsx`); a figure that cannot be computed is
+  "not measured", never zero. Verified by `tests/model-overview-rail.test.ts` (5), unit tests 919 of 919, the full
+  Playwright suite (306 of 306, F04 `test.fail()` aside) and screenshots of the dataset Home in light and dark at 1440 x 900
+  (page does not scroll). Observed once and not reproduced in nine reruns: `keyboard.spec.ts` "the skip link is the first
+  stop" failed on a cold start. Not checked by eye: the new rows at phone width, and the dataset Home with the assistant
+  collapsed.
+- [x] The Runs page summary is one row of tiles the size of the filter tiles above it (48 px tall): the four counts
+  and a runs-per-day strip of stacked bars (done, needs attention, in progress), replacing the strip over a chart
+  (`components/pages/runs/runs-summary-row.tsx`; the counts and the chart's numbers are also text). Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/large-runs.spec.ts` and `e2e/a11y.spec.ts` (30 of 30; only these were run for this
+  change) and by screenshots in light and dark at 1440 x 900. Not checked by eye at phone width.
+- [x] A tab bar with a single tab is not drawn (2026-12-06): the Runs page showed an "All runs 28" bar that only repeated
+  the count above it; `TabbedView` now renders a lone tab's content without the bar or a tab panel. Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/compare-runs.spec.ts`, `e2e/large-runs.spec.ts`, `e2e/a11y.spec.ts`,
+  `e2e/keyboard.spec.ts` and `e2e/responsive.spec.ts` (50 of 50, F04 `test.fail()` aside).
+- [ ] Known limit, found 2026-12-06: the one-screen layout (`fit:`, pages do not scroll, only tables do) needs a window of at
+  least 1280 x 760 px (`app/design-system.css`). In a smaller window every page stacks and the page scrolls. Lowering the
+  threshold to 1024 x 640 was tried and reverted: the layouts that use `xl:` columns (the run detail, the enterprise page,
+  Health, Runs) overlap or squeeze below 1280 px, so a smaller window needs those pages reworked first.
+- [x] The enterprise Home has the research Overview's campus layout, and every enterprise page has the Investigation
+  Assistant (2026-12-06). Home: the title block, then the 3D campus with three callouts over it (run outcomes, failure
+  share, queue share; the lower two give way on a window shorter than 800 / 896 px) and a "Run evidence" panel
+  overlapping its foot (runs per model or steps by type, how runs ended, where step time goes), with the detail panels
+  below inside the page's own column. The assistant sits in the shared frame (`components/shell/member-assistant.tsx`),
+  so every member page has it and it keeps its state between pages: open on Home from 1440 px, a slim tab on other
+  pages and in a narrower window, and an opened or closed choice holds. The admin's dataset Home is as it was (I
+  restyled it by mistake first, then restored it). **Access change:** `/api/assistant` was admin-only because its tools
+  read the research dataset and saved history; it is now open to any signed-in session, and the server (never the
+  request) picks the scope from the session role. A member's scope has two tools only (`search_runs`, `get_run`),
+  reads only the live runs the worker returns for their own enterprise (`enterpriseSources`), never the dataset, import
+  map or saved history, and uses an enterprise system prompt; a member's chat is told to ask their administrator rather
+  than which server settings to change. Verified by new unit tests in `tests/assistant.test.ts` (sources that throw if
+  the dataset or saved history is read, platform arguments and tools refused for a member, a short run id resolves
+  only against their own runs, the endpoint receives the enterprise prompt and two tools) and an updated
+  `tests/guard-coverage.test.ts` (the route must stay session-guarded and take its scope from the role), the new
+  `e2e/member-assistant.spec.ts` (present on every page, open on Home and a tab elsewhere, choice persists, no operator
+  text for a member, route answers a member and 401s a signed-out visitor, admin pages unchanged), `e2e/home-live.spec.ts`
+  and the enterprise Home layout checks at 1280 and 390 px; unit tests 920 of 920. **Not verified:** the member assistant
+  against a real model endpoint (only a fake one; the demo has none configured, so the chat box is off), the pages with
+  the assistant open at widths below 1440 px, and the full Playwright suite after this change (only the specs above were
+  run).
+- [x] The local demo seeds its data again whenever its worker restarts (`e2e/demo-api.sh`, run under the restart loop;
+  the restart loop now logs each exit status), so the demo no longer shows an empty enterprise after a restart.
+- [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
+  (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
+  running it no longer takes over the demo's 3198 and 8198.
+- [ ] Not built yet: the Live feed page, Analysis and Compare charts, and a Members page (needs a worker route
+  that lists the caller's own enterprise's members).
+- [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
+  fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
+- [ ] Still open: CI and review of the Overview work, now on main as #144.

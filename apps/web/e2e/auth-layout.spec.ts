@@ -133,7 +133,7 @@ test("member SDK tab fits, ready and with a damaged package", async ({
 test("admin pages fit, with the invite link notice open", async ({ page }) => {
   await signInAsAdmin(page);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform admin" }),
+    page.getByRole("heading", { level: 1, name: "Enterprises" }),
   ).toBeVisible();
   await expectFits(page, "admin enterprises");
 
@@ -155,6 +155,14 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Audit log" }),
   ).toBeVisible();
   await expectFits(page, "admin audit");
+
+  // The scripted worker of these tests has no policy API, so Controls reads as unavailable.
+  await page.goto("/controls");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Controls" }),
+  ).toBeVisible();
+  await expect(page.getByText("Policy could not be read")).toBeVisible();
+  await expectFits(page, "admin controls, policy unavailable");
 });
 
 test("the admin analyses fit and pass the accessibility scan in every tab", async ({
@@ -163,9 +171,20 @@ test("the admin analyses fit and pass the accessibility scan in every tab", asyn
   await signInAsAdmin(page);
   await page.goto("/admin/overview");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+    page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   await expectFits(page, "admin overview");
+  for (const [path, heading] of [
+    ["/admin/users", "Users"],
+    ["/admin/keys", "SDK keys"],
+    ["/admin/enterprises/new", "New enterprise"],
+  ] as const) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("heading", { level: 1, name: heading }),
+    ).toBeVisible();
+    await expectFits(page, `admin ${heading}`);
+  }
   const views = [
     ["/admin/health", ["status", "journey", "activity", "rules"]],
     ["/admin/load", ["time", "senders", "storage"]],
@@ -173,7 +192,9 @@ test("the admin analyses fit and pass the accessibility scan in every tab", asyn
   for (const [path, tabs] of views)
     for (const tab of tabs) {
       await page.goto(`${path}?view=${tab}`);
-      await expect(page.locator('[data-slot="analysis-answer"]')).toBeVisible();
+      await expect(
+        page.locator('[data-slot="analysis-answer"]').first(),
+      ).toBeVisible();
       await expectFits(page, `${path} ${tab}`);
     }
 });

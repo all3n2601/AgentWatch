@@ -1,5 +1,16 @@
 import * as React from "react";
+import {
+  CalendarDays,
+  Database,
+  FileText,
+  Gauge,
+  HardDrive,
+  Package,
+  TrendingUp,
+  type LucideIcon,
+} from "lucide-react";
 import { GlassPanel, PanelHeader } from "@/components/ui/glass-panel";
+import { InfoTip } from "@/components/ui/info-tip";
 import { cn } from "@/lib/utils";
 
 // Building blocks shared by the Customer health and Server load pages: every view leads with
@@ -10,7 +21,7 @@ export function Answer({ children }: { children: React.ReactNode }) {
   return (
     <p
       data-slot="analysis-answer"
-      className="max-w-prose text-base leading-snug font-semibold text-ink sm:text-lg"
+      className="max-w-prose text-base leading-snug font-semibold text-ink fit:max-w-none fit:text-sm"
     >
       {children}
     </p>
@@ -34,6 +45,8 @@ export function AnalysisPanel({
   answer,
   howToRead,
   actions,
+  fill = false,
+  quietAnswer = false,
   className,
   children,
 }: {
@@ -44,32 +57,98 @@ export function AnalysisPanel({
   answer?: React.ReactNode;
   howToRead?: React.ReactNode;
   actions?: React.ReactNode;
+  /**
+   * On a screen that fits the page to the window, stretch to the height of the cell and let the
+   * body scroll inside the panel instead of the page scrolling.
+   */
+  fill?: boolean;
+  /** Keep the answer for screen readers only; the chart and the page's tiles say it visually. */
+  quietAnswer?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
   const titleId = `${id}-title`;
+  // A panel that fills the window keeps its title and answer, and moves the explanation behind
+  // an "i" beside the title: it is still read by screen readers, just not taking up the room.
+  const explained = fill && (description || howToRead);
   return (
     <GlassPanel
       as="section"
       aria-labelledby={titleId}
-      className={cn("min-w-0", className)}
+      className={cn(
+        "min-w-0",
+        fill && "fit:flex fit:h-full fit:min-h-0 fit:flex-col",
+        className,
+      )}
     >
       <PanelHeader
+        compact
         title={title}
         titleId={titleId}
-        description={description}
-        actions={actions}
+        description={explained ? undefined : description}
+        actions={
+          <>
+            {actions}
+            {explained && (
+              <InfoTip label={`About ${title}`}>
+                {description && <span className="block">{description}</span>}
+                {howToRead && (
+                  <span className="mt-1 block">
+                    <strong className="font-semibold">How to read this:</strong>{" "}
+                    {howToRead}
+                  </span>
+                )}
+              </InfoTip>
+            )}
+          </>
+        }
+        className="fit:shrink-0"
       />
+      {explained && (
+        <p className="sr-only">
+          {description} {howToRead}
+        </p>
+      )}
       {answer && (
-        <p className="mb-3 max-w-prose text-sm font-medium text-ink">
+        <p
+          className={
+            quietAnswer
+              ? "sr-only"
+              : "mb-3 max-w-prose text-sm font-medium text-ink fit:shrink-0"
+          }
+        >
           {answer}
         </p>
       )}
-      {children}
-      {howToRead && <HowToRead>{howToRead}</HowToRead>}
+      {fill ? (
+        <div
+          role="group"
+          aria-labelledby={titleId}
+          tabIndex={0}
+          className="rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40 fit:min-h-0 fit:flex-1 fit:overflow-auto"
+        >
+          {children}
+        </div>
+      ) : (
+        <>
+          {children}
+          {howToRead && <HowToRead>{howToRead}</HowToRead>}
+        </>
+      )}
     </GlassPanel>
   );
 }
+
+/** The icon for a headline figure, by its id; a figure with no icon here shows none. */
+const FIGURE_ICONS: Record<string, LucideIcon> = {
+  reports: FileText,
+  samples: Gauge,
+  batches: Package,
+  days: CalendarDays,
+  payload: HardDrive,
+  disk: Database,
+  pace: TrendingUp,
+};
 
 export type Figure = {
   id: string;
@@ -83,36 +162,54 @@ export type Figure = {
 export function FigureGrid({
   figures,
   label,
+  className,
 }: {
   figures: readonly Figure[];
   label: string;
+  className?: string;
 }) {
   return (
     <ul
       aria-label={label}
-      className="grid grid-cols-1 gap-2 min-[30rem]:grid-cols-2 lg:grid-cols-4"
+      className={cn(
+        "grid grid-cols-1 gap-2 min-[30rem]:grid-cols-2 lg:grid-cols-4",
+        className,
+      )}
     >
-      {figures.map((figure) => (
-        <li
-          key={figure.id}
-          className={cn(
-            "glass-inset rounded-xl px-3 py-2",
-            figure.estimate && "border border-dashed border-line",
-          )}
-        >
-          <p className="text-xl font-semibold tracking-tight text-ink tabular-nums">
-            {figure.value}
-          </p>
-          <p className="text-[13px] leading-snug text-ink-muted">
-            {figure.label}
-            {figure.estimate && (
-              <span className="ml-1 rounded-full bg-bar-track px-1.5 text-[11px] font-medium text-ink">
-                estimate
+      {figures.map((figure) => {
+        const Icon = FIGURE_ICONS[figure.id];
+        return (
+          <li
+            key={figure.id}
+            className={cn(
+              "glass-inset flex items-center gap-2.5 rounded-xl px-3 py-2 fit:py-1.5",
+              figure.estimate && "border border-dashed border-line",
+            )}
+          >
+            {Icon && (
+              <span
+                aria-hidden
+                className="glass-raised grid size-8 shrink-0 place-items-center rounded-lg text-brand-ink"
+              >
+                <Icon className="size-4" />
               </span>
             )}
-          </p>
-        </li>
-      ))}
+            <div className="min-w-0">
+              <p className="text-xl font-semibold tracking-tight text-ink tabular-nums">
+                {figure.value}
+              </p>
+              <p className="text-[13px] leading-snug text-ink-muted">
+                {figure.label}
+                {figure.estimate && (
+                  <span className="ml-1 rounded-full bg-bar-track px-1.5 text-[11px] font-medium text-ink">
+                    estimate
+                  </span>
+                )}
+              </p>
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }

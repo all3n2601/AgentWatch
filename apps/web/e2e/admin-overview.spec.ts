@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsAdmin } from "./auth-helpers";
+import { signInAsAdmin, mainNavigation } from "./auth-helpers";
 import { resetAuthFixture, setAnalysisMode } from "./identity-control";
 
 // The platform-admin Overview against the scripted worker (e2e/fixture-identity.ts) with web auth
@@ -7,34 +7,31 @@ import { resetAuthFixture, setAnalysisMode } from "./identity-control";
 
 test.beforeEach(async ({ request }) => resetAuthFixture(request));
 
-test("an admin opens the overview from the sub-navigation and follows an enterprise that needs attention", async ({
+test("an admin opens the overview from the sidebar and follows an enterprise that needs attention", async ({
   page,
 }) => {
   await signInAsAdmin(page);
   await page.goto("/admin");
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
-    .getByRole("link", { name: "Overview" })
-    .click();
+  await mainNavigation(page).getByRole("link", { name: "Overview" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+    page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   await expect(
-    page
-      .getByRole("navigation", { name: "Admin sections" })
-      .getByRole("link", { name: "Overview" }),
+    mainNavigation(page).getByRole("link", { name: "Overview" }),
   ).toHaveAttribute("aria-current", "page");
 
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention).toContainText("Birch Labs");
   await expect(attention).toContainText("Stuck before first run");
   await expect(attention).toContainText("Cedar Works");
-  await attention.getByRole("link", { name: "Birch Labs" }).click();
+  await attention
+    .getByRole("link", { name: "Open enterprise Birch Labs" })
+    .click();
   await expect(page).toHaveURL(/\/admin\/enterprises\//);
 });
 
-test("the weekly chart has a table that carries every value and the unassigned runs stay separate", async ({
+test("the weekly chart has a table that carries every value and no unassigned card is shown", async ({
   page,
 }) => {
   await signInAsAdmin(page);
@@ -44,17 +41,58 @@ test("the weekly chart has a table that carries every value and the unassigned r
     name: "Runs per week by enterprise",
     exact: true,
   });
+  await weekly.getByText("Show the numbers").click();
   await expect(weekly.getByRole("table")).toBeVisible();
   await expect(weekly).toContainText("Week ending");
   await expect(weekly).toContainText("Cedar Works");
 
-  const unassigned = page.getByRole("region", { name: "Unassigned history" });
-  await expect(unassigned).toContainText("Unassigned");
-  await expect(unassigned.getByRole("link")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Share of runs" }),
+  ).toContainText("Cedar Works");
+
+  await expect(
+    page.getByRole("region", { name: "Unassigned history" }),
+  ).toHaveCount(0);
 
   await expect(
     page.getByRole("region", { name: "Recent admin activity" }),
   ).toBeVisible();
+});
+
+test("the weekly, activity and outcome charts are drawn, and their numbers are in tables", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/overview");
+
+  for (const name of [
+    "Runs per week by enterprise",
+    "Activity by enterprise",
+    "How runs ended",
+  ]) {
+    const region = page.getByRole("region", { name, exact: true });
+    const chart = region.getByRole("img").first();
+    await expect(chart).toHaveAttribute("data-chart-ready", "true");
+    await expect(chart.locator("svg")).toBeVisible();
+  }
+
+  const activity = page.getByRole("region", {
+    name: "Activity by enterprise",
+    exact: true,
+  });
+  await activity.getByText("Show the numbers").click();
+  // Cedar Works runs 21, 18, 25, 22 and 20 over the five weeks.
+  await expect(
+    activity.getByRole("row", { name: /Cedar Works/ }),
+  ).toContainText("106");
+
+  const outcomes = page.getByRole("region", {
+    name: "How runs ended",
+    exact: true,
+  });
+  await expect(outcomes).toContainText("of the runs that ended failed");
+  await outcomes.getByText("Show the numbers").click();
+  await expect(outcomes.getByRole("table")).toContainText("Failed share");
 });
 
 test("an empty platform shows empty states, not zeros or errors", async ({
@@ -80,7 +118,7 @@ test("when the analysis cannot be read, the overview says so and still loads the
   await signInAsAdmin(page);
   await page.goto("/admin/overview");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Platform overview" }),
+    page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention.getByRole("status")).toContainText(

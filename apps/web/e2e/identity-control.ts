@@ -23,7 +23,10 @@ import type { AnalysisMode } from "./fixture-identity";
 
 export { SEEDED_ADMIN, SEEDED_ENTERPRISE } from "./fixture-identity";
 
-const CONTROL_URL = `http://127.0.0.1:${AUTH_FIXTURE_API_PORT}/__control`;
+// The local demo (e2e/demo.sh) seeds its own fixture worker, which is not the tests' one.
+const CONTROL_URL =
+  process.env.E2E_IDENTITY_CONTROL_URL ??
+  `http://127.0.0.1:${AUTH_FIXTURE_API_PORT}/__control`;
 
 const inviteSchema = z.object({
   token: z.string(),
@@ -202,6 +205,13 @@ export async function registerHomeRun(
 export async function takeAuthLiveListDown(request: APIRequestContext) {
   const response = await request.post(`${CONTROL_URL}/live-list-down`);
   if (!response.ok()) throw new Error("Taking the live run list down failed");
+}
+
+/** Makes the worker's `/readyz` answer 503 until the next reset (its database is unreachable). */
+export async function takeAuthDatabaseDown(request: APIRequestContext) {
+  const response = await request.post(`${CONTROL_URL}/database-down`);
+  if (!response.ok())
+    throw new Error("Taking the worker's database down failed");
 }
 
 /** Makes only the all-time run state counts answer 503; the run list keeps working. */

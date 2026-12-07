@@ -7,7 +7,7 @@ passwords or hashes. Callers map the error classes to HTTP statuses.
 
 import hashlib
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -24,6 +24,7 @@ from agentwatch_worker.credentials import (
     verify_password,
     visible_prefix,
 )
+from agentwatch_worker.enterprise_profile import PROFILE_SCHEMA_VERSION
 from agentwatch_worker.identity_limits import (
     INVITE_SECONDS,
     KEY_USED_UPDATE_SECONDS,
@@ -183,7 +184,17 @@ class IdentityStore:
             ),
         )
 
-    def create_enterprise(self, actor: UUID | None, name: str, slug: str) -> dict[str, Any]:
+    def create_enterprise(
+        self,
+        actor: UUID | None,
+        name: str,
+        slug: str,
+        profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create an enterprise, and its declared profile in the same transaction when given.
+
+        A profile that cannot be stored creates nothing: the enterprise row rolls back with it.
+        """
         if not name.strip() or len(name) > MAX_NAME_LENGTH:
             raise ValueError("enterprise name must be 1 to 200 characters")
         if not SLUG_PATTERN.fullmatch(slug):
@@ -204,10 +215,105 @@ class IdentityStore:
                 actor=actor,
                 enterprise_id=enterprise_id,
                 target=str(enterprise_id),
-                detail={"slug": slug, "name": name},
+                detail={"slug": slug, "name": name, "with_profile": profile is not None},
             )
+            if profile is not None:
+                conn.execute(
+                    "INSERT INTO enterprise_profiles(enterprise_id, schema_version, profile, "
+                    "updated_by) VALUES (%s,%s,%s,%s)",
+                    (enterprise_id, PROFILE_SCHEMA_VERSION, Jsonb(profile), actor),
+                )
         assert row is not None
         return row
+
+    def get_enterprise_profile(self, enterprise_id: UUID) -> dict[str, Any]:
+        """The declared profile, or `profile: None` for an enterprise that has none yet."""
+        with self.store.connect() as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM enterprises WHERE enterprise_id=%s", (enterprise_id,)
+                ).fetchone()
+                is None
+            ):
+                raise NotFoundError("Enterprise not found")
+            row = conn.execute(
+                "SELECT schema_version, profile, updated_at FROM enterprise_profiles "
+                "WHERE enterprise_id=%s",
+                (enterprise_id,),
+            ).fetchone()
+        return {
+            "enterprise_id": enterprise_id,
+            "schema_version": None if row is None else row["schema_version"],
+            "profile": None if row is None else row["profile"],
+            "updated_at": None if row is None else row["updated_at"],
+        }
+
+    def put_enterprise_profile(
+        self,
+        actor: UUID | None,
+        enterprise_id: UUID,
+        profile: dict[str, Any],
+        expected_updated_at: datetime | None,
+    ) -> dict[str, Any]:
+        """Create or replace the profile; a stale `expected_updated_at` is refused, not merged.
+
+        `None` means the caller read no profile, so it may only create one. The audit event
+        names the sections that changed, never their contents.
+        """
+        with self.store.connect() as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM enterprises WHERE enterprise_id=%s FOR UPDATE",
+                    (enterprise_id,),
+                ).fetchone()
+                is None
+            ):
+                raise NotFoundError("Enterprise not found")
+            current = conn.execute(
+                "SELECT profile, updated_at FROM enterprise_profiles "
+                "WHERE enterprise_id=%s FOR UPDATE",
+                (enterprise_id,),
+            ).fetchone()
+            if current is None:
+                if expected_updated_at is not None:
+                    raise ConflictIdentityError("The profile changed since it was read")
+                row = conn.execute(
+                    "INSERT INTO enterprise_profiles(enterprise_id, schema_version, profile, "
+                    "updated_by) VALUES (%s,%s,%s,%s) RETURNING schema_version, profile, updated_at",
+                    (enterprise_id, PROFILE_SCHEMA_VERSION, Jsonb(profile), actor),
+                ).fetchone()
+                action, sections = "enterprise.profile_created", sorted(profile)
+            else:
+                if expected_updated_at != current["updated_at"]:
+                    raise ConflictIdentityError("The profile changed since it was read")
+                row = conn.execute(
+                    "UPDATE enterprise_profiles SET schema_version=%s, profile=%s, "
+                    "updated_at=now(), updated_by=%s WHERE enterprise_id=%s "
+                    "RETURNING schema_version, profile, updated_at",
+                    (PROFILE_SCHEMA_VERSION, Jsonb(profile), actor, enterprise_id),
+                ).fetchone()
+                action = "enterprise.profile_updated"
+                before = current["profile"]
+                sections = sorted(
+                    key
+                    for key in profile.keys() | before.keys()
+                    if profile.get(key) != before.get(key)
+                )
+            self.record(
+                conn,
+                action,
+                actor=actor,
+                enterprise_id=enterprise_id,
+                target=str(enterprise_id),
+                detail={"sections": sections},
+            )
+        assert row is not None
+        return {
+            "enterprise_id": enterprise_id,
+            "schema_version": row["schema_version"],
+            "profile": row["profile"],
+            "updated_at": row["updated_at"],
+        }
 
     def set_enterprise_status(
         self, actor: UUID | None, enterprise_id: UUID, status: str
@@ -257,7 +363,16 @@ class IdentityStore:
                 "(SELECT count(*) FROM users u WHERE u.enterprise_id = e.enterprise_id) "
                 "AS user_count, "
                 "(SELECT count(*) FROM api_keys k WHERE k.enterprise_id = e.enterprise_id "
-                "AND k.revoked_at IS NULL) AS active_key_count "
+                "AND k.revoked_at IS NULL) AS active_key_count, "
+                # Declared, not measured: null when the enterprise has no declared cluster.
+                "(SELECT sum((c->>'node_count')::bigint * (c->>'gpus_per_node')::bigint) "
+                "FROM enterprise_profiles p, jsonb_array_elements("
+                "coalesce(p.profile->'infrastructure'->'clusters', '[]'::jsonb)) c "
+                "WHERE p.enterprise_id = e.enterprise_id) AS declared_gpu_count, "
+                "(SELECT sum((c->>'node_count')::bigint) "
+                "FROM enterprise_profiles p, jsonb_array_elements("
+                "coalesce(p.profile->'infrastructure'->'clusters', '[]'::jsonb)) c "
+                "WHERE p.enterprise_id = e.enterprise_id) AS declared_node_count "
                 "FROM enterprises e ORDER BY e.created_at, e.enterprise_id"
             ).fetchall()
 

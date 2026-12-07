@@ -31,9 +31,9 @@ export async function EnterpriseRunsSection({
       />
     );
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3 fit:h-full fit:min-h-0">
       <RecentRuns runs={runs} />
-      <Button asChild variant="glass" size="pill">
+      <Button asChild variant="glass" size="pill" className="fit:shrink-0">
         <Link href={routes.runs({ enterprise: enterpriseId })}>
           {hasMore
             ? "View all of this enterprise's runs"

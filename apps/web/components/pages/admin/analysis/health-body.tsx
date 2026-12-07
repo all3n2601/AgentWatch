@@ -1,9 +1,16 @@
+import { Activity, CircleHelp, HeartPulse, Route } from "lucide-react";
 import { TabbedView } from "@/components/shell/tabbed-view";
 import { EmptyState } from "@/components/widgets/state-views";
 import type { CustomerHealth } from "@/lib/admin-analysis-schema";
 import { formatCount } from "@/lib/analysis-format";
 import { healthView } from "@/lib/customer-health-view";
 import { Answer } from "./analysis-parts";
+import { FillColumns, FillStack } from "./fill-layout";
+import {
+  RecordingPerWeekPanel,
+  StatusMixPanel,
+  TimeToFirstRunPanel,
+} from "./health-charts";
 import {
   ActivityTable,
   JourneyViews,
@@ -29,6 +36,8 @@ export function HealthBody({
     );
   return (
     <TabbedView
+      compact
+      fill
       label="Customer health views"
       initialTab={initialTab}
       header={<Answer>{view.answer}</Answer>}
@@ -36,23 +45,39 @@ export function HealthBody({
         {
           id: "status",
           label: "Who needs help",
+          icon: <HeartPulse aria-hidden />,
           badge: formatCount(view.counts.help),
-          content: <StatusTable view={view} />,
+          content: (
+            <FillColumns sidebar={<StatusMixPanel counts={view.counts} fill />}>
+              <StatusTable view={view} fill />
+            </FillColumns>
+          ),
         },
         {
           id: "journey",
           label: "Journeys",
-          content: <JourneyViews view={view} />,
+          icon: <Route aria-hidden />,
+          content: (
+            <FillStack top={<TimeToFirstRunPanel health={health} />}>
+              <JourneyViews view={view} fill />
+            </FillStack>
+          ),
         },
         {
           id: "activity",
           label: "Activity",
-          content: <ActivityTable view={view} />,
+          icon: <Activity aria-hidden />,
+          content: (
+            <FillStack top={<RecordingPerWeekPanel health={health} />}>
+              <ActivityTable view={view} fill />
+            </FillStack>
+          ),
         },
         {
           id: "rules",
           label: "Why this status?",
-          content: <RulesList view={view} />,
+          icon: <CircleHelp aria-hidden />,
+          content: <RulesList view={view} fill />,
         },
       ]}
     />

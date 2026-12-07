@@ -15,6 +15,7 @@ import type {
 import {
   ATTENTION_LIMIT,
   CHART_SERIES_LIMIT,
+  GRID_ROW_LIMIT,
   overviewView,
 } from "../lib/admin-overview-view";
 
@@ -65,6 +66,18 @@ test("runs this and last week are summed over enterprises, with the change again
   assert.equal(summary.enterpriseCount, 2);
 });
 
+test("enterprises recording this week are counted, and the weekly totals read oldest first", () => {
+  const { summary } = overviewView(
+    platform([
+      withRuns(1, "Alpha", [3, 1, 0, 0, 5]),
+      withRuns(2, "Beta", [0, 2, 4, 0, 0]),
+      withRuns(3, "Gamma", [7, 0, 0, 1, 0]),
+    ]),
+  );
+  assert.equal(summary.recordingThisWeek, 2);
+  assert.deepEqual(summary.weeklyTotals, [5, 1, 4, 3, 10]);
+});
+
 test("a last week with no run has no baseline, not a 0% or infinite change", () => {
   const { summary } = overviewView(platform([withRuns(1, "Alpha", [7, 0])]));
   assert.equal(summary.runsThisWeek, 7);
@@ -86,9 +99,7 @@ test("unassigned runs stay out of every enterprise total", () => {
   );
   assert.equal(view.summary.runsThisWeek, 3);
   assert.equal(view.summary.runsLastWeek, 2);
-  assert.equal(view.summary.unassignedRunsThisWeek, 90);
   assert.equal(view.weekly.totalRuns, 6);
-  assert.deepEqual(view.unassigned, { totalRuns: 500, runsThisWeek: 90 });
 });
 
 test("tones, suspended, people and invites come from the worker's judgement and counts", () => {
@@ -247,7 +258,6 @@ test("an empty platform has zero counts, no attention and no series", () => {
   assert.deepEqual(view.attention, []);
   assert.deepEqual(view.weekly.series, []);
   assert.equal(view.weekly.weekLabels.length, 5);
-  assert.deepEqual(view.unassigned, { totalRuns: 0, runsThisWeek: 0 });
 });
 
 test("the scripted five-company platform keeps asOf and its worker-judged counts", () => {
@@ -259,4 +269,46 @@ test("the scripted five-company platform keeps asOf and its worker-judged counts
     view.attention.map((item) => item.tone),
     ["help", "help", "watch", "watch"],
   );
+});
+
+test("the activity grid lists the busiest enterprises first, oldest week first, and counts those it leaves out", () => {
+  const rows = Array.from({ length: GRID_ROW_LIMIT + 2 }, (_, index) =>
+    withRuns(index + 1, `Company ${String(index).padStart(2, "0")}`, [
+      index,
+      0,
+      0,
+      0,
+      1,
+    ]),
+  );
+  const view = overviewView(platform(rows));
+  assert.equal(view.grid.rows.length, GRID_ROW_LIMIT);
+  assert.equal(view.grid.hiddenCount, 2);
+  assert.equal(view.grid.rows[0].name, `Company ${GRID_ROW_LIMIT + 1}`);
+  // The worker sends the newest week first; the grid reads oldest first.
+  assert.equal(view.grid.rows[0].weeks[0].runs, 1);
+  assert.equal(view.grid.rows[0].weeks[4].runs, GRID_ROW_LIMIT + 1);
+  assert.equal(view.grid.weekLabels.length, 5);
+});
+
+test("run outcomes sum finished and failed per week and keep the rest as not finished", () => {
+  const first = withRuns(1, "One", [10, 0, 0, 0, 0], {
+    activity: healthActivity({
+      weeks: [
+        { runs: 10, finished: 6, failed: 3 },
+        weekOf(0),
+        weekOf(0),
+        weekOf(0),
+        weekOf(0),
+      ],
+      total_runs: 10,
+    }),
+  });
+  const second = withRuns(2, "Two", [5, 0, 0, 0, 0]);
+  const { outcomes } = overviewView(platform([first, second]));
+  assert.equal(outcomes.finished[4], 11);
+  assert.equal(outcomes.failed[4], 3);
+  assert.equal(outcomes.notFinished[4], 1);
+  assert.equal(outcomes.totalRuns, 15);
+  assert.deepEqual(outcomes.finished.slice(0, 4), [0, 0, 0, 0]);
 });

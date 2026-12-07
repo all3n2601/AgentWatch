@@ -88,3 +88,23 @@ export async function signOut(page: Page, email: string) {
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
 }
+
+/**
+ * Creates an enterprise through the new-enterprise flow with only a name and slug, leaving every
+ * other chapter empty, and opens its page from the confirmation. Returns the enterprise's id.
+ */
+export async function createEnterpriseViaFlow(
+  page: Page,
+  name: string,
+  slug: string,
+): Promise<string> {
+  await page.goto("/admin/enterprises/new");
+  await page.getByLabel("Enterprise name").fill(name);
+  await page.getByLabel("Slug", { exact: true }).fill(slug);
+  for (let chapter = 0; chapter < 5; chapter += 1)
+    await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Create enterprise" }).click();
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  await page.waitForURL(/\/admin\/enterprises\/[0-9a-f-]{36}$/);
+  return /([0-9a-f-]{36})$/.exec(page.url())![1];
+}

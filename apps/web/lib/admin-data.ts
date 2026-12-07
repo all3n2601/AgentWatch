@@ -9,6 +9,7 @@ import type {
   KeyOut,
   Role,
 } from "./identity-api";
+import type { EnterpriseProfile, ProfileTotals } from "./enterprise-profile";
 import type { LiveApi } from "./live-api";
 import { MAX_LIVE_CURSOR } from "./live-api-schema";
 import { toKeyRows, type KeyRow } from "./own-keys";
@@ -58,6 +59,9 @@ export type EnterpriseRow = {
   lastRunAt: string | null;
   userCount: number;
   activeKeyCount: number;
+  /** Declared in the enterprise profile, never measured; null when no cluster is declared. */
+  declaredGpuCount: number | null;
+  declaredNodeCount: number | null;
 };
 
 function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
@@ -71,6 +75,8 @@ function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
     lastRunAt: summary.last_run_at,
     userCount: summary.user_count,
     activeKeyCount: summary.active_key_count,
+    declaredGpuCount: summary.declared_gpu_count,
+    declaredNodeCount: summary.declared_node_count,
   };
 }
 
@@ -180,6 +186,29 @@ export async function loadEnterpriseKeysWith(
   const result = await identity.listEnterpriseKeys(enterpriseId);
   if (!result.ok) return unavailable("SDK keys", result);
   return { status: "ok", data: toKeyRows(result.data.keys) };
+}
+
+/** An enterprise's declared profile and the sums of its declared clusters; null when none. */
+export type EnterpriseProfileData = {
+  profile: EnterpriseProfile;
+  totals: ProfileTotals;
+  updatedAt: string;
+} | null;
+
+export async function loadEnterpriseProfileWith(
+  identity: Pick<IdentityApi, "getEnterpriseProfile">,
+  enterpriseId: string,
+): Promise<Loaded<EnterpriseProfileData>> {
+  const result = await identity.getEnterpriseProfile(enterpriseId);
+  if (!result.ok) return unavailable("The enterprise profile", result);
+  const { profile, totals, updated_at: updatedAt } = result.data;
+  return {
+    status: "ok",
+    data:
+      profile === null || totals === null || updatedAt === null
+        ? null
+        : { profile, totals, updatedAt },
+  };
 }
 
 export type RecentRunRow = {

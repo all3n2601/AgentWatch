@@ -24,7 +24,8 @@ const VIEWPORT_SPECS = /(responsive|a11y)\.spec\.ts$/;
  * Sign-in and admin specs. They need web auth `required`, so they run against their own fixture
  * API and web server (below) and the specs above, which run with web auth off, ignore them.
  */
-const AUTH_SPECS = /\/(auth|admin|admin-analysis|admin-overview|sdk|home-live|analysis)\.spec\.ts$/;
+const AUTH_SPECS =
+  /\/(auth|admin|admin-analysis|admin-overview|admin-enterprises|admin-enterprise-controls|member-assistant|admin-onboarding|admin-users|admin-keys|sdk|home-live|analysis)\.spec\.ts$/;
 /** Layout and accessibility of the sign-in, member and admin pages, at the audit viewports. */
 const AUTH_LAYOUT_SPECS = /\/auth-layout\.spec\.ts$/;
 /** The viewports the brief asks of the sign-in pages: 390, 768, 1280 and 200% zoom. */
@@ -54,7 +55,13 @@ export default defineConfig({
   retries: 0,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: webUrl, trace: "retain-on-failure" },
+  // Reduced motion keeps entrance animations out of the screenshots, accessibility scans and
+  // geometry checks, so a page is the same whenever the test looks at it.
+  use: {
+    baseURL: webUrl,
+    trace: "retain-on-failure",
+    reducedMotion: "reduce",
+  },
   projects: [
     {
       name: "chromium",

@@ -67,6 +67,8 @@ type PanelHeaderProps = Omit<React.ComponentProps<"div">, "title"> & {
   actions?: React.ReactNode;
   level?: HeadingLevel;
   titleId?: string;
+  /** A smaller title, for the dense platform-admin pages. */
+  compact?: boolean;
 };
 
 function PanelHeader({
@@ -76,6 +78,7 @@ function PanelHeader({
   actions,
   level: Heading = "h2",
   titleId,
+  compact = false,
   className,
   ...props
 }: PanelHeaderProps) {
@@ -97,7 +100,10 @@ function PanelHeader({
         <div className="min-w-0">
           <Heading
             id={titleId}
-            className="text-base leading-tight font-semibold tracking-tight text-ink sm:text-lg"
+            className={cn(
+              "leading-tight font-semibold tracking-tight text-ink",
+              compact ? "text-[15px]" : "text-base sm:text-lg",
+            )}
           >
             {title}
           </Heading>

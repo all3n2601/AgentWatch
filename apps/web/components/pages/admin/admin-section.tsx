@@ -16,7 +16,7 @@ export function AdminSection({
   return (
     <section aria-labelledby={headingId} className="space-y-3">
       <div>
-        <h2 id={headingId} className="text-lg font-semibold text-ink">
+        <h2 id={headingId} className="text-base font-semibold text-ink">
           {title}
         </h2>
         {description && (

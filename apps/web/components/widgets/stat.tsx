@@ -67,12 +67,15 @@ export function StatStrip({
   items,
   label,
   tone,
+  stacked = false,
   className,
 }: {
   items: readonly StatStripItem[];
   /** Accessible name for the group. */
   label: string;
   tone?: Tone;
+  /** One item above the next, for a strip that shares a row with a chart (see `ListTopRow`). */
+  stacked?: boolean;
   className?: string;
 }) {
   return (
@@ -87,11 +90,21 @@ export function StatStrip({
         className,
       )}
     >
-      <ul className="flex flex-wrap items-stretch">
+      <ul
+        className={cn(
+          "flex items-stretch",
+          stacked ? "h-full flex-col justify-around" : "flex-wrap",
+        )}
+      >
         {items.map((item) => (
           <li
             key={item.id}
-            className="flex min-w-[11rem] flex-1 items-center gap-3 px-4 py-3 sm:border-l sm:border-line sm:first:border-l-0"
+            className={cn(
+              "flex items-center gap-3 px-4 py-3",
+              stacked
+                ? "border-t border-line first:border-t-0"
+                : "min-w-[11rem] flex-1 sm:border-l sm:border-line sm:first:border-l-0",
+            )}
           >
             <item.icon
               className={cn(

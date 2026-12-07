@@ -30,8 +30,10 @@ export type OverviewSummary = {
   openInvites: number;
   /** Enterprises whose tone is "help". */
   needHelp: number;
-  /** Unassigned producers' runs this week; never added into the enterprise totals above. */
-  unassignedRunsThisWeek: number;
+  /** Enterprises that recorded at least one run this week. */
+  recordingThisWeek: number;
+  /** Runs per week summed over enterprises, oldest first. */
+  weeklyTotals: number[];
 };
 
 export type AttentionItem = {
@@ -64,13 +66,50 @@ export type WeeklyRuns = {
   totalRuns: number;
 };
 
+export type ActivityGridWeek = {
+  runs: number;
+  finished: number;
+  failed: number;
+};
+
+export type ActivityGridRow = {
+  id: string;
+  name: string;
+  /** Oldest week first, as the weekly chart reads. */
+  weeks: ActivityGridWeek[];
+  total: number;
+};
+
+/** Every enterprise's runs per week, busiest first, for the activity heatmap. */
+export type ActivityGrid = {
+  weekLabels: string[];
+  rows: ActivityGridRow[];
+  /** Enterprises left out because only the busiest `GRID_ROW_LIMIT` are drawn. */
+  hiddenCount: number;
+  totalRuns: number;
+};
+
+/** Run outcomes per week summed over enterprises, oldest first. */
+export type RunOutcomes = {
+  weekLabels: string[];
+  finished: number[];
+  failed: number[];
+  /** Started but neither finished nor failed (still running, or cancelled). */
+  notFinished: number[];
+  totalRuns: number;
+};
+
 export type OverviewView = {
   asOf: string;
   summary: OverviewSummary;
   attention: AttentionItem[];
   weekly: WeeklyRuns;
-  unassigned: { totalRuns: number; runsThisWeek: number };
+  grid: ActivityGrid;
+  outcomes: RunOutcomes;
 };
+
+/** Enterprises drawn in the activity heatmap at most. */
+export const GRID_ROW_LIMIT = 12;
 
 /** Id and name of the series that groups every enterprise outside the busiest ones. */
 const OTHER_SERIES = { id: "other", name: "Other" } as const;
@@ -81,6 +120,18 @@ const oldestFirst = (row: EnterpriseHealth) =>
 
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
+
+/** Runs per week summed over enterprises, oldest first. */
+function weekTotalsOf(health: CustomerHealth): number[] {
+  const weekCount = health.unassigned.activity.weeks.length;
+  return Array.from({ length: weekCount }, (_, index) =>
+    sum(
+      health.enterprises.map(
+        (row) => row.activity.weeks[weekCount - 1 - index].runs,
+      ),
+    ),
+  );
+}
 
 function summaryOf(
   health: CustomerHealth,
@@ -107,7 +158,10 @@ function summaryOf(
     activeUsers: sum(health.enterprises.map((row) => row.people.active)),
     openInvites: sum(health.enterprises.map((row) => row.invites.open)),
     needHelp: tones.help,
-    unassignedRunsThisWeek: health.unassigned.activity.weeks[0].runs,
+    recordingThisWeek: health.enterprises.filter(
+      (row) => row.activity.weeks[0].runs > 0,
+    ).length,
+    weeklyTotals: weekTotalsOf(health),
   };
 }
 
@@ -169,6 +223,69 @@ function weeklyOf(health: CustomerHealth): WeeklyRuns {
   };
 }
 
+const byBusiestThenName = (a: ActivityGridRow, b: ActivityGridRow) =>
+  b.total - a.total ||
+  a.name.localeCompare(b.name, "en", { sensitivity: "base" }) ||
+  a.id.localeCompare(b.id);
+
+function gridOf(health: CustomerHealth): ActivityGrid {
+  const rows = health.enterprises
+    .map((row): ActivityGridRow => {
+      const weeks = row.activity.weeks
+        .map((week) => ({
+          runs: week.runs,
+          finished: week.finished,
+          failed: week.failed,
+        }))
+        .reverse();
+      return {
+        id: row.enterprise_id,
+        name: row.name,
+        weeks,
+        total: sum(weeks.map((week) => week.runs)),
+      };
+    })
+    .sort(byBusiestThenName);
+  const weekCount =
+    rows[0]?.weeks.length ?? health.unassigned.activity.weeks.length;
+  return {
+    weekLabels: weekLabelsOf(
+      health.as_of,
+      health.thresholds.week_days,
+      weekCount,
+    ),
+    rows: rows.slice(0, GRID_ROW_LIMIT),
+    hiddenCount: Math.max(0, rows.length - GRID_ROW_LIMIT),
+    totalRuns: sum(rows.map((row) => row.total)),
+  };
+}
+
+function outcomesOf(health: CustomerHealth): RunOutcomes {
+  const weekCount = health.unassigned.activity.weeks.length;
+  const weekOf = (index: number) =>
+    health.enterprises.map((row) => row.activity.weeks[weekCount - 1 - index]);
+  const perWeek = (pick: (week: ActivityGridWeek) => number) =>
+    Array.from({ length: weekCount }, (_, index) =>
+      sum(weekOf(index).map(pick)),
+    );
+  const finished = perWeek((week) => week.finished);
+  const failed = perWeek((week) => week.failed);
+  const runs = perWeek((week) => week.runs);
+  return {
+    weekLabels: weekLabelsOf(
+      health.as_of,
+      health.thresholds.week_days,
+      weekCount,
+    ),
+    finished,
+    failed,
+    notFinished: runs.map((total, index) =>
+      Math.max(0, total - finished[index] - failed[index]),
+    ),
+    totalRuns: sum(runs),
+  };
+}
+
 export function overviewView(health: CustomerHealth): OverviewView {
   const view = healthView(health);
   // `healthView` already orders rows worst tone first, then by name, so the attention list
@@ -184,15 +301,12 @@ export function overviewView(health: CustomerHealth): OverviewView {
       status: row.status,
       why: row.advice.why,
     }));
-  const { activity } = health.unassigned;
   return {
     asOf: health.as_of,
     summary: summaryOf(health, view.counts),
     attention,
     weekly: weeklyOf(health),
-    unassigned: {
-      totalRuns: activity.total_runs,
-      runsThisWeek: activity.weeks[0].runs,
-    },
+    grid: gridOf(health),
+    outcomes: outcomesOf(health),
   };
 }

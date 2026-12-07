@@ -265,6 +265,103 @@ summary:focus-visible {
   }
 }
 
+/*
+ * Platform-admin pages are one step smaller than the rest of the app, like a dense admin tool:
+ * spacing, the type scale and the corner radii shrink together, so the sidebar, the top bar and
+ * the page all read at the same scale. Tailwind reads `--spacing` and `--text-*` wherever a
+ * utility is used, so setting them here, from the marker the admin layout renders, reaches the
+ * whole screen without touching a single component. Sizes written in pixels do not change.
+ */
+html:has([data-admin-page]) {
+  --spacing: 0.215rem;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.78rem;
+  --text-base: 0.84rem;
+  --text-lg: 0.95rem;
+  --text-xl: 1.05rem;
+  --text-2xl: 1.3rem;
+  --text-3xl: 1.55rem;
+  --text-4xl: 1.9rem;
+  --radius-panel: 14px;
+  --radius-inset: 10px;
+}
+
+/* Every page title and subtitle, admin or enterprise, is the same size: the compact header the
+   admin list pages use. This is the one place the rule lives, so a page that does not pass `compact`
+   still matches. The sizes are fixed rem values, not the type scale, because the admin scale
+   shrinks that and the enterprise pages must read at the same size. */
+[data-slot="page-title"] {
+  font-size: 1.3rem;
+}
+[data-slot="page-subtitle"] {
+  font-size: 0.78rem;
+}
+
+/* Cards on the platform-admin pages rise into place one after another. */
+@keyframes aw-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aw-rise {
+    animation: aw-rise 600ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+    animation-delay: var(--aw-rise-delay, 0ms);
+  }
+}
+
+/* A bar that grows from its left edge when it first appears. */
+@keyframes aw-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aw-grow {
+    transform-origin: left center;
+    animation: aw-grow 900ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+}
+
+/* The new-enterprise flow: a chapter slides in, and a finished chapter's check pops. */
+@keyframes aw-slide {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes aw-pop {
+  0% {
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aw-slide {
+    animation: aw-slide 380ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+  .aw-pop {
+    animation: aw-pop 420ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+}
+
 /* Dense variant for small panels. */
 .aw-dense th {
   padding: 6px 12px;
