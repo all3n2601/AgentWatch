@@ -82,11 +82,8 @@ export function WorkspaceFrame({
               <MemberAssistant enabled={memberAssistant.enabled} />
             </div>
           )}
-          <div
-            className={cn(
-              memberAssistant && "min-w-0 flex-1 fit:h-full fit:min-h-0",
-            )}
-          >
+          {/* Always fills the column's height: the page inside lays itself out to fit it. */}
+          <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">
             <PolicyAccessProvider
               canReadCurrentPolicy={role === "platform_admin"}
             >
