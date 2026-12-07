@@ -3787,6 +3787,16 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   under it) and by a 40-row check in the browser on Enterprises and Users (only the table scrolled);
   the same specs as above pass (96 of 96). Not checked in the browser: the SDK keys table with rows (the
   scripted demo has no keys) and the Cards view at this size.
+- [x] Controls (2026-12-06) has a status strip (status and Read again, model-request limit, test-job limit,
+  version), the limits form on the left, and the details and a scrolling version history on the right; on
+  a screen at least 1280 x 760 px the page does not scroll. Its subtitle now says it is a platform setting
+  for AgentWatch's own test runner, not an enterprise control. The local demo's scripted worker gained an
+  in-memory policy API (`e2e/fixture-policy.ts`, demo only, synthetic, resets on restart), so the page reads
+  instead of showing "Unavailable". Verified by the existing `e2e/concurrency-controls.spec.ts` and
+  `e2e/run-policy.spec.ts` (unchanged, passing), and by a new step in `e2e/auth-layout.spec.ts` that checks
+  the page fits and passes the accessibility scan at 390, 768, 1280 px and 200% zoom with the policy
+  unavailable. Not scanned for accessibility: the page with a policy read (checked by screenshot at 1440
+  x 900 and for sideways overflow at 390, 768 and 1280 px only).
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

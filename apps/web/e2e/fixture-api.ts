@@ -10,6 +10,7 @@ import {
   type SavedRun,
 } from "./fixture-control";
 import { createIdentityFixture } from "./fixture-identity";
+import { createPolicyFixture } from "./fixture-policy";
 import { emptyPathReport, emptySlowRunReport } from "./fixtures/analysis";
 
 // A scripted stand-in for the B01 live read API and the saved run history (/v1/runs), used only
@@ -228,6 +229,10 @@ function serveArtifact(
   res.end(`${lines.join("\n")}\n`);
 }
 
+// Only the local demo has a policy API; the tests script policy responses in the browser.
+const demoPolicy =
+  process.env.FIXTURE_DEV_SESSION === "1" ? createPolicyFixture() : null;
+
 async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = new URL(req.url ?? "/", "http://fixture");
   const parts = url.pathname.split("/").filter(Boolean);
@@ -375,6 +380,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     return saved
       ? send(res, 200, saved)
       : send(res, 404, { detail: "Run not found" });
+  }
+  if (demoPolicy && parts[1] === "policies") {
+    const method = req.method ?? "GET";
+    const reply = demoPolicy(
+      method,
+      parts,
+      url,
+      method === "POST" ? await bodyOf(req) : null,
+    );
+    if (reply) return send(res, reply.status, reply.body);
   }
   if (req.method === "GET" && parts.join("/") === "healthz")
     return send(res, 200, { status: "ok", service: "worker" });

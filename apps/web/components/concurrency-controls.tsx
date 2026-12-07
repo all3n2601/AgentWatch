@@ -3,7 +3,13 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldRow, GlassInput } from "@/components/ui/field-row";
+import {
+  BigFigure,
+  SummaryCell,
+  SummaryPanel,
+} from "@/components/pages/admin/list/summary-parts";
 import { InsetCard } from "@/components/ui/glass-panel";
+import { InfoTip } from "@/components/ui/info-tip";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AlertBanner } from "@/components/widgets/alert-banner";
@@ -374,270 +380,325 @@ export function ConcurrencyControls() {
   };
 
   const state = readState(loaded, inconsistent);
+  const activeService = active ? inferenceServiceId(active) : undefined;
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
-      <InsetCard className="min-w-0 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
+    <div className="space-y-3 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:gap-3 fit:space-y-0">
+      <div className="fit:shrink-0">
+        <SummaryPanel label="Active policy" columns={4} density="compact">
+          <SummaryCell title="Status" aside="coding-agent">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-semibold text-ink">
-                Active policy
-              </h3>
               <StatusBadge label={state.label} tone={state.tone} />
+              {/* aria-disabled, not disabled, while reading: disabling the focused button
+                  would drop keyboard focus to the page. */}
+              <Button
+                variant="glass"
+                size="pill"
+                disabled={pending}
+                aria-disabled={loaded === null}
+                className="aria-disabled:opacity-50"
+                onClick={() => {
+                  if (loaded === null) return;
+                  setLoaded(null);
+                  void load();
+                }}
+              >
+                <RefreshCw aria-hidden />
+                Read again
+              </Button>
             </div>
-            <p className="mt-1 text-sm text-ink-muted">
-              Target coding-agent · Scope: runner process · enforced by each
-              agent runner process for its own work, not globally
-            </p>
+          </SummaryCell>
+          <SummaryCell title="Model requests" aside="at once, per runner">
+            <BigFigure
+              value={
+                active
+                  ? String(active.limits.inference_requests ?? "No limit")
+                  : "–"
+              }
+              caption={
+                active
+                  ? serviceLabel(activeService ?? "Not recorded")
+                  : "not read"
+              }
+            />
+          </SummaryCell>
+          <SummaryCell title="Test jobs" aside="at once, per runner">
+            <BigFigure
+              value={
+                active ? String(active.limits.test_jobs ?? "No limit") : "–"
+              }
+              caption={active ? "agent runner" : "not read"}
+            />
+          </SummaryCell>
+          <SummaryCell title="Version" aside="newest is active">
+            <BigFigure
+              value={active ? `v${active.version}` : "–"}
+              caption={
+                active
+                  ? active.created_at
+                    ? `saved ${new Date(active.created_at).toLocaleDateString()}`
+                    : "built-in baseline"
+                  : "not read"
+              }
+            />
+          </SummaryCell>
+        </SummaryPanel>
+      </div>
+      <div className="grid min-w-0 grid-cols-1 gap-3 fit:min-h-0 fit:flex-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <InsetCard className="min-w-0 space-y-3 fit:min-h-0 fit:overflow-y-auto">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-ink">Change limits</h3>
+            <InfoTip label="About changing limits">
+              The inputs start from the active limits; leave a limit empty for
+              no limit. The inference limit applies only to model requests a
+              runner sends to the chosen service; runners using the other
+              service are not limited by it. A new version is recorded and
+              linked to coding-agent runs open now or registered later. Each
+              agent runner process applies it to model requests and test jobs it
+              admits afterwards; work already running is not stopped.
+            </InfoTip>
           </div>
-          {/* aria-disabled, not disabled, while reading: disabling the focused button would
-              drop keyboard focus to the page. */}
-          <Button
-            variant="glass"
-            size="pill"
-            disabled={pending}
-            aria-disabled={loaded === null}
-            className="aria-disabled:opacity-50"
-            onClick={() => {
-              if (loaded === null) return;
-              setLoaded(null);
-              void load();
-            }}
-          >
-            <RefreshCw aria-hidden />
-            Read again
-          </Button>
-        </div>
-        <p role="status" className="text-xl font-semibold text-ink">
-          {policyStatusText(status)}
-        </p>
-        {loaded && !loaded.ok && (
-          <AlertBanner
-            tone="danger"
-            headingLevel="h3"
-            title="Policy could not be read"
-            detail={`${loaded.message} Changes are disabled until the policy is read.`}
-          />
-        )}
-        {inconsistent && (
-          <AlertBanner
-            tone="warning"
-            headingLevel="h3"
-            title="Stale read"
-            detail="The active version and the newest history entry disagree, so another change may have been saved while this page was reading. Changes are paused until the policy is read again."
-          />
-        )}
-        <KeyValueList
-          dense
-          items={[
-            {
-              id: "read-at",
-              label: loaded?.ok ? "Read at" : "Last successful read",
-              value: readAt ? (
-                <time dateTime={readAt} suppressHydrationWarning>
-                  {new Date(readAt).toLocaleTimeString()}
-                </time>
-              ) : (
-                "Not read yet"
-              ),
-            },
-            ...(active
-              ? Object.entries(active.controlled_services).map(
-                  ([control, service]) => ({
-                    id: control,
-                    label: control,
-                    value: `${service.service_id} (${service.resource_class})`,
-                  }),
-                )
-              : []),
-            ...(active
-              ? [
-                  {
-                    id: "applied",
-                    label: "Limits applied by runners",
-                    value: "Not available",
-                    status: { label: "Not recorded", tone: "warning" as const },
-                  },
-                ]
-              : []),
-          ]}
-        />
-        <p className="text-sm text-ink-muted">
-          Other operators can change the policy at any time; a stale version is
-          rejected when you save.
-          {active && ` ${EFFECTIVE_LIMITS_UNAVAILABLE}`}
-        </p>
-        <form className="space-y-3" onSubmit={setLimits} noValidate>
-          <div>
-            <FieldRow
-              label="Inference requests"
-              htmlFor={`${idPrefix}-inference`}
-            >
-              <GlassInput
-                type="text"
-                inputMode="numeric"
-                placeholder="No limit"
-                className="disabled:opacity-60"
-                {...field("inference")}
-              />
-            </FieldRow>
-            <FieldRow
-              label="Inference service"
-              labelId={`${idPrefix}-service-label`}
-            >
-              {service !== null ? (
-                <SegmentedControl
-                  value={service}
-                  onValueChange={setService}
-                  options={INFERENCE_SERVICE_OPTIONS}
-                  labelledBy={`${idPrefix}-service-label`}
-                  disabled={pending || !active}
-                />
-              ) : (
-                <p className="text-sm text-ink-muted">
-                  {active
-                    ? `${serviceLabel(inferenceServiceId(active) ?? "Not recorded")}; kept, because this page cannot set it`
-                    : "Not read yet"}
-                </p>
-              )}
-            </FieldRow>
-            <FieldRow label="Test jobs" htmlFor={`${idPrefix}-tests`}>
-              <GlassInput
-                type="text"
-                inputMode="numeric"
-                placeholder="No limit"
-                className="disabled:opacity-60"
-                {...field("tests")}
-              />
-            </FieldRow>
-            <FieldRow label="Operator" htmlFor={`${idPrefix}-operator`}>
-              <GlassInput
-                autoComplete="name"
-                maxLength={MAX_OPERATOR_LENGTH}
-                className="disabled:opacity-60"
-                {...field("operator")}
-              />
-            </FieldRow>
-            <FieldRow label="Reason" htmlFor={`${idPrefix}-reason`}>
-              <GlassInput
-                maxLength={MAX_REASON_LENGTH}
-                className="disabled:opacity-60"
-                {...field("reason")}
-              />
-            </FieldRow>
-          </div>
-          <p className="text-sm text-ink-muted">
-            The inputs start from the active limits; leave a limit empty for no
-            limit. The inference limit applies only to model requests a runner
-            sends to the chosen service; runners using the other service are not
-            limited by it. A new version is recorded and linked to coding-agent
-            runs open now or registered later. Each agent runner process applies
-            it to model requests and test jobs it admits afterwards; work
-            already running is not stopped. Changes are checked against version{" "}
-            {active ? active.version : "–"}.
+          <p role="status" className="text-sm font-semibold text-ink">
+            {policyStatusText(status)}
           </p>
-          {active && proposed?.ok && (
-            <div className="rounded-xl border border-line p-3 text-sm text-ink">
-              <h4 className="font-semibold">
-                Proposed change from version {active.version}
-              </h4>
-              {changes.length === 0 ? (
-                <p className="text-ink-muted">
-                  No change: these are the active limits.
-                </p>
-              ) : (
-                <ul className="mt-1 space-y-1">
-                  {changes.map((change) => (
-                    <li key={change.control}>
-                      {change.control}: {change.active} → {change.proposed}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+          {loaded && !loaded.ok && (
+            <AlertBanner
+              tone="danger"
+              headingLevel="h3"
+              title="Policy could not be read"
+              detail={`${loaded.message} Changes are disabled until the policy is read.`}
+            />
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="submit"
-              variant="brand"
-              size="pill"
-              disabled={pending || !active}
-            >
-              {pending ? "Saving…" : "Set limits"}
-            </Button>
-            <Button
-              type="button"
-              variant="glass"
-              size="pill"
-              disabled={pending || !active}
-              onClick={disable}
-            >
-              Disable limits
-            </Button>
-            {retry && (
+          {inconsistent && (
+            <AlertBanner
+              tone="warning"
+              headingLevel="h3"
+              title="Stale read"
+              detail="The active version and the newest history entry disagree, so another change may have been saved while this page was reading. Changes are paused until the policy is read again."
+            />
+          )}
+          <p className="text-[13px] text-ink-muted">
+            Other operators can change the policy at any time; a stale version
+            is rejected when you save.
+            {active && ` ${EFFECTIVE_LIMITS_UNAVAILABLE}`}
+          </p>
+          <form className="space-y-3" onSubmit={setLimits} noValidate>
+            <div>
+              <FieldRow
+                label="Inference requests"
+                htmlFor={`${idPrefix}-inference`}
+              >
+                <GlassInput
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="No limit"
+                  className="disabled:opacity-60"
+                  {...field("inference")}
+                />
+              </FieldRow>
+              <FieldRow
+                label="Inference service"
+                labelId={`${idPrefix}-service-label`}
+              >
+                {service !== null ? (
+                  <SegmentedControl
+                    value={service}
+                    onValueChange={setService}
+                    options={INFERENCE_SERVICE_OPTIONS}
+                    labelledBy={`${idPrefix}-service-label`}
+                    disabled={pending || !active}
+                  />
+                ) : (
+                  <p className="text-sm text-ink-muted">
+                    {active
+                      ? `${serviceLabel(inferenceServiceId(active) ?? "Not recorded")}; kept, because this page cannot set it`
+                      : "Not read yet"}
+                  </p>
+                )}
+              </FieldRow>
+              <FieldRow label="Test jobs" htmlFor={`${idPrefix}-tests`}>
+                <GlassInput
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="No limit"
+                  className="disabled:opacity-60"
+                  {...field("tests")}
+                />
+              </FieldRow>
+              <FieldRow label="Operator" htmlFor={`${idPrefix}-operator`}>
+                <GlassInput
+                  autoComplete="name"
+                  maxLength={MAX_OPERATOR_LENGTH}
+                  className="disabled:opacity-60"
+                  {...field("operator")}
+                />
+              </FieldRow>
+              <FieldRow label="Reason" htmlFor={`${idPrefix}-reason`}>
+                <GlassInput
+                  maxLength={MAX_REASON_LENGTH}
+                  className="disabled:opacity-60"
+                  {...field("reason")}
+                />
+              </FieldRow>
+            </div>
+            <p className="text-[13px] text-ink-muted">
+              Changes are checked against version{" "}
+              {active ? active.version : "–"}.
+            </p>
+            {active && proposed?.ok && (
+              <div className="rounded-xl border border-line p-3 text-sm text-ink">
+                <h4 className="font-semibold">
+                  Proposed change from version {active.version}
+                </h4>
+                {changes.length === 0 ? (
+                  <p className="text-ink-muted">
+                    No change: these are the active limits.
+                  </p>
+                ) : (
+                  <ul className="mt-1 space-y-1">
+                    {changes.map((change) => (
+                      <li key={change.control}>
+                        {change.control}: {change.active} → {change.proposed}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                variant="brand"
+                size="pill"
+                disabled={pending || !active}
+              >
+                {pending ? "Saving…" : "Set limits"}
+              </Button>
               <Button
                 type="button"
                 variant="glass"
                 size="pill"
-                disabled={pending}
-                aria-describedby={retryId}
-                onClick={() => void submit(retry)}
-              >
-                Retry
-              </Button>
-            )}
-          </div>
-          {retry && (
-            <p id={retryId} className="text-sm text-ink-muted">
-              Retry resends the unconfirmed change: {changeText(retry)} (
-              {retry.reason}).
-            </p>
-          )}
-          {notice && (
-            <div id={noticeId}>
-              <AlertBanner
-                tone={notice.tone}
-                headingLevel="h3"
-                title={notice.title}
-                detail={notice.detail}
-                className="py-3"
-              />
-            </div>
-          )}
-        </form>
-      </InsetCard>
-      <InsetCard className="min-w-0 space-y-4">
-        <h3 className="text-base font-semibold text-ink">Version history</h3>
-        {loaded === null ? (
-          <p className="text-sm text-ink-muted">Loading versions…</p>
-        ) : !loaded.ok && history.versions.length === 0 ? (
-          <p className="text-sm text-ink-muted">
-            Version history is unavailable.
-          </p>
-        ) : (
-          <ul className="divide-y divide-line">
-            {history.versions.map((version) => (
-              <VersionRow
-                key={version.version}
-                version={version}
-                active={version.version === active?.version}
                 disabled={pending || !active}
-                onRestore={() => restore(version)}
-              />
-            ))}
-          </ul>
-        )}
-        {history.nextBefore !== null && (
-          <Button
-            variant="glass"
-            size="pill"
-            disabled={pending}
-            onClick={() => void loadOlder()}
-          >
-            Load older versions
-          </Button>
-        )}
-      </InsetCard>
+                onClick={disable}
+              >
+                Disable limits
+              </Button>
+              {retry && (
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="pill"
+                  disabled={pending}
+                  aria-describedby={retryId}
+                  onClick={() => void submit(retry)}
+                >
+                  Retry
+                </Button>
+              )}
+            </div>
+            {retry && (
+              <p id={retryId} className="text-sm text-ink-muted">
+                Retry resends the unconfirmed change: {changeText(retry)} (
+                {retry.reason}).
+              </p>
+            )}
+            {notice && (
+              <div id={noticeId}>
+                <AlertBanner
+                  tone={notice.tone}
+                  headingLevel="h3"
+                  title={notice.title}
+                  detail={notice.detail}
+                  className="py-3"
+                />
+              </div>
+            )}
+          </form>
+        </InsetCard>
+        <div className="min-w-0 space-y-3 fit:flex fit:min-h-0 fit:flex-col fit:space-y-0 fit:gap-3">
+          <InsetCard className="min-w-0 fit:shrink-0">
+            <KeyValueList
+              dense
+              items={[
+                {
+                  id: "read-at",
+                  label: loaded?.ok ? "Read at" : "Last successful read",
+                  value: readAt ? (
+                    <time dateTime={readAt} suppressHydrationWarning>
+                      {new Date(readAt).toLocaleTimeString()}
+                    </time>
+                  ) : (
+                    "Not read yet"
+                  ),
+                },
+                ...(active
+                  ? Object.entries(active.controlled_services).map(
+                      ([control, service]) => ({
+                        id: control,
+                        label: control,
+                        value: `${service.service_id} (${service.resource_class})`,
+                      }),
+                    )
+                  : []),
+                ...(active
+                  ? [
+                      {
+                        id: "applied",
+                        label: "Limits applied by runners",
+                        value: "Not available",
+                        status: {
+                          label: "Not recorded",
+                          tone: "warning" as const,
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </InsetCard>
+          <InsetCard className="flex min-w-0 flex-col gap-3 fit:min-h-0 fit:flex-1">
+            <h3 className="text-base font-semibold text-ink">
+              Version history
+            </h3>
+            <div
+              role="group"
+              aria-label="Version history, scrolls"
+              tabIndex={0}
+              className="min-h-0 flex-1 rounded-xl focus-visible:ring-[3px] focus-visible:ring-brand/40 focus-visible:outline-none fit:overflow-y-auto"
+            >
+              {loaded === null ? (
+                <p className="text-sm text-ink-muted">Loading versions…</p>
+              ) : !loaded.ok && history.versions.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                  Version history is unavailable.
+                </p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {history.versions.map((version) => (
+                    <VersionRow
+                      key={version.version}
+                      version={version}
+                      active={version.version === active?.version}
+                      disabled={pending || !active}
+                      onRestore={() => restore(version)}
+                    />
+                  ))}
+                </ul>
+              )}
+              {history.nextBefore !== null && (
+                <Button
+                  variant="glass"
+                  size="pill"
+                  className="mt-3"
+                  disabled={pending}
+                  onClick={() => void loadOlder()}
+                >
+                  Load older versions
+                </Button>
+              )}
+            </div>
+          </InsetCard>
+        </div>
+      </div>
     </div>
   );
 }

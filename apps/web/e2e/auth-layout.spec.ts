@@ -155,6 +155,14 @@ test("admin pages fit, with the invite link notice open", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Audit log" }),
   ).toBeVisible();
   await expectFits(page, "admin audit");
+
+  // The scripted worker of these tests has no policy API, so Controls reads as unavailable.
+  await page.goto("/controls");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Controls" }),
+  ).toBeVisible();
+  await expect(page.getByText("Policy could not be read")).toBeVisible();
+  await expectFits(page, "admin controls, policy unavailable");
 });
 
 test("the admin analyses fit and pass the accessibility scan in every tab", async ({
