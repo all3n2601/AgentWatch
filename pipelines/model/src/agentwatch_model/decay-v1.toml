@@ -12,7 +12,20 @@ version = "decay-v1"
 # Breach when the re-scored macro F1 is more than this far below the registered test macro F1.
 # A drop exactly at the limit is not a breach.
 max_macro_f1_drop = 0.05
+# The drop is compared with max_macro_f1_drop + drop_tolerance, so binary rounding cannot turn a
+# drop at the limit into a breach (0.9189 against 0.8689 computes as 0.05000000000000004).
+drop_tolerance = 1e-9
 # Fewer labelled steps scored, or fewer distinct experiments, than these is too little evidence
 # to judge: the status is then no_new_evidence, never ok or breach.
 min_labelled_steps = 1000
 min_experiments = 3
+# "contract": any class with fewer labelled steps than the pair's evaluation contract requires
+# of a test split (min_test_steps_per_class; 30 under eval-contract-v10) also leaves the status
+# no_new_evidence, naming the classes. Its per-class F1 is too noisy to judge decay on.
+per_class_minimum = "contract"
+
+[evidence]
+# "all_new_experiments": the verdict is judged on every qualifying step of every new experiment,
+# whether or not its task group was in the pair's training or validation split. The macro F1 on
+# task groups the pair never trained or validated on is reported beside it, never judged.
+population = "all_new_experiments"
