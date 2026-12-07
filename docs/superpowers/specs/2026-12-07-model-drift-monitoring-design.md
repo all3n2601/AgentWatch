@@ -20,7 +20,9 @@ task 3 can act on.
 3. A scheduled decay check: the serving model re-scored on newer labelled recorded evidence, against
    its registered test macro F1.
 4. Thresholds declared in a committed file before any live evaluation, and never tuned afterwards.
-5. A verdict file per run, kept as a workflow artifact, in a shape task 3 can read.
+5. A verdict file per run, kept as a workflow artifact, in a versioned shape task 3 can read:
+`drift-verdict-v1` holds lane, model package and version, reference version, threshold file version,
+window, live steps and runs, the verdict, and per feature its PSI and verdict.
 
 ## Non-goals and anti-goals
 
@@ -37,7 +39,7 @@ task 3 can act on.
 - Thresholds are declared before evaluation, kept in `drift-v1.toml`, and changed only by a new
   version file (the repository's contract convention).
 - The package registry is immutable per version: a version already pushed cannot gain a file, so
-  the reference exists only for versions pushed after this lands (or an upload that includes it).
+  the reference is its own package, not a file inside the model's.
 - The worker is serverless and scales to zero; nothing long-lived runs inside it.
 - The monitor reads the worker only through its API, with the platform service token already used
   by the deploy check. The database is not opened from GitHub.
@@ -58,44 +60,52 @@ task 3 can act on.
 
 ## Design
 
-### 1. Reference statistics (training side)
+### 1. Reference statistics (a separate package)
 
 `agentwatch_model/reference_stats.py` builds `reference-stats.json` from the train split's rows, for
-the pair's own inputs, and the pipeline writes it beside the classifier. For each numeric input:
-decile bin edges, the share of train rows per bin, and the share of missing readings (its own
-category). For each boolean or categorical input: the share per category and missing. It records
-the feature version, the row count and the split SHA-256. `register_model.CANDIDATE_FILES` gains
-the file; `ci_report` already copies a listed file only when present, so older packages stay valid.
-The file does not enter the model identity hash (the identity is of the model, not its monitor).
+the pair's own inputs: per numeric input the decile bin edges, the share of train rows per bin and
+the share of missing readings (its own category); per boolean or categorical input the share per
+category and missing. It records the feature version, the row count, the model's identity and the
+split SHA-256. It is pushed to a third generic package, `attribution-reference`, under the same
+`m-<12 hex>` version as the model it describes. Because it is a separate package, any existing
+version can be given one (a `workflow_dispatch` input of the monitor workflow builds and pushes it
+for a named version from the DVC dataset and the version's `registration.json`), the model
+package and its identity are untouched, and the worker image and the deploy driver do not change.
+`model.yaml` pushes the reference with each new model.
 
-### 2. Drift endpoint (worker, measurement only)
+### 2. Drift endpoint (worker, counting only)
 
-`GET /v1/live/drift?window_hours=N` (platform only, like `/attribution/model`). The worker bins the
-serving model's live feature rows from closed runs inside the window with the reference's edges and
-returns per feature: live counts per bin, the live row count, and the PSI against the reference,
-plus the model identity and reference identity. It returns `no_reference` when the served package
-has no reference file and a row count the caller can compare with the minimum. It applies no
-thresholds. Feature rows come from `live_feature_rows(lock=False)`, never a locked read, so
-ingest is not delayed. The response is added to `api/openapi/live.json`.
+`POST /v1/live/drift` (platform only, like `/attribution/model`). The caller sends the feature
+version, the window and, per feature, the bin edges (and categories) from the reference. The worker
+counts the serving model's live feature rows from closed runs in the window into those bins, plus a
+missing bin, and returns counts, the row count, the number of runs they came from and the serving
+model identity. It does no PSI, applies no thresholds and holds no reference. A feature version that
+differs from the one served returns 409, so a reference is never compared with another model's rows.
+Rows come from `live_feature_rows(lock=False)` for at most `max_runs` closed runs, newest first
+(never a locked read, so ingest is not delayed), and the response says when the cap cut the window.
+The response is added to `api/openapi/live.json`.
 
 ### 3. Decision (repository script)
 
-`deploy/model-monitor/decide.py`, pure and unit-tested like `deploy/model-deploy/decide.py`, reads
-the endpoint's response and `drift-v1.toml` and returns `ok`, `warn`, `breach`, `insufficient_data`
-or `no_reference`, with the features behind it.
+`deploy/model-monitor/decide.py`, pure and unit-tested like `deploy/model-deploy/decide.py`,
+computes each feature's PSI from the reference shares and the live counts, then applies
+`drift-v1.toml` and returns `ok`, `warn`, `breach`, `insufficient_data` or `no_reference`, with the
+features behind it.
 
 `drift-v1.toml` (proposed values, declared here before any live evaluation):
 
 | Setting | Value |
 |---|---|
 | per-feature PSI warn / breach | 0.10 / 0.25 |
-| minimum live rows for a verdict | 500 |
+| minimum live steps for a verdict | 500 |
+| minimum distinct runs behind them | 10 (steps of one run are correlated) |
+| most runs read per check | 200, newest first |
 | window | 24 hours, every 6 hours |
 | model verdict `breach` | 3 or more features breach |
 | model verdict `warn` | any feature warns or breaches, fewer than 3 breach |
+| zero-share floor in PSI | 0.0001 |
 
-PSI uses the reference's bins plus a missing bin; a bin with zero share gets a fixed small floor so
-PSI stays finite (the floor is part of the file).
+PSI uses the reference's bins plus a missing bin; the floor keeps PSI finite.
 
 ### 4. Workflow `monitor-model.yaml`
 
@@ -103,17 +113,20 @@ Schedule every 6 hours and `workflow_dispatch` (main only). It authenticates as 
 service account, reads the worker URL and service token for the lane, calls the endpoint, runs the
 decision, writes `drift-verdict.json` as an artifact, writes custom metrics
 (`custom.googleapis.com/agentwatch/drift/{psi_max,breached_features,rows}` with `lane` and
-`model_version` labels) through the Cloud Monitoring API, and alerts Slack on `warn`, `breach` and a
-change back to `ok`. `insufficient_data` is a quiet job summary, not an alert. The candidate lane is
+`model_version` labels) through the Cloud Monitoring API, and alerts Slack when the verdict changes (read from the last successful run's artifact; the first
+run has no previous verdict and alerts only on `warn` or `breach`) and once a day while a `warn` or
+`breach` persists. `insufficient_data` and `no_reference` are quiet job summaries, not alerts. The candidate lane is
 monitored always; the production lane when a champion is serving.
 
 ### 5. Decay check (same workflow, weekly job)
 
-Re-scores the serving model's package on the newest labelled recorded evidence that is not in its
-training split and was recorded after the training release, using the existing held-out scoring
-code, and compares macro F1 with the registered test macro F1. Proposed declared threshold: a drop
-of more than 0.05 is `breach`. Fewer than the declared minimum of labelled steps gives
-`no_new_evidence`. The verdict file says "re-score on recorded evidence", never "live".
+Re-scores the serving model's package on labelled recorded evidence that is not in its training
+split and whose experiments were recorded after the training release's date, using the existing
+held-out scoring code, and compares macro F1 with the registered test macro F1. Proposed declared
+thresholds: a drop of more than 0.05 is `breach`; fewer than 1,000 labelled steps from at least 3
+experiments gives `no_new_evidence`. The data comes from the public DVC remote (no login, as the
+model pipeline already does); the registry read uses the monitor service account. Until newer
+labelled evidence is recorded the check reports `no_new_evidence`, and that is its honest state. The verdict file says "re-score on recorded evidence", never "live".
 
 ### 6. Service status
 
@@ -123,9 +136,10 @@ check on `/healthz`, documented as owner-run `gcloud` commands in the runbook wi
 
 ### 7. Demo
 
-A script, in tests and demo only and labelled synthetic, posts a bounded set of runs with shifted
-feature values to a local or candidate worker so the verdict can be shown going from `ok` to
-`breach`. It never targets production.
+A script, in tests and demo only and labelled synthetic, posts at least the minimum of runs, first
+with training-like values and then with shifted ones, to the candidate worker so the verdict can be
+shown going from `ok` to `breach`. It refuses the production service, and its runs are marked
+synthetic in their registration so they are never mistaken for recorded evidence.
 
 ## Testing
 
@@ -138,11 +152,11 @@ the values in this document.
 ## Not verified until it runs
 
 The workflow on a schedule and its identity; the Cloud Monitoring writes and the alert policies;
-the drift endpoint against real Cloud SQL data; a real `breach`. The production lane has no champion
-yet, so only the candidate lane can be observed.
+the drift endpoint against real Cloud SQL data; a real `breach`. The candidate worker has its own
+empty database and nothing sends it real traffic, so real checks report `insufficient_data` until
+traffic exists; only the synthetic demo can show a breach. The production lane has no champion yet.
 
 ## Left to the builder
 
-Bin counts for categorical features, the exact metric descriptor shapes, the workflow's step names,
-and where the weekly job reads its labelled evidence from (the DVC store the repository already
-pulls).
+Bin counts for categorical features, the exact metric descriptor shapes and the workflow's step
+names.
