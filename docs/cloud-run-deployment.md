@@ -1,5 +1,8 @@
 # Cloud Run demo deployment
 
+For the course submission (requirement map, replication from a fresh machine, inference check),
+start at the [deployment submission guide](deployment-submission.md); this page is its runbook.
+
 The web app and the ingestion worker run on Google Cloud Run in project `agentwatch-512815`
 (`us-central1`), with PostgreSQL on Cloud SQL. This is a **demo** deployment: one small database,
 scale to zero, and the attribution model labelled **not promoted**. The decision is in

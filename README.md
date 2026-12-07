@@ -55,6 +55,8 @@ and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md
 - [Problem statement and project plan](docs/problem-statement-and-plan.md)
 - [Feature plan](docs/feature-plan.md)
 - [Implementation plan and migration backlog](docs/implementation-plan.md)
+- [Deployment submission guide](docs/deployment-submission.md): the Cloud Run model deployment,
+  replication steps, inference check, monitoring and retraining
 
 Planned stack: an OpenTelemetry-instrumented Python agent, resource sampling, Prometheus,
 LightGBM, MLflow, FastAPI, Postgres, Grafana, Airflow, and GKE. Evaluation compares learned
