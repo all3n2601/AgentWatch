@@ -29,7 +29,14 @@ test("the page opens with a summary, status tabs and every enterprise by name", 
   await expect(summary).toContainText("Active 3");
   await expect(summary).toContainText("Suspended 0");
   await expect(summary).toContainText("Never recorded 3");
-  await expect(summary).toContainText("New enterprises");
+  // The weekly count sits beside the summary in the same row, as a chart.
+  const weekly = page.getByRole("region", { name: "New enterprises per week" });
+  await expect(weekly).toBeVisible();
+  const [summaryBox, weeklyBox] = await Promise.all([
+    summary.boundingBox(),
+    weekly.boundingBox(),
+  ]);
+  expect(Math.abs((summaryBox?.y ?? 0) - (weeklyBox?.y ?? 99))).toBeLessThan(2);
 
   await expect(page.getByRole("tab", { name: /^All/ })).toContainText("3");
   await expect(page.getByRole("tab", { name: /^Suspended/ })).toContainText(

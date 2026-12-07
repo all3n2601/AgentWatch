@@ -7,8 +7,10 @@ import { cn } from "@/lib/utils";
 // panel divided into cells, each with a title, a figure and a small bar or legend.
 
 const COLUMNS = {
-  3: "lg:grid-cols-3",
-  4: "lg:grid-cols-4",
+  // Stacked cells, for a summary that shares a row with charts (see `ListTopRow`).
+  1: "divide-y divide-line",
+  3: "lg:grid-cols-3 divide-y divide-line lg:divide-x lg:divide-y-0",
+  4: "lg:grid-cols-4 divide-y divide-line lg:divide-x lg:divide-y-0",
 } as const;
 
 /** One glass panel divided into `columns` cells; stacked with dividers when narrow. */
@@ -31,10 +33,7 @@ export function SummaryPanel({
       aria-label={label}
       data-density={density}
       padding="sm"
-      className={cn(
-        "group/summary grid gap-0 divide-y divide-line lg:divide-x lg:divide-y-0",
-        COLUMNS[columns],
-      )}
+      className={cn("group/summary grid gap-0", COLUMNS[columns])}
     >
       {children}
     </GlassPanel>
@@ -44,20 +43,55 @@ export function SummaryPanel({
 export function SummaryCell({
   title,
   aside,
+  stacked = false,
   children,
 }: {
   title: string;
   aside: string;
+  /** The cell sits above or below another in a one-column panel, so it keeps its side padding. */
+  stacked?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="min-w-0 space-y-2 px-1 py-3 lg:px-5 lg:py-1">
+    <div
+      className={cn(
+        "min-w-0 space-y-1.5 px-1",
+        stacked ? "py-2 first:pt-0 last:pb-0" : "py-3 lg:px-5 lg:py-1",
+      )}
+    >
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-ink group-data-[density=compact]/summary:text-sm">
           {title}
         </h2>
         <span className="text-xs text-ink-muted">{aside}</span>
       </div>
+      {children}
+    </div>
+  );
+}
+
+const ROW_COLUMNS = {
+  2: "xl:grid-cols-[minmax(0,1.25fr)_repeat(2,minmax(0,1fr))]",
+  3: "xl:grid-cols-[minmax(0,1.1fr)_repeat(3,minmax(0,1fr))]",
+} as const;
+
+/**
+ * The top of a platform-admin list page in one row: the summary on the left and one compact
+ * chart card per child, instead of a summary strip with a row of charts under it. Narrower than
+ * the xl breakpoint the summary takes a row of its own above the charts.
+ */
+export function ListTopRow({
+  chartCount,
+  summary,
+  children,
+}: {
+  chartCount: keyof typeof ROW_COLUMNS;
+  summary: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn("grid gap-3 md:grid-cols-2", ROW_COLUMNS[chartCount])}>
+      <div className="md:col-span-2 xl:col-span-1 [&>*]:h-full">{summary}</div>
       {children}
     </div>
   );

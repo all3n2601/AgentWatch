@@ -12,20 +12,16 @@ import { ChartPanel, summaryOf } from "../chart-panel";
 import { formatCount, plural } from "@/lib/analysis-format";
 import { AdminAlert } from "../admin-alert";
 import {
-  BigFigure,
   Legend,
+  ListTopRow,
   SplitBar,
   SummaryCell,
   SummaryPanel,
 } from "../list/summary-parts";
 import { AdminKeysBrowser } from "./admin-keys-browser";
 
-function KeysSummary({ view, asOf }: { view: AdminKeysView; asOf: string }) {
+function KeysSummary({ view }: { view: AdminKeysView }) {
   const { totals } = view;
-  const created = weeklyCounts(
-    view.rows.map((row) => row.createdAt),
-    asOf,
-  );
   const status = [
     { label: "Active", value: totals.active, swatch: "bg-brand-strong" },
     { label: "Revoked", value: totals.revoked, swatch: "bg-danger-solid" },
@@ -44,22 +40,18 @@ function KeysSummary({ view, asOf }: { view: AdminKeysView; asOf: string }) {
     { label: "Never used", value: totals.neverUsed, swatch: "bg-ink-subtle" },
   ];
   return (
-    <SummaryPanel label="SDK key summary" columns={3} density="compact">
+    <SummaryPanel label="SDK key summary" columns={1} density="compact">
       <SummaryCell
+        stacked
         title="SDK keys"
         aside={`${formatCount(totals.active + totals.revoked)} in total`}
       >
         <SplitBar segments={status} />
         <Legend items={status} />
       </SummaryCell>
-      <SummaryCell title="Usage" aside="active keys">
+      <SummaryCell stacked title="Usage" aside="active keys">
         <SplitBar segments={usage} />
         <Legend items={usage} />
-      </SummaryCell>
-      <SummaryCell title="New keys" aside={`last ${NEW_WEEKS} weeks`}>
-        <div className="flex items-center justify-between gap-3">
-          <BigFigure value={formatCount(created.total)} caption="created" />
-        </div>
       </SummaryCell>
     </SummaryPanel>
   );
@@ -98,28 +90,32 @@ export async function AdminKeysBody() {
     );
   const view = result.data;
   const asOf = new Date().toISOString();
-  const perWeek = labelled(
-    weekEndingLabels(asOf, NEW_WEEKS),
-    weeklyCounts(
-      view.rows.map((row) => row.createdAt),
-      asOf,
-    ).weeks,
+  const created = weeklyCounts(
+    view.rows.map((row) => row.createdAt),
+    asOf,
   );
+  const perWeek = labelled(weekEndingLabels(asOf, NEW_WEEKS), created.weeks);
   const usage = keyUsageBuckets(view.rows, asOf);
   return (
-    <div className="space-y-4">
-      <KeysSummary view={view} asOf={asOf} />
-      {view.rows.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2">
+    <div className="space-y-3">
+      {view.rows.length > 0 ? (
+        <ListTopRow chartCount={2} summary={<KeysSummary view={view} />}>
           <ChartPanel
+            compact
             id="keys-new-chart"
             title="New keys per week"
-            note="Keys created in each of the last 12 weeks, the newest on the right."
+            note={`${formatCount(created.total)} created in the last ${NEW_WEEKS} weeks, the newest week on the right.`}
             summary={`New keys per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
           >
-            <BarsChart label="New keys per week" items={perWeek} height={86} />
+            <BarsChart
+              compact
+              label="New keys per week"
+              items={perWeek}
+              height={96}
+            />
           </ChartPanel>
           <ChartPanel
+            compact
             id="keys-usage-chart"
             delay={90}
             title="When active keys were last used"
@@ -127,13 +123,16 @@ export async function AdminKeysBody() {
             summary={`Active keys by when they were last used: ${summaryOf(usage)}.`}
           >
             <BarsChart
+              compact
               label="Active keys by time since last use"
               items={usage}
               neutralLast
-              height={86}
+              height={96}
             />
           </ChartPanel>
-        </div>
+        </ListTopRow>
+      ) : (
+        <KeysSummary view={view} />
       )}
       {(view.unreadable.length > 0 || !view.creatorsResolved) && (
         <div className="space-y-2">

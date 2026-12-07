@@ -14,21 +14,15 @@ import { formatCount } from "@/lib/analysis-format";
 import { AdminAlert } from "../admin-alert";
 import { AdminSection } from "../admin-section";
 import {
-  BigFigure,
   Legend,
+  ListTopRow,
   SplitBar,
   SummaryCell,
   SummaryPanel,
 } from "../list/summary-parts";
 import { UsersBrowser } from "./users-browser";
 
-function UsersSummary({
-  totals,
-  created,
-}: {
-  totals: UsersTotals;
-  created: ReturnType<typeof weeklyCounts>;
-}) {
+function UsersSummary({ totals }: { totals: UsersTotals }) {
   const roles = [
     { label: "Members", value: totals.members, swatch: "bg-brand-strong" },
     {
@@ -46,22 +40,18 @@ function UsersSummary({
     },
   ];
   return (
-    <SummaryPanel label="User summary" columns={3} density="compact">
+    <SummaryPanel label="User summary" columns={1} density="compact">
       <SummaryCell
+        stacked
         title="Users"
         aside={`${formatCount(totals.total)} in total`}
       >
         <SplitBar segments={roles} />
         <Legend items={roles} />
       </SummaryCell>
-      <SummaryCell title="Status" aside="every account">
+      <SummaryCell stacked title="Status" aside="every account">
         <SplitBar segments={status} />
         <Legend items={status} />
-      </SummaryCell>
-      <SummaryCell title="New users" aside={`last ${NEW_WEEKS} weeks`}>
-        <div className="flex items-center justify-between gap-3">
-          <BigFigure value={formatCount(created.total)} caption="joined" />
-        </div>
       </SummaryCell>
     </SummaryPanel>
   );
@@ -105,18 +95,27 @@ export function UsersBody({
       </AdminSection>
     );
   return (
-    <div className="space-y-4">
-      <UsersSummary totals={view.totals} created={created} />
-      <div className="grid gap-4 md:grid-cols-2">
+    <div className="space-y-3">
+      <ListTopRow
+        chartCount={2}
+        summary={<UsersSummary totals={view.totals} />}
+      >
         <ChartPanel
+          compact
           id="users-new-chart"
           title="New users per week"
-          note="Accounts created in each of the last 12 weeks, the newest on the right."
+          note={`${formatCount(created.total)} joined in the last ${NEW_WEEKS} weeks, the newest week on the right.`}
           summary={`New users per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
         >
-          <BarsChart label="New users per week" items={perWeek} height={86} />
+          <BarsChart
+            compact
+            label="New users per week"
+            items={perWeek}
+            height={96}
+          />
         </ChartPanel>
         <ChartPanel
+          compact
           id="users-per-enterprise-chart"
           delay={90}
           title="Users per enterprise"
@@ -127,14 +126,24 @@ export function UsersBody({
           }
           summary={`Users per enterprise: ${summaryOf(perEnterprise)}.`}
         >
-          <BarsChart
-            label="Users per enterprise"
-            items={perEnterprise}
-            horizontal
-            height={Math.min(150, Math.max(86, perEnterprise.length * 22 + 14))}
-          />
+          {perEnterprise.length === 0 ? (
+            <p className="py-8 text-center text-[13px] text-ink-muted">
+              No enterprise has a user yet.
+            </p>
+          ) : (
+            <BarsChart
+              compact
+              label="Users per enterprise"
+              items={perEnterprise}
+              horizontal
+              height={Math.min(
+                110,
+                Math.max(96, perEnterprise.length * 20 + 12),
+              )}
+            />
+          )}
         </ChartPanel>
-      </div>
+      </ListTopRow>
       {result.data.namesMessage && (
         <AdminAlert tone="warning" role="status">
           {result.data.namesMessage} Users are still listed, and their

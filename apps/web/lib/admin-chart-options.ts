@@ -382,11 +382,22 @@ export type BarsInput = {
   horizontal?: boolean;
   /** Draw the last bar in the neutral colour ("Never used", "No run yet"). */
   neutralLast?: boolean;
+  /**
+   * For a short card in a row of cards: smaller type, less headroom, labels that wrap or thin
+   * out, and no "0" printed on an empty bar (the faint track still shows it is empty).
+   */
+  compact?: boolean;
 };
 
 export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
   const b = base(t);
-  const { items, horizontal = false, neutralLast = false } = input;
+  const {
+    items,
+    horizontal = false,
+    neutralLast = false,
+    compact = false,
+  } = input;
+  const fewLabels = items.length <= 6;
   const category = {
     ...quietCategoryAxis(
       t,
@@ -396,11 +407,21 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
     axisLine: horizontal ? { show: false } : quietCategoryAxis(t, []).axisLine,
     axisLabel: {
       color: horizontal ? t.ink : t.inkMuted,
-      fontSize: 11,
-      margin: 10,
-      width: horizontal ? 120 : undefined,
-      overflow: "truncate" as const,
-      interval: 0,
+      fontSize: compact ? 10 : 11,
+      margin: compact ? 6 : 10,
+      width: horizontal
+        ? compact
+          ? 96
+          : 120
+        : compact && fewLabels
+          ? 72
+          : undefined,
+      overflow:
+        compact && !horizontal && fewLabels
+          ? ("break" as const)
+          : ("truncate" as const),
+      // Many labels in a narrow card: let the chart drop the ones that would overlap.
+      interval: compact && !horizontal && !fewLabels ? ("auto" as const) : 0,
     },
   };
   const value = {
@@ -413,7 +434,7 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
     grid: {
       left: 4,
       right: horizontal ? 30 : 8,
-      top: 20,
+      top: compact ? 14 : 20,
       bottom: 4,
       containLabel: true,
     },
@@ -430,7 +451,7 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
     series: [
       {
         type: "bar",
-        barMaxWidth: horizontal ? 16 : 34,
+        barMaxWidth: horizontal ? (compact ? 11 : 16) : compact ? 26 : 34,
         showBackground: true,
         backgroundStyle: {
           color: withAlpha(t.line, 0.28),
@@ -452,8 +473,12 @@ export function barsOption(input: BarsInput, t: ChartTheme): EChartsCoreOption {
           show: true,
           position: horizontal ? "right" : "top",
           color: t.ink,
-          fontSize: 11,
+          fontSize: compact ? 10 : 11,
           fontWeight: 600,
+          formatter: compact
+            ? (point: { value: unknown }) =>
+                point.value === 0 ? "" : String(point.value)
+            : undefined,
         },
       },
     ],

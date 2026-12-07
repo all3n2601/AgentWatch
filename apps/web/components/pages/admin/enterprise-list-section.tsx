@@ -18,20 +18,14 @@ import { BarsChart } from "@/components/charts/admin-charts";
 import { ChartPanel, summaryOf } from "./chart-panel";
 import { EnterpriseBrowser } from "./enterprise-browser";
 import {
-  BigFigure,
   Legend,
+  ListTopRow,
   SplitBar,
   SummaryCell,
   SummaryPanel,
 } from "./list/summary-parts";
 
-function EnterpriseSummary({
-  totals,
-  created,
-}: {
-  totals: EnterpriseListTotals;
-  created: ReturnType<typeof weeklyCounts>;
-}) {
+function EnterpriseSummary({ totals }: { totals: EnterpriseListTotals }) {
   const status = [
     { label: "Active", value: totals.active, swatch: "bg-brand-strong" },
     { label: "Suspended", value: totals.suspended, swatch: "bg-warning-solid" },
@@ -46,8 +40,9 @@ function EnterpriseSummary({
     },
   ];
   return (
-    <SummaryPanel label="Enterprise summary" columns={3} density="compact">
+    <SummaryPanel label="Enterprise summary" columns={1} density="compact">
       <SummaryCell
+        stacked
         title="Enterprises"
         aside={`${formatCount(totals.total)} in total`}
       >
@@ -55,16 +50,12 @@ function EnterpriseSummary({
         <Legend items={status} />
       </SummaryCell>
       <SummaryCell
+        stacked
         title="Recording"
         aside={`runs in the last ${RECORDING_WINDOW_DAYS} days`}
       >
         <SplitBar segments={recording} />
         <Legend items={recording} />
-      </SummaryCell>
-      <SummaryCell title="New enterprises" aside={`last ${NEW_WEEKS} weeks`}>
-        <div className="flex items-center justify-between gap-3">
-          <BigFigure value={formatCount(created.total)} caption="created" />
-        </div>
       </SummaryCell>
     </SummaryPanel>
   );
@@ -98,28 +89,27 @@ export async function EnterpriseListSection() {
   const recency = recencyBuckets(result.data, asOf);
   const gpus = gpusByEnterprise(rows);
   return (
-    <div className="space-y-4">
-      <EnterpriseSummary totals={totals} created={created} />
-      <div
-        className={
-          gpus.length > 0
-            ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-            : "grid gap-4 md:grid-cols-2"
-        }
+    <div className="space-y-3">
+      <ListTopRow
+        chartCount={gpus.length > 0 ? 3 : 2}
+        summary={<EnterpriseSummary totals={totals} />}
       >
         <ChartPanel
+          compact
           id="enterprises-new-chart"
           title="New enterprises per week"
-          note="Created in each of the last 12 weeks, the newest on the right."
+          note={`${formatCount(created.total)} created in the last ${NEW_WEEKS} weeks, the newest week on the right.`}
           summary={`New enterprises per week, oldest first, by week ending: ${summaryOf(perWeek)}.`}
         >
           <BarsChart
+            compact
             label="New enterprises per week"
             items={perWeek}
-            height={86}
+            height={96}
           />
         </ChartPanel>
         <ChartPanel
+          compact
           id="enterprises-recency-chart"
           delay={90}
           title="When enterprises last recorded a run"
@@ -127,14 +117,16 @@ export async function EnterpriseListSection() {
           summary={`Enterprises by when they last recorded a run: ${summaryOf(recency)}.`}
         >
           <BarsChart
+            compact
             label="Enterprises by time since their last run"
             items={recency}
             neutralLast
-            height={86}
+            height={96}
           />
         </ChartPanel>
         {gpus.length > 0 && (
           <ChartPanel
+            compact
             id="enterprises-gpus-chart"
             title="Declared GPUs by enterprise"
             delay={180}
@@ -142,14 +134,15 @@ export async function EnterpriseListSection() {
             summary={`Declared GPUs by enterprise: ${summaryOf(gpus)}.`}
           >
             <BarsChart
+              compact
               label="Declared GPUs by enterprise"
               items={gpus}
               horizontal
-              height={Math.min(150, Math.max(86, gpus.length * 22 + 14))}
+              height={Math.min(110, Math.max(96, gpus.length * 20 + 12))}
             />
           </ChartPanel>
         )}
-      </div>
+      </ListTopRow>
       <EnterpriseBrowser rows={rows} totals={totals} />
     </div>
   );

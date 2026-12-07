@@ -1,4 +1,5 @@
 import http from "node:http";
+import net from "node:net";
 
 // Local demo only (started by `e2e/demo.sh`, never by the tests): a reverse proxy in front of the
 // web server that gives every request the seeded admin's session cookie, so the browser never
@@ -55,6 +56,24 @@ const server = http.createServer((request, response) => {
     response.end("The web server did not answer.");
   });
   request.pipe(upstream);
+});
+
+// `next dev` keeps a WebSocket open for hot reload and does not finish loading a page's code
+// without it, so upgrade requests are tunnelled to the web server as they are.
+server.on("upgrade", (request, socket, head) => {
+  const upstream = net.connect(UPSTREAM_PORT, "127.0.0.1", () => {
+    const requestLine = `${request.method} ${request.url} HTTP/${request.httpVersion}`;
+    const headerLines: string[] = [];
+    for (let i = 0; i < request.rawHeaders.length; i += 2)
+      headerLines.push(
+        `${request.rawHeaders[i]}: ${request.rawHeaders[i + 1]}`,
+      );
+    upstream.write(`${[requestLine, ...headerLines].join("\r\n")}\r\n\r\n`);
+    if (head.length > 0) upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+  });
+  upstream.on("error", () => socket.destroy());
+  socket.on("error", () => upstream.destroy());
 });
 
 server.listen(LISTEN_PORT, "127.0.0.1");

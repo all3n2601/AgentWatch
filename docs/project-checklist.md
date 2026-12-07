@@ -3771,5 +3771,16 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   Settings is not scaled. Verified by screenshot at 1440 x 900 and by `e2e/concurrency-controls.spec.ts`,
   `e2e/a11y.spec.ts`, `e2e/auth-layout.spec.ts`, `e2e/responsive.spec.ts`, `e2e/keyboard.spec.ts`,
   `e2e/long-labels.spec.ts`, `e2e/admin.spec.ts`, `e2e/auth.spec.ts`, `e2e/sdk.spec.ts` (121 of 121).
+- [x] The Enterprises, Users and SDK keys pages show the summary and two or three compact charts in one row
+  (2026-12-06) instead of a summary strip over a row of charts: the summary's two cells stack on the left
+  (`ListTopRow`, `SummaryPanel columns={1}`), the weekly and recency charts sit beside it, and the separate
+  "New ..." count cell is gone (the count is in the weekly chart's note). Below 1280 px the summary takes its
+  own row. A bar with no value prints no "0" in the compact charts. Verified by
+  `e2e/admin-enterprises.spec.ts` (same-row check), `e2e/admin-users.spec.ts`, `e2e/admin-keys.spec.ts`,
+  `e2e/auth-layout.spec.ts` and `e2e/a11y.spec.ts` (78 of 78). Also fixed: the "Last report received"
+  chip on Health: Our stack overflowed the page by 1 px at 768 px when its text was "under a minute ago".
+- [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
+  (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
+  running it no longer takes over the demo's 3198 and 8198.
 - [ ] Not built yet: the Live feed page, Analysis and Compare charts, and a Members page (needs a worker route
   that lists the caller's own enterprise's members).

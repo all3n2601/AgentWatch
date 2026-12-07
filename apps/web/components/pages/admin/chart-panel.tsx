@@ -14,6 +14,7 @@ export function ChartPanel({
   delay = 0,
   fill = false,
   visibleNote = false,
+  compact = false,
   children,
   className,
 }: {
@@ -34,6 +35,8 @@ export function ChartPanel({
    * note carries figures that a sighted reader should not have to open anything to see.
    */
   visibleNote?: boolean;
+  /** Tighter padding, for a card that shares a row with others and holds a short chart. */
+  compact?: boolean;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -51,6 +54,7 @@ export function ChartPanel({
     <GlassPanel
       as="section"
       aria-labelledby={headingId}
+      padding={compact ? "sm" : "default"}
       className={cn(
         "aw-rise min-w-0",
         fill && "fit:flex fit:h-full fit:min-h-0 fit:flex-col",

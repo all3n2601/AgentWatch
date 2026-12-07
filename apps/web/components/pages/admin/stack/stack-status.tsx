@@ -85,9 +85,11 @@ export function StackStatus({ view }: { view: StackView }) {
                       {check.detail}
                     </InfoTip>
                   </div>
+                  {/* A status such as "under a minute ago" is long: let it wrap inside its tile. */}
                   <StatusBadge
                     label={check.status}
                     tone={BADGE_TONE[check.tone]}
+                    className="max-w-full shrink whitespace-normal"
                   />
                   {check.metric && (
                     <p className="text-xs text-ink-muted tabular-nums">
