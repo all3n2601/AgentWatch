@@ -24,10 +24,15 @@ from agentwatch_worker.auth import (
     read_scope,
     require_platform,
 )
+from agentwatch_worker.drift import DriftRefusal, DriftRequest, DriftResponse, UnknownFeatureError
 from agentwatch_worker.live_store import MissingRunError
 
 MAX_PAGE_ROWS = 256
 MISSING_RUN = {404: {"model": ErrorResponse, "description": "Selected live run does not exist"}}
+DRIFT_NOTE = (
+    "Counts only: the caller holds the training reference and decides PSI and thresholds. "
+    "Counts are not a measure of model quality; live runs carry no labels."
+)
 ATTRIBUTION_NOTE = (
     "A record attributes the resource a step likely waited on; it does not establish a cause. "
     "See docs/live-ingestion.md (Attribution)."
@@ -137,3 +142,29 @@ def get_attributions(
 )
 def get_model_status(request: Request) -> dict[str, object]:
     return store(request).model_status()
+
+
+@router.post(
+    "/drift",
+    response_model=DriftResponse,
+    dependencies=[Depends(require_platform)],
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "No model is served, or the request's feature_version is not the "
+            "served one",
+        }
+    },
+    description="Counts the serving model's live feature rows from runs closed in the window "
+    "(at most `max_runs`, newest closed first, read without locking runs) into the bins the "
+    "caller sends: edges for a numeric feature (a value equal to an edge is in the lower bin), "
+    "categories for a category one (`counts` has one more entry for unseen values). A missing "
+    f"reading is counted in `missing`, never in a bin. {DRIFT_NOTE}",
+)
+def post_drift(body: DriftRequest, request: Request) -> dict[str, object]:
+    try:
+        return store(request).drift_counts(body)
+    except DriftRefusal as error:
+        raise HTTPException(409, str(error)) from error
+    except UnknownFeatureError as error:
+        raise HTTPException(422, str(error)) from error

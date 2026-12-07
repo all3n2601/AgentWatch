@@ -1858,6 +1858,14 @@ attribution. If ML does not outperform rules, report that result rather than wea
 - [ ] Add operational metrics and repeated-bottleneck alerts.
 - [ ] Run bounded canary evaluations on isolated test capacity.
 - [ ] Monitor feature drift and known-label quality without presenting drift alone as accuracy loss.
+  2026-12-07 (branch `feature/model-drift-monitoring`, not merged; design
+  [model drift monitoring](superpowers/specs/2026-12-07-model-drift-monitoring-design.md)): the
+  worker serves `POST /v1/live/drift`, a platform-only endpoint that counts the served model's live
+  feature rows from closed runs into caller-supplied bins and returns counts only (no PSI, no
+  threshold, no reference in the worker). Verified by `services/worker/tests/test_drift.py` and
+  `test_drift_api.py` (isolated-schema PostgreSQL). Not built and still open: the PSI decision
+  script, the scheduled monitor workflow, Cloud Monitoring metrics, the decay check, and any check
+  against real Cloud SQL data.
 - [ ] Build Airflow retraining with versioned inputs and tracked output models.
 - [ ] Add CI promotion gates and rollback to a previous model.
   2026-11-15 (branch `feature/model-ci-cd`, not merged): `.github/workflows/model.yaml` runs the

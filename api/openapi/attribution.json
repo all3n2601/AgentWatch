@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AgentWatch live attribution API",
-    "description": "UUID-specific polling of stored step attributions and the serving model's status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access. `GET /v1/live/attribution/model` is platform-only: SDK keys and enterprise member sessions get 403 there.",
+    "description": "UUID-specific polling of stored step attributions and the serving model's status. See docs/live-ingestion.md (Attribution) for cursor, state and wording rules. In the default `required` mode every route needs `Authorization: Bearer <token>`: an SDK key (`aw_live_...`), a session token from `POST /v1/auth/login` or `POST /v1/auth/accept-invite`, or the platform service token. See docs/ingestion-api.md for principals and route access. `GET /v1/live/attribution/model` and `POST /v1/live/drift` are platform-only: SDK keys and enterprise member sessions get 403 there.",
     "version": "live-contracts-v1"
   },
   "paths": {
@@ -212,6 +212,98 @@
           }
         }
       }
+    },
+    "/v1/live/drift": {
+      "post": {
+        "tags": [
+          "live attribution"
+        ],
+        "summary": "Post Drift",
+        "description": "Counts the serving model's live feature rows from runs closed in the window (at most `max_runs`, newest closed first, read without locking runs) into the bins the caller sends: edges for a numeric feature (a value equal to an edge is in the lower bin), categories for a category one (`counts` has one more entry for unseen values). A missing reading is counted in `missing`, never in a bin. Counts only: the caller holds the training reference and decides PSI and thresholds. Counts are not a measure of model quality; live runs carry no labels.",
+        "operationId": "post_drift_v1_live_drift_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriftResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request or semantic validation failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement/lock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No model is served, or the request's feature_version is not the served one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -364,6 +456,110 @@
         "title": "AttributionRecord",
         "description": "One terminal step's attribution record, as the worker built and stored it.\n\n`feature_row` is the stored FeatureRow of `feature_version` (docs/step-features.md) and is\nleft untyped here: `step-features-v5` (`agentwatch_features.FeatureRowV5`) when the served\npair was trained on steps-v1.7, `step-features-v3` (`agentwatch_features.FeatureRowV3`) when\nit was trained on steps-v1.5, `step-features-v2` (`agentwatch_features.FeatureRowV2`) when it\nwas trained on steps-v1.4 or no pair is served, and `step-features-v1` in rows stored before\nsteps-v1.4. `missing_inputs` lists the model inputs\npassed as missing (NaN, never 0). A record attributes the resource a step likely waited on;\nit does not establish a cause."
       },
+      "DriftRequest": {
+        "properties": {
+          "feature_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Feature Version"
+          },
+          "window_hours": {
+            "type": "integer",
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Window Hours"
+          },
+          "max_runs": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Runs"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureSpec"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "minItems": 1,
+            "title": "Features"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_version",
+          "window_hours",
+          "max_runs",
+          "features"
+        ],
+        "title": "DriftRequest"
+      },
+      "DriftResponse": {
+        "properties": {
+          "feature_version": {
+            "type": "string",
+            "title": "Feature Version"
+          },
+          "serving_key": {
+            "type": "string",
+            "title": "Serving Key"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentityView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "window_hours": {
+            "type": "integer",
+            "title": "Window Hours"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "skipped_runs": {
+            "type": "integer",
+            "title": "Skipped Runs"
+          },
+          "steps": {
+            "type": "integer",
+            "title": "Steps"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "features": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FeatureCounts"
+            },
+            "type": "object",
+            "title": "Features"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_version",
+          "serving_key",
+          "identity",
+          "window_hours",
+          "runs",
+          "skipped_runs",
+          "steps",
+          "truncated",
+          "features"
+        ],
+        "title": "DriftResponse",
+        "description": "Counts of the serving model's live rows from closed runs in the window.\n\n`runs` are the runs read; `skipped_runs` closed runs in the window whose evidence could not\nbe turned into feature rows, which are in neither `runs` nor the counts. `truncated` is set\nwhen more closed runs than `max_runs` were in the window: the newest were read."
+      },
       "ErrorResponse": {
         "properties": {
           "detail": {
@@ -386,6 +582,72 @@
           "detail"
         ],
         "title": "ErrorResponse"
+      },
+      "FeatureCounts": {
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "counts",
+          "missing"
+        ],
+        "title": "FeatureCounts",
+        "description": "Live rows per bin (see the module docstring for the layout) and rows with no reading."
+      },
+      "FeatureSpec": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "numeric",
+              "category"
+            ],
+            "title": "Kind"
+          },
+          "edges": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Edges"
+          },
+          "categories": {
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Categories"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "FeatureSpec",
+        "description": "One feature's bins: `edges` for a numeric one, `categories` for a category one."
       },
       "ModelIdentityView": {
         "properties": {

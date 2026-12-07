@@ -282,6 +282,20 @@ states and the latency measurement are in [attribution serving](attribution-serv
   `sequence` received. Out-of-range values return `422`. A run's rows commit in `sequence`
   order (its inserts are serialized), so that cursor never skips a row.
 - `GET /v1/live/attribution/model` returns the same `model` object on its own; it is platform-only.
+- `POST /v1/live/drift` (platform-only) counts the serving model's live feature rows into bins
+  the caller sends, for [model drift monitoring](superpowers/specs/2026-12-07-model-drift-monitoring-design.md). The body holds
+  `feature_version`, `window_hours` (1-168), `max_runs` (1-500) and 1-80 `features`, each a
+  `numeric` feature with up to 64 strictly increasing `edges` or a `category` feature with up to
+  64 `categories`. The worker reads at most `max_runs` runs closed within the window (the
+  database clock; a run's close time is its `updated_at`), newest first, without locking them,
+  and returns per feature `counts` (`len(edges) + 1` bins, a value equal to an edge in the lower
+  bin; `len(categories) + 1` with the last for unseen values, keyed by `str(value)`) and
+  `missing`. A missing, NaN, non-finite or non-numeric reading of a numeric feature is counted in
+  `missing`, never in a bin. The response also has `runs`, `skipped_runs` (closed runs whose
+  evidence could not become feature rows), `steps`, `truncated` (more closed runs than
+  `max_runs`), `serving_key` and the model `identity`. A `feature_version` other than the
+  served one, or no served model, is `409`; a feature that is no input of the served version,
+  `422`. The worker holds no reference and computes no PSI or threshold.
 - Attribution pages follow run scope: a member or key reads the attributions of its own
   enterprise's runs and a foreign UUID is `404`, with no attribution work done for it. The
   per-run `model` object and learned-model readings in those pages are visible to the run's own
