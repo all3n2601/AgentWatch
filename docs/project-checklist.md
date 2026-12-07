@@ -2079,13 +2079,17 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `GITHUB_TOKEN` (47941812469, event `workflow_dispatch`) succeeded and `deploy-model.yaml` did not
   run for it, whereas it ran after push-triggered pipeline runs (deploy 47941078179 after push run
   47940367418): GitHub does not fire `workflow_run` for runs created by `GITHUB_TOKEN`. The change
-  makes the `retrain` job finish the chain: after dispatching the pipeline it finds the run, waits
+  makes the `retrain` job of the drift monitor and of the weekly decay workflow (which dispatches
+  the pipeline the same way, so had the same defect) finish the chain: after dispatching the
+  pipeline it finds the run, waits
   for it (every 60 s, at most 50 min), and only on `success` dispatches `deploy-model.yaml` for the
   candidate lane, then production, with the new `automatic` input (decides like an automatic run,
   respects a rollback pin; refused together with `version`, `unpin` or `rebuild`); one Slack message
   reports the ending. Tested: `deploy/model-monitor/tests/test_monitor_redeploy.py` (the script
   against a fake `gh`: success, failure, cancelled, no run found, transient `gh` error, timeout,
-  failed dispatch), `test_monitor_retrain.py` (the message texts), `actionlint`. Unverified until the
+  failed dispatch), `test_monitor_retrain.py` (the message texts), `test_monitor_workflows.py` (both
+  retrain jobs keep the wait after the dispatch, a 75 minute timeout and `actions: write` on that job
+  only), `actionlint`. Unverified until the
   next real retrain: the job finding its run, the wait, both deploy dispatches with the job's token
   (`actions: write`), and the deploy run that follows.
   **Still not verified:** a real `breach` and its Slack alert; the retrain job's wait and explicit

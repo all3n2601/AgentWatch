@@ -18,7 +18,8 @@ blocks the other's. A document without `kind` is a drift verdict; a decay docume
 for the production lane, never the candidate lane (decay is evaluated for production only, so
 --allow-candidate does not widen it), and a `kind` that is neither is refused.
 
-A second command, `redeploy-message --outcome OUTCOME [--pipeline-run-id ID] --output FILE`, writes
+A second command, `redeploy-message --outcome OUTCOME [--pipeline-run-id ID]
+[--cause drift|decay] --output FILE`, writes
 the Slack message that ends the chain after the dispatch (see `redeploy_slack_payload`).
 
 It writes retrain.json (`{"trigger", "reason"}`) always and retrain-slack.json only when the
@@ -83,6 +84,10 @@ OUTCOME_NOT_FOUND = "not_found"
 OUTCOME_POLL_TIMEOUT = "poll_timeout"
 OUTCOME_DEPLOY_DISPATCH_FAILED = "deploy_dispatch_failed"
 OUTCOME_LIMIT = 64
+# What started the retrain, for the end-of-chain message: the 6-hourly drift check or the weekly
+# decay check.
+DEFAULT_CAUSE = "drift"
+CAUSES = (DEFAULT_CAUSE, "decay")
 
 
 @dataclass(frozen=True)
@@ -178,7 +183,9 @@ def slack_payload(document: Mapping[str, object], run_url: str) -> dict[str, str
     return {"text": "\n".join(_escape(line) for line in lines)}
 
 
-def redeploy_slack_payload(outcome: str, pipeline_run_id: str, run_url: str) -> dict[str, str]:
+def redeploy_slack_payload(
+    outcome: str, pipeline_run_id: str, run_url: str, cause: str = DEFAULT_CAUSE
+) -> dict[str, str]:
     """The Slack message that makes the end of the retrain chain visible.
 
     `outcome` is `success` (the Model pipeline run succeeded and the deploys were dispatched),
@@ -193,7 +200,7 @@ def redeploy_slack_payload(outcome: str, pipeline_run_id: str, run_url: str) -> 
         if pipeline_run_id
         else "the Model pipeline run"
     )
-    prefix = "AgentWatch model drift retrain:"
+    prefix = f"AgentWatch model {cause[:OUTCOME_LIMIT]} retrain:"
     if outcome == OUTCOME_SUCCESS:
         lines = [
             (
@@ -274,12 +281,15 @@ def _redeploy_message_main(argv: Sequence[str], env: Mapping[str, str]) -> int:
     )
     parser.add_argument("--outcome", required=True)
     parser.add_argument("--pipeline-run-id", default="")
+    parser.add_argument("--cause", choices=CAUSES, default=DEFAULT_CAUSE)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     if not args.outcome.strip():
         print("retrain: could not write the message: the outcome is empty", file=sys.stderr)
         return 1
-    payload = redeploy_slack_payload(args.outcome, args.pipeline_run_id, env.get("RUN_URL", ""))
+    payload = redeploy_slack_payload(
+        args.outcome, args.pipeline_run_id, env.get("RUN_URL", ""), args.cause
+    )
     try:
         write_atomic(args.output, _json_text(payload))
     except OSError as error:

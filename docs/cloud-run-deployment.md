@@ -655,7 +655,10 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
   trigger. This was found on 2026-12-07: a pipeline run dispatched with a `GITHUB_TOKEN`
   (47941812469, event `workflow_dispatch`) succeeded and no deploy run followed, while the deploy
   workflow did run after push-triggered pipeline runs (deploy run 47941078179 after push run
-  47940367418). The `retrain` job therefore finishes the chain itself
+  47940367418). The weekly decay workflow's `retrain` job dispatches `model.yaml` the same way, so
+  it had the same defect. Each of the two `retrain` jobs (the drift monitor's and the decay
+  workflow's, which use the same script and differ only in the word "drift" or "decay" in the
+  end-of-chain Slack message) therefore finishes the chain itself
   ([`redeploy-after-retrain.sh`](../deploy/model-monitor/redeploy-after-retrain.sh)): after the
   dispatch it finds the run it created (the newest `workflow_dispatch` run of `model.yaml` on `main`
   created at or after the dispatch time; none within 2 minutes warns and stops), polls
@@ -668,8 +671,9 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
   builds the tip of `main` at the time it starts, which is the commit the pipeline was dispatched on
   unless a push landed during the wait (that push's own pipeline run then deploys it as well). A
   pipeline run started by a person still triggers the deploy through `workflow_run`, as before. The
-  job's timeout is 75 minutes, and its concurrency group is held for the wait, so a later monitor
-  run's `retrain` job waits (one pending at most) and then meets the 24 hour cooldown.
+  job's timeout is 75 minutes, and its concurrency group (`monitor-model-retrain`, shared by the
+  drift and decay `retrain` jobs) is held for the wait, so a later `retrain` job of either workflow
+  waits (one pending at most) and then meets the 24 hour cooldown.
 - **Notifications:** Slack (the same webhook) at the breach, as before; again when the retrain is
   dispatched (the message names the lane and the run, says so when it is a candidate-lane demo
   traffic breach, and is posted only after the dispatch succeeded); a message if the retrain check
@@ -768,7 +772,12 @@ dispatch by either blocks the other) and its concurrency group `monitor-model-re
 never decide at once. A decay breach means newer evidence exists, but **the Model pipeline retrains
 from the dataset pinned at that commit**, so what is automated is the trigger path; whether a
 retrain helps depends on the new evidence having been versioned into the training data and the
-pipeline's own gates admit a model. A run whose retrain job is replaced while waiting in the
+pipeline's own gates admit a model. After the dispatch the job waits for the pipeline run and, only
+if it succeeded, dispatches `deploy-model.yaml` for the candidate lane and then production with
+`automatic=true`, exactly as the drift monitor's job does ([Retraining](#retraining), which says
+why: a run created with `GITHUB_TOKEN` does not trigger the deploy's `workflow_run`); its Slack
+message says "decay". `actions: write` stays on this job only, and the job's timeout is 75 minutes.
+**This has not run on GitHub.** A run whose retrain job is replaced while waiting in the
 concurrency group is not decided; a persisting breach is decided again the next week.
 
 **State and artifacts.** `decay-verdict` (30 days: `decay-verdict.json`, `retrain-input.json`,

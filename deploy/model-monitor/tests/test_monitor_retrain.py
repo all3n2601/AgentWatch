@@ -469,6 +469,26 @@ def test_the_redeploy_message_command_writes_a_slack_file(tmp_path: Path) -> Non
     assert RUN_URL in text
 
 
+def test_the_redeploy_text_names_drift_by_default_and_decay_when_asked() -> None:
+    assert "model drift retrain" in retrain.redeploy_slack_payload("success", "1", RUN_URL)["text"]
+    text = retrain.redeploy_slack_payload("failure", "1", RUN_URL, cause="decay")["text"]
+    assert "model decay retrain" in text
+    assert "drift" not in text
+
+
+def test_the_redeploy_message_command_takes_the_cause(tmp_path: Path) -> None:
+    target = tmp_path / "redeploy-slack.json"
+    argv = ["redeploy-message", "--outcome", "success", "--cause", "decay", "--output", str(target)]
+    assert retrain.main(argv, {"RUN_URL": RUN_URL}) == 0
+    assert "model decay retrain" in json.loads(target.read_text(encoding="utf-8"))["text"]
+
+
+def test_the_redeploy_message_command_rejects_an_unknown_cause(tmp_path: Path) -> None:
+    argv = ["redeploy-message", "--outcome", "success", "--cause", "x", "--output", "unused.json"]
+    with pytest.raises(SystemExit):
+        retrain.main(argv, {"RUN_URL": RUN_URL})
+
+
 def test_the_redeploy_message_command_rejects_an_empty_outcome(tmp_path: Path, capsys) -> None:
     target = tmp_path / "redeploy-slack.json"
     status = retrain.main(

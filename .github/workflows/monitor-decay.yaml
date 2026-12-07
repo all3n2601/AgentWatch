@@ -296,10 +296,16 @@ jobs:
   # The only job with `actions: write`, so a compromised decay step cannot dispatch anything. It
   # reads the verdict artifact the job above uploaded (no GCP identity, no secret but the Slack
   # webhook) and, when the retrain decision says so, dispatches the Model pipeline workflow on
-  # main, which retrains from the pinned dataset and pushes the model only if its gates admit it;
-  # deploy-model.yaml then deploys what was pushed, so nothing here promotes a model. A decay job
+  # main, which retrains from the pinned dataset and pushes the model only if its gates admit it.
+  # GitHub does not fire deploy-model.yaml's `workflow_run` trigger for a run created with
+  # GITHUB_TOKEN, so this job itself waits for the pipeline run and, only if it succeeded,
+  # dispatches deploy-model.yaml per lane with `automatic=true` (redeploy-after-retrain.sh, the
+  # same step monitor-model.yaml's retrain job runs). That deploy decides like an automatic run: it
+  # skips a pinned or already-serving service and the candidate lane skips a model that is not
+  # eligible, so nothing here promotes a model the pipeline's gates refused. A decay job
   # that went red after the report step (a failed metric write or Slack post) still leaves its
   # verdict, and a breach is still decided; one that failed before has no verdict and is skipped.
+  # The wait holds the concurrency group for up to the pipeline's duration (see below).
   #
   # The decision is deploy/model-monitor/retrain.py, the same one the drift monitor uses, so the
   # same safeguards hold: only a `breach` of a real run on the production lane (retrain-input.json
@@ -313,13 +319,15 @@ jobs:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.monitor-decay.result != 'skipped' }}
     name: Retrain after a decay breach
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The decision takes a minute; the rest is the wait for the pipeline run (50 minutes at most,
+    # see POLL_TIMEOUT_SECONDS in redeploy-after-retrain.sh) plus finding it and the two dispatches.
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
     permissions:
       contents: read
-      actions: write # dispatches the Model pipeline workflow; read access to its run list and the artifacts
+      actions: write # dispatches the Model pipeline and Deploy model workflows; reads their runs and the artifacts
     # A group keeps one running and one pending run: a third waiting run replaces the pending one,
     # so that run's verdict is not decided; the next weekly run decides again if the breach persists.
     concurrency:
@@ -374,14 +382,18 @@ jobs:
             echo "trigger=${result#trigger=}"
             echo "slack_file=$DECISION_DIR/retrain-slack.json"
           } >> "$GITHUB_OUTPUT"
-      # main only (the job's `if`), no inputs: the pipeline reads nothing from this run.
+      # main only (the job's `if`), no inputs: the pipeline reads nothing from this run. The time is
+      # taken just before the dispatch (UTC, whole seconds, the format `gh` reports createdAt in) so
+      # the redeploy step can tell this dispatch's run from earlier ones.
       - name: Start the Model pipeline workflow
         id: dispatch
         if: steps.retrain.outputs.trigger == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run model.yaml --ref main
+        run: |
+          echo "dispatched_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          gh workflow run model.yaml --ref main
       # Only after the dispatch succeeded, so the message never claims a retrain that did not start.
       - name: Tell Slack that retraining was dispatched
         if: ${{ steps.dispatch.outcome == 'success' && env.SEND_SLACK == 'true' }}
@@ -390,6 +402,38 @@ jobs:
           webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: ${{ steps.retrain.outputs.slack_file }}
+      # The redeploy half of the chain, as in monitor-model.yaml: the run started above was created
+      # with GITHUB_TOKEN, so GitHub does not fire deploy-model.yaml's `workflow_run` for it. This
+      # step finds that run, waits for it (at most 50 minutes, polling every 60 seconds) and, only
+      # if it succeeded, dispatches the deploy for the candidate lane, then production, with
+      # `automatic=true`. It records `outcome` before it can fail, so the next steps report every
+      # ending. The logic and its bounds are in redeploy-after-retrain.sh, which has tests against
+      # a fake `gh`.
+      - name: Wait for the Model pipeline run and dispatch the deploys
+        id: redeploy
+        if: ${{ !cancelled() && steps.dispatch.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DISPATCHED_AT: ${{ steps.dispatch.outputs.dispatched_at }}
+        run: bash deploy/model-monitor/redeploy-after-retrain.sh
+      - name: Write the Slack message for the end of the chain
+        id: redeploy-message
+        if: ${{ !cancelled() && env.SEND_SLACK == 'true' && steps.redeploy.outputs.outcome != '' }}
+        env:
+          OUTCOME: ${{ steps.redeploy.outputs.outcome }}
+          PIPELINE_RUN_ID: ${{ steps.redeploy.outputs.pipeline_run_id }}
+        run: >-
+          uv run --no-project --python 3.13 python deploy/model-monitor/retrain.py redeploy-message
+          --outcome "$OUTCOME" --pipeline-run-id "$PIPELINE_RUN_ID" --cause decay
+          --output "$DECISION_DIR/redeploy-slack.json"
+      - name: Tell Slack how the redeploy ended
+        if: ${{ !cancelled() && steps.redeploy-message.outcome == 'success' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/model-decay-retrain/redeploy-slack.json
       # The decision and its reason, for later inspection (the verdict artifact is separate).
       - name: Keep the retrain decision
         if: ${{ !cancelled() && hashFiles('.data/model-decay-retrain/retrain.json') != '' }}
@@ -400,8 +444,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           path: .data/model-decay-retrain/retrain.json
+      # Not when the redeploy step reported its own ending (a timeout or a failed deploy dispatch),
+      # which has its own message above.
       - name: Alert Slack that the retrain check failed
-        if: ${{ failure() && env.SEND_SLACK == 'true' }}
+        if: ${{ failure() && env.SEND_SLACK == 'true' && steps.redeploy.outputs.outcome == '' }}
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
