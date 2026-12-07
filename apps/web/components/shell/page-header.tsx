@@ -33,6 +33,7 @@ export function PageHeader({
   ) : null;
   return (
     <div
+      data-slot="page-header"
       className={cn(
         "flex flex-wrap items-end justify-between gap-4",
         className,
@@ -40,6 +41,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <h1
+          data-slot="page-title"
           className={cn(
             "leading-tight font-bold tracking-tight text-ink",
             compact ? "text-2xl" : "text-[1.75rem] sm:text-4xl",
@@ -49,6 +51,7 @@ export function PageHeader({
         </h1>
         {description && (
           <p
+            data-slot="page-subtitle"
             className={cn(
               "mt-1 text-ink-muted",
               compact ? "text-sm" : "text-base sm:text-lg",
@@ -59,7 +62,13 @@ export function PageHeader({
           </p>
         )}
         {scope && (
-          <p className="mt-1 text-base text-ink-muted tabular-nums sm:text-lg">
+          <p
+            data-slot="page-subtitle"
+            className={cn(
+              "mt-1 text-ink-muted tabular-nums",
+              compact ? "text-sm" : "text-base sm:text-lg",
+            )}
+          >
             {scope}
             {infoTip}
           </p>

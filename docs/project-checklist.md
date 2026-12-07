@@ -3808,6 +3808,13 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   `e2e/a11y.spec.ts`, `e2e/admin.spec.ts`, `e2e/analysis.spec.ts`, `e2e/responsive.spec.ts` (94 of 94) and by
   screenshots of all four tabs at 1440 x 900 (the page does not scroll). Not redesigned: the Enterprises tab
   of Health.
+- [x] Every platform-admin page title is the same size (2026-12-06): 20.8 px with a 12.5 px subtitle, the
+  SDK keys size, measured on Overview, Enterprises, Users, SDK keys, Health, Audit log, Data quality,
+  Controls, Experiments and an admin's Settings. One rule in `app/globals.css` sets it for any
+  `PageHeader` under the admin scale (the header marks its title and subtitle with `data-slot`), and the
+  scope line under a title now follows `compact` too. Verified by those measurements in the browser and by
+  134 of 134 admin, layout and accessibility specs. Not measured: the enterprise detail and New enterprise
+  pages (they already pass `compact`).
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.
