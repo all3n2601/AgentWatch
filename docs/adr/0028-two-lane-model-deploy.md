@@ -53,14 +53,23 @@ exist.**
   version, the identity prefix of the version name, and `eligible` and `blocks_promotion` for the
   lane. Someone who can write the registry can write both sides, so this catches damage and
   mismatch, not a substituted package.
-- **A newly created candidate service is deleted when its first check fails.** `gcloud` refuses
-  `--no-traffic` for a service that does not exist yet, so a first revision serves before it is
-  checked. Left in place after a failed check, it would carry the version label and the next run
-  would read it as serving that version and skip it for good. Deleting it restores the state before
+- **A newly created candidate service is deleted when anything fails before its check passes.**
+  `gcloud` refuses `--no-traffic` for a service that does not exist yet, so a first revision serves
+  before it is checked. Left in place after a failed check, a failed lookup, an unexpected error or a
+  cancelled job, it would carry the version label and the next run would read it as serving that
+  version and skip it for good. Deleting it restores the state before
   the run, so the next run creates it again. The production lane never creates its service, which
   is why it can always hold traffic back.
+- **The candidate lane leaves an eligible model to the production lane.** The model pipeline pushes
+  an eligible model to both packages under one version name, with `blocks_promotion: false`. The
+  candidate lane serves not promoted and `verify_model.py` demands `blocks_promotion: true` for it,
+  so the driver skips a candidate whose registration says `eligible` or `blocks_promotion: false`
+  before building. A non-blocking candidate is therefore never shown on the candidate service, which
+  keeps its last blocking version until a newer blocking one arrives. `verify_model.py` is not
+  weakened.
 - **The production lane is inert without a champion.** With no `attribution-champion` package it
-  reports "no champion" and skips; it fails if `agentwatch-worker` does not exist. The existing
+  reports "no champion" and skips; once a champion exists it fails before building if
+  `agentwatch-worker` does not exist. The existing
   production service keeps its current revision (a candidate pair served not promoted) until the
   first champion replaces it.
 - **Deploy identity.** A separate service account on the existing workload-identity pool with its
@@ -72,7 +81,12 @@ lane has run against Cloud Run: the candidate lane needs the owner's one-time se
 live run, and the output shapes of `gcloud` and the missing-package error text are assumptions
 checked only against stubs. A deploy rebuilds the image (up to about half an hour). Two runs for
 one lane never overlap, and a manual run queued behind a running one can be replaced by a newer
-queued run for the same lane. The deploy service account holds `roles/run.admin` because the
-driver deletes a failed first service and `--allow-unauthenticated` sets an IAM policy. Eligibility
+queued run for the same lane. The deploy service account holds `roles/run.admin` at project level because the
+driver deletes a failed first service and `--allow-unauthenticated` sets an IAM policy. That lets it
+modify or delete any Cloud Run service in the project and set any service's IAM policy, which is
+broader than model CI's account, and anything running on `main` can act as it. The driver's delete
+is aimed only at the candidate service constant, but the role does not enforce that. A narrower role
+with an IAM condition on the resource name is the follow-up once the first live run shows which
+permissions are used ([runbook](../cloud-run-deployment.md#automatic-deploys)). Eligibility
 rules, gates and thresholds are unchanged and nothing promotes a model automatically. Monitoring,
 drift detection and retraining are separate tasks.

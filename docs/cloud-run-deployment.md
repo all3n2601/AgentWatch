@@ -103,7 +103,7 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 105 unit tests with
+**Status.** Nothing here has run against Cloud Run or on GitHub. The driver has 134 unit tests with
 a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
 [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
 **no `attribution-champion` package** (no model has ever been eligible), so the production lane
@@ -129,8 +129,8 @@ is unverified against Cloud Run until the owner runs the one-time setup below an
 | Image | `agentwatch-images/worker` | `agentwatch-images/worker-candidate` |
 | Database secret | `agentwatch-database-url` (the existing one) | `agentwatch-candidate-database-url`, a separate database on `agentwatch-db` |
 | Service-token secret | `agentwatch-worker-service-token` | `agentwatch-candidate-worker-service-token` |
-| Service created by the driver | never; it fails if the service does not exist | yes, when missing |
-| Traffic | moves only after the tagged revision passes the check; back to the previous revision if the check after the move fails | the first revision of a new service serves before its check (`gcloud` cannot hold traffic back for a new service), so a service created by a run whose check fails is deleted again; later revisions behave as production's |
+| Service created by the driver | never; it fails before building if the service does not exist | yes, when missing |
+| Traffic | moves only after the tagged revision passes the check, to that revision by name (never "latest"); back to the previous revision if the check after the move fails | the first revision of a new service serves before its check (`gcloud` cannot hold traffic back for a new service), so a service created by a run is deleted again if anything fails before its check passes, including an unexpected error or a cancelled job; later revisions behave as production's |
 
 "Newest" is the version with the latest creation time in the package. What a service is serving is
 read from the labels of the revision that takes traffic: `model-package`, `model-version`,
@@ -138,6 +138,14 @@ read from the labels of the revision that takes traffic: `model-package`, `model
 service is pinned. A manual run for a version that is not the newest **pins** the service, so the
 next automatic run does not undo it; a manual run with no `version`, or with `unpin`, clears the pin.
 The secret and service names are constants in `run.py`.
+
+**An eligible model is left to the production lane.** The model pipeline pushes an eligible model to
+*both* packages under the same version name, with `blocks_promotion: false`. The candidate lane
+serves models as not promoted and its build refuses a pair that does not block promotion, so when the
+newest candidate version's `registration.json` says `eligible` or `blocks_promotion: false` the
+candidate lane skips it ("candidate m-... is eligible or does not block promotion; the production
+lane deploys it") before building. **Limitation:** such a version is never shown on the candidate
+service, which keeps serving its last blocking version until a newer blocking candidate arrives.
 
 The check calls `GET /v1/live/attribution/model` on the revision's tagged URL, then on the service
 URL, with the service token as the bearer. It passes only when the response reports the lane's state
@@ -253,14 +261,23 @@ Notes on the setup:
 
 Role choices, and what is not verified:
 
-- `roles/run.admin` is needed rather than `roles/run.developer`: the driver deletes a candidate
-  service whose first check failed, and `--allow-unauthenticated` sets an IAM policy on the service.
+- `roles/run.admin` is bound at project level, so the deploy service account can modify or delete
+  **any** Cloud Run service in the project, `agentwatch-web` and `agentwatch-worker` included, and
+  set any service's IAM policy. That is broader than model CI's service account, which can only
+  write to the models repository. Anything that runs on `main` of this repository can act as it,
+  because the workload-identity binding is by repository (step 2). The driver deletes only a
+  service it created in the same run, and only ever names the candidate service constant
+  (`agentwatch-worker-candidate`) in a delete; the role does not enforce that, the code does. The
+  role is needed instead of `roles/run.developer` because the delete and `--allow-unauthenticated`
+  (a service IAM policy) both need it on a new service. **Follow-up:** once the first live run shows
+  which permissions are actually used, replace the project-level grant with a narrower role plus an
+  IAM condition on the resource name (the two worker services only).
 - `roles/cloudbuild.builds.editor` submits the build. Whether `gcloud builds submit` also needs a
   Cloud Storage role for the staged source, a role to read build logs, or Service Account User on
   the Cloud Build account has **not** been verified; add what the first live run reports missing.
 - Artifact Registry reader on the models repository is what lists and downloads versions. Writer on
   the images repository was specified but the driver never pushes an image (Cloud Build does), so it
-  may be unnecessary; this is the author's call and unverified.
+  may be unnecessary (unverified).
 - Secret Manager roles are deliberately not granted to the deploy account; whether
   `gcloud run deploy --set-secrets` wants more has not been verified.
 
@@ -273,7 +290,10 @@ gh workflow run deploy-model.yaml --ref main -f lane=candidate
 ```
 
 A dry run reads the registry and the service, reports what it would do and changes nothing; it needs
-no service token and never posts to Slack. **First live run order:** dry-run the candidate lane, then
+no service token and never posts to Slack. It also runs the read-only steps of a real run: it
+downloads `registration.json` to a temporary directory and checks it for the lane (including the
+candidate skip above), looks up the calibration hash, and validates the revision tag and labels. The
+job summary lists what passed. Nothing is built, deployed, shifted or deleted. **First live run order:** dry-run the candidate lane, then
 run it. When there is a version to deploy, the dry run reports `skipped` with "dry run, nothing
 changed; would deploy m-...". After a real run, confirm the labels and the status:
 
@@ -308,6 +328,11 @@ do the same for the candidate service. Sending traffic back by hand
 check, and the revision's labels still say `pinned=false`, so the next automatic run can move traffic
 to the newest version again.
 
+A failed or timed-out traffic shift is read back from the service: if the checked revision holds all
+traffic the run goes on to the post-shift check, if it does not the run fails with traffic where it
+was, and if the service cannot be read the reason says "traffic state unknown" and names the
+revision, so check the service by hand.
+
 When a deploy fails its own check the driver rolls back for you: a tagged revision that fails never
 receives traffic (except the first revision of a newly created candidate service, which is deleted),
 and a failure after the move sends traffic back to the previous revision.
@@ -318,11 +343,12 @@ and a failure after the move sends traffic back to the previous revision.
   "this deploy created the service" or "the check is self-consistency only".
 - **Artifact** `model-deploy-<lane>-<run id>` (kept 30 days): `result.json`, `summary.md`, `slack.json`.
 - **Slack**, if the webhook secret is set: one message per lane with the same outcome. A dry run
-  posts none. If authentication, setup or the driver breaks before an outcome exists, a fixed message
-  with the run link is posted instead.
+  posts none. If authentication, setup or the driver breaks before an outcome exists, or the job is
+  cancelled or hits its timeout, a fixed message with the run link is posted instead.
 - **Cloud Run**: the labels above on each revision; logs stay in Cloud Logging.
 
-Outcomes: `deployed`; `skipped` (already serving, pinned, no champion, or a dry run); `rolled_back`
+Outcomes: `deployed`; `skipped` (already serving, pinned, no champion, an eligible candidate left to
+the production lane, or a dry run); `rolled_back`
 (the check after the traffic move failed and traffic is back on the previous revision, so the job is
 red); `failed` (the build, a check or a setup problem; the job is red). When a lane has nothing to
 deploy it succeeds.
@@ -333,6 +359,14 @@ deploy it succeeds.
   replaced by a newer queued run for the same lane (GitHub's concurrency behaviour, not observed
   here), so a manual run queued behind a long build may not run.
 - A deploy is a full image build and the job times out at 60 minutes.
+- An automatic run builds the worker code of the commit the pipeline run tested (its `head_sha`),
+  not the tip of `main`; a manual run builds the commit it was dispatched on.
+- Each deploy leaves a revision tag `v-<12 hex>` on its service, and nothing removes old tags; delete
+  them by hand (`gcloud run services update-traffic ... --remove-tags=...`) if they accumulate.
+- `google-github-actions/auth` writes a `gha-creds-*.json` file into the workspace for `gcloud` to
+  use. `.gitignore` (which gcloud's source upload follows) and
+  `deploy/docker/worker.Dockerfile.dockerignore` exclude it, so it is neither uploaded to the build
+  bucket nor copied into the image; `deploy/model-deploy/tests/test_build_context.py` pins both.
 - Unverified: that `gcloud run deploy --labels` also labels the new revision (serving state is read
   from the revision's labels); the shapes of the `gcloud` JSON the driver parses (checked against
   stubs only); the exact Cloud Run tag-length limit (the driver enforces a conservative 46

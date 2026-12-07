@@ -1870,7 +1870,7 @@ attribution. If ML does not outperform rules, report that result rather than wea
   the GCP push and Slack delivery have not been exercised, and the champion comparison does not
   persist across CI runs, so this stays open.
   2026-12-07: a deploy path that can serve an earlier registry version exists in
-  `.github/workflows/deploy-model.yaml` (a manual run with `version` pins production), but it is
+  `.github/workflows/deploy-model.yaml` (a manual run with `version` pins production when that version is not the newest), but it is
   unverified and no champion exists to roll back to; see Milestone 7. This stays open.
 - [ ] Integrate Grafana/Alertmanager if they add operational value alongside the product dashboard.
 
@@ -1897,8 +1897,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `attribution-candidate` version to a new `agentwatch-worker-candidate` service (candidate lane,
   served not promoted, own database and secrets); `deploy/cloudbuild/verify_model.py` and
   `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
-  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 105 unit tests with a stubbed `gcloud` and
-  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 105 passed) and `actionlint` v1.7.12
+  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 134 unit tests with a stubbed `gcloud` and
+  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 134 passed) and `actionlint` v1.7.12
   on the workflow (clean). **Not verified:** the workflow has not run on GitHub; neither lane has
   run against Cloud Run; the owner's one-time setup (service account, workload identity binding,
   candidate database, two service-token secrets, `GCP_DEPLOY_SERVICE_ACCOUNT`) is not recorded as done.
@@ -1912,7 +1912,11 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
   The candidate database setup (the ownership change in runbook step 3b, needed on PostgreSQL 16)
   is unrun, and how the existing production database user was created is not recorded in the repo.
-  The calibration check is a consistency check against the same registry version, not an
+  The final review's fixes are in (2026-12-07): the candidate lane skips an eligible model, a dry run
+  runs the read-only checks, traffic moves to the checked revision by name, a created service is
+  deleted on any failure before its check passes, and `gha-creds-*.json` is excluded from the build
+  context. The deploy service account's project-level `roles/run.admin` is broad (runbook, Role
+  choices). The calibration check is a consistency check against the same registry version, not an
   independent pin. Open: the owner's setup, the first live runs (dry-run candidate, then
   candidate), a real champion, and a measured deploy duration.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
