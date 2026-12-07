@@ -3815,6 +3815,14 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   scope line under a title now follows `compact` too. Verified by those measurements in the browser and by
   134 of 134 admin, layout and accessibility specs. Not measured: the enterprise detail and New enterprise
   pages (they already pass `compact`).
+- [x] Health: Our stack, Time of day (2026-12-06) has larger rounded cells (40 px tall) that print their
+  count when they have reports (for example "90K"), and under the grid a strip of bars adds the days together by
+  hour of day, so a few days still show when reports tend to arrive; the legend and the keyboard readout share
+  one footer. The grid is still one tab stop read by the arrow keys, and the hour-of-day totals are also written
+  for screen readers. Verified by screenshots in light and dark at 1440 x 900 (columns of the grid, the axis and
+  the bars line up) and by 82 of 82 `e2e/admin-analysis.spec.ts`, `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/responsive.spec.ts` and `e2e/keyboard.spec.ts` checks. Not checked: the tab at
+  390 px by eye (the grid scrolls sideways inside its labelled region there, and the layout specs pass).
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.
