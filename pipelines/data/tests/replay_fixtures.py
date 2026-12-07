@@ -312,6 +312,8 @@ def timing_evidence(seconds: Mapping[str, float]) -> dict[str, list[dict]]:
                         "client_outside_server_seconds": share["client_outside_server_seconds"],
                     },
                     "stream_timing": {
+                        # As the runner writes it: the clock its ticks are on.
+                        "clock_id": CLOCK_ID,
                         "request_tick_ns": starts[step_id] + REQUEST_OFFSET_NS,
                         "time_to_first_output_seconds": share["time_to_first_output_seconds"],
                         "time_to_last_chunk_seconds": share["time_to_last_chunk_seconds"],
