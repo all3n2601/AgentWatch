@@ -149,12 +149,13 @@ jobs:
           payload-file-path: .data/model-deploy/${{ matrix.lane }}/slack.json
 
       # The driver wrote nothing: authentication, setup or the driver itself broke before an
-      # outcome existed. The message names no command output.
+      # outcome existed, or the job was cancelled or hit its timeout. The message names no command
+      # output.
       - name: Alert Slack that the deploy broke before an outcome
-        if: failure() && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-deploy/{0}/slack.json', matrix.lane)) == ''
+        if: (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-deploy/{0}/slack.json', matrix.lane)) == ''
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload: |
-            text: ":x: AgentWatch model deploy, ${{ matrix.lane }} lane, failed before it reached an outcome (authentication, setup or the driver). Run: ${{ env.RUN_URL }}"
+            text: ":x: AgentWatch model deploy, ${{ matrix.lane }} lane, failed or was cancelled before it reached an outcome (authentication, setup, the driver or a job timeout). Run: ${{ env.RUN_URL }}"

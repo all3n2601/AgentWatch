@@ -21,6 +21,9 @@ bin/
 !.env.example
 .data/
 .superpowers/
+# Written into the workspace by google-github-actions/auth (deploy-model workflow); gcloud's upload
+# ignore list follows this file, so it never reaches the Cloud Build context.
+gha-creds-*.json
 
 # Editors and operating systems
 .DS_Store
