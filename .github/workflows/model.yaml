@@ -84,6 +84,7 @@ jobs:
           path: |
             .data/model-pipeline/analysis
             .data/model-pipeline/bias
+            .data/model-pipeline/reference
             .data/model-pipeline/registry
             .data/model-pipeline/calibration/report.json
             .data/model-pipeline/candidates/report.json
@@ -113,6 +114,9 @@ jobs:
           GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
           PACKAGES: ${{ steps.verdict.outputs.packages }}
           VERSION: ${{ steps.verdict.outputs.package_version }}
+          REFERENCE_STAGED: ${{ steps.verdict.outputs.reference_staged }}
+          # Must match REFERENCE_PACKAGE in pipelines/model/src/agentwatch_model/ci_report.py.
+          REFERENCE_PACKAGE: attribution-reference
         run: |
           for package in $PACKAGES; do
             if gcloud artifacts versions describe "$VERSION" --package="$package" \
@@ -126,6 +130,21 @@ jobs:
               --project="$GCP_PROJECT_ID" --package="$package" --version="$VERSION" \
               --source-directory="$CI_OUTPUT/upload"
           done
+
+          # The training reference goes under the same version as the model, in its own package so
+          # the model packages above stay byte-identical; the same skip-if-it-exists rule applies.
+          if [ "$REFERENCE_STAGED" != "true" ]; then
+            echo "This run produced no training reference; $REFERENCE_PACKAGE is not pushed"
+          elif gcloud artifacts versions describe "$VERSION" --package="$REFERENCE_PACKAGE" \
+              --repository="$GCP_ARTIFACT_REPOSITORY" --location="$GCP_LOCATION" \
+              --project="$GCP_PROJECT_ID" > /dev/null 2>&1; then
+            echo "$REFERENCE_PACKAGE $VERSION already exists; it is immutable, so nothing is uploaded"
+          else
+            gcloud artifacts generic upload \
+              --repository="$GCP_ARTIFACT_REPOSITORY" --location="$GCP_LOCATION" \
+              --project="$GCP_PROJECT_ID" --package="$REFERENCE_PACKAGE" --version="$VERSION" \
+              --source-directory="$CI_OUTPUT/upload-reference"
+          fi
 
       - name: Write the Slack message and job summary
         id: message

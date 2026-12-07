@@ -58,6 +58,8 @@ carry a new `serving_key` beside the old ones.
   run after the cursor, oldest first, with the serving model's status. Unknown UUID `404`; a run
   without terminal steps is an empty page.
 - `GET /v1/live/attribution/model`: the model status on its own.
+- `POST /v1/live/drift`: counts the served model's live feature rows from closed runs into the
+  caller's bins (platform-only, counting only); see [live ingestion](live-ingestion.md#attribution).
 
 A terminal step event posted to `POST /v1/live/runs/{UUID}/records` starts a background pass
 after the response; a read attributes any terminal step still lacking a row. Rows are
