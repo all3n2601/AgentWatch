@@ -38,6 +38,9 @@ make calibrate SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA=
 step "Bias check"
 make bias-check SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 
+step "Training reference for drift monitoring"
+make reference-stats SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
+
 step "Figures"
 make model-analysis SPLIT="$SPLIT" EVALUATION_CONTRACT="$CONTRACT" VALIDATION_SCHEMA="$SCHEMA"
 

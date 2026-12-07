@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate compare-models score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
+.PHONY: help bootstrap dev dev-web dev-api dev-worker create-admin demo-cpu demo-coding record-coding record-cpu import-runs add-evidence dataset validate-dataset split-dataset slice-dataset sweep-truth optimization-schedule optimization-plan optimization-run optimization-gates compare-optimization overhead-verdict rule-baseline train-candidates calibrate reference-stats compare-models score-held-out measure-attribution-latency freeze-dataset-schema version-dataset retire-release push-dataset pull-dataset fetch-dataset dataset-status dataset-merge-driver requirements sdk-wheel pipeline-setup pipeline-run pipeline-ui llm-up llm-down vllm-up vllm-down dcgm-up dcgm-down cgroup-reader-up cgroup-reader-down gpm-exporter agent-tasks agent-run agent-batch agent-resend agent-overhead agent-admission-overhead agent-experiment agent-capacity-sweep agent-capacity-sweep-steps sandbox-image sandbox-verify sandbox-sweep infra-up infra-down format lint typecheck test check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "AgentWatch commands:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -142,6 +142,12 @@ BIAS_OUTPUT ?= .data/bias
 bias-check: ## Check the packaged training settings for slice disparities on validation and test, with a condition-weighted mitigation decided on validation (SPLIT=split file)
 	@test -n "$(SPLIT)" || { echo "Set SPLIT to a frozen split file: make bias-check SPLIT=<split.json>" >&2; exit 2; }
 	uv run --package agentwatch-model python -m agentwatch_model.bias_check --split "$(SPLIT)" --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(BIAS_OUTPUT)
+
+REFERENCE_OUTPUT ?= .data/reference
+
+reference-stats: ## Build the training reference bins that drift monitoring compares live data against (SPLIT=the split train-candidates used)
+	@test -n "$(SPLIT)" || { echo "Set SPLIT to the split train-candidates used: make reference-stats SPLIT=<split.json>" >&2; exit 2; }
+	uv run --package agentwatch-model python -m agentwatch_model.reference_stats --split "$(SPLIT)" --candidates $(CANDIDATES_OUTPUT) --contract $(EVALUATION_CONTRACT) --frozen-schema $(VALIDATION_SCHEMA) --output $(REFERENCE_OUTPUT)
 
 REGISTRY_OUTPUT ?= .data/registry
 MODEL_PIPELINE_IMAGE ?= agentwatch-model-pipeline
