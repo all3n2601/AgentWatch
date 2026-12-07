@@ -1,4 +1,4 @@
-# 0023: A Cloud Run demo deployment with Cloud SQL and the model baked into the worker image
+# 0027: A Cloud Run demo deployment with Cloud SQL and the model baked into the worker image
 
 Date: December 6, 2026. Status: proposed in the `feature/cloud-run-demo-deploy` PR.
 
@@ -12,7 +12,8 @@ sign-in, not a production platform.
   and the worker. Base images are pinned by digest, as the model pipeline image is.
 - Cloud Build (`deploy/cloudbuild/`) builds both for linux/amd64 into an Artifact Registry Docker
   repository. The worker build fetches the model pair from the model registry and refuses to
-  build when its files do not match the hashes its report records.
+  build when its files do not match the hashes its report records or its calibration does not
+  match a pinned hash and record `blocks_promotion: true`.
 - Cloud Run runs both services with scale to zero; the worker reaches Cloud SQL (PostgreSQL 16,
   smallest tier) over the Cloud SQL unix socket, with the connection string in Secret Manager.
 - Authentication is the application's own: the worker keeps `AGENTWATCH_AUTH_MODE=required` and

@@ -1877,10 +1877,10 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
 ### Milestone 7 Deployment and final demonstration
 
 - [x] Containerize the web application and ingestion/correlation service.
-  2026-12-06 (branch `feature/cloud-run-demo-deploy`, not pushed): `deploy/docker/web.Dockerfile` and
+  2026-12-06 (PR #148, branch `feature/cloud-run-demo-deploy`): `deploy/docker/web.Dockerfile` and
   `worker.Dockerfile`, Cloud Build configs in `deploy/cloudbuild/`, and a Cloud Run demo with Cloud SQL
   in `agentwatch-512815` ([Cloud Run deployment](cloud-run-deployment.md),
-  [ADR 0023](adr/0023-cloud-run-demo-deployment.md)). Verified: local containers and the deployed
+  [ADR 0027](adr/0027-cloud-run-demo-deployment.md)). Verified: local containers and the deployed
   services refuse anonymous requests (401, or a redirect to `/login`); the worker serves model
   `m-008af1ca3879` as not promoted; an admin signed in through the worker. Not verified: a
   signed-in browser session, a live run recorded into the deployment, or a scored prediction on
