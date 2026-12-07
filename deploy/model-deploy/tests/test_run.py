@@ -38,7 +38,7 @@ NOT_FOUND = (
     "artifacts versions failed (exit 1): ERROR: (gcloud.artifacts.versions.list) "
     "{status}: Requested entity was not found."
 )
-MUTATING = ("builds submit", "run deploy", "run services update-traffic")
+MUTATING = ("builds submit", "run deploy", "run services update-traffic", "run services delete")
 
 OLD = {"name": "m-aaaaaaaaaaaa", "created": "2026-12-01T10:00:00Z"}
 NEW = {"name": "m-bbbbbbbbbbbb", "created": "2026-12-05T10:00:00Z"}
@@ -104,6 +104,7 @@ class FakeGcloud:
             "builds submit": lambda _: "build-123\n",
             "run deploy": self.deploy,
             "run services update-traffic": self.update_traffic,
+            "run services delete": self.delete,
         }[key]
         return handler(command)
 
@@ -200,6 +201,11 @@ class FakeGcloud:
                 ],
             },
         }
+        return ""
+
+    def delete(self, command: Sequence[str]) -> str:
+        self.service = None
+        self.revision_labels = {}
         return ""
 
     def update_traffic(self, command: Sequence[str]) -> str:
@@ -431,7 +437,10 @@ def test_check_failure_after_shift_moves_traffic_back_and_reports_rolled_back() 
 
 
 def test_check_failure_after_shift_with_no_previous_revision_fails_not_rolled_back() -> None:
-    gcloud = FakeGcloud("candidate")
+    # An existing service whose revisions take no traffic: nothing to roll back to, nothing to delete.
+    idle = serving("agentwatch-worker-candidate", OLD["name"])
+    idle["status"]["traffic"][0]["percent"] = 0
+    gcloud = FakeGcloud("candidate", service=idle)
     fetch = FakeFetch("candidate", bad_hosts=["agentwatch-worker-candidate-abc"])
     result, _ = drive("candidate", gcloud, fetch)
 
@@ -439,6 +448,7 @@ def test_check_failure_after_shift_with_no_previous_revision_fails_not_rolled_ba
     assert "no previous revision" in result.reason
     shifts = [c for c in gcloud.commands if c[1:4] == ["run", "services", "update-traffic"]]
     assert len(shifts) == 1
+    assert "run services delete" not in gcloud.events
 
 
 def test_failed_rollback_command_reports_failed() -> None:
@@ -533,15 +543,73 @@ def test_first_candidate_deploy_creates_the_service_and_says_it_served_unchecked
     assert any("created it" in note and "before its check" in note for note in result.notes)
 
 
-def test_failed_check_on_a_created_service_fails_with_no_rollback_target() -> None:
+def test_failed_check_on_a_created_service_deletes_it_and_fails() -> None:
     gcloud = FakeGcloud("candidate", service=None)
     fetch = FakeFetch("candidate", bad_hosts=["v-"])
     result, _ = drive("candidate", gcloud, fetch)
 
     assert result.outcome == "failed"
-    assert "already takes traffic" in result.reason
-    assert "no previous revision" in result.reason
-    assert "run services update-traffic" not in gcloud.events
+    assert "had already taken traffic" in result.reason
+    assert "was deleted" in result.reason
+    assert gcloud.mutations() == ["builds submit", "run deploy", "run services delete"]
+    delete = gcloud.commands[-1]
+    assert delete[4] == "agentwatch-worker-candidate"
+    assert gcloud.service is None
+
+
+def test_failed_post_shift_check_on_a_created_service_deletes_it_and_fails() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    fetch = FakeFetch("candidate", bad_hosts=["agentwatch-worker-candidate-abc"])
+    result, _ = drive("candidate", gcloud, fetch)
+
+    assert result.outcome == "failed"
+    assert "was deleted" in result.reason
+    assert gcloud.mutations()[-1] == "run services delete"
+    assert gcloud.service is None
+
+
+def test_failed_delete_of_a_created_service_is_part_of_the_failure() -> None:
+    gcloud = FakeGcloud("candidate", service=None, fail={"run services delete": "denied"})
+    fetch = FakeFetch("candidate", bad_hosts=["v-"])
+    result, _ = drive("candidate", gcloud, fetch)
+
+    assert result.outcome == "failed"
+    assert "deleting the unchecked agentwatch-worker-candidate also failed" in result.reason
+    assert "denied" in result.reason
+
+
+@pytest.mark.parametrize("bad_host", ["v-", "agentwatch-worker-candidate-abc"])
+@pytest.mark.parametrize("follow_up", ["automatic", "manual", "manual-version", "manual-unpin"])
+def test_version_that_failed_its_check_on_creation_is_deployed_again(
+    bad_host: str, follow_up: str
+) -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    first, _ = drive("candidate", gcloud, FakeFetch("candidate", bad_hosts=[bad_host]))
+    assert first.outcome == "failed"
+
+    options = {
+        "automatic": {},
+        "manual": {"manual": True},
+        "manual-version": {"manual": True, "requested": NEW["name"]},
+        "manual-unpin": {"manual": True, "unpin": True},
+    }[follow_up]
+    second, _ = drive("candidate", gcloud, **options)
+
+    assert (second.outcome, second.version) == ("deployed", NEW["name"])
+    assert gcloud.service["metadata"]["labels"]["model-version"] == NEW["name"]
+
+
+def test_successful_creation_is_recorded_as_serving() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    first, _ = drive("candidate", gcloud)
+    assert first.outcome == "deployed"
+    assert "run services delete" not in gcloud.events
+
+    mutations_before = len(gcloud.mutations())
+    second, _ = drive("candidate", gcloud)
+    assert second.outcome == "skipped"
+    assert "already serving" in second.reason
+    assert len(gcloud.mutations()) == mutations_before
 
 
 def test_production_never_creates_its_service() -> None:

@@ -9,7 +9,9 @@ RUN_URL and GITHUB_RUN_ID are optional and only label the record.
 The flow follows docs/superpowers/specs/2026-12-07-automated-model-deploy-design.md: decide from
 the registry package and the service's labels, build the image with `worker.yaml`, deploy a
 revision with no traffic, check its tagged URL, shift traffic, check the service URL, and send
-traffic back to the previous revision if that last check fails. A skip, a dry run or a pin never
+traffic back to the previous revision if that last check fails. gcloud cannot hold traffic back
+for a service it is creating (candidate lane only), so there the first revision serves before its
+check; if a check fails the new service is deleted rather than left serving an unchecked model. A skip, a dry run or a pin never
 builds or deploys. It writes result.json, summary.md and slack.json into --output-dir and exits 0
 for deployed or skipped, 1 for failed or rolled back.
 
@@ -471,6 +473,44 @@ def deploy_revision(
     )
 
 
+def delete_service(gcp: Gcp, service: str) -> None:
+    gcp.runner(
+        [
+            "gcloud",
+            "run",
+            "services",
+            "delete",
+            service,
+            f"--project={gcp.project}",
+            f"--region={gcp.region}",
+            "--quiet",
+        ]
+    )
+
+
+def discard_created_service(
+    gcp: Gcp, service: str, lane: Lane, version: str, failure: str, notes: tuple[str, ...]
+) -> Result:
+    """Delete the service this run created after its first revision failed the model check.
+
+    That revision already takes all traffic and carries the version label, so left in place the
+    next run would read it as serving that version and skip it for good. Deleting restores the
+    state before this run, so the next run creates the service again and checks it afresh.
+    """
+    try:
+        delete_service(gcp, service)
+    except GcloudError as error:
+        reason = (
+            f"{failure}; deleting the unchecked {service} also failed, so it still serves: {error}"
+        )
+    else:
+        reason = (
+            f"{failure}; the first revision of the new service had already taken traffic, so "
+            f"{service} was deleted and the next run will create it again"
+        )
+    return Result("failed", lane, version, reason, notes)
+
+
 def shift_traffic(gcp: Gcp, service: str, target: str) -> None:
     gcp.runner(
         [
@@ -524,7 +564,8 @@ def _deploy(
     if creating_service:
         created_note = (
             f"{deployment.service} did not exist, so this deploy created it: gcloud cannot hold "
-            "traffic back for a new service, and the first revision served before its check."
+            "traffic back for a new service, and the first revision served before its check "
+            "(it is deleted if the check fails)."
         )
         notes = (*notes, created_note)
 
@@ -539,16 +580,16 @@ def _deploy(
     if problems:
         failure = f"the tagged revision failed its model check: {'; '.join(problems)}"
         if creating_service:
-            reason = f"{failure}; it is the new service's first revision, so it already takes traffic and there is no previous revision to roll back to"
-        else:
-            reason = f"{failure}; traffic was not moved"
-        return Result("failed", lane, version, reason, notes)
+            return discard_created_service(gcp, deployment.service, lane, version, failure, notes)
+        return Result("failed", lane, version, f"{failure}; traffic was not moved", notes)
 
     shift_traffic(gcp, deployment.service, "--to-latest")
     problems = check_model_status(fetch, service_url, token, expected, CHECK_TIMEOUT_SECONDS)
     if not problems:
         return Result("deployed", lane, version, decision.reason, notes)
     failure = f"the service failed its model check after traffic moved: {'; '.join(problems)}"
+    if creating_service:
+        return discard_created_service(gcp, deployment.service, lane, version, failure, notes)
     if previous is None:
         return Result(
             "failed",
