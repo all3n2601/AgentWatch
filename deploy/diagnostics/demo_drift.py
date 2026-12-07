@@ -8,9 +8,10 @@ model label `synthetic-drift-demo`, and the configuration digest SYNTHETIC_CONFI
 (the SHA-256 of SYNTHETIC_CONFIGURATION). The live registration (`RunCreate`) has no metadata
 field and refuses unknown keys, so the model label stands in for a `synthetic: true` marker.
 
-Targets: only the candidate Cloud Run service (`agentwatch-worker-candidate`, its service URL or a
-tagged revision URL such as `https://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app`)
-or a loopback worker. The production service `agentwatch-worker` is always refused, as is any
+Targets: only the candidate Cloud Run service over https (`agentwatch-worker-candidate`, its
+service URL or a tagged revision URL such as
+`https://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app`) or a loopback worker. The
+allowlist is by service name only: a service of that name in any GCP project matches. The production service `agentwatch-worker` is always refused, as is any
 other host, before any network call. The token is read from the environment variable named by
 `--token-env`; it is never accepted on the command line and never printed.
 
@@ -22,7 +23,10 @@ samples and no model-call, test-run or retrieval timings. The posted fields set 
 
 - `queue_seconds`: `started_tick_ns - submitted_tick_ns`.
 - `execution_seconds`: `finished_tick_ns - started_tick_ns`.
-- `cpu_seconds`: the completed event's `cpu_seconds`.
+- `cpu_seconds`: the completed event's `cpu_seconds`. On the reference's `missing_share` of the
+  steps (spread by the seeded shuffle) it and `cpu_scope` are null, in both phases, so the
+  feature's missing bin matches training; the other driven features cannot be missing on a
+  completed step.
 - `previous_step_gap_seconds` (step-features-v5): a step's `submitted_tick_ns` minus the previous
   step's `finished_tick_ns`; the first step of a run has none, as in training.
 - `duration_seconds` is their sum (`finished - submitted`). It is checked, not drawn: in the
@@ -72,13 +76,14 @@ import sys
 import urllib.error
 import urllib.request
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.client import HTTPMessage
 from itertools import pairwise
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, Literal, NoReturn
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -120,9 +125,9 @@ STEP_TYPE = "tool"
 STEP_ID_PREFIX = "demo"  # the text before the first "-" groups v5's execution ratio history
 
 MAX_RUNS = 50
+# 20 steps of 3 events (queued, running, completed) are 60 records: one LiveBatch (at most 256).
 STEPS_PER_RUN = 20
-EVENTS_PER_STEP = 3  # queued, running, completed
-MAX_RECORDS_PER_BATCH = 256  # live-contracts-v1's LiveBatch bound
+EVENTS_PER_STEP = 3
 REQUEST_TIMEOUT_SECONDS = 10.0
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_REFERENCE_BYTES = 4_000_000
@@ -152,6 +157,9 @@ FIXED_SECONDS = {
     "cpu_seconds": 0.1,
     "previous_step_gap_seconds": 0.0,
 }
+# Drawn features a posted step can leave missing: a completed step always has its ticks, so only
+# its CPU time can be absent. Their reference `missing_share` is posted as missing readings.
+MISSABLE_FEATURES = frozenset({"cpu_seconds"})
 # The smallest value a feature can take; the gap may be negative (overlapping steps).
 LOWER_BOUNDS: dict[str, float | None] = {
     "queue_seconds": 0.0,
@@ -187,6 +195,10 @@ HTTP_HINTS = {
 
 class DemoError(Exception):
     """A refusal or failure with a message safe to print: it never holds the token."""
+
+
+class TransportError(DemoError):
+    """A request whose outcome is unknown: it may or may not have reached the worker."""
 
 
 @dataclass(frozen=True)
@@ -297,11 +309,15 @@ def load_reference(path: Path) -> Reference:
 def check_worker_url(url: str) -> str:
     """The worker's base URL, or DemoError when the target is not allowed. No network is used.
 
-    Allowed: http or https to a loopback host (localhost, 127.0.0.0/8, ::1) or to the candidate
-    Cloud Run service: a host ending in `.run.app` whose first label, after an optional
+    Allowed: http or https to a loopback host (localhost, 127.0.0.0/8, ::1), or https to the
+    candidate Cloud Run service: a host ending in `.run.app` whose first label, after an optional
     `<tag>---` revision tag, is `agentwatch-worker-candidate-<hash>`. The production service
     `agentwatch-worker-<hash>` shares the prefix `agentwatch-worker-` and is refused by name.
     No userinfo, query, fragment or path beyond "/" is accepted.
+
+    The allowlist is by service name only: a service named `agentwatch-worker-candidate` in any
+    GCP project matches, since a Cloud Run hostname's hash does not name a project the script
+    could check. Point --worker-url at this project's candidate service.
     """
     try:
         parts = urlsplit(url)
@@ -317,6 +333,9 @@ def check_worker_url(url: str) -> str:
     host = parts.hostname
     if not host:
         raise DemoError("--worker-url has no host")
+    if parts.scheme != "https" and not is_loopback(host):
+        # Plain http would send the token in cleartext before Cloud Run redirects to https.
+        raise DemoError("--worker-url must use https for any host other than loopback")
     if not (is_loopback(host) or is_candidate_service(host)):
         if is_production_service(host):
             raise DemoError(
@@ -394,6 +413,7 @@ class FeaturePlan:
 
     name: str
     bins: NumericBins | None  # None: no training range, held at FIXED_SECONDS
+    missing_share: float = 0.0  # posted as missing readings (MISSABLE_FEATURES only)
 
 
 @dataclass(frozen=True)
@@ -402,7 +422,7 @@ class StepTiming:
     submitted_tick_ns: int
     started_tick_ns: int
     finished_tick_ns: int
-    cpu_seconds: float
+    cpu_seconds: float | None
 
 
 @dataclass(frozen=True)
@@ -413,6 +433,8 @@ class Plan:
     runs: tuple[tuple[StepTiming, ...], ...]
     # The planned bin of every drawn baseline value, per feature: what the preflight expects.
     expected_bins: Mapping[str, Mapping[int, int]]
+    # Planned missing readings per missable feature, in both phases.
+    expected_missing: Mapping[str, int]
     undriven: tuple[str, ...]
 
 
@@ -425,7 +447,9 @@ def feature_plans(reference: Reference) -> tuple[FeaturePlan, ...]:
         bins = reference.features.get(name)
         if name in reference.features and bins is None:
             raise DemoError(f"reference feature {name} must be numeric, not a category")
-        plans.append(FeaturePlan(name, bins if bins is not None and bins.has_range else None))
+        missing = bins.missing_share if bins is not None and name in MISSABLE_FEATURES else 0.0
+        ranged = bins if bins is not None and bins.has_range else None
+        plans.append(FeaturePlan(name, ranged, missing))
     return tuple(plans)
 
 
@@ -472,23 +496,36 @@ def shifted_value(bins: NumericBins, rng: random.Random) -> float:
 
 def draw(
     feature: FeaturePlan, phase: Phase, count: int, rng: random.Random
-) -> tuple[list[float], dict[int, int]]:
-    """`count` values of one drawn feature, and the bins the baseline values were drawn in."""
-    if feature.bins is None:
-        return [FIXED_SECONDS[feature.name]] * count, {}
-    if phase == "shifted":
-        return [shifted_value(feature.bins, rng) for _ in range(count)], {}
+) -> tuple[list[float | None], dict[int, int], int]:
+    """`count` values of one drawn feature (None: a missing reading), the bins the baseline's
+    measured values were drawn in, and how many readings are missing.
+
+    The missing readings are `missing_share` of `count` (largest remainder) in both phases, and
+    in the baseline are allocated together with the bins, so measured and missing readings both
+    follow the reference's shares. They are spread over the steps by the seeded shuffle.
+    """
+    if feature.bins is None or phase == "shifted":
+        missing = allocate([1 - feature.missing_share, feature.missing_share], count)[1]
+        measured = count - missing
+        if feature.bins is None:
+            values: list[float | None] = [FIXED_SECONDS[feature.name]] * measured
+        else:
+            values = [shifted_value(feature.bins, rng) for _ in range(measured)]
+        values += [None] * missing
+        rng.shuffle(values)
+        return values, {}, missing
     lower = LOWER_BOUNDS[feature.name]
     if lower is None and feature.bins.edges[0] >= 0:
         lower = 0.0  # no negative values unless training's own lowest edge is negative
-    planned = allocate(feature.bins.shares, count)
+    *planned, missing = allocate([*feature.bins.shares, feature.missing_share], count)
     values = [
         value_in_bin(feature.bins, index, lower, rng)
         for index, times in enumerate(planned)
         for _ in range(times)
     ]
+    values += [None] * missing
     rng.shuffle(values)
-    return values, {index: times for index, times in enumerate(planned) if times}
+    return values, {index: times for index, times in enumerate(planned) if times}, missing
 
 
 def seconds_to_ns(seconds: float) -> int:
@@ -501,13 +538,16 @@ def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
     features = feature_plans(reference)
     by_name = {feature.name: feature for feature in features}
     steps = runs * STEPS_PER_RUN
-    drawn: dict[str, list[float]] = {}
+    drawn: dict[str, list[float | None]] = {}
     expected: dict[str, Mapping[int, int]] = {}
+    expected_missing: dict[str, int] = {}
     for name in DRAWN_FEATURES:
         # A gap needs a previous step; a feature the version lacks still needs ordinary values.
         count = runs * (STEPS_PER_RUN - 1) if name == "previous_step_gap_seconds" else steps
         feature = by_name.get(name, FeaturePlan(name, None))
-        drawn[name], expected[name] = draw(feature, phase, count, rng)
+        drawn[name], expected[name], missing = draw(feature, phase, count, rng)
+        if name in MISSABLE_FEATURES:
+            expected_missing[name] = missing
     duration = by_name.get(DURATION_FEATURE)
     duration_floor = (
         [shifted_value(duration.bins, rng) for _ in range(steps)]
@@ -519,8 +559,10 @@ def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
         timings: list[StepTiming] = []
         for position in range(STEPS_PER_RUN):
             step = run * STEPS_PER_RUN + position
-            queue = drawn["queue_seconds"][step]
-            execution = drawn["execution_seconds"][step]
+            queue, execution = drawn["queue_seconds"][step], drawn["execution_seconds"][step]
+            # Only MISSABLE_FEATURES are ever None, so the ticks always have values.
+            if queue is None or execution is None:
+                raise DemoError("a step's queue or execution time cannot be missing")
             if duration_floor is not None:
                 # Raise execution so the sum is above the duration's top edge as well.
                 execution = max(execution, duration_floor[step] - queue)
@@ -528,6 +570,8 @@ def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
                 submitted = TICK_ORIGIN_NS
             else:
                 gap = drawn["previous_step_gap_seconds"][run * (STEPS_PER_RUN - 1) + position - 1]
+                if gap is None:
+                    raise DemoError("a step's previous_step_gap_seconds cannot be missing")
                 submitted = timings[-1].finished_tick_ns + seconds_to_ns(gap)
                 if submitted <= timings[-1].submitted_tick_ns:
                     raise DemoError(
@@ -548,7 +592,15 @@ def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
     undriven = tuple(
         name for name in reference.features if name not in {feature.name for feature in features}
     )
-    return Plan(phase, reference.feature_version, features, tuple(planned_runs), expected, undriven)
+    return Plan(
+        phase,
+        reference.feature_version,
+        features,
+        tuple(planned_runs),
+        expected,
+        expected_missing,
+        undriven,
+    )
 
 
 def step_events(run_id: UUID, timings: Sequence[StepTiming]) -> list[StepEvent]:
@@ -582,17 +634,23 @@ def step_events(run_id: UUID, timings: Sequence[StepTiming]) -> list[StepEvent]:
                     started_tick_ns=None if state == "queued" else timing.started_tick_ns,
                     finished_tick_ns=timing.finished_tick_ns if state == "completed" else None,
                     cpu_seconds=timing.cpu_seconds if state == "completed" else None,
-                    cpu_scope="process" if state == "completed" else None,
+                    cpu_scope=(
+                        "process"
+                        if state == "completed" and timing.cpu_seconds is not None
+                        else None
+                    ),
                     reason=None,
                 )
             )
     return events
 
 
-def planned_feature_values(plan: Plan) -> dict[str, list[float]]:
-    """Each driven feature's values over all planned steps, from the repo's own feature code."""
+def planned_feature_values(plan: Plan) -> tuple[dict[str, list[float]], Counter[str]]:
+    """Each driven feature's measured values over all planned steps, and how many steps read it
+    as missing, from the repo's own feature code."""
     compute = COMPUTE_BY_FEATURE_VERSION[plan.feature_version]
     values: dict[str, list[float]] = {feature.name: [] for feature in plan.features}
+    missing: Counter[str] = Counter()
     preflight_run_id = UUID(int=1)
     for timings in plan.runs:
         try:
@@ -604,27 +662,37 @@ def planned_feature_values(plan: Plan) -> dict[str, list[float]]:
         for row in computed.rows:
             row_values = row.features.model_dump()
             for name, collected in values.items():
-                if row_values[name] is not None:
+                if row_values[name] is None:
+                    missing[name] += 1
+                else:
                     collected.append(row_values[name])
-    return values
+    return values, missing
 
 
 def preflight(plan: Plan) -> dict[str, str]:
     """Check every driven value lands where the phase intends; describe each feature's outcome."""
-    computed = planned_feature_values(plan)
+    computed, missing = planned_feature_values(plan)
     described = {}
     for feature in plan.features:
         values = computed[feature.name]
+        expected_missing = plan.expected_missing.get(feature.name)
+        if expected_missing is not None and missing[feature.name] != expected_missing:
+            raise DemoError(f"planned {feature.name} readings are not missing as planned")
+        missing_note = (
+            f"; {expected_missing} missing (training missing share {feature.missing_share:g})"
+            if expected_missing
+            else ""
+        )
         if feature.bins is None:
-            described[feature.name] = "no training range: held fixed"
+            described[feature.name] = f"no training range: held fixed{missing_note}"
             continue
         bins = [feature.bins.bin_of(value) for value in values]
         if plan.phase == "shifted":
             if any(index != feature.bins.top_bin for index in bins):
                 raise DemoError(f"planned {feature.name} values are not all above the top edge")
             described[feature.name] = (
-                f"all {len(values)} above the top edge {feature.bins.edges[-1]:g} "
-                f"(lowest {min(values):g})"
+                f"all {len(values)} measured above the top edge {feature.bins.edges[-1]:g} "
+                f"(lowest {min(values):g}){missing_note}"
             )
             continue
         expected = plan.expected_bins.get(feature.name)
@@ -640,9 +708,14 @@ def preflight(plan: Plan) -> dict[str, str]:
                 f"planned {feature.name} values do not land in their planned bins; the "
                 "reference's bins may be narrower than a nanosecond tick"
             )
+        proportion = (
+            "measured and missing readings in proportion to the training shares and missing share"
+            if feature.name in plan.expected_missing
+            else "in proportion to the training shares"
+        )
         described[feature.name] = (
-            f"{len(values)} across {len(counted)} of {feature.bins.top_bin + 1} bins in "
-            "proportion to the training shares"
+            f"{len(values)} measured across {len(counted)} of {feature.bins.top_bin + 1} bins"
+            f"{missing_note}; {proportion}"
         )
     return described
 
@@ -699,7 +772,7 @@ class LiveWorker:
             )
         except Exception as error:  # noqa: BLE001 - every transport failure stops the demo
             # The type only: a transport message may quote the request, headers included.
-            raise DemoError(f"POST {path} failed: {type(error).__name__}") from None
+            raise TransportError(f"POST {path} failed: {type(error).__name__}") from None
         if not 200 <= status < 300:
             hint = HTTP_HINTS.get(status)
             if 300 <= status < 400:
@@ -740,6 +813,9 @@ def post_run(worker: LiveWorker, timings: Sequence[StepTiming]) -> UUID:
         )
         if result.gaps or any(ack.disposition != "applied" for ack in result.acknowledgements):
             raise DemoError(f"run {run_id}: the worker did not apply every step event")
+    except DemoError as error:
+        raise DemoError(f"{error} (run {run_id} was left open)") from None
+    try:
         worker.send(
             f"/v1/live/runs/{run_id}/state",
             RunChange(
@@ -750,34 +826,71 @@ def post_run(worker: LiveWorker, timings: Sequence[StepTiming]) -> UUID:
             ),
             ChangeResult,
         )
+    except TransportError as error:
+        # The completion may have been applied before the connection failed.
+        raise DemoError(
+            f"{error} (run {run_id}: its state is unknown; the completion may have been applied)"
+        ) from None
     except DemoError as error:
         raise DemoError(f"{error} (run {run_id} was left open)") from None
     return run_id
 
 
-def bounded_runs(text: str) -> int:
-    try:
-        runs = int(text)
-    except ValueError:
-        runs = 0
+PHASES: tuple[Phase, ...] = ("baseline", "shifted")
+# argparse messages that name only options, never a value the caller typed.
+SAFE_ARGPARSE_ERRORS = ("the following arguments are required:",)
+
+
+class QuietArgumentParser(argparse.ArgumentParser):
+    """An ArgumentParser whose errors never repeat a value: a token pasted as a stray argument
+    would otherwise be printed back in "unrecognized arguments: ..."."""
+
+    def error(self, message: str) -> NoReturn:
+        if not message.startswith(SAFE_ARGPARSE_ERRORS) and not re.fullmatch(
+            r"argument --[a-z-]+: expected one argument", message
+        ):
+            message = (
+                "unrecognized or invalid arguments (values are not repeated); see --help for the "
+                "options this script takes"
+            )
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
+
+
+def checked_runs(text: str) -> int:
+    """The run count, or DemoError; the typed text is not repeated."""
+    runs = int(text) if re.fullmatch(r"[0-9]{1,3}", text) else 0
     if not 1 <= runs <= MAX_RUNS:
-        raise argparse.ArgumentTypeError(f"must be an integer from 1 to {MAX_RUNS}")
+        raise DemoError(f"--runs must be an integer from 1 to {MAX_RUNS}")
     return runs
 
 
+def checked_phase(text: str) -> Phase:
+    for phase in PHASES:
+        if text == phase:
+            return phase
+    raise DemoError(f"--phase must be one of {', '.join(PHASES)}")
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Post synthetic live runs inside or outside a model's training reference."
+    # Values are checked after parsing (checked_runs, checked_phase), so no argparse message
+    # quotes them; allow_abbrev=False keeps a prefix of an option from being taken for it.
+    parser = QuietArgumentParser(
+        description="Post synthetic live runs inside or outside a model's training reference.",
+        allow_abbrev=False,
     )
-    parser.add_argument("--worker-url", required=True, help="candidate or loopback worker URL")
+    parser.add_argument(
+        "--worker-url",
+        required=True,
+        help="candidate (https) or loopback worker URL; the candidate allowlist is by service "
+        "name only, so a service named agentwatch-worker-candidate in any GCP project matches",
+    )
     parser.add_argument(
         "--token-env", required=True, help="NAME of the environment variable holding the token"
     )
     parser.add_argument("--reference", type=Path, required=True, help="reference-stats.json")
-    parser.add_argument("--phase", choices=("baseline", "shifted"), required=True)
-    parser.add_argument(
-        "--runs", type=bounded_runs, required=True, help=f"runs to post, 1 to {MAX_RUNS}"
-    )
+    parser.add_argument("--phase", required=True, metavar="{baseline,shifted}")
+    parser.add_argument("--runs", required=True, help=f"runs to post, 1 to {MAX_RUNS}")
     return parser.parse_args(argv)
 
 
@@ -806,10 +919,11 @@ def main(argv: Sequence[str] | None = None, post: Post = default_post) -> int:
     args = parse_args(argv)
     posted = 0
     try:
+        phase, runs = checked_phase(args.phase), checked_runs(args.runs)
         base_url = check_worker_url(args.worker_url)
         token = read_token(args.token_env)
         reference = load_reference(args.reference)
-        plan = build_plan(reference, args.phase, args.runs)
+        plan = build_plan(reference, phase, runs)
         outcomes = preflight(plan)
     except DemoError as error:
         print(f"demo_drift: {error}", file=sys.stderr)

@@ -3,13 +3,16 @@ call is injected, so no test touches a network; posted step events are turned in
 with the repo's own agentwatch_features code and binned with the reference builder's rule."""
 
 import hashlib
+import http.server
 import importlib.util
 import json
 import math
 import re
+import threading
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -208,8 +211,8 @@ def test_the_production_service_is_refused_before_any_request(reference, capsys,
         "https://agentwatch-worker-candidate-abc.a.run.app.example.com",
         "https://evil---agentwatch-worker-candidate-abc.example.com",
         "https://other-service-abc-uc.a.run.app",
-        "http://10.0.0.1:8090",
-        "http://localhost.example.com",
+        "https://10.0.0.1:8090",
+        "https://localhost.example.com",
     ],
 )
 def test_an_unknown_host_is_refused_before_any_request(reference, capsys, url):
@@ -217,6 +220,27 @@ def test_an_unknown_host_is_refused_before_any_request(reference, capsys, url):
     assert code == demo_drift.EXIT_USAGE
     assert worker.calls == []
     assert "refusing host" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://agentwatch-worker-candidate-abc.a.run.app",
+        "http://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app",
+    ],
+)
+def test_plain_http_to_the_candidate_is_refused_before_any_request(reference, capsys, url):
+    code, worker = run_demo(reference, url=url)
+    assert code == demo_drift.EXIT_USAGE
+    assert worker.calls == []
+    assert "must use https for any host other than loopback" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8090", "http://127.0.0.1:8090", "http://[::1]"])
+def test_plain_http_to_loopback_is_accepted(reference, url):
+    code, worker = run_demo(reference, url=url, runs=1)
+    assert code == 0
+    assert len(worker.registrations()) == 1
 
 
 def test_a_candidate_name_without_a_hash_is_refused():
@@ -347,6 +371,51 @@ def test_a_feature_without_edges_is_reported_and_not_driven(reference, capsys):
     assert "cpu_seconds: no training range: held fixed" in out
     assert "not driven (2): telemetry_sample_count, cpu_pressure_available" in out
     assert set(posted_features(worker)["cpu_seconds"]) == {demo_drift.FIXED_SECONDS["cpu_seconds"]}
+
+
+@pytest.mark.parametrize("phase", ["baseline", "shifted"])
+def test_cpu_seconds_honours_the_reference_missing_share(reference, capsys, phase):
+    cpu = {
+        "kind": "numeric",
+        "edges": [0.01, 0.1, 0.5, 1.0, 2.0],
+        "shares": [0.02, 0.05, 0.04, 0.04, 0.03, 0.02],  # 0.2 measured
+        "missing_share": 0.8,
+    }
+    reference.write_text(
+        json.dumps(reference_document(features={**REFERENCE_FEATURES, "cpu_seconds": cpu}))
+    )
+    runs = 5
+    code, worker = run_demo(reference, phase=phase, runs=runs)
+    assert code == 0
+    steps = runs * demo_drift.STEPS_PER_RUN
+    values = posted_features(worker)["cpu_seconds"]
+    assert values.count(None) == round(0.8 * steps)
+    measured = [value for value in values if value is not None]
+    bins = Counter(bisect_left(cpu["edges"], value) for value in measured)
+    if phase == "shifted":
+        assert set(bins) == {len(cpu["edges"])}
+    else:
+        for index, share in enumerate(cpu["shares"]):
+            assert abs(bins[index] / steps - share) <= 1 / steps
+    # A missing reading is posted with both fields null, spread over the runs.
+    completed = [r for records in worker.batches() for r in records if r["state"] == "completed"]
+    assert all((r["cpu_seconds"] is None) == (r["cpu_scope"] is None) for r in completed)
+    per_run = [
+        sum(r["cpu_seconds"] is None for r in records if r["state"] == "completed")
+        for records in worker.batches()
+    ]
+    assert sum(1 for count in per_run if count) > 1  # spread over runs, not bunched
+    assert f"{round(0.8 * steps)} missing (training missing share 0.8)" in capsys.readouterr().out
+
+
+def test_an_all_missing_cpu_reference_posts_no_cpu_time(reference):
+    cpu = {"kind": "numeric", "edges": [], "shares": [0.0], "missing_share": 1.0}
+    reference.write_text(
+        json.dumps(reference_document(features={**REFERENCE_FEATURES, "cpu_seconds": cpu}))
+    )
+    code, worker = run_demo(reference, runs=1)
+    assert code == 0
+    assert set(posted_features(worker)["cpu_seconds"]) == {None}
 
 
 def test_a_step_features_v2_reference_drives_the_v2_timings(reference):
@@ -495,10 +564,40 @@ def test_the_token_is_sent_only_as_the_bearer_header(reference):
 
 @pytest.mark.parametrize("runs", ["0", "-1", str(demo_drift.MAX_RUNS + 1), "two", "1.5"])
 def test_runs_out_of_bounds_are_refused(reference, runs, capsys):
+    code, worker = run_demo(reference, runs=runs)
+    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert f"--runs must be an integer from 1 to {demo_drift.MAX_RUNS}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [TOKEN],  # a token pasted as a stray positional argument
+        [f"--token={TOKEN}"],
+        [f"--tok={TOKEN}"],  # an abbreviation is not taken for --token-env
+    ],
+)
+def test_a_stray_argument_is_refused_without_echoing_it(reference, capsys, extra):
     with pytest.raises(SystemExit) as raised:
-        run_demo(reference, runs=runs)
-    assert raised.value.code == 2
-    assert f"from 1 to {demo_drift.MAX_RUNS}" in capsys.readouterr().err
+        run_demo(reference, runs=1, extra=extra)
+    assert raised.value.code == demo_drift.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert TOKEN not in captured.out + captured.err
+    assert "values are not repeated" in captured.err
+
+
+def test_a_bad_phase_value_is_refused_without_echoing_it(reference, capsys):
+    code, worker = run_demo(reference, phase=TOKEN)
+    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    captured = capsys.readouterr()
+    assert TOKEN not in captured.out + captured.err
+    assert "--phase must be one of baseline, shifted" in captured.err
+
+
+def test_a_missing_required_option_is_named(capsys):
+    with pytest.raises(SystemExit):
+        demo_drift.main(["--worker-url", CANDIDATE_URL], post=FakeWorker())
+    assert "the following arguments are required: --token-env" in capsys.readouterr().err
 
 
 def test_the_upper_bound_is_accepted(reference):
@@ -536,6 +635,74 @@ def test_a_transport_failure_reports_only_its_type(reference, capsys):
     code, _ = run_demo(reference, worker=worker)
     assert code == demo_drift.EXIT_FAILED
     assert "POST /v1/live/runs failed: TimeoutError" in capsys.readouterr().err
+
+
+def test_a_timed_out_completion_reports_the_run_state_as_unknown(reference, capsys):
+    worker = FakeWorker(fail=(4, TimeoutError("timed out")))
+    code, _ = run_demo(reference, worker=worker)
+    assert code == demo_drift.EXIT_FAILED and len(worker.calls) == 4
+    err = capsys.readouterr().err
+    assert "its state is unknown" in err and "left open" not in err
+    assert "Stopped after 0 of 3 runs were posted" in err
+
+
+def test_a_refused_completion_leaves_the_run_open(reference, capsys):
+    code, _ = run_demo(reference, worker=FakeWorker(fail=(4, 409)))
+    assert code == demo_drift.EXIT_FAILED
+    assert "left open" in capsys.readouterr().err
+
+
+# default_post against a local server (127.0.0.1 only)
+
+
+class LocalHandler(http.server.BaseHTTPRequestHandler):
+    hits: ClassVar[list[str]] = []
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        LocalHandler.hits.append(self.path)
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = b"x" * (demo_drift.MAX_RESPONSE_BYTES * 2)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def local_server():
+    LocalHandler.hits = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_default_post_refuses_a_redirect(local_server):
+    status, _ = demo_drift.default_post(
+        local_server + "/redirect", b"{}", {"Authorization": f"Bearer {TOKEN}"}, 5
+    )
+    assert status == 302
+    assert LocalHandler.hits == ["/redirect"]  # /elsewhere never received the token
+
+
+def test_default_post_reads_at_most_the_response_bound(local_server):
+    status, body = demo_drift.default_post(local_server + "/large", b"{}", {}, 5)
+    assert status == 200
+    assert len(body) == demo_drift.MAX_RESPONSE_BYTES
 
 
 def test_an_unapplied_event_stops_the_demo(reference, capsys):
