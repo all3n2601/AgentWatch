@@ -40,7 +40,13 @@ from urllib.parse import unquote
 # the folder on sys.path already; loading it by path (the tests) does not.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from decide import PACKAGES, Decision, Lane, RegistryVersion, Serving, decide
-from smoke import Fetch, check_model_status, default_fetch, expected_from_registration
+from smoke import (
+    ExpectedModel,
+    Fetch,
+    check_model_status,
+    default_fetch,
+    expected_from_registration,
+)
 
 Runner = Callable[[Sequence[str]], str]
 Outcome = Literal["deployed", "skipped", "rolled_back", "failed"]
@@ -55,6 +61,7 @@ COMMAND_TIMEOUT_SECONDS = 300.0
 BUILD_TIMEOUT_SECONDS = 1800.0
 CHECK_TIMEOUT_SECONDS = 60.0  # the first request may wait for a cold start and the migration
 ERROR_TEXT_LIMIT = 500
+ALL_TRAFFIC_PERCENT = 100
 # Cloud Run rejects a tag when the service name plus the tag exceeds this, which also keeps the
 # tagged hostname label under DNS's 63 characters. `agentwatch-worker-candidate` (27) plus `v-` and
 # 12 hex digits (14) is 41; a longer tag would fail the deploy after a full build.
@@ -137,14 +144,17 @@ def gcloud_runner(command: Sequence[str]) -> str:
     return completed.stdout
 
 
-def _is_missing(error: GcloudError, *markers: str) -> bool:
-    """Whether gcloud's message names a missing resource.
+# gcloud prints `<status>: <message>` for an API error (api_lib/util/exceptions.py): the API's own
+# status ("NOT_FOUND") or the HTTP reason ("Not Found"). Matching the status form, not any "not
+# found" text, keeps an unrelated error from reading as a missing resource (and, on the candidate
+# lane, a missing service that would be created and later deleted).
+MISSING_STATUS = re.compile(r"\b(NOT_FOUND|Not Found):")
+MISSING_SERVICE_TEXT = "Cannot find service"
 
-    gcloud prints `<status>: <message>` for an API error, where the status is the API's own
-    ("NOT_FOUND") or the HTTP reason ("Not Found"), so the match ignores case.
-    """
-    text = str(error).lower()
-    return any(marker.lower() in text for marker in markers)
+
+def _is_missing(error: GcloudError, *, service: bool = False) -> bool:
+    text = str(error)
+    return bool(MISSING_STATUS.search(text)) or (service and MISSING_SERVICE_TEXT in text)
 
 
 def _json_value(text: str, what: str, kind: type) -> object:
@@ -208,7 +218,7 @@ def list_registry_versions(gcp: Gcp, lane: Lane) -> list[RegistryVersion]:
     try:
         output = gcp.runner([*command, "--format=json"])
     except GcloudError as error:
-        if _is_missing(error, "NOT_FOUND", "not found"):
+        if _is_missing(error):
             confirm_model_repository(gcp, PACKAGES[lane])
             return []
         raise
@@ -237,7 +247,7 @@ def describe_service(gcp: Gcp, service: str) -> dict | None:
     try:
         output = gcp.runner(command)
     except GcloudError as error:
-        if _is_missing(error, "NOT_FOUND", "not found", "Cannot find service"):
+        if _is_missing(error, service=True):
             return None
         raise
     return _json_value(output, "the service description", dict)
@@ -333,10 +343,8 @@ def _as_hex_digest(value: str, version: str) -> str:
         ) from error
 
 
-def calibration_sha256(
-    gcp: Gcp, lane: Lane, version: str, directory: Path
-) -> tuple[str, tuple[str, ...]]:
-    """The hash that pins calibration.json in the build, and a note when it is not independent."""
+def calibration_sha256(gcp: Gcp, lane: Lane, version: str, directory: Path) -> tuple[str, bool]:
+    """The hash that pins calibration.json in the build, and whether the registry recorded it."""
     listing = gcp.runner(
         [
             "gcloud",
@@ -350,13 +358,9 @@ def calibration_sha256(
     )
     recorded = _metadata_sha256(listing, version)
     if recorded is not None:
-        return recorded, ()
+        return recorded, True
     downloaded = _download(gcp, lane, version, "calibration/calibration.json", directory)
-    note = (
-        "The registry records no hash for calibration.json, so its SHA-256 was computed from the "
-        "downloaded file: the build's calibration check is self-consistency only."
-    )
-    return hashlib.sha256(downloaded.read_bytes()).hexdigest(), (note,)
+    return hashlib.sha256(downloaded.read_bytes()).hexdigest(), False
 
 
 def _image_repository(gcp: Gcp, deployment: LaneDeployment) -> str:
@@ -491,22 +495,27 @@ def delete_service(gcp: Gcp, service: str) -> None:
 def discard_created_service(
     gcp: Gcp, service: str, lane: Lane, version: str, failure: str, notes: tuple[str, ...]
 ) -> Result:
-    """Delete the service this run created after its first revision failed the model check.
+    """Delete the service this run created after anything failed between its deploy and its check.
 
-    That revision already takes all traffic and carries the version label, so left in place the
-    next run would read it as serving that version and skip it for good. Deleting restores the
-    state before this run, so the next run creates the service again and checks it afresh.
+    The first revision of a new service takes all traffic and carries the version label, so left
+    in place the next run would read it as serving that version and skip it for good. Deleting
+    restores the state before this run, so the next run creates the service again and checks it
+    afresh.
     """
     try:
         delete_service(gcp, service)
     except GcloudError as error:
-        reason = (
-            f"{failure}; deleting the unchecked {service} also failed, so it still serves: {error}"
-        )
+        if _is_missing(error, service=True):
+            reason = f"{failure}; {service} does not exist, so there was nothing to delete"
+        else:
+            reason = (
+                f"{failure}; deleting the unchecked {service} also failed, so it may still "
+                f"serve: {error}"
+            )
     else:
         reason = (
-            f"{failure}; the first revision of the new service had already taken traffic, so "
-            f"{service} was deleted and the next run will create it again"
+            f"{failure}; {service} was created by this run and its first revision may already "
+            f"take traffic, so it was deleted and the next run will create it again"
         )
     return Result("failed", lane, version, reason, notes)
 
@@ -526,31 +535,64 @@ def shift_traffic(gcp: Gcp, service: str, target: str) -> None:
     )
 
 
-def service_urls(service: dict, tag: str) -> tuple[str, str]:
-    """The tagged revision's URL and the service URL, from a description taken after the deploy."""
+@dataclass(frozen=True)
+class DeployedRevision:
+    name: str
+    tagged_url: str
+    service_url: str
+
+
+def read_deployed(service: dict, tag: str) -> DeployedRevision:
+    """The tagged revision and the service URL, from a description taken after the deploy."""
     base = _mapping(service, "status").get("url")
-    tagged = next((e.get("url") for e in _traffic(service) if e.get("tag") == tag), None)
-    if not isinstance(base, str) or not isinstance(tagged, str):
-        raise DeployError(f"the deployed service reports no URL for tag {tag}")
-    return tagged, base
+    entry = next((e for e in _traffic(service) if e.get("tag") == tag), {})
+    name, tagged = entry.get("revisionName"), entry.get("url")
+    if not all(isinstance(value, str) for value in (base, name, tagged)):
+        raise DeployError(f"the deployed service reports no revision or URL for tag {tag}")
+    return DeployedRevision(str(name), str(tagged), str(base))
 
 
-def _deploy(
-    gcp: Gcp,
-    lane: Lane,
-    fetch: Fetch,
-    env: Mapping[str, str],
-    decision: Decision,
-    previous: str | None,
-    *,
-    creating_service: bool,
-) -> Result:
-    deployment = LANE_DEPLOYMENTS[lane]
-    version = str(decision.version)
-    token = env[CHECK_TOKEN_ENV]
+@dataclass(frozen=True)
+class Prepared:
+    """What the read-only steps learned about a version: nothing here changes any resource."""
+
+    expected: ExpectedModel
+    sha256: str
+    sha256_recorded: bool
+    tag: str
+    labels: Mapping[str, str]
+    notes: tuple[str, ...]
+
+
+def candidate_skip_reason(version: str, registration: Mapping) -> str | None:
+    """Why the candidate lane leaves a version to the production lane, if it does.
+
+    The model pipeline pushes an eligible model to both packages as the same version. Its calibration
+    does not block promotion, which `verify_model.py` refuses for the candidate lane, so the build
+    would fail on every run. A malformed `model` section is left for `expected_from_registration`.
+    """
+    model = registration.get("model")
+    if not isinstance(model, Mapping):
+        return None
+    if model.get("eligible") is True or model.get("blocks_promotion") is False:
+        return (
+            f"candidate {version} is eligible or does not block promotion; the production lane "
+            "deploys it"
+        )
+    return None
+
+
+def prepare(
+    gcp: Gcp, lane: Lane, version: str, pinned: bool, env: Mapping[str, str]
+) -> Prepared | Result:
+    """The read-only checks before any build: names, registration, calibration hash.
+
+    Returns a skipped `Result` when the lane leaves this version to the other lane. A dry run
+    stops after this, so everything that can be known without deploying is known.
+    """
     tag = revision_tag(version)
-    labels = revision_labels(lane, version, decision.pin, env.get("GITHUB_RUN_ID", ""))
-    validate_revision_names(deployment.service, tag, labels)
+    labels = revision_labels(lane, version, pinned, env.get("GITHUB_RUN_ID", ""))
+    validate_revision_names(LANE_DEPLOYMENTS[lane].service, tag, labels)
     with tempfile.TemporaryDirectory() as workdir:
         registration = _json_value(
             _download(gcp, lane, version, "registration.json", Path(workdir)).read_text(
@@ -559,56 +601,187 @@ def _deploy(
             f"{version}'s registration.json",
             dict,
         )
+        if lane == "candidate" and (reason := candidate_skip_reason(version, registration)):
+            return Result("skipped", lane, version, reason)
         expected = expected_from_registration(registration, lane)  # ValueError: nothing is built
-        sha256, notes = calibration_sha256(gcp, lane, version, Path(workdir))
-    if creating_service:
-        created_note = (
-            f"{deployment.service} did not exist, so this deploy created it: gcloud cannot hold "
-            "traffic back for a new service, and the first revision served before its check "
-            "(it is deleted if the check fails)."
+        sha256, recorded = calibration_sha256(gcp, lane, version, Path(workdir))
+    notes = ()
+    if not recorded:
+        self_consistency = (
+            "The registry records no hash for calibration.json, so its SHA-256 was computed from "
+            "the downloaded file: the build's calibration check is self-consistency only."
         )
-        notes = (*notes, created_note)
+        notes = (self_consistency,)
+    return Prepared(expected, sha256, recorded, tag, labels, notes)
 
-    image = build_image(gcp, lane, version, sha256)
-    deploy_revision(gcp, lane, image, tag, labels, creating_service=creating_service)
-    service = describe_service(gcp, deployment.service)
+
+def dry_run_result(lane: Lane, decision: Decision, prepared: Prepared) -> Result:
+    source = "the registry's file metadata" if prepared.sha256_recorded else "the downloaded file"
+    checked = (
+        f"Read-only checks passed: registration.json is valid for the {lane} lane, the calibration "
+        f"SHA-256 came from {source}, and revision tag {prepared.tag} and the labels are valid."
+    )
+    reason = f"dry run, nothing changed; would deploy {decision.version}: {decision.reason}"
+    return Result("skipped", lane, decision.version, reason, (checked, *prepared.notes))
+
+
+TrafficState = Literal["shifted", "not shifted", "unknown"]
+
+
+def traffic_state(gcp: Gcp, service: str, revision: str) -> TrafficState:
+    """Where traffic is after a failed or timed-out shift, read back from the service."""
+    try:
+        described = describe_service(gcp, service)
+    except EXPECTED_FAILURES:
+        return "unknown"
+    shares: dict[str, int] = {}
+    for entry in _traffic(described or {}):
+        name, percent = entry.get("revisionName"), entry.get("percent")
+        if isinstance(name, str) and isinstance(percent, int):
+            shares[name] = shares.get(name, 0) + percent
+    if shares.get(revision) == ALL_TRAFFIC_PERCENT:
+        return "shifted"
+    if shares.get(revision) == 0 and ALL_TRAFFIC_PERCENT in shares.values():
+        return "not shifted"
+    return "unknown"
+
+
+def shift_to_checked_revision(
+    gcp: Gcp, lane: Lane, version: str, service: str, revision: str, notes: tuple[str, ...]
+) -> tuple[Result | None, tuple[str, ...]]:
+    """Send all traffic to the revision that passed its check, never to "whatever is latest".
+
+    Returns a failed `Result` when traffic did not move or its state cannot be known, else None;
+    the notes gain a line when gcloud reported an error but the service shows the shift happened.
+    """
+    try:
+        shift_traffic(gcp, service, f"--to-revisions={revision}={ALL_TRAFFIC_PERCENT}")
+    except GcloudError as error:
+        state = traffic_state(gcp, service, revision)
+        if state == "shifted":
+            note = (
+                f"update-traffic reported an error, but {service} shows revision {revision} taking "
+                "all traffic, so the post-shift check went ahead."
+            )
+            return None, (*notes, note)
+        if state == "not shifted":
+            reason = (
+                f"shifting traffic to {revision} failed and traffic is still where it was: {error}"
+            )
+        else:
+            reason = (
+                f"traffic state unknown: shifting traffic to revision {revision} failed and "
+                f"{service} could not be read back, so check it by hand: {error}"
+            )
+        return Result("failed", lane, version, reason, notes), notes
+    return None, notes
+
+
+def verify_and_shift(
+    gcp: Gcp,
+    lane: Lane,
+    fetch: Fetch,
+    token: str,
+    decision: Decision,
+    prepared: Prepared,
+    previous: str | None,
+    notes: tuple[str, ...],
+    *,
+    creating_service: bool,
+) -> Result:
+    """Check the tagged revision, move traffic to it, check the service, roll back on failure."""
+    service_name = LANE_DEPLOYMENTS[lane].service
+    version = str(decision.version)
+    service = describe_service(gcp, service_name)
     if service is None:
-        raise DeployError(f"{deployment.service} does not exist after its deploy")
-    tagged_url, service_url = service_urls(service, tag)
+        raise DeployError(f"{service_name} does not exist after its deploy")
+    deployed = read_deployed(service, prepared.tag)
 
-    problems = check_model_status(fetch, tagged_url, token, expected, CHECK_TIMEOUT_SECONDS)
+    problems = check_model_status(
+        fetch, deployed.tagged_url, token, prepared.expected, CHECK_TIMEOUT_SECONDS
+    )
     if problems:
         failure = f"the tagged revision failed its model check: {'; '.join(problems)}"
         if creating_service:
-            return discard_created_service(gcp, deployment.service, lane, version, failure, notes)
+            return discard_created_service(gcp, service_name, lane, version, failure, notes)
         return Result("failed", lane, version, f"{failure}; traffic was not moved", notes)
 
-    shift_traffic(gcp, deployment.service, "--to-latest")
-    problems = check_model_status(fetch, service_url, token, expected, CHECK_TIMEOUT_SECONDS)
+    if not creating_service:  # a new service's first revision already takes all traffic
+        failed, notes = shift_to_checked_revision(
+            gcp, lane, version, service_name, deployed.name, notes
+        )
+        if failed is not None:
+            return failed
+    problems = check_model_status(
+        fetch, deployed.service_url, token, prepared.expected, CHECK_TIMEOUT_SECONDS
+    )
     if not problems:
         return Result("deployed", lane, version, decision.reason, notes)
     failure = f"the service failed its model check after traffic moved: {'; '.join(problems)}"
     if creating_service:
-        return discard_created_service(gcp, deployment.service, lane, version, failure, notes)
+        return discard_created_service(gcp, service_name, lane, version, failure, notes)
     if previous is None:
-        return Result(
-            "failed",
-            lane,
-            version,
-            f"{failure}; there was no previous revision to roll back to",
-            notes,
-        )
+        reason = f"{failure}; there was no previous revision to roll back to"
+        return Result("failed", lane, version, reason, notes)
     try:
-        shift_traffic(gcp, deployment.service, f"--to-revisions={previous}=100")
+        shift_traffic(gcp, service_name, f"--to-revisions={previous}={ALL_TRAFFIC_PERCENT}")
     except GcloudError as error:
-        return Result(
-            "failed",
-            lane,
-            version,
-            f"{failure}; rolling back to {previous} also failed: {error}",
-            notes,
-        )
+        reason = f"{failure}; rolling back to {previous} also failed: {error}"
+        return Result("failed", lane, version, reason, notes)
     return Result("rolled_back", lane, version, f"{failure}; traffic is back on {previous}", notes)
+
+
+def deploy(
+    gcp: Gcp,
+    lane: Lane,
+    fetch: Fetch,
+    token: str,
+    decision: Decision,
+    prepared: Prepared,
+    previous: str | None,
+    *,
+    creating_service: bool,
+) -> Result:
+    service_name = LANE_DEPLOYMENTS[lane].service
+    version = str(decision.version)
+    notes = prepared.notes
+    if creating_service:
+        created_note = (
+            f"{service_name} did not exist, so this deploy created it: gcloud cannot hold traffic "
+            "back for a new service, and the first revision served before its check (it is "
+            "deleted if anything fails before the check passes)."
+        )
+        notes = (*notes, created_note)
+    image = build_image(gcp, lane, version, prepared.sha256)
+    try:
+        deploy_revision(
+            gcp, lane, image, prepared.tag, prepared.labels, creating_service=creating_service
+        )
+        return verify_and_shift(
+            gcp,
+            lane,
+            fetch,
+            token,
+            decision,
+            prepared,
+            previous,
+            notes,
+            creating_service=creating_service,
+        )
+    except BaseException as error:
+        # Not only expected failures: an unexpected exception, a cancel or a timeout between the
+        # deploy and the check must not leave the new service serving an unchecked model.
+        if not creating_service:
+            raise
+        expected = isinstance(error, EXPECTED_FAILURES)
+        failure = (
+            str(error) if expected else f"the deploy was interrupted by {type(error).__name__}"
+        )
+        discarded = discard_created_service(gcp, service_name, lane, version, failure, notes)
+        if expected:
+            return discarded
+        print(f"{service_name}: {discarded.reason}", file=sys.stderr)
+        raise
 
 
 def _run(
@@ -642,14 +815,24 @@ def _run(
             "from docs/cloud-run-deployment.md first"
         )
         return Result("failed", lane, decision.version, reason)
-    if dry_run:
-        reason = f"dry run, nothing changed; would deploy {decision.version}: {decision.reason}"
-        return Result("skipped", lane, decision.version, reason)
-    if not env.get(CHECK_TOKEN_ENV):
+    token = env.get(CHECK_TOKEN_ENV, "")
+    if not dry_run and not token:
         return Result("failed", lane, decision.version, f"{CHECK_TOKEN_ENV} is not set")
     try:
-        return _deploy(
-            gcp, lane, fetch, env, decision, live_revision, creating_service=service is None
+        prepared = prepare(gcp, lane, str(decision.version), decision.pin, env)
+        if isinstance(prepared, Result):
+            return prepared
+        if dry_run:
+            return dry_run_result(lane, decision, prepared)
+        return deploy(
+            gcp,
+            lane,
+            fetch,
+            token,
+            decision,
+            prepared,
+            live_revision,
+            creating_service=service is None,
         )
     except EXPECTED_FAILURES as error:
         return Result("failed", lane, decision.version, str(error))

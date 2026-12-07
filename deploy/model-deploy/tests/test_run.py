@@ -63,6 +63,10 @@ class FakeGcloud:
         fail: Mapping[str, str] | None = None,
         skip_registration_file: bool = False,
         rollback_fails: bool = False,
+        shift_fault: str | None = None,
+        unreadable_after_shift_fault: bool = False,
+        strip_tags: bool = False,
+        explode_after_deploy: BaseException | None = None,
     ) -> None:
         self.lane = lane
         self.versions = list(versions)
@@ -82,6 +86,13 @@ class FakeGcloud:
         self.fail = dict(fail or {})
         self.skip_registration_file = skip_registration_file
         self.rollback_fails = rollback_fails
+        self.shift_fault = shift_fault  # "applied": traffic moved but gcloud errored; "not_applied"
+        self.unreadable_after_shift_fault = unreadable_after_shift_fault
+        self.strip_tags = strip_tags
+        self.explode_after_deploy = explode_after_deploy
+        self.deployed = False
+        self.unreadable = False
+        self.shifts = 0
         self.commands: list[list[str]] = []
         self.events: list[str] = []
 
@@ -164,7 +175,15 @@ class FakeGcloud:
     def describe(self, command: Sequence[str]) -> str:
         if self.service is None:
             raise GcloudError("ERROR: (gcloud.run.services.describe) Cannot find service [x]")
-        return json.dumps(self.service)
+        if self.deployed and self.explode_after_deploy is not None:
+            raise self.explode_after_deploy
+        if self.unreadable:
+            raise GcloudError("describe timed out after 300 seconds")
+        described = json.loads(json.dumps(self.service))
+        if self.strip_tags:
+            for entry in described["status"]["traffic"]:
+                entry.pop("tag", None)
+        return json.dumps(described)
 
     def describe_revision(self, command: Sequence[str]) -> str:
         return json.dumps({"metadata": {"labels": self.revision_labels[command[4]]}})
@@ -183,6 +202,7 @@ class FakeGcloud:
             for entry in (self.service or {}).get("status", {}).get("traffic", [])
             if entry.get("tag") != tag
         ]
+        self.deployed = True
         revision = f"{service_name}-{len(self.revision_labels) + 1:05d}"
         self.revision_labels[revision] = labels
         # Like Cloud Run: the service's own labels change at once, traffic does not move.
@@ -209,15 +229,21 @@ class FakeGcloud:
         return ""
 
     def update_traffic(self, command: Sequence[str]) -> str:
+        assert "--to-latest" not in command, "traffic must go to the checked revision by name"
         traffic = self.service["status"]["traffic"]
-        if "--to-latest" in command:
-            target = traffic[-1]["revisionName"]
-        elif self.rollback_fails:
+        target = self.flag(command, "--to-revisions").split("=")[0]
+        self.shifts += 1
+        first_shift = self.shifts == 1
+        if first_shift and self.shift_fault == "not_applied":
+            self.unreadable = self.unreadable_after_shift_fault
+            raise GcloudError("update-traffic timed out after 300 seconds")
+        if not first_shift and self.rollback_fails:
             raise GcloudError("rollback refused")
-        else:
-            target = self.flag(command, "--to-revisions").split("=")[0]
         for entry in traffic:
             entry["percent"] = 100 if entry["revisionName"] == target else 0
+        if first_shift and self.shift_fault == "applied":
+            self.unreadable = self.unreadable_after_shift_fault
+            raise GcloudError("update-traffic timed out after 300 seconds")
         return ""
 
 
@@ -260,6 +286,17 @@ class FakeFetch:
                 },
             }
         )
+
+
+def eligible_registration(**model_overrides) -> dict:
+    """What the model pipeline registers for an eligible model: pushed to both packages."""
+    model = {
+        "classifier_sha256": CLASSIFIER_SHA,
+        "calibration_version": CALIBRATION_VERSION,
+        "eligible": True,
+        "blocks_promotion": False,
+    }
+    return {"model": {**model, **model_overrides}}
 
 
 def drive(
@@ -387,7 +424,9 @@ def test_candidate_happy_path_builds_deploys_no_traffic_checks_then_shifts() -> 
     assert gcloud.flag(deploy, "--max-instances") == "2"
     shift = gcloud.commands[-1]
     assert shift[1:4] == ["run", "services", "update-traffic"]
-    assert "--to-latest" in shift
+    # The shift names the revision that passed the check, never "whatever is latest".
+    assert gcloud.flag(shift, "--to-revisions") == "agentwatch-worker-candidate-00002=100"
+    assert "--to-latest" not in shift
 
 
 def test_production_deploy_removes_the_unpromoted_flag_and_uses_production_names() -> None:
@@ -432,7 +471,7 @@ def test_check_failure_after_shift_moves_traffic_back_and_reports_rolled_back() 
     assert result.version == NEW["name"]
     shifts = [c for c in gcloud.commands if c[1:4] == ["run", "services", "update-traffic"]]
     assert len(shifts) == 2
-    assert "--to-latest" in shifts[0]
+    assert gcloud.flag(shifts[0], "--to-revisions") == "agentwatch-worker-candidate-00002=100"
     assert gcloud.flag(shifts[1], "--to-revisions") == "agentwatch-worker-candidate-00001=100"
 
 
@@ -516,19 +555,71 @@ def test_manual_older_production_version_sets_pinned_label() -> None:
     assert labels.endswith("pinned=true")
 
 
-def test_dry_run_makes_no_mutating_call() -> None:
+def test_dry_run_makes_no_mutating_call_but_runs_the_read_only_checks() -> None:
     gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
     result, fetch = drive("candidate", gcloud, dry_run=True)
 
     assert result.outcome == "skipped"
     assert result.version == NEW["name"]
     assert "dry run" in result.reason
+    assert gcloud.mutations() == []
     assert gcloud.events == [
         "artifacts versions list",
         "run services describe",
         "run revisions describe",
+        "artifacts generic download",  # registration.json, to a temporary directory
+        "artifacts files list",  # the calibration hash from the registry's metadata
     ]
     assert fetch.calls == []
+    checked = " ".join(result.notes)
+    assert "registration.json is valid for the candidate lane" in checked
+    assert "the registry's file metadata" in checked
+    assert "v-bbbbbbbbbbbb" in checked
+
+
+def test_dry_run_reports_a_calibration_hash_taken_from_the_file() -> None:
+    gcloud = FakeGcloud("candidate", metadata_hash=False, service=None)
+    result, _ = drive("candidate", gcloud, dry_run=True)
+    assert gcloud.mutations() == []
+    assert "the downloaded file" in " ".join(result.notes)
+    assert any("self-consistency only" in note for note in result.notes)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    ["malformed registration", "missing registration file", "bad label"],
+)
+def test_dry_run_fails_on_what_a_real_run_would_fail_on(setup: str) -> None:
+    env = dict(ENV)
+    kwargs: dict = {}
+    if setup == "malformed registration":
+        kwargs["registration"] = {"model": {"classifier_sha256": "x"}}
+    elif setup == "missing registration file":
+        kwargs["skip_registration_file"] = True
+    else:
+        env["GITHUB_RUN_ID"] = "Run 42"
+    gcloud = FakeGcloud(
+        "candidate", service=serving("agentwatch-worker-candidate", OLD["name"]), **kwargs
+    )
+    result, _ = drive("candidate", gcloud, dry_run=True, env=env)
+
+    assert result.outcome == "failed"
+    assert gcloud.mutations() == []
+
+
+def test_dry_run_of_an_eligible_candidate_reports_the_skip() -> None:
+    gcloud = FakeGcloud("candidate", registration=eligible_registration())
+    result, _ = drive("candidate", gcloud, dry_run=True)
+    assert result.outcome == "skipped"
+    assert "production lane deploys it" in result.reason
+    assert gcloud.mutations() == []
+
+
+def test_dry_run_of_production_without_a_service_still_fails() -> None:
+    gcloud = FakeGcloud("production", service=None)
+    result, _ = drive("production", gcloud, dry_run=True)
+    assert result.outcome == "failed"
+    assert "never creates" in result.reason
 
 
 def test_first_candidate_deploy_creates_the_service_and_says_it_served_unchecked() -> None:
@@ -536,7 +627,8 @@ def test_first_candidate_deploy_creates_the_service_and_says_it_served_unchecked
     result, _ = drive("candidate", gcloud)
 
     assert (result.outcome, result.version) == ("deployed", NEW["name"])
-    assert gcloud.mutations() == ["builds submit", "run deploy", "run services update-traffic"]
+    # A new service's first revision already takes all traffic, so there is no shift.
+    assert gcloud.mutations() == ["builds submit", "run deploy"]
     # gcloud refuses --no-traffic for a service that does not exist yet.
     assert "--no-traffic" not in deploy_command(gcloud)
     assert gcloud.flag(deploy_command(gcloud), "--tag") == "v-bbbbbbbbbbbb"
@@ -549,7 +641,7 @@ def test_failed_check_on_a_created_service_deletes_it_and_fails() -> None:
     result, _ = drive("candidate", gcloud, fetch)
 
     assert result.outcome == "failed"
-    assert "had already taken traffic" in result.reason
+    assert "may already take traffic" in result.reason
     assert "was deleted" in result.reason
     assert gcloud.mutations() == ["builds submit", "run deploy", "run services delete"]
     delete = gcloud.commands[-1]
@@ -893,3 +985,188 @@ def test_gcloud_runner_bounds_the_command_with_a_timeout(monkeypatch: pytest.Mon
 def test_gcloud_runner_reports_a_missing_binary() -> None:
     with pytest.raises(GcloudError, match="could not start"):
         driver.gcloud_runner(["agentwatch-no-such-binary-xyz", "version"])
+
+
+@pytest.mark.parametrize(
+    "registration",
+    [
+        eligible_registration(),  # what the pipeline registers for an eligible model
+        eligible_registration(eligible=False),  # not blocking promotion is enough
+        eligible_registration(blocks_promotion=True),  # eligible is enough
+    ],
+    ids=["eligible", "non-blocking", "eligible-but-blocking"],
+)
+def test_candidate_lane_leaves_an_eligible_version_to_the_production_lane(
+    registration: dict,
+) -> None:
+    gcloud = FakeGcloud("candidate", registration=registration)
+    result, fetch = drive("candidate", gcloud)
+
+    assert (result.outcome, result.version) == ("skipped", NEW["name"])
+    assert f"candidate {NEW['name']} is eligible" in result.reason
+    assert "production lane deploys it" in result.reason
+    assert gcloud.mutations() == []
+    assert fetch.calls == []
+
+
+def test_production_lane_still_deploys_an_eligible_version() -> None:
+    gcloud = FakeGcloud(
+        "production",
+        registration=eligible_registration(),
+        service=serving("agentwatch-worker", OLD["name"]),
+    )
+    result, _ = drive("production", gcloud)
+    assert (result.outcome, result.version) == ("deployed", NEW["name"])
+
+
+@pytest.mark.parametrize("stage", ["deploy", "after deploy: no tagged url", "unexpected"])
+def test_any_failure_on_the_creation_path_deletes_the_new_service(stage: str) -> None:
+    kwargs: dict = {
+        "deploy": {"fail": {"run deploy": "run deploy failed (exit 1): revision did not start"}},
+        "after deploy: no tagged url": {"strip_tags": True},
+        "unexpected": {"explode_after_deploy": RuntimeError("boom")},
+    }[stage]
+    gcloud = FakeGcloud("candidate", service=None, **kwargs)
+
+    if stage == "unexpected":
+        with pytest.raises(RuntimeError, match="boom"):
+            drive("candidate", gcloud)
+    else:
+        result, _ = drive("candidate", gcloud)
+        assert result.outcome == "failed"
+        assert "was created by this run" in result.reason or "nothing to delete" in result.reason
+    assert gcloud.events[-1] == "run services delete"
+    assert gcloud.service is None
+
+    # Nothing is left serving as the new version, so the next run deploys it afresh.
+    again, _ = drive("candidate", FakeGcloud("candidate", service=gcloud.service))
+    assert (again.outcome, again.version) == ("deployed", NEW["name"])
+
+
+def test_tagged_url_failure_on_the_creation_path_says_why() -> None:
+    gcloud = FakeGcloud("candidate", service=None, strip_tags=True)
+    result, _ = drive("candidate", gcloud)
+    assert "reports no revision or URL for tag v-bbbbbbbbbbbb" in result.reason
+    assert "was deleted" in result.reason
+
+
+def test_a_cancelled_creation_is_deleted_and_the_interrupt_propagates() -> None:
+    gcloud = FakeGcloud("candidate", service=None, explode_after_deploy=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        drive("candidate", gcloud)
+    assert gcloud.events[-1] == "run services delete"
+
+
+def test_unexpected_failure_on_an_existing_service_deletes_nothing() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+        explode_after_deploy=RuntimeError("boom"),
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        drive("candidate", gcloud)
+    assert "run services delete" not in gcloud.events
+
+
+def test_a_failed_discard_after_an_unexpected_exception_is_reported_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=None,
+        explode_after_deploy=RuntimeError("boom"),
+        fail={"run services delete": "run services delete failed (exit 1): denied"},
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        drive("candidate", gcloud)
+    assert (
+        "deleting the unchecked agentwatch-worker-candidate also failed" in capsys.readouterr().err
+    )
+
+
+def test_shift_error_with_traffic_actually_moved_carries_on_to_the_post_shift_check() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+        shift_fault="applied",
+    )
+    result, fetch = drive("candidate", gcloud)
+
+    assert result.outcome == "deployed"
+    assert any("update-traffic reported an error" in note for note in result.notes)
+    assert len(fetch.calls) == 2  # the post-shift check still ran
+
+
+def test_shift_error_with_traffic_moved_and_a_failing_service_check_rolls_back() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+        shift_fault="applied",
+    )
+    bad = FakeFetch("candidate", bad_hosts=["agentwatch-worker-candidate-abc"])
+    result, _ = drive("candidate", gcloud, bad)
+
+    assert result.outcome == "rolled_back"
+    shifts = [c for c in gcloud.commands if c[1:4] == ["run", "services", "update-traffic"]]
+    assert gcloud.flag(shifts[1], "--to-revisions") == "agentwatch-worker-candidate-00001=100"
+
+
+def test_shift_error_with_traffic_unmoved_fails_without_checking_the_service() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+        shift_fault="not_applied",
+    )
+    result, fetch = drive("candidate", gcloud)
+
+    assert result.outcome == "failed"
+    assert "traffic is still where it was" in result.reason
+    assert len(fetch.calls) == 1  # only the tagged check
+
+
+def test_shift_error_with_unreadable_service_says_traffic_state_unknown() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=serving("agentwatch-worker-candidate", OLD["name"]),
+        shift_fault="applied",
+        unreadable_after_shift_fault=True,
+    )
+    result, fetch = drive("candidate", gcloud)
+
+    assert result.outcome == "failed"
+    assert "traffic state unknown" in result.reason
+    assert "agentwatch-worker-candidate-00002" in result.reason
+    assert len(fetch.calls) == 1
+
+
+DESCRIBE_FAILED = "run services describe failed (exit 1): ERROR: (gcloud.run.services.describe) "
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        DESCRIBE_FAILED + "Cannot find service [agentwatch-worker-candidate]",
+        DESCRIBE_FAILED + "NOT_FOUND: Resource 'agentwatch-worker-candidate' does not exist.",
+        DESCRIBE_FAILED + "Not Found: Resource does not exist.",
+    ],
+)
+def test_status_and_cannot_find_forms_mean_the_service_is_missing(message: str) -> None:
+    gcloud = FakeGcloud("candidate", service=None, fail={"run services describe": message})
+    # A missing service is not an error: the candidate lane goes on to create it, and the failing
+    # describe after the deploy then ends the run (and deletes what it created).
+    result, _ = drive("candidate", gcloud)
+    assert "builds submit" in gcloud.events
+    assert "does not exist after its deploy" in result.reason
+
+
+def test_unrelated_error_mentioning_not_found_is_a_failure_not_a_missing_service() -> None:
+    gcloud = FakeGcloud(
+        "candidate",
+        service=None,
+        fail={"run services describe": DESCRIBE_FAILED + "secret agentwatch-x was not found in p"},
+    )
+    result, _ = drive("candidate", gcloud)
+
+    assert result.outcome == "failed"
+    assert "agentwatch-x was not found" in result.reason
+    assert gcloud.mutations() == []  # never read as "missing", so nothing was created or deleted
