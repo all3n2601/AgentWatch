@@ -19,7 +19,7 @@ workflow artifact for 30 days.
 
 ## What gets pushed
 
-A generic-format Artifact Registry repository holds two packages. The version is
+A generic-format Artifact Registry repository holds three packages. The version is
 `m-<first 12 hex of the model's identity hash>`, so a rerun of the same model names the same
 version, and the workflow skips an upload that already exists.
 
@@ -27,11 +27,19 @@ version, and the workflow skips an upload that already exists.
 |---|---|---|
 | `attribution-candidate` | every evaluated model | mirrors MLflow's `candidate` alias |
 | `attribution-champion` | only an **eligible** model | no failed gate, no failed bias check on test, not blocking promotion ([`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)) |
+| `attribution-reference` | the training reference of every model that is pushed, when the run produced one | same version as the model, so a model's reference is found by its version; never part of the model package or its identity |
 
 Each version holds `candidates/` (classifier, regressor, preprocessing, report), `calibration/`
 and `registration.json` (the identity, gates and bias outcome). Serving must refuse a version
 whose `registration.json` has `blocks_promotion: true` ([serving
 contract](model-serving-contract.md)).
+
+`attribution-reference` holds one file, `reference-stats.json`: the per-input bins of the training
+rows that drift monitoring compares live data against (`make reference-stats`, run by the pipeline
+after the bias check). It is a package of its own so the two model packages stay byte-identical
+and the model's identity hash does not change. It is pushed only when the model is pushed, under
+the same `m-<12 hex>` version and with the same rule: a version that already exists is immutable
+and is skipped. A run from before the reference existed pushes the model packages only.
 
 **Today no model is eligible** (contract gates do not pass, as no overhead or latency evidence
 is declared and dataset v1 cannot pass the unseen-tasks or held-out-method gates, and the bias

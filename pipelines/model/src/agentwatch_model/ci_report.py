@@ -6,7 +6,9 @@ decides, without any network access:
 
 - `stage` writes verdict.json and a folder holding the model files for upload. Every evaluated
   model goes to the candidate package; only an eligible one (registry.toml: no failed gate, no
-  failed bias check on test, not blocking promotion) also goes to the champion package.
+  failed bias check on test, not blocking promotion) also goes to the champion package. The
+  training reference for drift monitoring, when the run produced one, is staged separately as
+  the attribution-reference package under the same version.
 - `message` turns the verdict and the push outcome into the Slack payload, so a failed gate or
   bias check is reported rather than a quiet channel standing in for a clean run.
 
@@ -25,15 +27,21 @@ from pathlib import Path
 
 from agentwatch_data.files import json_text, write_atomic
 
+from agentwatch_model.reference_stats import REFERENCE_FILE
 from agentwatch_model.register_model import CALIBRATION_FILES, CANDIDATE_FILES, RECORD
 from agentwatch_model.rule_baseline import EXIT_ERROR
 
 CANDIDATE_PACKAGE = "attribution-candidate"
 CHAMPION_PACKAGE = "attribution-champion"
+# The drift reference is its own package under the model's version, never a file of the model
+# package, so the model package stays byte-identical and the reference is not part of its identity.
+REFERENCE_PACKAGE = "attribution-reference"
 IDENTITY_DIGITS = 12
 VERDICT = "verdict.json"
 SLACK_PAYLOAD = "slack.json"
 UPLOAD_FOLDER = "upload"
+REFERENCE_UPLOAD_FOLDER = "upload-reference"
+REFERENCE_FOLDER = "reference"  # the pipeline's `make reference-stats` output, under the results
 PUSH_STATUSES = ("pushed", "skipped", "failed")
 # Slack reads <...> as links and mentions and & as an entity.
 SLACK_ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
@@ -111,6 +119,19 @@ def stage_upload(root: Path, registration_path: Path, destination: Path) -> None
         raise ReportError(f"{root / 'candidates' / 'classifier.txt'} is missing; nothing to upload")
 
 
+def stage_reference(root: Path, destination: Path) -> bool:
+    """Copy the training reference into its own upload folder; False when the run has none.
+
+    Runs from before the reference existed push the model package only, so absence is not an error.
+    """
+    source = root / REFERENCE_FOLDER / REFERENCE_FILE
+    if not source.is_file():
+        return False
+    destination.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination / REFERENCE_FILE)
+    return True
+
+
 def slack_text(value: object) -> str:
     return str(value).translate(SLACK_ESCAPES)
 
@@ -149,6 +170,7 @@ def stage(root: Path, output: Path) -> dict:
     registration_path = root / "registry" / RECORD
     decision = verdict(read_object(registration_path, "registration record"))
     stage_upload(root, registration_path, output / UPLOAD_FOLDER)
+    decision["reference_staged"] = stage_reference(root, output / REFERENCE_UPLOAD_FOLDER)
     write_atomic(output / VERDICT, json_text(decision))
     return decision
 
@@ -175,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"package_version={decision['package_version']}")
             print(f"eligible={str(decision['eligible']).lower()}")
             print(f"packages={' '.join(decision['packages'])}")
+            print(f"reference_staged={str(decision['reference_staged']).lower()}")
         else:
             decision = read_object(args.output / VERDICT, "verdict")
             text = message(verdict_from_file(decision), args.push_status, args.run_url)
