@@ -10,7 +10,9 @@ name: Deploy model
 # - automatically (both lanes) after a "Model pipeline" run for a push or a manual run on main
 #   finished successfully. A pull-request run, a run on another branch and a failed run never deploy.
 # - by hand (workflow_dispatch, one lane) from main only, for example to redeploy a pinned version,
-#   roll production back with an earlier champion `version`, or `dry_run` to see the decision.
+#   roll production back with an earlier champion `version`, `dry_run` to see the decision, or
+#   `rebuild` to redeploy the version that is already serving with the current worker code (a code
+#   change alone never redeploys, because an automatic run only reacts to a new model version).
 on:
   workflow_run:
     workflows: ["Model pipeline"]
@@ -35,6 +37,10 @@ on:
         default: false
       unpin:
         description: Deploy the newest version even though an older one is pinned
+        type: boolean
+        default: false
+      rebuild:
+        description: Rebuild and redeploy the target version even if it is already serving (use after a worker code change); manual runs only
         type: boolean
         default: false
 
@@ -106,6 +112,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           VERSION: ${{ inputs.version }}
           UNPIN: ${{ inputs.unpin }}
+          REBUILD: ${{ inputs.rebuild }}
           DRY_RUN: ${{ inputs.dry_run }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           GCP_LOCATION: ${{ vars.GCP_LOCATION }}
@@ -120,6 +127,7 @@ jobs:
             args+=(--manual)
             if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
             if [ "$UNPIN" = "true" ]; then args+=(--unpin); fi
+            if [ "$REBUILD" = "true" ]; then args+=(--rebuild); fi
             if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           fi
           uv run --no-project --python 3.13 python deploy/model-deploy/run.py "${args[@]}"

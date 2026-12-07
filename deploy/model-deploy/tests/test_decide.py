@@ -27,8 +27,12 @@ def automatic(versions=VERSIONS, serving=NOTHING_SERVING, lane="candidate") -> D
     return decide(lane, versions, serving, requested=None, unpin=False, manual=False)
 
 
-def manual(requested=None, unpin=False, serving=NOTHING_SERVING, lane="production") -> Decision:
-    return decide(lane, VERSIONS, serving, requested=requested, unpin=unpin, manual=True)
+def manual(
+    requested=None, unpin=False, serving=NOTHING_SERVING, lane="production", rebuild=False
+) -> Decision:
+    return decide(
+        lane, VERSIONS, serving, requested=requested, unpin=unpin, manual=True, rebuild=rebuild
+    )
 
 
 def test_packages_name_the_registry_package_of_each_lane() -> None:
@@ -168,3 +172,63 @@ def test_newest_ties_on_creation_time_break_by_name() -> None:
     first = RegistryVersion(name="m-111111111111", created="2026-12-05T10:00:00Z")
     second = RegistryVersion(name="m-222222222222", created="2026-12-05T10:00:00Z")
     assert automatic(versions=[second, first]).version == second.name
+
+
+def rebuild_reason(version: str) -> str:
+    return f"rebuild requested: {version} is serving; redeploying it with the current worker code"
+
+
+def test_rebuild_of_the_serving_newest_version_deploys_it_again() -> None:
+    serving = Serving(version=NEWER.name, pinned=False)
+    assert manual(serving=serving, rebuild=True) == Decision(
+        action="deploy", version=NEWER.name, reason=rebuild_reason(NEWER.name), pin=False
+    )
+
+
+def test_rebuild_of_a_serving_requested_version_deploys_it_again() -> None:
+    serving = Serving(version=NEWER.name, pinned=False)
+    assert manual(requested=NEWER.name, serving=serving, rebuild=True) == Decision(
+        action="deploy", version=NEWER.name, reason=rebuild_reason(NEWER.name), pin=False
+    )
+
+
+def test_rebuild_of_a_version_that_is_not_serving_is_a_normal_manual_deploy() -> None:
+    serving = Serving(version=OLDER.name, pinned=False)
+    assert manual(serving=serving, rebuild=True) == manual(serving=serving)
+    assert manual(requested=OLDER.name, serving=NOTHING_SERVING, rebuild=True) == manual(
+        requested=OLDER.name, serving=NOTHING_SERVING
+    )
+
+
+def test_rebuild_of_a_pinned_older_version_keeps_the_pin() -> None:
+    serving = Serving(version=OLDER.name, pinned=True)
+    assert manual(requested=OLDER.name, serving=serving, rebuild=True) == Decision(
+        action="deploy", version=OLDER.name, reason=rebuild_reason(OLDER.name), pin=True
+    )
+
+
+def test_rebuild_with_unpin_clears_the_pin() -> None:
+    serving = Serving(version=OLDER.name, pinned=True)
+    assert manual(requested=OLDER.name, unpin=True, serving=serving, rebuild=True) == Decision(
+        action="deploy", version=OLDER.name, reason=rebuild_reason(OLDER.name), pin=False
+    )
+
+
+def test_rebuild_without_manual_raises_decision_error() -> None:
+    serving = Serving(version=NEWER.name, pinned=False)
+    with pytest.raises(DecisionError, match="manual"):
+        decide(
+            "candidate", VERSIONS, serving, requested=None, unpin=False, manual=False, rebuild=True
+        )
+
+
+def test_rebuild_of_an_unknown_version_raises_decision_error() -> None:
+    with pytest.raises(DecisionError, match="m-cccccccccccc"):
+        manual(requested="m-cccccccccccc", serving=Serving(NEWER.name, False), rebuild=True)
+
+
+def test_rebuild_with_no_versions_still_skips() -> None:
+    decision = decide(
+        "candidate", [], NOTHING_SERVING, requested=None, unpin=False, manual=True, rebuild=True
+    )
+    assert decision.action == "skip"
