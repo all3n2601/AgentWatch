@@ -12,8 +12,8 @@
 | Manual run on `main` | yes | yes | yes, if configured | yes, if configured |
 
 Steps, stopping at the first failure: build the image → pull dataset v1 and rebuild `split-v3`
-(hash-checked) → train, calibrate, bias-check, draw figures → register in MLflow → decide what
-may be pushed ([`ci_report.py`](../pipelines/model/src/agentwatch_model/ci_report.py)) → push →
+(hash-checked) → train, calibrate, bias-check, draw figures → register in MLflow → (on `main`, with GCP configured) read the registry's current champion →
+decide what may be pushed ([`ci_report.py`](../pipelines/model/src/agentwatch_model/ci_report.py)) → push →
 Slack. The figures, reports and `registration.json` are kept as the `model-pipeline-<run id>`
 workflow artifact for 30 days.
 
@@ -26,7 +26,7 @@ version, and the workflow skips an upload that already exists.
 | Package | Receives | Rule |
 |---|---|---|
 | `attribution-candidate` | every evaluated model | mirrors MLflow's `candidate` alias |
-| `attribution-champion` | only an **eligible** model | no failed gate, no failed bias check on test, not blocking promotion ([`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)) |
+| `attribution-champion` | only an **eligible** model that is also at least as good as the current champion (below) | no failed gate, no failed bias check on test, not blocking promotion ([`registry.toml`](../pipelines/model/src/agentwatch_model/registry.toml)), and `champion_decision` agrees |
 | `attribution-reference` | the training reference of every model that is pushed, when the run produced one | same version as the model, so a model's reference is found by its version; never part of the model package or its identity |
 
 Each version holds `candidates/` (classifier, regressor, preprocessing, report), `calibration/`
@@ -45,15 +45,50 @@ and is skipped. A run from before the reference existed pushes the model package
 is declared and dataset v1 cannot pass the unseen-tasks or held-out-method gates, and the bias
 check fails on test), so only `attribution-candidate` fills and Slack reports "not eligible" with the reasons.
 
-**Rollback.** MLflow's database does not outlive a CI run, so the registry's "keep the champion
-unless the new model is at least as good" comparison is not applied across runs. The champion
-package holds every eligible model; roll back by serving an earlier version
-(`gcloud artifacts versions list --package=attribution-champion ...`). There is no champion
-pointer: the [deploy workflow](cloud-run-deployment.md#automatic-deploys) treats the newest version
-(latest creation time) in a package as the one to serve, and a manual rollback to an earlier version
-pins it ([ADR 0028](adr/0028-two-lane-model-deploy.md)). No model has been eligible, so the
-`attribution-champion` package does not exist yet and that path has not run against a real champion.
-Still open: a persisted registry, so the comparison with the serving champion survives across CI runs.
+**Promotion rule (new, 2026-12-07; it has not run on GitHub yet).** MLflow's database does not
+outlive a CI run, so the workflow reads the champion from the registry instead. Before the
+decision it signs in to GCP and takes the newest version of `attribution-champion` by creation
+time (the rule the [deploy workflow](cloud-run-deployment.md#automatic-deploys) uses to pick what
+to serve) and downloads its `registration.json`. An eligible model is pushed to the champion
+package only if `champion_decision` ([`ci_report.py`](../pipelines/model/src/agentwatch_model/ci_report.py))
+says so, which is `registry-v2`'s rule applied across runs:
+
+- no champion version exists (the package is missing from an existing repository, or holds no
+  version), or
+- the model is a different one (identity differs), was scored on the same `dataset_version` and
+  `split_sha256` as the champion (otherwise the scores are not comparable), and its test macro F1 is at
+  least the champion's minus `max_macro_f1_drop` (0.0 in `registry.toml`, so equal passes).
+
+Otherwise the champion is kept, the model still goes to `attribution-candidate`, and the Slack
+message says "eligible but was not promoted" with the reason and both values. Anything unreadable
+keeps the champion too: a failed `gcloud` call, an unexpected answer, a missing repository, or a
+registration without the dataset, split, identity or a finite macro F1, or a downloaded record
+that is a symbolic link, over 1,000,000 bytes or not valid UTF-8 JSON. The CLI states which of
+four outcomes the workflow saw (`stage --current-champion PATH`, `--no-champion`,
+`--champion-unknown` for a read that was attempted and failed, or `--champion-not-read` for no read
+at all; exactly one), so an unreadable registry is never mistaken for an empty one. Pull requests,
+and runs with no push configured, do not read the registry and report "the registry was not read
+(no push configured), so no champion decision was made". Each gcloud call is bounded by
+`timeout 60`; a timeout counts as unreadable. The champion record a model was compared with is kept
+as the workflow artifact `model-champion-compared-<run id>` (its own artifact so the
+`model-pipeline-<run id>` layout is unchanged). Slack says a model "would be promoted" unless the
+push succeeded.
+
+Open: the registry read is a second, shell implementation of what
+`deploy/model-deploy/run.py` (`list_registry_versions`, `confirm_model_repository`) and
+`decide.newest` already do in Python. Moving it into a tested `ci_report read-champion` command
+that reuses them is the follow-up; until then the two must be kept in step by hand.
+
+**Rollback.** The champion package holds the models that passed that rule. Roll back by serving an
+earlier version (`gcloud artifacts versions list --package=attribution-champion ...`). There is no
+champion pointer: the deploy workflow treats the newest version (latest creation time) in a package
+as the one to serve, and a manual rollback to an earlier version pins it
+([ADR 0028](adr/0028-two-lane-model-deploy.md)). Note that a rolled-back (pinned) service still
+leaves the newest champion version as "the champion" for this comparison. The serving champion
+`m-a44672268ac2` was uploaded by hand on step-features-v5, dataset `steps-v1.7+53429e1e159d`; a CI
+model trained on another dataset or split is not comparable with it and does not replace it.
+Not yet verified: the missing-package error text from a real registry, and a CI run that reads and
+compares against a real champion.
 
 ## One-time GCP setup (you run these; nothing here ran against a real project)
 
@@ -128,9 +163,16 @@ credentials.
 
 ## Verification status
 
-- `ci_report.py`: 22 unit tests (`pipelines/model/tests/test_ci_report.py`), plus `stage` and
-  `message` run against real output of `make model-pipeline-run` on 2026-11-15.
-- The workflow passes `actionlint`; it has **not** run on GitHub, and the GCP push and Slack
-  delivery have **not** been exercised against a real project or webhook.
+- `ci_report.py`: 83 unit tests (`pipelines/model/tests/test_ci_report.py`, 2026-12-07, including
+  the champion rule and the four CLI champion states), plus `stage` and `message` run against real
+  output of `make model-pipeline-run` on 2026-11-15 (before the champion rule existed).
+- The workflow passes `actionlint`. Its champion-reading step is covered only by a fake `gcloud`
+  (`pipelines/model/tests/test_champion_step.py`, 22 tests: found, none, unknown, not read, the
+  same-second tie-break). Its first version was **not** verified: it never created the download
+  destination, which real `gcloud artifacts generic download` requires, so a found champion would
+  always have read as unknown; the fix and its regression test came afterwards, and the fake models
+  that rule rather than proving it. Real `gcloud` has not run this step, the workflow has **not**
+  run on GitHub, the champion read has **not** been run against a real registry, and the GCP push
+  and Slack delivery have **not** been exercised against a real project or webhook.
 - The repository's required checks (`javascript`, `python`, `go`, `infrastructure`) are
   unchanged; this workflow is not required, so a failure here does not block merging.

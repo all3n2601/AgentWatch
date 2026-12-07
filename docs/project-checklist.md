@@ -1879,6 +1879,23 @@ attribution. If ML does not outperform rules, report that result rather than wea
   2026-12-07: a deploy path that can serve an earlier registry version exists in
   `.github/workflows/deploy-model.yaml` (a manual run with `version` pins production when that version is not the newest), but it is
   unverified and no champion exists to roll back to; see Milestone 7. This stays open.
+  2026-12-07 (branch `feature/champion-only-if-better`, not merged): the champion package no longer
+  takes every eligible model. `ci_report.champion_decision` applies `registry-v2`'s rule against the
+  registry's current champion (the newest `attribution-champion` version, whose `registration.json`
+  the workflow now downloads): promote only when no champion exists, or the model is a different one
+  scored on the same `dataset_version` and `split_sha256` with test macro F1 at least the champion's
+  minus `max_macro_f1_drop`; otherwise the champion is kept and Slack says so. A registry that cannot
+  be read, or was not read because no push is configured, promotes nothing. Verified locally: 83
+  `test_ci_report.py` tests and `actionlint`. The workflow's champion-reading step is covered only by
+  a committed fake-`gcloud` test (`pipelines/model/tests/test_champion_step.py`, 22 tests); its first
+  version was not verified (it never created the download destination real `gcloud` requires, so a
+  found champion would have read as unknown), fixed with a regression test, and the fake is a model
+  of `gcloud`, not `gcloud`. **Not verified:** the workflow has not run on GitHub with this change,
+  real `gcloud` has not run the read, `gcloud`'s real error text for a missing package, and the
+  reordered sign-in; unverified until the next Model pipeline run on `main`.
+  **Open follow-up:** the registry read is a second, shell implementation of
+  `deploy/model-deploy/run.py` (`list_registry_versions`, `confirm_model_repository`) and
+  `decide.newest`; move it into a tested Python `ci_report read-champion` command that reuses them.
 - [ ] Integrate Grafana/Alertmanager if they add operational value alongside the product dashboard.
 
 **Exit test:** A degraded candidate is rejected. Drift/canary failure triggers the intended workflow.

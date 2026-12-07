@@ -135,8 +135,10 @@ models to GCP Artifact Registry. It needs the one-time setup in that document.
 
 - Run the workflow once on GitHub with the GCP variables and the Slack secret set, and record
   the result (the workflow and message are verified locally only).
-- A persisted registry or champion pointer, so the champion comparison and rollback work across
-  CI runs (the MLflow database is rebuilt in each run).
+- A run of the new champion comparison on GitHub: the workflow now reads the champion package's
+  newest version and promotes only a model that is at least as good on the same dataset and split
+  ([model CI](model-ci.md#what-gets-pushed)); it has not run there yet. There is still no champion
+  pointer (the MLflow database is rebuilt in each run).
 
 Follow-ups that change shared CI or are optimisations: building the image and running hadolint
 in CI, pinning the apt packages, and copying the lockfiles before the source so a code change
