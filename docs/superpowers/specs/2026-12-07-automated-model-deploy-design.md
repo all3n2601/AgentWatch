@@ -1,6 +1,6 @@
 # Automated model deploy to Cloud Run: two lanes (design)
 
-Date: 2026-12-07. Status: proposed, awaiting approval. First of three tasks; see "Sequencing".
+Date: 2026-12-07. Status: approved by the owner on 2026-12-07, including both open proposals. First of three tasks; see "Sequencing".
 
 ## Intent
 
@@ -153,7 +153,7 @@ These are the author's calls, made after a reviewer read the draft; each can be 
   no deployment, and prints what it would do. The production lane's logic is tested with a
   stubbed `gcloud`; no fake champion goes into the registry.
 
-## Open: needs the owner
+## Decided by the owner (2026-12-07)
 
 1. What happens to the existing `agentwatch-worker` (production) service, which serves a
    candidate with `AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1` and feeds the web app? Proposed: leave
