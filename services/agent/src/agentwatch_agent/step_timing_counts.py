@@ -4,7 +4,10 @@ The overhead tools' step-timing protocols (`agent-overhead-v3`, `resource-sampli
 and `-v8`) pass every step event they record through a `StepTimingCounter`, and report its
 counts. Instrumentation overhead acceptance protocol v8 counts an attempt only when these show
 that each instrumented step's terminal event carried its timing object, so an attempt that did
-not measure the timings is never mistaken for one that did.
+not measure the timings is not mistaken for one that did. That condition is checked by the
+operator from these counts, as the protocol v8 record does
+(docs/instrumentation-overhead/2026-12-06-protocol-v8); `overhead_verdict` does not read
+them or the measurement protocol version, so it would also judge a file without them.
 """
 
 from collections.abc import Callable

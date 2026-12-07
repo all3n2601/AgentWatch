@@ -220,6 +220,19 @@ def sampled_metric_names(*, gpu: bool, vllm: bool, dcgm: bool, gpm: bool) -> tup
 # Raised by urllib/json/Ollama helpers for a failed or unusable model request.
 MODEL_REQUEST_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ValueError)
 
+# Raised when a reply's metrics or the evidence record cannot be read as a request timing (a
+# malformed value; pydantic's ValidationError is a ValueError). The step's outcome stands.
+TIMING_ERRORS = (AttributeError, TypeError, ValueError)
+
+
+def guarded_timing(record: dict) -> StepTiming | None:
+    """The model call's step timing, or None (noted in the record) when it cannot be built."""
+    try:
+        return model_call_timing(record)
+    except TIMING_ERRORS as error:
+        record["timing_error"] = f"{type(error).__name__}: {error}"[:MAX_EVIDENCE_TEXT]
+        return None
+
 
 @dataclass(frozen=True)
 class RunOutcome:
@@ -1184,7 +1197,7 @@ class AgentRunner:
         finished = steps.finish_tick()
         if failure is not None:
             steps.fail(
-                step, failure.reason, timing=model_call_timing(record), finished_tick_ns=finished
+                step, failure.reason, timing=guarded_timing(record), finished_tick_ns=finished
             )
             self._close_model_server_bracket(record, cpu_start)
             if failure.reason != self._run_limit_reason():
@@ -1195,8 +1208,15 @@ class AgentRunner:
         # (agent-runner-v8); it is a pure calculation on values already measured, after the
         # finish tick so it does not lengthen the step.
         record["metrics"] = reply.metrics
-        record["timing"] = self.model.request_timing(reply.metrics, record["request_wall_seconds"])
-        steps.complete(step, timing=model_call_timing(record), finished_tick_ns=finished)
+        try:
+            record["timing"] = self.model.request_timing(
+                reply.metrics, record["request_wall_seconds"]
+            )
+        except TIMING_ERRORS as error:
+            # The request succeeded; a reply whose metrics cannot be read loses its timing,
+            # never its completion (the step would otherwise be cancelled at cleanup).
+            record["timing_error"] = f"{type(error).__name__}: {error}"[:MAX_EVIDENCE_TEXT]
+        steps.complete(step, timing=guarded_timing(record), finished_tick_ns=finished)
         self._close_model_server_bracket(record, cpu_start)
         record["requested_tool_calls"] = len(reply.calls)
         # Read after the step closed so the extra request is not timed as inference.

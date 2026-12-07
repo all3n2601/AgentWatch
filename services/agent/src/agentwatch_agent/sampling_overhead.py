@@ -375,10 +375,21 @@ def measure_sampling_overhead(
             if step_timings
             else None
         )
-        with ExitStack() as running:
-            for sampler in samplers:
-                running.enter_context(sampler)
-            measurement = timed("sampled", index, edges, step)
+        try:
+            with ExitStack() as running:
+                for sampler in samplers:
+                    running.enter_context(sampler)
+                measurement = timed("sampled", index, edges, step)
+        except BaseException as error:
+            # A sampler or the cgroup read failing before or after the request must not leave
+            # the submitted step open in the journal: the step_timings counts would no longer
+            # match its terminal events.
+            if step is not None and not step.terminal:
+                try:
+                    steps.cancel(step, f"Sampled request stopped ({type(error).__name__})")
+                except Exception as end_error:  # noqa: BLE001
+                    error.add_note(f"The step could not be ended: {end_error!r}")
+            raise
         for sampler in samplers:
             # A dead sampler would silently remove the work being measured.
             if sampler.error is not None:

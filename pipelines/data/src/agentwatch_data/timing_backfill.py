@@ -18,10 +18,15 @@ what the runner knows when the step ends, but it was not delivered live.
   An earlier runner, or evidence that names none, is backfilled. A journal that carries timings
   although its evidence names an earlier runner (or none) contradicts its evidence and is
   refused (ValueError), rather than trusted or overwritten.
-- Only the terminal event of an executed step (a start tick) gets a timing, and only of its own
-  step type: a model call's from its `model_calls` record, a `run_tests` tool call's or the
+- Only the completed or failed terminal event of an executed step (a start tick) gets a timing,
+  as agent-runner-v8 sends one on no other (a cancelled step's event carries none, even when its
+  evidence holds a partial request), and only of its own step type: a model call's from its `model_calls` record, a `run_tests` tool call's or the
   runner verification's from that test run's evidence, and a retrieval call's from its search
   evidence, matched by step_id. A record the mapping finds no timing in adds nothing.
+- A model call's request tick is kept only when its `stream_timing` names the step event's own
+  clock: live, the runner takes both on one clock, but evidence from another clock (or naming
+  none) would make the request offset a difference of two clocks' ticks, so the tick is left
+  missing and the call's other timings are kept.
 - An evidence record whose step_id repeats, or a filled event the live contract refuses (such as
   a request tick outside the step's execution), makes that step invalid; it is reported, not
   filled with a guess and not silently left unfilled. Its terminal event is left out of the
@@ -35,11 +40,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from agentwatch_sdk.evidence_timings import (
+    mapping,
     model_call_timing,
     project_test_run_timing,
     retrieval_timing,
 )
-from agentwatch_sdk.live import TERMINAL_STATES, TIMING_STEP_TYPES, StepEvent
+from agentwatch_sdk.live import TIMING_STEP_TYPES, StepEvent
 from pydantic import BaseModel, ValidationError
 
 # Recorded in the release manifest of every schema that reads backfilled timings.
@@ -47,6 +53,8 @@ BACKFILL_METHOD = "agentwatch_sdk.evidence_timings applied to agent-evidence.jso
 RUN_TESTS_TOOL = "run_tests"  # agentwatch_agent.tools.RUN_TESTS_TOOL; the agent is not imported
 RUNNER_VERSION = re.compile(r"agent-runner-v(\d+)")
 FIRST_TIMING_RUNNER = 8  # agent-runner-v8 sends the timings on terminal events (ADR 0024)
+# The terminal states agent-runner-v8 attaches a timing to (StepRecorder.complete and .fail).
+TIMED_STATES = frozenset({"completed", "failed"})
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,22 @@ def evidence_timings(evidence: Mapping) -> tuple[dict[str, dict[str, BaseModel]]
     return timings, {step_id for step_id, count in seen.items() if count > 1}
 
 
+def stream_clocks(evidence: Mapping) -> dict[str, object]:
+    """The clock each model call's `stream_timing` names, by step_id (None when it names none)."""
+    return {
+        call["step_id"]: mapping(call.get("stream_timing")).get("clock_id")
+        for call in records(evidence, "model_calls")
+        if isinstance(call.get("step_id"), str)
+    }
+
+
+def same_clock_request(timing: dict, clock: object, event: StepEvent) -> dict:
+    """A model call timing whose request tick is dropped unless taken on the event's clock."""
+    if timing.get("request_tick_ns") is None or clock == str(event.clock_id):
+        return timing
+    return timing | {"request_tick_ns": None}
+
+
 def backfill(events: Iterable[StepEvent], evidence: Mapping) -> Backfill:
     """The journal's events with the timings agent-runner-v8 would have sent filled in."""
     events = tuple(events)
@@ -122,6 +146,7 @@ def backfill(events: Iterable[StepEvent], evidence: Mapping) -> Backfill:
             f"{runner_version(evidence)!r}, which sends none"
         )
     timings, repeated = evidence_timings(evidence)
+    clocks = stream_clocks(evidence)
     filled, count, invalid = [], 0, set()
     for event in events:
         fields = timings.get(event.step_id, {})
@@ -130,7 +155,11 @@ def backfill(events: Iterable[StepEvent], evidence: Mapping) -> Backfill:
             for field, value in fields.items()
             if TIMING_STEP_TYPES[field] == event.step_type
         }
-        if event.state not in TERMINAL_STATES or event.started_tick_ns is None or not timing:
+        if "model_call_timing" in timing:
+            timing["model_call_timing"] = same_clock_request(
+                timing["model_call_timing"], clocks.get(event.step_id), event
+            )
+        if event.state not in TIMED_STATES or event.started_tick_ns is None or not timing:
             filled.append(event)
             continue
         if event.step_id in repeated:

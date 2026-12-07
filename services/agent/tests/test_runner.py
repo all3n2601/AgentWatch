@@ -969,6 +969,36 @@ def test_a_failed_model_call_carries_only_the_runners_own_timing(mean_task, serv
     assert timing.server_total_seconds is None and timing.output_tokens is None
 
 
+class UnreadableMetricsModel(ScriptedModel):
+    """A model whose first reply's metrics cannot be read as a request timing (as a vLLM reply
+    whose `metrics['vllm']` is not an object)."""
+
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.timings = 0
+
+    def request_timing(self, metrics, client_wall_seconds):
+        self.timings += 1
+        if self.timings == 1:
+            raise AttributeError("'str' object has no attribute 'get'")
+        return super().request_timing(metrics, client_wall_seconds)
+
+
+def test_a_model_call_whose_timing_cannot_be_built_still_completes(mean_task, server, tmp_path):
+    """The request succeeded, so its step completes; the unreadable timing is noted in the
+    evidence, never turned into a cancelled step or a failed run."""
+    outcome = make_runner(mean_task, server, UnreadableMetricsModel(SOLVE_MEAN), tmp_path).run()
+    assert outcome.state == "completed"
+    first = evidence(outcome)["model_calls"][0]
+    assert first["timing_error"].startswith("AttributeError")
+    assert "timing" not in first
+    event = server.only_run().steps[first["step_id"]]
+    assert event.state == "completed"
+    # The runner's own measurements still make the event's timing, as the evidence maps them.
+    assert event.model_call_timing == model_call_timing(first)
+    assert event.model_call_timing.client_wall_seconds == first["request_wall_seconds"]
+
+
 def test_a_failed_test_run_tool_carries_its_measured_timing(mean_task, server, tmp_path):
     model = ScriptedModel([chat_response(tool_calls=[("run_tests", {})]), chat_response("Done.")])
     runner = make_runner(

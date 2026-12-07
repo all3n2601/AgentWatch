@@ -129,6 +129,48 @@ def test_backfilled_timings_give_the_carried_journals_v5_rows(recorded):
     assert any(row.features.gpu_utilization_mean_percent is not None for row in carried.rows)
 
 
+def as_earlier_runner(evidence: dict) -> dict:
+    return evidence | {"configuration": evidence["configuration"] | {"runner_version": RUNNER_V7}}
+
+
+def test_a_cancelled_step_gets_no_backfilled_timing(recorded):
+    """agent-runner-v8 sends no timing on a cancelled step, even when its evidence recorded a
+    partial request, so the backfill fills only completed and failed events."""
+    journal_path, evidence = recorded
+    journal = read_journal(journal_path)
+    stripped = without_timings(journal.events)
+    call = evidence["model_calls"][0]
+    cancelled = []
+    for event in stripped:
+        if event.step_id == call["step_id"] and event.state == "completed":
+            payload = event.model_dump(mode="json") | {"state": "cancelled", "reason": "stopped"}
+            event = StepEvent.model_validate(payload | {"cpu_seconds": None, "cpu_scope": None})
+        cancelled.append(event)
+    filled = backfill(cancelled, as_earlier_runner(evidence))
+    (terminal,) = [
+        e for e in filled.events if e.step_id == call["step_id"] and e.state == "cancelled"
+    ]
+    assert terminal.model_call_timing is None
+    assert filled.filled_events == 7 and filled.invalid_step_ids == frozenset()
+
+
+def test_a_request_tick_from_another_clock_is_not_backfilled(recorded):
+    """A model call's request tick is kept only when its stream timing names the event's clock;
+    the call's other timings are still filled."""
+    journal_path, evidence = recorded
+    stripped = without_timings(read_journal(journal_path).events)
+    calls = [dict(call) for call in evidence["model_calls"]]
+    calls[0]["stream_timing"] = calls[0]["stream_timing"] | {"clock_id": "another-clock"}
+    filled = backfill(stripped, as_earlier_runner(evidence) | {"model_calls": calls})
+    timings = {
+        e.step_id: e.model_call_timing for e in filled.events if e.model_call_timing is not None
+    }
+    other = timings[calls[0]["step_id"]]
+    assert other.request_tick_ns is None
+    assert other.client_wall_seconds == calls[0]["request_wall_seconds"]
+    assert all(timings[call["step_id"]].request_tick_ns is not None for call in calls[1:])
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch):
     """A worker on its own PostgreSQL schema, as the worker's API tests use."""

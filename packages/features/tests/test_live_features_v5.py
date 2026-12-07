@@ -230,6 +230,25 @@ def test_a_gpu_window_without_readings_takes_the_latest_before_it():
     assert later.features.gpu_utilization_mean_percent is None
 
 
+def test_a_reading_older_than_a_second_before_its_window_is_missing_not_stale():
+    """A sampler gap must not present an old reading as the step's context (MAX_READING_AGE_NS)."""
+    start, finish = 5 * SECOND_NS, 6 * SECOND_NS
+    low = start - QUARTER_NS  # the GPU window's start
+    step = model_call(submitted=start - QUARTER_NS, started=start, finished=finish)
+    fresh = rows_of(step, [gpu(low - SECOND_NS, 40.0), avg10(start - SECOND_NS, 3.0)])
+    assert fresh["model-call-1"].features.gpu_utilization_mean_percent == 40.0
+    assert fresh["model-call-1"].features.host_psi_avg10_before_start == 3.0
+    old_gpu, old_avg10 = gpu(low - SECOND_NS - 1, 40.0), avg10(start - SECOND_NS - 1, 3.0)
+    stale = rows_of(step, [old_gpu, old_avg10])["model-call-1"]
+    assert stale.features.gpu_utilization_mean_percent is None
+    assert stale.features.host_psi_avg10_before_start is None
+    assert stale.features.host_psi_avg10_change_since_run_start is None
+    # The avg10 maximum's window starts a second before the step, so that reading is fresh
+    # for it; the stale GPU reading enters no feature.
+    assert stale.features.host_psi_avg10_max == 3.0
+    assert stale.context_sample_ids == [old_avg10.sample_id]
+
+
 def test_unmeasured_gpu_readings_are_skipped_and_ambiguous_streams_give_nothing():
     readings = [gpu(2 * SECOND_NS, None, availability="unavailable"), gpu(QUARTER_NS, 7.0)]
     row = rows_of(model_call(), readings)["model-call-1"]

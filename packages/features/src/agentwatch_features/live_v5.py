@@ -93,6 +93,11 @@ WINDOW_MARGIN_NS = 250_000_000
 # How far before the start the host PSI stall and avg10 maximum look, and the peak stall.
 PSI_LOOKBACK_NS = 1_000_000_000
 PSI_PEAK_LOOKBACK_NS = 500_000_000
+# A reading taken before a feature's window stands in for it only when it is at most this old at
+# the window's start; an older one (a sampler gap, a device gone) is missing, never a stale value
+# presented as the step's context. One second keeps every reading "within about one second of
+# the step", as FeatureRowV5 states.
+MAX_READING_AGE_NS = 1_000_000_000
 GPU_UTILIZATION_METRIC = "gpu.nvml.utilization.gpu.v1"
 GPU_SM_CLOCK_METRIC = "gpu.nvml.clock.sm_mhz.v1"
 GPU_POWER_METRIC = "gpu.nvml.power.usage_watts.v1"
@@ -376,12 +381,20 @@ def gauge(
         return None
     readings = stream.between(low_ns, high_ns)
     if not readings:
-        before = stream.latest_at_or_before(low_ns)
+        before = recent_at_or_before(stream, low_ns)
         readings = [] if before is None else [before]
     if not readings:
         return None
     used.add(readings)
     return float(aggregate([reading.value for reading in readings]))
+
+
+def recent_at_or_before(stream: Stream, tick_ns: int) -> Reading | None:
+    """The latest reading at or before `tick_ns`, unless it is older than MAX_READING_AGE_NS."""
+    reading = stream.latest_at_or_before(tick_ns)
+    if reading is None or tick_ns - reading.tick_ns > MAX_READING_AGE_NS:
+        return None
+    return reading
 
 
 def stall_fraction(start: Reading, end: Reading) -> float | None:
@@ -398,7 +411,7 @@ def bracket_stall(stream: Stream | None, low_ns: int, high_ns: int, used: Used) 
     `high` (the study's `bracket_rate`)."""
     if stream is None:
         return None
-    start, end = stream.latest_at_or_before(low_ns), stream.earliest_at_or_after(high_ns)
+    start, end = recent_at_or_before(stream, low_ns), stream.earliest_at_or_after(high_ns)
     if start is None or end is None:
         return None
     fraction = stall_fraction(start, end)
@@ -429,7 +442,7 @@ def peak_stall(stream: Stream | None, low_ns: int, high_ns: int, used: Used) -> 
 
 
 def latest_value(stream: Stream | None, tick_ns: int, used: Used) -> float | None:
-    reading = None if stream is None else stream.latest_at_or_before(tick_ns)
+    reading = None if stream is None else recent_at_or_before(stream, tick_ns)
     if reading is None:
         return None
     used.add((reading,))
@@ -709,10 +722,14 @@ def compute_feature_rows_v5(
     `compute_feature_rows`.
 
     `events` must be every applied event of the run, not only the wanted steps': the gap and the
-    within-run ratios read earlier steps. The v3 rows are computed first, so every v3 feature,
-    lineage and status is exactly v3's. Only the wanted rows are extended to v5, so a live pass
-    costs the steps it attributes plus one pass over the run's history, and a wanted row's values
-    do not depend on which other steps are wanted. A row whose v5 features fail validation raises
+    within-run ratios read earlier steps. The v3 rows of every terminal step are computed first
+    (the history reads their execution and CPU seconds, and a step whose v3 row is invalid is not
+    part of it), so every v3 feature, lineage and status is exactly v3's; only the wanted rows are
+    extended to v5, so a wanted row's values do not depend on which other steps are wanted. A
+    live pass therefore costs one v3 pass over the whole run, and a run's passes grow with the
+    square of its step count. Recorded runs have at most 15 steps, where a one-step pass takes
+    under 10 ms (2026-12-06, the four longest journals of the steps-v1.7 evidence store).
+    A row whose v5 features fail validation raises
     `ValueError`, or with `isolate_invalid_steps` is listed in `invalid_step_ids`.
     """
     events, samples = list(events), list(samples)

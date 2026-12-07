@@ -3855,3 +3855,31 @@ before any run of the five new tasks (commit `89cdf04`) was recorded.
   `overhead-evidence-v12` and the declarations; PR CI.
 - [ ] Open, separate task: `agentwatch_data.evidence.add_experiment` re-reads every stored
   experiment for each add (about one minute per experiment on a 900-entry store).
+
+### Review fixes on PR #146 — 2026-12-07
+
+A code review of the PR found five defects, fixed here with regression tests, and two docstring
+claims, corrected. None changes a released row: the steps-v1.7 release rebuilt from the same
+1,134 evidence entries with these fixes is byte-identical (`steps-v1.7+53429e1e159d`,
+`steps.parquet` SHA-256 `b68334bd...`), so the split-v10 evaluation and the champion's evidence
+are unchanged.
+
+- [x] `timing_backfill`: only a `completed` or `failed` terminal event gets a backfilled timing,
+  as agent-runner-v8 sends none on a cancelled step; a model call's request tick is kept only
+  when its `stream_timing` names the step event's clock.
+- [x] `runner`: a model call whose reply metrics cannot be read as a request timing still
+  completes; the error is recorded as the call's `timing_error`.
+- [x] step-features-v5 context features: a GPU or host PSI reading more than one second older
+  than its feature's window is missing, never a stale value (`MAX_READING_AGE_NS`).
+- [x] `sampling_overhead` (v7, v8): a sampled request's step is cancelled when a sampler or the
+  cgroup read fails, so no step is left queued.
+- [x] Docstrings: a live v5 pass computes the v3 rows of the whole run (one pass over the longest
+  recorded run, 15 steps, takes under 10 ms); `overhead_verdict` does not check the step-timing
+  counts, which the operator checks as the protocol v8 record does.
+- [x] Checks (WSL Ubuntu): ruff check and format clean on the changed files; `pytest` of the
+  agent runner, sampling overhead and step-timing tests, `packages/features`, the step-timing
+  contract tests, the dataset split tests and `services/worker/tests`: 1,668 passed, 1 failed
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`: `built_from_commit` is `unknown` because
+  the worktree's git metadata is a Windows path in WSL; unrelated to these changes).
+- [ ] Not changed: one PR for the whole task, as the owner asked; the second real-run check's
+  criterion stays as recorded in its README.

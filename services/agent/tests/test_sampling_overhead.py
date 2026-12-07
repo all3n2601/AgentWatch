@@ -415,6 +415,31 @@ def test_a_failed_v7_request_ends_its_step_failed_with_what_was_measured(mean_ta
     assert report["step_timings"]["steps"] == 0
 
 
+def test_a_v7_step_is_ended_when_its_edge_reading_fails_before_the_request(mean_task, tmp_path):
+    """A failure between the step's submission and its request (here the model server cgroup
+    read that opens the sampled request's bracket) cancels the step instead of leaving it
+    queued, so every journaled step has a terminal event."""
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("cgroup gone")
+
+    report = measure(
+        mean_task,
+        tmp_path,
+        lambda _payload: pytest.fail("not called"),
+        model_server_cgroup=CGROUP,
+        model_server_identity=RESOLVED,
+        fetch_cgroup_pressure=unreadable,
+        step_timings=True,
+        stream_chat=StreamingChat([]),
+        request_timing=lambda metrics, wall: {},
+    )
+    assert report["status"] == "failed" and "cgroup gone" in report["error"]
+    steps = journaled_steps(tmp_path)
+    assert [e["state"] for e in steps] == ["queued", "cancelled"]
+    assert steps[-1].get("model_call_timing") is None
+
+
 @pytest.mark.parametrize(
     "settings",
     [
