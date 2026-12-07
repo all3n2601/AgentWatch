@@ -1897,8 +1897,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `attribution-candidate` version to a new `agentwatch-worker-candidate` service (candidate lane,
   served not promoted, own database and secrets); `deploy/cloudbuild/verify_model.py` and
   `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
-  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 143 unit tests with a stubbed `gcloud` and
-  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 143 passed) and `actionlint` v1.7.12
+  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 147 unit tests with a stubbed `gcloud` and
+  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 147 passed) and `actionlint` v1.7.12
   on the workflow (clean). **Not verified:** the workflow ran once on GitHub (2026-12-07, below) and failed before any deploy; neither lane has
   run against Cloud Run; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
   binding, `GCP_DEPLOY_SERVICE_ACCOUNT`, the candidate database and its secret, both service-token
@@ -1913,7 +1913,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   the deploy service account's roles, including what `gcloud builds submit` needs beyond Cloud
   Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
   The candidate database was created and owned by its own user on 2026-12-07 (query output in the
-  runbook); the candidate worker has not yet started against it.
+  runbook); the candidate worker started against it and ran its migrations only in run
+  47779895705 (below).
   The final review's fixes are in (2026-12-07): the candidate lane skips an eligible model, a dry run
   runs the read-only checks, traffic moves to the checked revision by name, a created service is
   deleted on any failure before its check passes, and `gha-creds-*.json` is excluded from the build
@@ -1931,6 +1932,18 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   the change, 3 of them new and failing before it). The fix has not been run against GCP: the
   candidate lane remains **unverified end to end** until a run passes, and later steps (deploy,
   tagged-URL check, traffic shift) have not been reached live.
+  Later live runs the same day (2026-12-07, all `lane=candidate`; each deleted the service it had
+  created, as designed): run 47775700685 failed at the build identity (fixed by letting the deploy
+  account act as the Compute default service account); run 47779140375 built the image, but the
+  worker crashed at start on a corrupted candidate `DATABASE_URL` secret (a zsh `$LOCATION:` modifier
+  slip in the setup command; the secret was corrected and the runbook commands now use braces); run
+  47779895705 started the worker and ran its migrations against the candidate database, then failed
+  the first check with HTTP 401 from Cloud Run's front door during the roughly 80 s access-policy
+  delay of a new public service (a fresh hello service probe saw 401 to bearer requests from t+0 to
+  t+71 s and 200 from t+81 s). The driver's first check of a created service now retries up to 12
+  times, 15 s apart (`fix/deploy-first-check-wait`; 147 passed, 4 of them new and failing before the
+  change). That change has not been run live: the candidate lane remains **unverified end to end**
+  until a run passes.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.

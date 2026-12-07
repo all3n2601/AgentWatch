@@ -56,7 +56,7 @@ P=agentwatch-512815; R=us-central1
 gcloud run deploy agentwatch-worker --project=$P --region=$R \
   --image=$R-docker.pkg.dev/$P/agentwatch-images/worker:latest \
   --service-account=agentwatch-run@$P.iam.gserviceaccount.com \
-  --add-cloudsql-instances=$P:$R:agentwatch-db \
+  --add-cloudsql-instances=${P}:${R}:agentwatch-db \
   --set-secrets=DATABASE_URL=agentwatch-database-url:latest \
   --set-env-vars=AGENTWATCH_ALLOW_UNPROMOTED_MODEL=1 \
   --cpu=1 --memory=1Gi --cpu-boost --min-instances=0 --max-instances=2 --allow-unauthenticated
@@ -83,7 +83,7 @@ printf '%s' '<password>' | gcloud secrets create agentwatch-admin-password --dat
 gcloud run jobs create agentwatch-create-admin --project=$P --region=$R \
   --image=$R-docker.pkg.dev/$P/agentwatch-images/worker:latest \
   --service-account=agentwatch-run@$P.iam.gserviceaccount.com \
-  --set-cloudsql-instances=$P:$R:agentwatch-db \
+  --set-cloudsql-instances=${P}:${R}:agentwatch-db \
   --set-secrets=DATABASE_URL=agentwatch-database-url:latest,AGENTWATCH_ADMIN_PASSWORD=agentwatch-admin-password:latest \
   --command=python --args=-m,agentwatch_worker.identity_cli,create-admin,--email,<email> \
   --max-retries=0
@@ -103,9 +103,12 @@ result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-depl
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
 secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
 
-**Status.** Nothing here has run against Cloud Run. The first live candidate run on GitHub
-(2026-12-07, run 47772165157) failed at `builds submit`, before any deploy; see Role choices below
-for the cause and fix, which has not yet been re-run. The driver has 143 unit tests with
+**Status.** No run has passed yet. The first live candidate run on GitHub (2026-12-07, run
+47772165157) failed at `builds submit`, before any deploy; see Role choices below for the cause and
+fix. Three later runs the same day got further and each failed and deleted the service it created
+(details in the [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration));
+the last reached a started worker and failed its first check during the access-policy delay described in
+the lane table. The driver has 147 unit tests with
 a stubbed `gcloud` and `actionlint` is clean on the workflow (2026-12-07, see the
 [checklist](project-checklist.md#milestone-7-deployment-and-final-demonstration)). The registry has
 **no `attribution-champion` package** (no model has ever been eligible), so the production lane
@@ -133,7 +136,7 @@ is unverified against Cloud Run until the first live run. The one-time setup bel
 | Database secret | `agentwatch-database-url` (the existing one) | `agentwatch-candidate-database-url`, a separate database on `agentwatch-db` |
 | Service-token secret | `agentwatch-worker-service-token` | `agentwatch-candidate-worker-service-token` |
 | Service created by the driver | never; it fails before building if the service does not exist | yes, when missing |
-| Traffic | moves only after the tagged revision passes the check, to that revision by name (never "latest"); back to the previous revision if the check after the move fails | the first revision of a new service serves before its check (`gcloud` cannot hold traffic back for a new service), so a service created by a run is deleted again if anything fails before its check passes, including an unexpected error or a cancelled job; later revisions behave as production's |
+| Traffic | moves only after the tagged revision passes the check, to that revision by name (never "latest"); back to the previous revision if the check after the move fails | the first revision of a new service serves before its check (`gcloud` cannot hold traffic back for a new service), so a service created by a run is deleted again if anything fails before its check passes, including an unexpected error or a cancelled job; later revisions behave as production's. The first check of a created service retries (12 attempts, 15 s apart, up to about 3 minutes) because a new public service answers 401 to every request that carries a bearer header for roughly 80 seconds until its public-access policy takes effect (found by live runs on 2026-12-07: run 47779895705 failed its first check with Cloud Run's own 401, and a probe of a fresh hello service saw 401 from t+0 to t+71 s and 200 from t+81 s); a check of an existing service never retries |
 
 "Newest" is the version with the latest creation time in the package. What a service is serving is
 read from the labels of the revision that takes traffic: `model-package`, `model-version`,
@@ -168,6 +171,10 @@ Replace the placeholders. It extends the [model CI setup](model-ci.md#one-time-g
 which already created the workload-identity pool `github` and its provider (their `main`-only
 condition applies here too) and the repository variables `GCP_PROJECT_ID`, `GCP_LOCATION` and
 `GCP_WORKLOAD_IDENTITY_PROVIDER`.
+
+These commands are written for bash. Braces around a variable that is followed by a colon, as in
+`${LOCATION}:agentwatch-db`, are required in zsh, which otherwise reads `:agentwatch-db` as a path
+modifier and silently builds a wrong value (this corrupted the candidate secret on 2026-12-07).
 
 ```sh
 PROJECT_ID=<your-project-id>
@@ -210,7 +217,7 @@ gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOY_SA"
 CANDIDATE_DB_PASSWORD=$(openssl rand -hex 24)
 gcloud sql users create agentwatch_candidate --instance=agentwatch-db --project=$PROJECT_ID \
   --password="$CANDIDATE_DB_PASSWORD"
-printf '%s' "postgresql://agentwatch_candidate:$CANDIDATE_DB_PASSWORD@/agentwatch_candidate?host=/cloudsql/$PROJECT_ID:$LOCATION:agentwatch-db" \
+printf '%s' "postgresql://agentwatch_candidate:$CANDIDATE_DB_PASSWORD@/agentwatch_candidate?host=/cloudsql/${PROJECT_ID}:${LOCATION}:agentwatch-db" \
   | gcloud secrets create agentwatch-candidate-database-url --data-file=- --project=$PROJECT_ID
 MY_IP=$(curl -s https://api.ipify.org)
 INSTANCE_IP=$(gcloud sql instances describe agentwatch-db --project=$PROJECT_ID \

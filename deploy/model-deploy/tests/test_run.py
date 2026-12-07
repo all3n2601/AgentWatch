@@ -6,7 +6,7 @@ import hashlib
 import importlib.util
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -263,10 +263,20 @@ def serving(name: str, version: str, pinned: bool = False) -> dict:
 class FakeFetch:
     """Answers the model status route with the lane's expected body, except where told not to."""
 
-    def __init__(self, lane: str, bad_hosts: Sequence[str] = (), events: list[str] | None = None):
+    def __init__(
+        self,
+        lane: str,
+        bad_hosts: Sequence[str] = (),
+        events: list[str] | None = None,
+        *,
+        bad_for_first_calls: int | None = None,
+    ):
         self.lane = lane
         self.bad_hosts = list(bad_hosts)
         self.events = events
+        # With a number, a bad host is bad only for that many requests to it, then healthy.
+        self.bad_for_first_calls = bad_for_first_calls
+        self.bad_host_calls = 0
         self.calls: list[tuple[str, Mapping[str, str], float]] = []
 
     def __call__(self, url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, str]:
@@ -275,7 +285,9 @@ class FakeFetch:
             self.events.append(f"fetch {url}")
         state = lane_state(self.lane, self.lane == "candidate")
         if any(url.startswith(f"https://{host}") for host in self.bad_hosts):
-            state = "not_ready"
+            self.bad_host_calls += 1
+            if self.bad_for_first_calls is None or self.bad_host_calls <= self.bad_for_first_calls:
+                state = "not_ready"
         return 200, json.dumps(
             {
                 "state": state,
@@ -309,7 +321,9 @@ def drive(
     manual: bool = False,
     dry_run: bool = False,
     env: Mapping[str, str] = ENV,
+    sleep: Callable[[float], None] = lambda _seconds: None,
 ):
+    """Run the driver with a no-op sleep, so a retried creation check never really waits."""
     fetch = fetch or FakeFetch(lane, events=gcloud.events)
     result = driver.run(
         lane,
@@ -320,6 +334,7 @@ def drive(
         unpin=unpin,
         manual=manual,
         dry_run=dry_run,
+        sleep=sleep,
     )
     return result, fetch
 
@@ -676,6 +691,69 @@ def test_failed_check_on_a_created_service_deletes_it_and_fails() -> None:
     delete = gcloud.commands[-1]
     assert delete[4] == "agentwatch-worker-candidate"
     assert gcloud.service is None
+
+
+def tagged_fetch(gcloud: FakeGcloud, **kwargs) -> FakeFetch:
+    return FakeFetch("candidate", bad_hosts=["v-"], events=gcloud.events, **kwargs)
+
+
+def tagged_calls(fetch: FakeFetch) -> list[str]:
+    return [url for url, _, _ in fetch.calls if url.startswith("https://v-")]
+
+
+def test_created_service_check_retries_until_public_access_takes_effect() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    fetch = tagged_fetch(gcloud, bad_for_first_calls=2)
+    sleeps: list[float] = []
+    result, _ = drive("candidate", gcloud, fetch, sleep=sleeps.append)
+
+    assert (result.outcome, result.version) == ("deployed", NEW["name"])
+    assert len(tagged_calls(fetch)) == 3
+    assert sleeps == [driver.CREATED_SERVICE_CHECK_DELAY_SECONDS] * 2
+    assert any("passed on attempt 3" in note and "401" in note for note in result.notes)
+    assert "run services delete" not in gcloud.events
+    assert TOKEN not in json.dumps(driver.asdict(result))
+
+
+def test_created_service_check_that_never_passes_fails_after_every_attempt() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    fetch = tagged_fetch(gcloud)
+    sleeps: list[float] = []
+    result, _ = drive("candidate", gcloud, fetch, sleep=sleeps.append)
+
+    attempts = driver.CREATED_SERVICE_CHECK_ATTEMPTS
+    assert result.outcome == "failed"
+    assert f"after {attempts} attempts over about 3 minutes" in result.reason
+    assert "model state is not ready_not_promoted" in result.reason
+    assert "was deleted" in result.reason
+    assert gcloud.mutations() == ["builds submit", "run deploy", "run services delete"]
+    assert gcloud.service is None
+    assert len(tagged_calls(fetch)) == attempts
+    assert sleeps == [driver.CREATED_SERVICE_CHECK_DELAY_SECONDS] * (attempts - 1)
+    assert TOKEN not in json.dumps(driver.asdict(result))
+
+
+def test_created_service_that_passes_its_first_check_has_no_retry_note_and_no_sleep() -> None:
+    gcloud = FakeGcloud("candidate", service=None)
+    sleeps: list[float] = []
+    result, fetch = drive("candidate", gcloud, sleep=sleeps.append)
+
+    assert result.outcome == "deployed"
+    assert sleeps == []
+    assert len(tagged_calls(fetch)) == 1
+    assert not any("attempt" in note for note in result.notes)
+
+
+def test_existing_service_failed_check_is_not_retried() -> None:
+    gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
+    fetch = tagged_fetch(gcloud)
+    sleeps: list[float] = []
+    result, _ = drive("candidate", gcloud, fetch, sleep=sleeps.append)
+
+    assert result.outcome == "failed"
+    assert "attempts" not in result.reason
+    assert len(fetch.calls) == 1
+    assert sleeps == []
 
 
 def test_failed_post_shift_check_on_a_created_service_deletes_it_and_fails() -> None:
