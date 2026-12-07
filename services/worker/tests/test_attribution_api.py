@@ -473,6 +473,7 @@ def test_published_attribution_contracts_match_router() -> None:
     assert set(document["paths"]) == {
         "/v1/live/runs/{run_id}/attributions",
         "/v1/live/attribution/model",
+        "/v1/live/drift",
     }
 
 

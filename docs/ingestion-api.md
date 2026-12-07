@@ -116,7 +116,7 @@ credential and get `401` from a `required` worker. A `401` or `403` raises
 | `/v1/live/runs*` create, list, state counts (`GET /v1/live/runs/counts`), read, records, state, run policy link, attributions | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `GET /v1/live/analysis/slow-runs`, `GET /v1/live/analysis/paths` (run analyses, [live ingestion](live-ingestion.md#run-analyses)) | own enterprise | own enterprise | all, or filtered with `?enterprise=` | all, or filtered |
 | `GET /v1/policies/concurrency/{target}` (the active version) | no | yes, with `operator`, `reason` and `request_id` null | yes | yes |
-| `/v1/policies/concurrency/{target}/versions` (history and changes), `GET /v1/live/attribution/model` | no | no | yes | yes |
+| `/v1/policies/concurrency/{target}/versions` (history and changes), `GET /v1/live/attribution/model`, `POST /v1/live/drift` (drift bin counts) | no | no | yes | yes |
 | `/v1/runs*` (legacy import, history, telemetry, artifacts) | no | no | yes | yes |
 | `GET /v1/admin/analysis/customer-health`, `GET /v1/admin/analysis/server-load` (read-only analyses, described below) | no | no | yes | no |
 

@@ -1,0 +1,236 @@
+"""Decide whether a drift breach starts the Model pipeline workflow, at most once a day.
+
+Usage: python deploy/model-monitor/retrain.py --verdict PATH --runs PATH --output-dir DIR
+           [--allow-candidate] [--already-dispatched]
+Run from the repository root. --verdict is the lane's drift-verdict.json (`drift-verdict-v1`) and
+--runs the JSON of
+`gh run list --workflow model.yaml --event workflow_dispatch --json createdAt,event,status`. RUN_URL is
+optional and only labels the Slack message.
+
+A retrain is requested only by a `breach` of a real (not dry) run on the `production` lane (the
+candidate lane sees synthetic demo traffic, so it counts only with --allow-candidate), and not
+while a Model pipeline `workflow_dispatch` run created within the cooldown exists, whatever its
+status; that list is `gh run list --workflow model.yaml --event workflow_dispatch`. A dispatch whose
+creation time cannot be trusted blocks (fail closed). The cooldown stops a retrain on every
+6-hourly check while a breach persists.
+
+It writes retrain.json (`{"trigger", "reason"}`) always and retrain-slack.json only when the
+workflow should be dispatched (a stale one is removed), prints `trigger=true` or `trigger=false` for
+$GITHUB_OUTPUT, and exits 0 for every decision and 1 when an input cannot be read. It dispatches
+nothing itself and sends nothing: the workflow runs `gh workflow run` and posts the Slack file.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+
+HERE = Path(__file__).resolve().parent
+
+
+def _load_by_path(name: str, path: Path) -> ModuleType:
+    """Load a sibling module by path under its own name (the folder is not a package and must not
+    go on sys.path: the deploy and monitor folders each hold a `decide.py`)."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_alert = _load_by_path("model_monitor_alert", HERE / "alert.py")
+_run = _load_by_path("model_monitor_run", HERE / "run.py")
+trusted_moment = _alert.trusted_moment
+write_atomic = _run.write_atomic
+
+COOLDOWN_HOURS = 24
+DISPATCH_EVENT = "workflow_dispatch"  # how this workflow starts a retrain; only these runs count
+RETRAIN_LANES = ("production",)  # the lanes whose breach starts a retrain by default
+CANDIDATE_LANE = "candidate"  # sees synthetic demo traffic, so it retrains only when allowed
+CANDIDATE_REFUSAL = (
+    "candidate lane breaches are reported but never start a retrain "
+    "unless retrain_on_candidate is set"
+)
+ALREADY_DISPATCHED = "a retrain was already dispatched in this run"
+LANE_LIMIT = 64
+RESULT_FILE = "retrain.json"
+SLACK_FILE = "retrain-slack.json"
+
+
+@dataclass(frozen=True)
+class RetrainDecision:
+    trigger: bool
+    reason: str
+
+
+def _blocking_dispatch(
+    recent_runs: Sequence[object], now: datetime, cooldown: timedelta
+) -> str | None:
+    """Why a recent dispatch of the Model pipeline workflow blocks a retrain, or None.
+
+    Only `workflow_dispatch` runs count (a push, a pull request or a schedule run is a different
+    activity and says nothing about retraining), whatever their status. A dispatch whose time cannot
+    be trusted fails closed: it may be a recent one, and the cooldown exists to stop repeats.
+    """
+    for entry in recent_runs:
+        if not isinstance(entry, Mapping) or entry.get("event") != DISPATCH_EVENT:
+            continue
+        created = trusted_moment(entry.get("createdAt"), now)
+        if created is None:
+            return (
+                "a Model pipeline dispatch has an unreadable creation time, so it counts as recent"
+            )
+        if now - created < cooldown:
+            return f"a Model pipeline dispatch was created at {_alert.isoformat(created)}"
+    return None
+
+
+def retrain_decision(
+    document: Mapping[str, object],
+    recent_runs: Sequence[object],
+    *,
+    now: datetime,
+    cooldown_hours: int = COOLDOWN_HOURS,
+    allow_candidate: bool = False,
+    already_dispatched: bool = False,
+) -> RetrainDecision:
+    """Whether to dispatch the Model pipeline workflow for this verdict.
+
+    Only a breach of a real (not dry) run on a known lane retrains; the candidate lane only with
+    `allow_candidate`, and then at most one dispatch per `cooldown_hours`. With
+    `already_dispatched` (an earlier lane of the same run dispatched), no further one is started. `recent_runs` are the
+    Model pipeline `workflow_dispatch` runs as `gh run list` reports them.
+    """
+    status = document.get("status")
+    if status != "breach":
+        return RetrainDecision(False, f"the verdict is {status!r}; only a breach retrains")
+    if document.get("dry_run"):
+        return RetrainDecision(False, "the verdict is from a dry run; a dry run starts nothing")
+    lane = document.get("lane")
+    if lane == CANDIDATE_LANE:
+        if not allow_candidate:
+            return RetrainDecision(False, CANDIDATE_REFUSAL)
+    elif lane not in RETRAIN_LANES:
+        return RetrainDecision(False, f"the lane {str(lane)[:LANE_LIMIT]!r} is not a known lane")
+    if already_dispatched:
+        return RetrainDecision(False, ALREADY_DISPATCHED)
+    blocking = _blocking_dispatch(recent_runs, now, timedelta(hours=cooldown_hours))
+    if blocking is not None:
+        return RetrainDecision(
+            False, f"{blocking}; at most one retrain starts per {cooldown_hours} hours"
+        )
+    return RetrainDecision(True, "the verdict is a breach and no recent Model pipeline dispatch")
+
+
+def _escape(value: object) -> str:
+    return " ".join(str(value).split()).translate(_alert.SLACK_ESCAPES)
+
+
+def slack_payload(document: Mapping[str, object], run_url: str) -> dict[str, str]:
+    """The Slack message for a dispatched retrain; names the run and never a credential."""
+    lane = str(document.get("lane"))[:LANE_LIMIT]
+    demo = " This is a candidate-lane (demo traffic) breach." if lane == CANDIDATE_LANE else ""
+    lines = [
+        (
+            f"AgentWatch model drift breach on the {lane} lane: retraining was dispatched through"
+            f" the Model pipeline workflow on main.{demo}"
+        ),
+        "The deploy workflow deploys the result only if the pipeline's gates admit it.",
+        f"Run: {run_url or 'not available'}",
+    ]
+    return {"text": "\n".join(_escape(line) for line in lines)}
+
+
+class InputError(Exception):
+    """An input file that cannot be used; the message is one line and quotes no file content."""
+
+
+def _read_json(path: Path, label: str) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise InputError(
+            f"cannot read the {label} file {path.name}: {type(error).__name__}"
+        ) from None
+    except (ValueError, RecursionError):
+        raise InputError(f"the {label} file {path.name} is not valid JSON") from None
+
+
+def _read_inputs(verdict_path: Path, runs_path: Path) -> tuple[Mapping[str, object], list]:
+    document = _read_json(verdict_path, "verdict")
+    if not isinstance(document, dict):
+        raise InputError(f"the verdict file {verdict_path.name} is not a JSON object")
+    runs = _read_json(runs_path, "runs")
+    if not isinstance(runs, list):
+        raise InputError(f"the runs file {runs_path.name} is not a JSON list")
+    return document, runs
+
+
+def _json_text(value: object) -> str:
+    return json.dumps(value, indent=2, allow_nan=False) + "\n"
+
+
+def _clear_outputs(output_dir: Path) -> None:
+    """Remove both files, so a result from an earlier run is never mistaken for this one's."""
+    for name in (RESULT_FILE, SLACK_FILE):
+        (output_dir / name).unlink(missing_ok=True)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="retrain.py", description="Decide whether a drift breach retrains the model."
+    )
+    parser.add_argument("--verdict", required=True, type=Path)
+    parser.add_argument("--runs", required=True, type=Path)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument(
+        "--already-dispatched",
+        action="store_true",
+        help="an earlier lane of this run already dispatched, so record this lane as not triggering",
+    )
+    parser.add_argument(
+        "--allow-candidate",
+        action="store_true",
+        help="let a candidate-lane breach start a retrain (its traffic is synthetic demo traffic)",
+    )
+    args = parser.parse_args(argv)
+    run_url = (os.environ if env is None else env).get("RUN_URL", "")
+    try:
+        _clear_outputs(args.output_dir)
+        document, runs = _read_inputs(args.verdict, args.runs)
+        decision = retrain_decision(
+            document,
+            runs,
+            now=clock(),
+            allow_candidate=args.allow_candidate,
+            already_dispatched=args.already_dispatched,
+        )
+        write_atomic(
+            args.output_dir / RESULT_FILE,
+            _json_text({"trigger": decision.trigger, "reason": decision.reason}),
+        )
+        if decision.trigger:
+            write_atomic(args.output_dir / SLACK_FILE, _json_text(slack_payload(document, run_url)))
+    except (InputError, OSError) as error:
+        message = " ".join(str(error).split()) or type(error).__name__
+        print(f"retrain: could not decide: {message}", file=sys.stderr)
+        return 1
+    print(f"trigger={'true' if decision.trigger else 'false'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

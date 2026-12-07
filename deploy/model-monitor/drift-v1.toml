@@ -1,0 +1,25 @@
+# Drift thresholds, declared before any live evaluation and never tuned afterwards
+# (docs/superpowers/specs/2026-12-07-model-drift-monitoring-design.md, section 3).
+# A change is a new file with a new version, not an edit of this one.
+version = "drift-v1"
+
+# Per-feature population stability index: at or above warn is "warn", at or above breach is "breach".
+psi_warn = 0.10
+psi_breach = 0.25
+
+# Fewest live steps and distinct runs a verdict needs (steps of one run are correlated).
+min_steps = 500
+min_runs = 10
+
+# Most runs one check reads, newest first.
+max_runs = 200
+
+# Live window the check reads, and how often the scheduled check runs, in hours.
+window_hours = 24
+check_every_hours = 6
+
+# The model verdict is "breach" when at least this many features breach.
+breach_feature_count = 3
+
+# Shares are floored here before the PSI logarithm so an empty bin keeps PSI finite.
+psi_floor = 0.0001

@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 from agentwatch_sdk.live import (
@@ -108,6 +109,25 @@ class LiveStore:
                 f"FROM live_runs WHERE {predicate}",
                 params,
             ).fetchone()
+
+    def closed_runs_since(self, window: timedelta, limit: int) -> list[UUID]:
+        """Up to `limit` runs closed within the last `window`, newest closed first.
+
+        A run is closed when its state is terminal. `updated_at` is the only close timestamp: it
+        is set when the state change commits, and an ingest that adds records bumps it too, so a
+        run that took records after closing counts as closed at that later time. The cutoff
+        `now - window` is computed by the database clock in the same statement, the clock that
+        wrote `updated_at`, never by the caller's clock. Runs of every enterprise are listed: the
+        caller is platform-only.
+        """
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id FROM live_runs WHERE state=ANY(%s) "
+                "AND updated_at >= clock_timestamp() - %s "
+                "ORDER BY updated_at DESC,sequence DESC LIMIT %s",
+                (sorted(TERMINAL_STATES), window, limit),
+            ).fetchall()
+        return [row["run_id"] for row in rows]
 
     @staticmethod
     def expire(conn: Connection, run_id: UUID) -> None:
