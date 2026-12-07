@@ -1,12 +1,20 @@
-"""demo_drift.py: synthetic runs that sit inside or far outside a training reference. The HTTP
-call is injected, so no test touches a network; posted step events are turned into feature rows
-with the repo's own agentwatch_features code and binned with the reference builder's rule."""
+"""demo_drift.py: synthetic runs whose step-features-v2 inputs follow, or have timings shifted
+above, a training reference. The HTTP call is injected, so no test touches a network; posted
+payloads are turned into feature rows with agentwatch_features and scored with the monitor's own
+code (agentwatch_worker.drift binning, then deploy/model-monitor/decide.py under drift-v1.toml).
+
+ACCEPTANCE CRITERION (declared 2026-12-07 before evaluation; see the script's docstring): 25
+baseline runs score `ok`, and those 25 baseline runs plus 25 shifted runs in one window score
+`breach`, against the candidate lane's reference with drift-v1.toml unchanged. It is checked here
+on a small v2 fixture reference with realistic missing shares, and on the real reference when
+AGENTWATCH_DEMO_REFERENCE names the downloaded file (it is not in the repository).
+"""
 
 import hashlib
 import http.server
 import importlib.util
 import json
-import math
+import os
 import re
 import threading
 from bisect import bisect_left
@@ -17,67 +25,76 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from agentwatch_features import compute_feature_rows_v2, compute_feature_rows_v5
-from agentwatch_sdk.live import RunCreate, StepEvent
+from agentwatch_features import compute_feature_rows_v2
+from agentwatch_sdk.live import ResourceSample, RunCreate, StepEvent
+from agentwatch_worker.attribution import model_input_row
+from agentwatch_worker.drift import FeatureSpec, bin_counts
 
-SCRIPT = Path(__file__).resolve().parents[1] / "demo_drift.py"
+DIAGNOSTICS = Path(__file__).resolve().parents[1]
+SCRIPT = DIAGNOSTICS / "demo_drift.py"
 spec = importlib.util.spec_from_file_location("demo_drift", SCRIPT)
 demo_drift = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(demo_drift)
 
+MONITOR = DIAGNOSTICS.parent / "model-monitor"
+decide_spec = importlib.util.spec_from_file_location(
+    "monitor_decide_for_tests", MONITOR / "decide.py"
+)
+monitor_decide = importlib.util.module_from_spec(decide_spec)
+decide_spec.loader.exec_module(monitor_decide)
+DRIFT_V1 = MONITOR / "drift-v1.toml"
+ACCEPTANCE_RUNS = 25
+
 TOKEN_ENV = "AGENTWATCH_DEMO_TOKEN"
 TOKEN = "aw_live_demo-secret-0123456789"
 CANDIDATE_URL = "https://agentwatch-worker-candidate-abc123xyz-uc.a.run.app"
-DRIVEN = ("queue_seconds", "execution_seconds", "cpu_seconds", "previous_step_gap_seconds")
 
-# A small reference in the reference-stats-v1 format: deciles would have ten bins; five do here.
-REFERENCE_FEATURES = {
-    "queue_seconds": {
-        "kind": "numeric",
-        "edges": [0.0, 0.001, 0.002, 0.005, 0.01],
-        "shares": [0.1, 0.2, 0.2, 0.2, 0.2, 0.1],
-        "missing_share": 0.0,
-    },
-    "execution_seconds": {
-        "kind": "numeric",
-        "edges": [0.5, 1.0, 2.0, 4.0, 8.0],
-        "shares": [0.1, 0.2, 0.2, 0.2, 0.2, 0.1],
-        "missing_share": 0.0,
-    },
-    "duration_seconds": {
-        "kind": "numeric",
-        "edges": [0.5, 1.0, 2.0, 4.0, 8.5],
-        "shares": [0.1, 0.2, 0.2, 0.2, 0.2, 0.1],
-        "missing_share": 0.0,
-    },
-    "cpu_seconds": {
-        "kind": "numeric",
-        "edges": [0.01, 0.1, 0.5, 1.0, 2.0],
-        "shares": [0.05, 0.25, 0.2, 0.2, 0.2, 0.1],
-        "missing_share": 0.0,
-    },
-    "previous_step_gap_seconds": {
-        "kind": "numeric",
-        "edges": [0.01, 0.05, 0.1, 0.5, 1.0],
-        "shares": [0.1, 0.2, 0.2, 0.2, 0.15, 0.1],
-        "missing_share": 0.05,
-    },
-    "telemetry_sample_count": {
-        "kind": "numeric",
-        "edges": [],
-        "shares": [1.0],
-        "missing_share": 0.0,
-    },
-    "cpu_pressure_available": {
+
+def numeric(edges, shares, missing_share=0.0):
+    return {"kind": "numeric", "edges": edges, "shares": shares, "missing_share": missing_share}
+
+
+def quintiles(edges, missing_share=0.0):
+    share = (1 - missing_share) / 5
+    return numeric(edges, [share] * 5, missing_share)
+
+
+def category(shares):
+    return {
         "kind": "category",
         "categories": ["False", "True"],
-        "shares": [0.3, 0.7],
+        "shares": shares,
         "missing_share": 0.0,
-    },
+    }
+
+
+# A small step-features-v2 reference in the reference-stats-v1 format, shaped like the candidate
+# lane's (deciles there, quintiles here): the same missing shares, and the same inputs never
+# measured live.
+REFERENCE_FEATURES = {
+    "queue_seconds": quintiles([0.0005, 0.0007, 0.001, 0.003]),
+    "execution_seconds": quintiles([0.001, 0.08, 0.16, 0.26]),
+    "duration_seconds": quintiles([0.002, 0.09, 0.17, 0.27]),
+    "cpu_seconds": quintiles([0.035, 0.042, 0.048, 0.055], missing_share=0.80),
+    "queue_fraction": quintiles([0.002, 0.005, 0.02, 0.3]),
+    "cpu_pressure_max_avg10": quintiles([3.9, 4.96, 8.48, 15.14], missing_share=0.886),
+    "cpu_pressure_available": category([0.886, 0.114]),
+    "cgroup_throttled_usec_delta": numeric([], [0.004], 0.996),
+    "cgroup_available": category([0.996, 0.004]),
+    "telemetry_sample_count": numeric([0.0, 1.0], [0.886, 0.110, 0.004]),
+    "telemetry_coverage": numeric([1.0], [0.017, 0.0], 0.983),
+    "workload_iterations": numeric([], [0.0], 1.0),
+    "tests_per_step": numeric([], [0.0], 1.0),
+    "worker_capacity": numeric([], [0.0], 1.0),
+    "cpu_psi_stall_fraction": quintiles([0.03, 0.04, 0.05, 0.07], missing_share=0.14),
+    "cgroup_psi_stall_fraction": quintiles([0.003, 0.008, 0.014, 0.025], missing_share=0.14),
+    "cgroup_cpu_usage_rate": quintiles([0.07, 0.12, 0.18, 0.4], missing_share=0.14),
+    "cpu_window_seconds": quintiles([0.2499, 0.2501, 0.4999, 0.5063], missing_share=0.14),
 }
+TIMINGS = ("queue_seconds", "execution_seconds", "duration_seconds")
 
 
-def reference_document(feature_version="step-features-v5", features=None, **overrides):
+def reference_document(feature_version="step-features-v2", features=None, **overrides):
     document = {
         "version": "reference-stats-v1",
         "feature_version": feature_version,
@@ -103,7 +120,7 @@ def token(monkeypatch):
 
 
 class FakeWorker:
-    """The live API's answers to the demo's four requests per run, with an optional failure."""
+    """The live API's answers to the demo's requests, with an optional failure."""
 
     def __init__(self, fail=None):
         self.fail = fail  # (call number, status) or (call number, exception)
@@ -126,7 +143,7 @@ class FakeWorker:
             revision = 1 if payload["state"] == "running" else 2
             return 200, json.dumps({"run_id": run_id, "revision": revision, "changed": True})
         acknowledgements = [
-            {"record_id": record["event_id"], "disposition": "applied"}
+            {"record_id": record.get("event_id") or record["sample_id"], "disposition": "applied"}
             for record in payload["records"]
         ]
         return 200, json.dumps(
@@ -146,8 +163,12 @@ class FakeWorker:
             call["body"] for call in self.calls if urlsplit(call["url"]).path == "/v1/live/runs"
         ]
 
-    def batches(self):
-        return [call["body"]["records"] for call in self.paths("/records")]
+    def records_by_run(self):
+        """Every posted record, per run, in posting order (a run may take several batches)."""
+        runs = defaultdict(list)
+        for call in self.paths("/records"):
+            runs[urlsplit(call["url"]).path.split("/")[4]].extend(call["body"]["records"])
+        return list(runs.values())
 
 
 def run_demo(reference, phase="baseline", runs=3, url=CANDIDATE_URL, worker=None, extra=()):
@@ -168,21 +189,82 @@ def run_demo(reference, phase="baseline", runs=3, url=CANDIDATE_URL, worker=None
     return demo_drift.main(argv, post=worker), worker
 
 
-def posted_features(worker, compute=compute_feature_rows_v5):
-    """Each feature's values over every posted step, computed from the posted step events."""
-    values = defaultdict(list)
-    for records in worker.batches():
-        events = [StepEvent.model_validate(record) for record in records]
-        computed = compute(events, [], None)
+def posted_rows(worker):
+    """Each posted run's step-features-v2 rows, from its posted events and samples."""
+    interval = {body["sampling_interval_seconds"] for body in worker.registrations()}
+    assert interval == {demo_drift.SAMPLING_INTERVAL_SECONDS}
+    (declared,) = interval
+    rows_by_run = []
+    for records in worker.records_by_run():
+        events = [StepEvent.model_validate(r) for r in records if r["record_type"] == "step_event"]
+        samples = [
+            ResourceSample.model_validate(r)
+            for r in records
+            if r["record_type"] == "resource_sample"
+        ]
+        computed = compute_feature_rows_v2(events, samples, declared)
         assert not computed.invalid_step_ids and not computed.incomplete_step_ids
-        for row in computed.rows:
-            for name, value in row.features.model_dump().items():
+        assert len(computed.rows) == demo_drift.STEPS_PER_RUN
+        rows_by_run.append(computed.rows)
+    return rows_by_run
+
+
+def posted_values(worker):
+    values = defaultdict(list)
+    for rows in posted_rows(worker):
+        for row in rows:
+            for name, value in model_input_row(row).items():
                 values[name].append(value)
     return values
 
 
+def monitor_verdict(document, rows_by_run):
+    """The monitor's verdict on these rows: the worker's drift binning, then decide.py."""
+    inputs = [model_input_row(row) for rows in rows_by_run for row in rows]
+    features = {}
+    for name, entry in document["features"].items():
+        key = "edges" if entry["kind"] == "numeric" else "categories"
+        spec = FeatureSpec(name=name, kind=entry["kind"], **{key: entry[key]})
+        counts, missing = bin_counts([row[name] for row in inputs], spec)
+        features[name] = {"counts": counts, "missing": missing}
+    counts = {"steps": len(inputs), "runs": len(rows_by_run), "features": features}
+    return monitor_decide.decide(document, counts, monitor_decide.load_thresholds(DRIFT_V1))
+
+
 def bins_of(name, values):
     return [bisect_left(REFERENCE_FEATURES[name]["edges"], value) for value in values]
+
+
+def check_acceptance(reference_path):
+    """The declared criterion: 25 baseline runs `ok`; plus 25 shifted runs, `breach`."""
+    document = json.loads(Path(reference_path).read_text())
+    code, baseline = run_demo(reference_path, phase="baseline", runs=ACCEPTANCE_RUNS)
+    assert code == 0
+    code, shifted = run_demo(reference_path, phase="shifted", runs=ACCEPTANCE_RUNS)
+    assert code == 0
+    baseline_rows, shifted_rows = posted_rows(baseline), posted_rows(shifted)
+    alone = monitor_verdict(document, baseline_rows)
+    window = monitor_verdict(document, baseline_rows + shifted_rows)
+    return alone, window
+
+
+# Acceptance
+
+
+def test_acceptance_on_the_fixture_reference(reference):
+    alone, window = check_acceptance(reference)
+    assert alone.status == "ok", {n: round(f.psi, 3) for n, f in alone.features.items()}
+    assert window.status == "breach", {n: round(f.psi, 3) for n, f in window.features.items()}
+
+
+@pytest.mark.skipif(
+    not os.environ.get("AGENTWATCH_DEMO_REFERENCE"),
+    reason="set AGENTWATCH_DEMO_REFERENCE to the candidate's downloaded reference-stats.json",
+)
+def test_acceptance_on_the_real_candidate_reference():
+    alone, window = check_acceptance(os.environ["AGENTWATCH_DEMO_REFERENCE"])
+    assert alone.status == "ok", {n: round(f.psi, 3) for n, f in alone.features.items()}
+    assert window.status == "breach", {n: round(f.psi, 3) for n, f in window.features.items()}
 
 
 # Host allowlist
@@ -310,12 +392,16 @@ def test_exactly_n_runs_are_posted_each_marked_synthetic(reference):
         assert body["configuration_digest"] == demo_drift.SYNTHETIC_CONFIGURATION_DIGEST
         assert "metadata" not in body
     assert len({body["request_id"] for body in registrations}) == 4
-    assert len(worker.batches()) == 4
     completions = [call for call in worker.paths("/state") if call["body"]["state"] == "completed"]
     assert len(completions) == 4
-    for records in worker.batches():
-        assert len(records) == demo_drift.STEPS_PER_RUN * demo_drift.EVENTS_PER_STEP
+    runs = worker.records_by_run()
+    assert len(runs) == 4
+    for records in runs:
+        events = [r for r in records if r["record_type"] == "step_event"]
+        assert len(events) == demo_drift.STEPS_PER_RUN * demo_drift.EVENTS_PER_STEP
         assert {record["task_id"] for record in records} == {"agentwatch-demo-synthetic"}
+    for call in worker.paths("/records"):
+        assert len(call["body"]["records"]) <= demo_drift.MAX_BATCH_RECORDS
     assert all(call["timeout"] == demo_drift.REQUEST_TIMEOUT_SECONDS for call in worker.calls)
 
 
@@ -324,112 +410,99 @@ def test_the_digest_is_the_sha256_of_the_documented_constant():
     assert demo_drift.SYNTHETIC_CONFIGURATION_DIGEST == expected
 
 
-def test_baseline_lands_across_the_training_bins_in_proportion(reference):
+def test_baseline_draws_follow_the_training_bins_and_missing_shares(reference):
     runs = 10
     code, worker = run_demo(reference, runs=runs)
     assert code == 0
-    values = posted_features(worker)
-    for name in DRIVEN:
+    steps = runs * demo_drift.STEPS_PER_RUN
+    values = posted_values(worker)
+    for name in ("queue_seconds", "execution_seconds", "cpu_seconds", "cpu_pressure_max_avg10"):
+        entry = REFERENCE_FEATURES[name]
         measured = [value for value in values[name] if value is not None]
-        edges = REFERENCE_FEATURES[name]["edges"]
-        shares = REFERENCE_FEATURES[name]["shares"]
+        assert abs(values[name].count(None) / steps - entry["missing_share"]) <= 1 / steps, name
         counts = Counter(bins_of(name, measured))
-        for index, share in enumerate(shares):
-            expected = share / sum(shares)
-            assert abs(counts[index] / len(measured) - expected) <= 1 / len(measured), name
-        inner = sum(counts[index] for index in range(1, len(edges)))
-        assert inner / len(measured) == pytest.approx(sum(shares[1:-1]) / sum(shares), abs=0.01)
+        for index, share in enumerate(entry["shares"]):
+            assert abs(counts[index] / steps - share) <= 1 / steps, (name, index)
         # Inside the training range: the outer bins reach one bin width past the edges.
-        assert min(measured) >= max(edges[0] - (edges[1] - edges[0]), 0.0)
-        assert max(measured) <= edges[-1] + (edges[-1] - edges[-2])
-    # Only the first step of each run has no previous step.
-    assert values["previous_step_gap_seconds"].count(None) == runs
-    assert len(values["queue_seconds"]) == runs * demo_drift.STEPS_PER_RUN
+        edges = entry["edges"]
+        assert min(measured) >= max(edges[0] - (edges[1] - edges[0]), 0.0), name
+        assert max(measured) <= edges[-1] + (edges[-1] - edges[-2]), name
+    # The sample-derived booleans follow the readings inside each window.
+    available = Counter(str(value) for value in values["cpu_pressure_available"])
+    assert available["True"] == steps - values["cpu_pressure_max_avg10"].count(None)
+    assert Counter(values["telemetry_sample_count"]) == {0: 177, 1: 22, 2: 1}
+    for name in ("workload_iterations", "tests_per_step", "worker_capacity"):
+        assert set(values[name]) == {None}
 
 
-def test_shifted_puts_every_driven_value_in_the_top_bin(reference):
-    code, worker = run_demo(reference, phase="shifted", runs=3)
+def test_a_withheld_counter_reading_leaves_all_four_counter_inputs_missing(reference):
+    code, worker = run_demo(reference, runs=5)
     assert code == 0
-    values = posted_features(worker)
-    for name in (*DRIVEN, "duration_seconds"):
-        measured = [value for value in values[name] if value is not None]
+    values = posted_values(worker)
+    missing = {i for i, value in enumerate(values["cpu_window_seconds"]) if value is None}
+    assert missing
+    for name in ("cpu_psi_stall_fraction", "cgroup_psi_stall_fraction", "cgroup_cpu_usage_rate"):
+        assert {i for i, value in enumerate(values[name]) if value is None} == missing
+    withheld = [
+        r
+        for records in worker.records_by_run()
+        for r in records
+        if r["record_type"] == "resource_sample" and r["availability"] != "measured"
+    ]
+    assert len(withheld) == 3 * len(missing)
+    assert {r["availability"] for r in withheld} == {"unavailable"}
+    assert all(r["value"] is None and r["reason"] for r in withheld)
+
+
+def test_shifted_puts_every_timing_in_the_top_bin_and_keeps_the_samples(reference):
+    code, baseline = run_demo(reference, phase="baseline", runs=3)
+    assert code == 0
+    code, shifted = run_demo(reference, phase="shifted", runs=3)
+    assert code == 0
+    before, after = posted_values(baseline), posted_values(shifted)
+    for name in (*TIMINGS, "cpu_seconds"):
+        measured = [value for value in after[name] if value is not None]
         edges = REFERENCE_FEATURES[name]["edges"]
         assert set(bins_of(name, measured)) == {len(edges)}, name
         # Beyond every baseline value, which stays within one bin width of the top edge.
         assert min(measured) > edges[-1] + (edges[-1] - edges[-2]), name
+    # The same samples: counts, pressures, availability and counter rates are unchanged.
+    for name in (
+        "telemetry_sample_count",
+        "cpu_pressure_max_avg10",
+        "cpu_pressure_available",
+        "cgroup_available",
+        "cgroup_throttled_usec_delta",
+    ):
+        assert after[name] == before[name], name
+    assert [v is None for v in after["cpu_seconds"]] == [v is None for v in before["cpu_seconds"]]
+    for name in ("cpu_psi_stall_fraction", "cgroup_psi_stall_fraction", "cgroup_cpu_usage_rate"):
+        assert after[name] == pytest.approx(before[name], rel=1e-6), name
 
 
-def test_a_feature_without_edges_is_reported_and_not_driven(reference, capsys):
-    features = {
-        **REFERENCE_FEATURES,
-        "cpu_seconds": {"kind": "numeric", "edges": [], "shares": [1.0], "missing_share": 0.0},
-    }
-    reference.write_text(json.dumps(reference_document(features=features)))
-    code, worker = run_demo(reference, phase="shifted", runs=1)
+def test_cpu_missing_readings_are_posted_with_both_fields_null(reference):
+    code, worker = run_demo(reference, runs=5)
     assert code == 0
-    out = capsys.readouterr().out
-    assert "cpu_seconds: no training range: held fixed" in out
-    assert "not driven (2): telemetry_sample_count, cpu_pressure_available" in out
-    assert set(posted_features(worker)["cpu_seconds"]) == {demo_drift.FIXED_SECONDS["cpu_seconds"]}
-
-
-@pytest.mark.parametrize("phase", ["baseline", "shifted"])
-def test_cpu_seconds_honours_the_reference_missing_share(reference, capsys, phase):
-    cpu = {
-        "kind": "numeric",
-        "edges": [0.01, 0.1, 0.5, 1.0, 2.0],
-        "shares": [0.02, 0.05, 0.04, 0.04, 0.03, 0.02],  # 0.2 measured
-        "missing_share": 0.8,
-    }
-    reference.write_text(
-        json.dumps(reference_document(features={**REFERENCE_FEATURES, "cpu_seconds": cpu}))
-    )
-    runs = 5
-    code, worker = run_demo(reference, phase=phase, runs=runs)
-    assert code == 0
-    steps = runs * demo_drift.STEPS_PER_RUN
-    values = posted_features(worker)["cpu_seconds"]
-    assert values.count(None) == round(0.8 * steps)
-    measured = [value for value in values if value is not None]
-    bins = Counter(bisect_left(cpu["edges"], value) for value in measured)
-    if phase == "shifted":
-        assert set(bins) == {len(cpu["edges"])}
-    else:
-        for index, share in enumerate(cpu["shares"]):
-            assert abs(bins[index] / steps - share) <= 1 / steps
-    # A missing reading is posted with both fields null, spread over the runs.
-    completed = [r for records in worker.batches() for r in records if r["state"] == "completed"]
+    completed = [
+        r
+        for records in worker.records_by_run()
+        for r in records
+        if r["record_type"] == "step_event" and r["state"] == "completed"
+    ]
     assert all((r["cpu_seconds"] is None) == (r["cpu_scope"] is None) for r in completed)
     per_run = [
-        sum(r["cpu_seconds"] is None for r in records if r["state"] == "completed")
-        for records in worker.batches()
+        sum(r["cpu_seconds"] is None for r in records if r.get("state") == "completed")
+        for records in worker.records_by_run()
     ]
     assert sum(1 for count in per_run if count) > 1  # spread over runs, not bunched
-    assert f"{round(0.8 * steps)} missing (training missing share 0.8)" in capsys.readouterr().out
 
 
-def test_an_all_missing_cpu_reference_posts_no_cpu_time(reference):
-    cpu = {"kind": "numeric", "edges": [], "shares": [0.0], "missing_share": 1.0}
-    reference.write_text(
-        json.dumps(reference_document(features={**REFERENCE_FEATURES, "cpu_seconds": cpu}))
-    )
-    code, worker = run_demo(reference, runs=1)
+def test_the_plan_prints_the_offline_score(reference, capsys):
+    code, _ = run_demo(reference, runs=ACCEPTANCE_RUNS)
     assert code == 0
-    assert set(posted_features(worker)["cpu_seconds"]) == {None}
-
-
-def test_a_step_features_v2_reference_drives_the_v2_timings(reference):
-    features = {
-        name: entry
-        for name, entry in REFERENCE_FEATURES.items()
-        if name != "previous_step_gap_seconds"
-    }
-    reference.write_text(json.dumps(reference_document("step-features-v2", features)))
-    code, worker = run_demo(reference, phase="shifted", runs=2)
-    assert code == 0
-    values = posted_features(worker, compute_feature_rows_v2)
-    for name in ("queue_seconds", "execution_seconds", "cpu_seconds", "duration_seconds"):
-        assert set(bins_of(name, values[name])) == {len(REFERENCE_FEATURES[name]["edges"])}
+    out = capsys.readouterr().out
+    assert "Offline score of these 25 runs alone (drift-v1.toml): ok" in out
+    assert "queue_fraction: PSI" in out
 
 
 # Reference validation
@@ -442,7 +515,7 @@ def test_a_step_features_v2_reference_drives_the_v2_timings(reference):
         (reference_document("step-features-v4"), "unsupported feature_version 'step-features-v4'"),
         (
             reference_document(features={"not_an_input": REFERENCE_FEATURES["cpu_seconds"]}),
-            "not inputs of step-features-v5",
+            "not inputs of step-features-v2",
         ),
         (
             reference_document(
@@ -473,10 +546,31 @@ def test_a_step_features_v2_reference_drives_the_v2_timings(reference):
         (reference_document(features={"cpu_seconds": {"kind": "histogram"}}), "unknown kind"),
         (
             reference_document(
-                features={"cpu_seconds": REFERENCE_FEATURES["cpu_pressure_available"]}
+                features={**REFERENCE_FEATURES, "cpu_seconds": category([0.5, 0.5])}
             ),
-            "must be numeric",
+            "lacks numeric entries for cpu_seconds",
         ),
+        (
+            reference_document(
+                features={
+                    name: entry
+                    for name, entry in REFERENCE_FEATURES.items()
+                    if name != "cpu_window_seconds"
+                }
+            ),
+            "lacks numeric entries for cpu_window_seconds",
+        ),
+        (
+            reference_document(
+                features={**REFERENCE_FEATURES, "cgroup_available": {"kind": "category"}}
+            ),
+            "a category entry needs",
+        ),
+        (
+            reference_document("step-features-v5"),
+            "unsupported feature_version 'step-features-v5': this demo generates the step-features-v2",
+        ),
+        (reference_document("step-features-v3"), "unsupported feature_version 'step-features-v3'"),
     ],
 )
 def test_an_unusable_reference_is_refused_before_any_request(reference, capsys, document, message):
@@ -718,11 +812,11 @@ def test_an_unapplied_event_stops_the_demo(reference, capsys):
     code, worker = run_demo(reference, worker=PendingWorker())
     assert code == demo_drift.EXIT_FAILED
     assert len(worker.calls) == 3
-    assert "did not apply every step event" in capsys.readouterr().err
+    assert "did not apply every record" in capsys.readouterr().err
 
 
 def test_the_plan_is_deterministic(reference):
     loaded = demo_drift.load_reference(reference)
-    first = demo_drift.build_plan(loaded, "baseline", 2)
-    assert first.runs == demo_drift.build_plan(loaded, "baseline", 2).runs
-    assert all(math.isfinite(step.cpu_seconds) for run in first.runs for step in run)
+    for phase in ("baseline", "shifted"):
+        first = demo_drift.build_plan(loaded, phase, 2)
+        assert first.runs == demo_drift.build_plan(loaded, phase, 2).runs

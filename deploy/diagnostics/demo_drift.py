@@ -1,6 +1,7 @@
-"""Synthetic drift demo: post short live runs whose step timings sit inside a model's training
-reference (`--phase baseline`) or far above it (`--phase shifted`), so a drift check that counts
-live feature rows into the reference's bins can be shown going from ok to breach.
+"""Synthetic drift demo: post short live runs whose step-features-v2 inputs follow a model's
+training reference (`--phase baseline`) or have their timings pushed far above it
+(`--phase shifted`), so the drift check of `deploy/model-monitor` can be shown going from ok to
+breach on the candidate lane.
 
 SYNTHETIC DATA. Every run this script posts is fabricated for a demo and is never recorded
 evidence. Each one is marked three ways in its registration: task id `agentwatch-demo-synthetic`,
@@ -11,52 +12,70 @@ field and refuses unknown keys, so the model label stands in for a `synthetic: t
 Targets: only the candidate Cloud Run service over https (`agentwatch-worker-candidate`, its
 service URL or a tagged revision URL such as
 `https://v-0123456789ab---agentwatch-worker-candidate-abc.a.run.app`) or a loopback worker. The
-allowlist is by service name only: a service of that name in any GCP project matches. The production service `agentwatch-worker` is always refused, as is any
-other host, before any network call. The token is read from the environment variable named by
-`--token-env`; it is never accepted on the command line and never printed.
+allowlist is by service name only: a service of that name in any GCP project matches. The
+production service `agentwatch-worker` is always refused, as is any other host, before any
+network call. The token is read from the environment variable named by `--token-env`; it is
+never accepted on the command line and never printed.
 
 The reference is `reference-stats.json` (`reference-stats-v1`, built by
-`agentwatch_model.reference_stats`); see `load_reference` for the fields this script reads.
+`agentwatch_model.reference_stats`); see `load_reference` for the fields this script reads. Only
+step-features-v2 references are supported (the candidate lane's model, m-008af1ca3879): v3 and
+v5 add model-server, GPU and host-context telemetry this script does not generate.
 
-What is driven. Each run is STEPS_PER_RUN completed `tool` steps on one clock, with no resource
-samples and no model-call, test-run or retrieval timings. The posted fields set these features:
+What is posted. Each run registers one `cpu_sandbox` resource, declares a sampling interval of
+SAMPLING_INTERVAL_SECONDS and holds STEPS_PER_RUN completed `tool` steps on one clock, with
+resource samples of the five CPU metrics step-features-v2 reads. Every value is drawn from the
+reference: a numeric input's measured readings are spread over its bins in proportion to the
+training shares (inner bins strictly inside (c[i-1], c[i]], the outer bins within one bin width
+of the first and last edge), and its missing share is posted as steps without that reading.
 
-- `queue_seconds`: `started_tick_ns - submitted_tick_ns`.
-- `execution_seconds`: `finished_tick_ns - started_tick_ns`.
-- `cpu_seconds`: the completed event's `cpu_seconds`. On the reference's `missing_share` of the
-  steps (spread by the seeded shuffle) it and `cpu_scope` are null, in both phases, so the
-  feature's missing bin matches training; the other driven features cannot be missing on a
-  completed step.
-- `previous_step_gap_seconds` (step-features-v5): a step's `submitted_tick_ns` minus the previous
-  step's `finished_tick_ns`; the first step of a run has none, as in training.
-- `duration_seconds` is their sum (`finished - submitted`). It is checked, not drawn: in the
-  shifted phase execution is raised where needed so the duration also lands above its top edge.
+- `queue_seconds`, `execution_seconds`: submitted, started and finished ticks. The two are drawn
+  from their own bins and then paired (a bounded, seeded swap search) so that
+  `duration_seconds` (their sum) and `queue_fraction` (queue over duration) also follow their
+  bins.
+- `cpu_seconds`: the completed event's `cpu_seconds` on its measured share of the steps, the
+  largest CPU times on the longest steps; null, with null `cpu_scope`, on the others.
+- `telemetry_sample_count`: that many `cpu.psi.some.avg10.v1` and `cpu.cgroup.throttled_usec.v1`
+  readings inside the step's window, on the step's resource. A step with none is not attached to
+  the resource. `cpu_pressure_max_avg10` is the avg10 value of those readings (drawn from its
+  bins), so `cpu_pressure_available` is true exactly on the steps with a reading;
+  `cgroup_throttled_usec_delta` (0, from a flat counter) and `cgroup_available` need two.
+- `telemetry_coverage`: readings over whole declared intervals in the execution, so it exists
+  only on attached steps at least one interval long; its present share picks how many attached
+  steps are that long.
+- `cpu_psi_stall_fraction`, `cgroup_psi_stall_fraction`, `cgroup_cpu_usage_rate`,
+  `cpu_window_seconds`: the three cumulative counters (`cpu.psi.some.total_usec.v1`,
+  `cpu.cgroup.psi.some.total_usec.v1`, `cpu.cgroup.usage_usec.v1`) read just before the start and
+  just after the finish. The bracket's length is drawn from `cpu_window_seconds` and paired by
+  rank with the execution time (a bracket always covers its step); each counter's gain is its
+  drawn rate times that length. On the window's missing share of the steps the opening reading
+  is posted `unavailable` with a reason, which leaves all four null.
+- `workload_iterations`, `tests_per_step` and `worker_capacity` are never measured live (always
+  missing), as in the candidate's training rows.
 
-In range and out of range. A numeric feature's reference has edges c1 < ... < cm and shares for
-the bins (-inf, c1], (c1, c2], ..., (cm, inf); a value equal to an edge is in the lower bin.
+Shifted posts the same samples (the same seeded draws and the same steps attached, counted and
+bracketed) with the timings pushed above their top edges: queue, execution and CPU time between
+2 and 3 times the span cm - c1 above cm, so duration too. A bracket must still cover its step, so
+`cpu_window_seconds` grows with the execution, and `telemetry_coverage` appears on every attached
+step once all executions exceed one interval: those follow from the timings and are not hidden.
 
-- Baseline draws each driven feature across ALL its bins in proportion to the reference shares:
-  inner bins strictly inside (c[i-1], c[i]], the lowest bin within one bin width below c1 (never
-  below 0 for a duration, nor for the gap unless c1 is negative), the top bin within one bin
-  width above cm. Values only inside
-  (c1, cm] would leave the two outer bins, about a tenth of the training rows each for deciles,
-  empty, and an empty bin alone scores a PSI of about 0.69 against a 0.10 share with a 0.0001
-  floor, so the baseline itself would breach.
-- Shifted puts every driven value, and the duration, in the top bin, between 2 and 3 times the
-  span cm - c1 above cm, so beyond every baseline value.
-- A driven feature whose reference has fewer than two edges (a constant or never-measured input)
-  has no range and is held at FIXED_SECONDS in both phases; the plan lists them.
+Before posting, the planned runs' feature rows are computed with `agentwatch_features` (v2) and
+scored offline against the reference exactly as the monitor scores live rows
+(`agentwatch_worker.drift.bin_counts`, then `deploy/model-monitor/decide.py` under
+drift-v1.toml); the per-feature PSI of these runs alone and that verdict are printed.
 
-Before posting, the planned runs' feature rows are computed with the repo's own
-`agentwatch_features` code and every driven value is checked against its planned bin, so what is
-posted is what the worker will count. Every other model input (resource-sample telemetry, the
-model/test/retrieval timings, inputs no live feature measures) is not driven: posted runs carry
-whatever those inputs read without that telemetry, which can differ from training.
+ACCEPTANCE CRITERION, declared on 2026-12-07 before the result was evaluated and not to be changed
+afterwards: with the candidate lane's reference (`attribution-reference` m-008af1ca3879,
+step-features-v2) and `deploy/model-monitor/drift-v1.toml` unchanged, scoring the posted payloads
+with `agentwatch_features` v2, then `agentwatch_worker.drift` binning, then
+`deploy/model-monitor/decide.py` gives verdict `ok` for 25 baseline runs, and `breach` for those 25
+baseline runs plus 25 shifted runs in the same window. tests/test_demo_drift.py checks the same
+criterion on a small v2 fixture reference, and on the real file when AGENTWATCH_DEMO_REFERENCE
+names it.
 
-For the drift check of 2026-12-07 (`deploy/model-monitor/drift-v1.toml`, PR #154, not yet on
-main): it needs at least 500 completed steps from at least 10 closed runs in its 24 h window and
-reads the newest 200; at STEPS_PER_RUN steps a run, `--runs 25` meets that minimum. It counts
-every closed run in the window, baseline runs included, so post at least as many shifted runs.
+For the monitor (drift-v1): it needs at least 500 completed steps from at least 10 closed runs in
+its 24 h window and reads the newest 200 runs; at STEPS_PER_RUN steps a run, `--runs 25` meets
+that minimum. It counts every closed run in the window, baseline runs included.
 
 Usage: AGENTWATCH_CANDIDATE_TOKEN=... uv run python deploy/diagnostics/demo_drift.py \\
            --worker-url https://agentwatch-worker-candidate-abc.a.run.app \\
@@ -66,6 +85,7 @@ Usage: AGENTWATCH_CANDIDATE_TOKEN=... uv run python deploy/diagnostics/demo_drif
 
 import argparse
 import hashlib
+import importlib.util
 import ipaddress
 import json
 import math
@@ -76,40 +96,41 @@ import sys
 import urllib.error
 import urllib.request
 from bisect import bisect_left
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http.client import HTTPMessage
 from itertools import pairwise
 from pathlib import Path
-from typing import IO, Literal, NoReturn
+from types import ModuleType
+from typing import IO, Any, Literal, NoReturn
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from agentwatch_attribution.inputs import INPUTS_BY_FEATURE_VERSION
-from agentwatch_features import (
-    FEATURE_VERSION_V2,
-    FEATURE_VERSION_V3,
-    FEATURE_VERSION_V5,
-    compute_feature_rows_v2,
-    compute_feature_rows_v3,
-    compute_feature_rows_v5,
-)
+from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2, compute_feature_rows_v2
+from agentwatch_features.live import PSI_METRIC, THROTTLED_METRIC
+from agentwatch_features.live_v2 import COUNTER_FEATURES, COUNTER_METRICS
 from agentwatch_sdk.client import API_KEY_PATTERN
 from agentwatch_sdk.live import (
+    METRICS,
     BatchResult,
     ChangeResult,
     CreateResult,
     LiveBatch,
+    ResourceRegistration,
+    ResourceSample,
     ResponseModel,
     RunChange,
     RunCreate,
     StepEvent,
 )
+from agentwatch_worker.attribution import model_input_row
+from agentwatch_worker.drift import FeatureSpec, bin_counts
 from pydantic import ValidationError
 
 Phase = Literal["baseline", "shifted"]
+Record = StepEvent | ResourceSample
 # (url, body, headers, timeout seconds) -> (HTTP status, body text)
 Post = Callable[[str, bytes, Mapping[str, str], float], tuple[int, str]]
 
@@ -121,53 +142,73 @@ SYNTHETIC_CONFIGURATION = (
 )
 SYNTHETIC_CONFIGURATION_DIGEST = hashlib.sha256(SYNTHETIC_CONFIGURATION.encode()).hexdigest()
 CLOCK_ID = "agentwatch-demo-synthetic-clock"
+RESOURCE_ID = "agentwatch-demo-synthetic-sandbox"
+SERVICE_ID = "agentwatch-demo-synthetic-sampler"
+RESOURCE_CLASS = "cpu_sandbox"
+UNAVAILABLE_REASON = "synthetic demo: reading withheld to reproduce the training missing share"
 STEP_TYPE = "tool"
-STEP_ID_PREFIX = "demo"  # the text before the first "-" groups v5's execution ratio history
+STEP_ID_PREFIX = "demo"
 
 MAX_RUNS = 50
-# 20 steps of 3 events (queued, running, completed) are 60 records: one LiveBatch (at most 256).
 STEPS_PER_RUN = 20
-EVENTS_PER_STEP = 3
+EVENTS_PER_STEP = 3  # queued, running, completed
+MAX_BATCH_RECORDS = 256  # live-contracts-v1's LiveBatch bound; a run's records are split to fit
 REQUEST_TIMEOUT_SECONDS = 10.0
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_REFERENCE_BYTES = 4_000_000
 NANOSECONDS_PER_SECOND = 1_000_000_000
-# Ticks start one second in, so a run's ticks are positive however its first step is drawn.
+NANOSECONDS_PER_MICROSECOND = 1_000
+# The training runs sampled every 0.25 s (step-features-v5's WINDOW_MARGIN_NS notes the same).
+SAMPLING_INTERVAL_SECONDS = 0.25
+SAMPLING_INTERVAL_NS = round(SAMPLING_INTERVAL_SECONDS * NANOSECONDS_PER_SECOND)
+# Ticks start one second in; steps are a second apart, which no drawn queue time reaches.
 TICK_ORIGIN_NS = NANOSECONDS_PER_SECOND
-# A fixed seed: the same reference and run count always give the same timings.
+STEP_GAP_NS = NANOSECONDS_PER_SECOND
+# A bracket is at least this much longer than its step, so both readings lie outside it.
+MIN_BRACKET_SLACK_NS = 2_000
+# The counters' first readings (microseconds), and the flat throttling counter's value.
+COUNTER_ORIGIN_USEC = 1_000_000.0
+THROTTLED_USEC = 0.0
+MAX_PRESSURE_PERCENT = 100.0  # cpu.psi.some.avg10.v1's registered maximum
+# A fixed seed: the same reference and run count always give the same runs.
 RANDOM_SEED = 20261207
 # Drawn values stay this share of a bin's width away from both of its edges.
 BIN_MARGIN = 0.1
 SHIFT_MIN_SPANS = 2.0
 SHIFT_MAX_SPANS = 3.0
+# Swap attempts per step when pairing queue and execution times.
+PAIRING_SWAPS_PER_STEP = 200
 
 REFERENCE_VERSION = "reference-stats-v1"
-COMPUTE_BY_FEATURE_VERSION = {
-    FEATURE_VERSION_V2: compute_feature_rows_v2,
-    FEATURE_VERSION_V3: compute_feature_rows_v3,
-    FEATURE_VERSION_V5: compute_feature_rows_v5,
+SUPPORTED_FEATURE_VERSION = FEATURE_VERSION_V2
+DRIFT_THRESHOLDS = Path(__file__).resolve().parents[1] / "model-monitor" / "drift-v1.toml"
+MONITOR_DECIDE = Path(__file__).resolve().parents[1] / "model-monitor" / "decide.py"
+# The numeric inputs whose bins this script draws from; each must be in the reference.
+DRAWN_INPUTS = (
+    "queue_seconds",
+    "execution_seconds",
+    "duration_seconds",
+    "queue_fraction",
+    "cpu_seconds",
+    "telemetry_sample_count",
+    "telemetry_coverage",
+    "cpu_pressure_max_avg10",
+    "cpu_window_seconds",
+    *COUNTER_FEATURES,
+)
+# A value for a drawn input whose reference has fewer than two edges (no range to draw from).
+FIXED_VALUES = {
+    "queue_seconds": 0.0005,
+    "execution_seconds": 0.1,
+    "cpu_seconds": 0.05,
+    "telemetry_sample_count": 0,
+    "cpu_pressure_max_avg10": 5.0,
+    "cpu_window_seconds": 0.25,
+    "cpu_psi_stall_fraction": 0.05,
+    "cgroup_psi_stall_fraction": 0.01,
+    "cgroup_cpu_usage_rate": 0.2,
 }
-# The drawn features; previous_step_gap_seconds is an input of step-features-v5 only.
-DRAWN_FEATURES = ("queue_seconds", "execution_seconds", "cpu_seconds", "previous_step_gap_seconds")
-DURATION_FEATURE = "duration_seconds"
-# Ordinary values for a drawn feature with no training range (or absent from the reference).
-FIXED_SECONDS = {
-    "queue_seconds": 0.0,
-    "execution_seconds": 1.0,
-    "cpu_seconds": 0.1,
-    "previous_step_gap_seconds": 0.0,
-}
-# Drawn features a posted step can leave missing: a completed step always has its ticks, so only
-# its CPU time can be absent. Their reference `missing_share` is posted as missing readings.
-MISSABLE_FEATURES = frozenset({"cpu_seconds"})
-# The smallest value a feature can take; the gap may be negative (overlapping steps).
-LOWER_BOUNDS: dict[str, float | None] = {
-    "queue_seconds": 0.0,
-    "execution_seconds": 0.0,
-    "cpu_seconds": 0.0,
-    "duration_seconds": 0.0,
-    "previous_step_gap_seconds": None,
-}
+TIMING_INPUTS = ("queue_seconds", "execution_seconds", "duration_seconds")
 
 CANDIDATE_SERVICE = "agentwatch-worker-candidate"
 PRODUCTION_SERVICE = "agentwatch-worker"
@@ -224,7 +265,11 @@ class NumericBins:
 class Reference:
     feature_version: str
     model_identity: str | None
-    features: Mapping[str, NumericBins | None]  # None: a category input
+    numeric: Mapping[str, NumericBins]
+    document: Mapping[str, Any]  # the validated file, as the monitor's decide() reads it
+
+    def bins(self, name: str) -> NumericBins:
+        return self.numeric[name]
 
 
 def finite_number(value: object) -> bool:
@@ -250,18 +295,35 @@ def numeric_entry(name: str, entry: Mapping[str, object]) -> NumericBins:
     return NumericBins(tuple(map(float, edges)), tuple(map(float, shares)), float(missing))
 
 
-def load_reference(path: Path) -> Reference:
-    """Read the fields of a `reference-stats-v1` file that this script uses, validating them.
+def category_entry(name: str, entry: Mapping[str, object]) -> None:
+    categories, shares = entry.get("categories"), entry.get("shares")
+    if (
+        not isinstance(categories, list)
+        or not all(isinstance(category, str) for category in categories)
+        or len(set(categories)) != len(categories)
+        or not isinstance(shares, list)
+        or len(shares) != len(categories)
+        or not all(finite_number(share) and 0 <= share <= 1 for share in shares)
+        or not finite_number(entry.get("missing_share"))
+    ):
+        raise DemoError(
+            f"reference feature {name}: a category entry needs distinct string categories, one "
+            "share each and a missing_share"
+        )
 
-    Assumed shape (agentwatch_model.reference_stats, PR #154): a JSON object with `version`
-    "reference-stats-v1", `feature_version`, `model_identity`, `classifier_sha256`,
-    `split_sha256`, `rows` and `features`, a map from model input name to either
+
+def load_reference(path: Path) -> Reference:
+    """Read and validate a `reference-stats-v1` file.
+
+    Shape (agentwatch_model.reference_stats): a JSON object with `version` "reference-stats-v1",
+    `feature_version`, `model_identity`, `classifier_sha256`, `split_sha256`, `rows` and
+    `features`, a map from model input name to either
     `{"kind": "numeric", "edges": [c1, ..., cm], "shares": [s0, ..., sm], "missing_share": x}`
     (shares of the bins (-inf, c1], (c1, c2], ..., (cm, inf); a constant input has edges [] and a
     never-measured one edges [], shares [0.0], missing_share 1.0) or
-    `{"kind": "category", "categories": [...], "shares": [...], "missing_share": x}`. Only the
-    version, feature version, model identity and numeric entries are read; a category entry's
-    contents are not used. Every feature must be an input of the feature version.
+    `{"kind": "category", "categories": [...], "shares": [...], "missing_share": x}`. Every
+    feature must be an input of the feature version, which must be step-features-v2, and every
+    input in DRAWN_INPUTS must be a numeric entry.
     """
     try:
         with path.open("rb") as handle:
@@ -282,10 +344,11 @@ def load_reference(path: Path) -> Reference:
             f"unknown reference version {version!r}; this script reads {REFERENCE_VERSION}"
         )
     feature_version = document.get("feature_version")
-    if feature_version not in COMPUTE_BY_FEATURE_VERSION:
+    if feature_version != SUPPORTED_FEATURE_VERSION:
         raise DemoError(
-            f"unsupported feature_version {feature_version!r}; this script supports "
-            f"{', '.join(COMPUTE_BY_FEATURE_VERSION)}"
+            f"unsupported feature_version {feature_version!r}: this demo generates the "
+            f"{SUPPORTED_FEATURE_VERSION} inputs only; step-features-v3 and -v5 add model-server, "
+            "GPU and host-context telemetry it does not post"
         )
     identity = document.get("model_identity")
     features = document.get("features")
@@ -294,16 +357,21 @@ def load_reference(path: Path) -> Reference:
     unknown = sorted(set(features) - set(INPUTS_BY_FEATURE_VERSION[feature_version]))
     if unknown:
         raise DemoError(f"reference features are not inputs of {feature_version}: {unknown}")
-    parsed: dict[str, NumericBins | None] = {}
+    numeric: dict[str, NumericBins] = {}
     for name, entry in features.items():
         kind = entry.get("kind") if isinstance(entry, dict) else None
         if kind == "numeric":
-            parsed[name] = numeric_entry(name, entry)
+            numeric[name] = numeric_entry(name, entry)
         elif kind == "category":
-            parsed[name] = None
+            category_entry(name, entry)
         else:
             raise DemoError(f"reference feature {name}: unknown kind {kind!r}")
-    return Reference(feature_version, identity if isinstance(identity, str) else None, parsed)
+    absent = [name for name in DRAWN_INPUTS if name not in numeric]
+    if absent:
+        raise DemoError(f"the reference lacks numeric entries for {', '.join(absent)}")
+    return Reference(
+        feature_version, identity if isinstance(identity, str) else None, numeric, document
+    )
 
 
 def check_worker_url(url: str) -> str:
@@ -408,56 +476,35 @@ def read_token(variable: str) -> str:
 
 
 @dataclass(frozen=True)
-class FeaturePlan:
-    """How one driven feature is set in this phase: drawn from `bins`, or held at a value."""
+class Counters:
+    """A step's counter bracket: its length and each counter's rate over it."""
 
-    name: str
-    bins: NumericBins | None  # None: no training range, held at FIXED_SECONDS
-    missing_share: float = 0.0  # posted as missing readings (MISSABLE_FEATURES only)
+    window_seconds: float
+    rates: tuple[float, ...]  # COUNTER_METRICS order: host PSI, cgroup PSI, cgroup usage
 
 
 @dataclass(frozen=True)
-class StepTiming:
-    step_id: str
-    submitted_tick_ns: int
-    started_tick_ns: int
-    finished_tick_ns: int
+class StepPlan:
+    queue_seconds: float
+    execution_seconds: float
     cpu_seconds: float | None
+    # avg10 and throttling readings inside the window; above zero attaches the step to the resource.
+    sample_count: int
+    pressure_avg10: float | None
+    counters: Counters | None  # None: the bracket's opening reading is posted unavailable
 
 
 @dataclass(frozen=True)
 class Plan:
     phase: Phase
-    feature_version: str
-    features: tuple[FeaturePlan, ...]  # the drawn features, then duration
-    runs: tuple[tuple[StepTiming, ...], ...]
-    # The planned bin of every drawn baseline value, per feature: what the preflight expects.
-    expected_bins: Mapping[str, Mapping[int, int]]
-    # Planned missing readings per missable feature, in both phases.
-    expected_missing: Mapping[str, int]
-    undriven: tuple[str, ...]
-
-
-def feature_plans(reference: Reference) -> tuple[FeaturePlan, ...]:
-    inputs = INPUTS_BY_FEATURE_VERSION[reference.feature_version]
-    plans = []
-    for name in (*DRAWN_FEATURES, DURATION_FEATURE):
-        if name not in inputs:
-            continue
-        bins = reference.features.get(name)
-        if name in reference.features and bins is None:
-            raise DemoError(f"reference feature {name} must be numeric, not a category")
-        missing = bins.missing_share if bins is not None and name in MISSABLE_FEATURES else 0.0
-        ranged = bins if bins is not None and bins.has_range else None
-        plans.append(FeaturePlan(name, ranged, missing))
-    return tuple(plans)
+    runs: tuple[tuple[StepPlan, ...], ...]
 
 
 def allocate(shares: Sequence[float], count: int) -> list[int]:
     """`count` split across bins in proportion to `shares` (largest remainder, ties low first)."""
     total = sum(shares)
     if total <= 0:
-        raise DemoError("a reference feature with a range has no measured share")
+        return [0] * len(shares)
     quotas = [count * share / total for share in shares]
     counts = [math.floor(quota) for quota in quotas]
     by_remainder = sorted(range(len(shares)), key=lambda i: (counts[i] - quotas[i], i))
@@ -466,22 +513,24 @@ def allocate(shares: Sequence[float], count: int) -> list[int]:
     return counts
 
 
-def value_in_bin(bins: NumericBins, index: int, lower: float | None, rng: random.Random) -> float:
-    """A value inside bin `index`, at least BIN_MARGIN of the bin's width from its edges.
+def measured_count(bins: NumericBins, count: int) -> int:
+    """How many of `count` readings are measured, from the reference's missing share."""
+    return allocate([1 - bins.missing_share, bins.missing_share], count)[0]
+
+
+def value_in_bin(bins: NumericBins, index: int, rng: random.Random) -> float:
+    """A non-negative value inside bin `index`, at least BIN_MARGIN of its width from its edges.
 
     The open-ended outer bins are given one adjacent bin's width: the lowest spans
-    [c1 - (c2 - c1), c1) clipped at `lower`, the top (cm, cm + (cm - c[m-1])].
+    [c1 - (c2 - c1), c1) clipped at 0, the top (cm, cm + (cm - c[m-1])].
     """
     edges = bins.edges
     if index == 0:
         high = edges[0]
-        low = high - (edges[1] - edges[0])
-        if lower is not None:
-            low = max(low, lower)
+        low = max(high - (edges[1] - edges[0]), 0.0)
         if high <= low:
-            return high  # an edge at the lower bound: the bin holds exactly that value
-        return low + (high - low) * rng.uniform(BIN_MARGIN, 1 - BIN_MARGIN)
-    if index == len(edges):
+            return high  # an edge at zero: the bin holds exactly that value
+    elif index == len(edges):
         low = edges[-1]
         high = low + (edges[-1] - edges[-2])
     else:
@@ -489,235 +538,398 @@ def value_in_bin(bins: NumericBins, index: int, lower: float | None, rng: random
     return low + (high - low) * rng.uniform(BIN_MARGIN, 1 - BIN_MARGIN)
 
 
-def shifted_value(bins: NumericBins, rng: random.Random) -> float:
-    span = bins.edges[-1] - bins.edges[0]
-    return bins.edges[-1] + span * rng.uniform(SHIFT_MIN_SPANS, SHIFT_MAX_SPANS)
-
-
-def draw(
-    feature: FeaturePlan, phase: Phase, count: int, rng: random.Random
-) -> tuple[list[float | None], dict[int, int], int]:
-    """`count` values of one drawn feature (None: a missing reading), the bins the baseline's
-    measured values were drawn in, and how many readings are missing.
-
-    The missing readings are `missing_share` of `count` (largest remainder) in both phases, and
-    in the baseline are allocated together with the bins, so measured and missing readings both
-    follow the reference's shares. They are spread over the steps by the seeded shuffle.
-    """
-    if feature.bins is None or phase == "shifted":
-        missing = allocate([1 - feature.missing_share, feature.missing_share], count)[1]
-        measured = count - missing
-        if feature.bins is None:
-            values: list[float | None] = [FIXED_SECONDS[feature.name]] * measured
-        else:
-            values = [shifted_value(feature.bins, rng) for _ in range(measured)]
-        values += [None] * missing
-        rng.shuffle(values)
-        return values, {}, missing
-    lower = LOWER_BOUNDS[feature.name]
-    if lower is None and feature.bins.edges[0] >= 0:
-        lower = 0.0  # no negative values unless training's own lowest edge is negative
-    *planned, missing = allocate([*feature.bins.shares, feature.missing_share], count)
+def draw(name: str, bins: NumericBins, count: int, rng: random.Random) -> list[float]:
+    """`count` measured values across the bins in proportion to their shares, shuffled."""
+    if not bins.has_range:
+        return [float(FIXED_VALUES[name])] * count
     values = [
-        value_in_bin(feature.bins, index, lower, rng)
-        for index, times in enumerate(planned)
+        value_in_bin(bins, index, rng)
+        for index, times in enumerate(allocate(bins.shares, count))
         for _ in range(times)
     ]
-    values += [None] * missing
     rng.shuffle(values)
-    return values, {index: times for index, times in enumerate(planned) if times}, missing
+    return values
+
+
+def whole_number_in_bin(bins: NumericBins, index: int) -> int:
+    """The smallest whole number >= 0 in bin `index`, for a count such as telemetry_sample_count."""
+    edges = bins.edges
+    low = math.floor(edges[index - 1]) + 1 if index > 0 else 0
+    if index < len(edges) and low > edges[index]:
+        raise DemoError(
+            f"a bin of the reference's sample count, up to {edges[index]}, holds no count"
+        )
+    return max(low, 0)
+
+
+def draw_counts(bins: NumericBins, count: int, rng: random.Random) -> list[int]:
+    if not bins.edges:
+        return [int(FIXED_VALUES["telemetry_sample_count"])] * count
+    values = [
+        whole_number_in_bin(bins, index)
+        for index, times in enumerate(allocate(bins.shares, count))
+        for _ in range(times)
+    ]
+    rng.shuffle(values)
+    return values
 
 
 def seconds_to_ns(seconds: float) -> int:
     return round(seconds * NANOSECONDS_PER_SECOND)
 
 
-def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
-    """The step timings of every run of this phase. Deterministic for a reference and count."""
-    rng = random.Random(f"{RANDOM_SEED}:{phase}")
-    features = feature_plans(reference)
-    by_name = {feature.name: feature for feature in features}
-    steps = runs * STEPS_PER_RUN
-    drawn: dict[str, list[float | None]] = {}
-    expected: dict[str, Mapping[int, int]] = {}
-    expected_missing: dict[str, int] = {}
-    for name in DRAWN_FEATURES:
-        # A gap needs a previous step; a feature the version lacks still needs ordinary values.
-        count = runs * (STEPS_PER_RUN - 1) if name == "previous_step_gap_seconds" else steps
-        feature = by_name.get(name, FeaturePlan(name, None))
-        drawn[name], expected[name], missing = draw(feature, phase, count, rng)
-        if name in MISSABLE_FEATURES:
-            expected_missing[name] = missing
-    duration = by_name.get(DURATION_FEATURE)
-    duration_floor = (
-        [shifted_value(duration.bins, rng) for _ in range(steps)]
-        if phase == "shifted" and duration is not None and duration.bins is not None
-        else None
+def timing_bins(
+    queue_ns: int, execution_ns: int, duration: NumericBins, fraction: NumericBins
+) -> tuple[int, int]:
+    """The duration and queue-fraction bins of one step, computed as the feature code does."""
+    queue_s = queue_ns / NANOSECONDS_PER_SECOND
+    duration_s = (queue_ns + execution_ns) / NANOSECONDS_PER_SECOND
+    return duration.bin_of(duration_s), fraction.bin_of(queue_s / duration_s)
+
+
+def pair_timings(
+    queue: list[float], execution: list[float], reference: Reference, rng: random.Random
+) -> list[float]:
+    """`execution` reordered so that queue + execution and queue / (queue + execution) follow the
+    duration and queue-fraction bins as closely as a bounded swap search finds.
+
+    Each marginal of queue and execution is untouched (only the pairing changes). A swap of two
+    steps' executions is kept when it does not increase the summed squared difference between
+    the duration and queue-fraction bin counts and their reference allocations.
+    """
+    duration, fraction = reference.bins("duration_seconds"), reference.bins("queue_fraction")
+    count = len(queue)
+    queue_ns = [seconds_to_ns(value) for value in queue]
+    paired = list(execution)
+    targets = (allocate(duration.shares, count), allocate(fraction.shares, count))
+    held = ([0] * len(targets[0]), [0] * len(targets[1]))
+    bins = [
+        timing_bins(queue_ns[i], seconds_to_ns(paired[i]), duration, fraction) for i in range(count)
+    ]
+    for step_bins in bins:
+        for feature, index in enumerate(step_bins):
+            held[feature][index] += 1
+
+    def change(feature: int, index: int, by: int) -> int:
+        """The error change of moving one count of `feature` bin `index` by `by`."""
+        before = held[feature][index] - targets[feature][index]
+        return (before + by) ** 2 - before**2
+
+    for _ in range(PAIRING_SWAPS_PER_STEP * count):
+        i, j = rng.randrange(count), rng.randrange(count)
+        if i == j:
+            continue
+        new_i = timing_bins(queue_ns[i], seconds_to_ns(paired[j]), duration, fraction)
+        new_j = timing_bins(queue_ns[j], seconds_to_ns(paired[i]), duration, fraction)
+        delta = 0
+        for feature in (0, 1):
+            moves = [(bins[i][feature], -1), (bins[j][feature], -1)]
+            moves += [(new_i[feature], 1), (new_j[feature], 1)]
+            for index, by in moves:
+                delta += change(feature, index, by)
+                held[feature][index] += by
+        if delta <= 0:
+            paired[i], paired[j] = paired[j], paired[i]
+            bins[i], bins[j] = new_i, new_j
+        else:
+            for feature in (0, 1):
+                for index, by in ((bins[i][feature], 1), (bins[j][feature], 1)):
+                    held[feature][index] += by
+                for index, by in ((new_i[feature], -1), (new_j[feature], -1)):
+                    held[feature][index] += by
+    return paired
+
+
+def baseline_steps(reference: Reference, count: int) -> list[StepPlan]:
+    """`count` steps whose v2 inputs follow the reference's bins and missing shares."""
+    rng = random.Random(f"{RANDOM_SEED}:baseline")
+    queue = draw("queue_seconds", reference.bins("queue_seconds"), count, rng)
+    execution = pair_timings(
+        queue,
+        draw("execution_seconds", reference.bins("execution_seconds"), count, rng),
+        reference,
+        rng,
     )
-    planned_runs = []
-    for run in range(runs):
-        timings: list[StepTiming] = []
-        for position in range(STEPS_PER_RUN):
-            step = run * STEPS_PER_RUN + position
-            queue, execution = drawn["queue_seconds"][step], drawn["execution_seconds"][step]
-            # Only MISSABLE_FEATURES are ever None, so the ticks always have values.
-            if queue is None or execution is None:
-                raise DemoError("a step's queue or execution time cannot be missing")
-            if duration_floor is not None:
-                # Raise execution so the sum is above the duration's top edge as well.
-                execution = max(execution, duration_floor[step] - queue)
-            if position == 0:
-                submitted = TICK_ORIGIN_NS
-            else:
-                gap = drawn["previous_step_gap_seconds"][run * (STEPS_PER_RUN - 1) + position - 1]
-                if gap is None:
-                    raise DemoError("a step's previous_step_gap_seconds cannot be missing")
-                submitted = timings[-1].finished_tick_ns + seconds_to_ns(gap)
-                if submitted <= timings[-1].submitted_tick_ns:
-                    raise DemoError(
-                        "a drawn negative previous_step_gap_seconds would reorder the steps; "
-                        "this reference's gaps need overlapping steps the demo cannot post"
-                    )
-            started = submitted + seconds_to_ns(queue)
-            timings.append(
-                StepTiming(
-                    step_id=f"{STEP_ID_PREFIX}-step-{position + 1:02d}",
-                    submitted_tick_ns=submitted,
-                    started_tick_ns=started,
-                    finished_tick_ns=started + seconds_to_ns(execution),
-                    cpu_seconds=drawn["cpu_seconds"][step],
-                )
+    longest_first = sorted(range(count), key=lambda i: execution[i], reverse=True)
+
+    cpu_bins = reference.bins("cpu_seconds")
+    cpu: list[float | None] = [None] * count
+    measured_cpu = sorted(draw("cpu_seconds", cpu_bins, measured_count(cpu_bins, count), rng))
+    # The largest CPU times go to the longest steps, the pairing a real runner would show.
+    for step, value in zip(longest_first, reversed(measured_cpu), strict=False):
+        cpu[step] = value
+
+    sample_counts = draw_counts(reference.bins("telemetry_sample_count"), count, rng)
+    sampled = [value for value in sample_counts if value > 0]
+    covered = min(measured_count(reference.bins("telemetry_coverage"), count), len(sampled))
+    # Coverage exists only on an attached step at least one declared interval long.
+    long = [i for i in range(count) if seconds_to_ns(execution[i]) >= SAMPLING_INTERVAL_NS]
+    short = [i for i in range(count) if seconds_to_ns(execution[i]) < SAMPLING_INTERVAL_NS]
+    attached = rng.sample(long, min(covered, len(long)))
+    attached += rng.sample(short, min(len(sampled) - len(attached), len(short)))
+    if len(attached) < len(sampled):
+        remaining = [i for i in long if i not in set(attached)]
+        attached += rng.sample(remaining, len(sampled) - len(attached))
+    pressure_bins = reference.bins("cpu_pressure_max_avg10")
+    pressures = [
+        min(value, MAX_PRESSURE_PERCENT)
+        for value in draw("cpu_pressure_max_avg10", pressure_bins, len(sampled), rng)
+    ]
+    per_step_count, per_step_pressure = [0] * count, [None] * count
+    for step, value, pressure in zip(attached, sampled, pressures, strict=True):
+        per_step_count[step], per_step_pressure[step] = value, pressure
+
+    window_bins = reference.bins("cpu_window_seconds")
+    bracketed = sorted(
+        rng.sample(range(count), measured_count(window_bins, count)), key=lambda i: execution[i]
+    )
+    windows = sorted(draw("cpu_window_seconds", window_bins, len(bracketed), rng))
+    rates = [draw(name, reference.bins(name), len(bracketed), rng) for name in COUNTER_FEATURES]
+    counters: list[Counters | None] = [None] * count
+    # Windows are paired by rank with executions, so a bracket covers its step.
+    for position, step in enumerate(bracketed):
+        window = max(
+            windows[position], execution[step] + MIN_BRACKET_SLACK_NS / NANOSECONDS_PER_SECOND
+        )
+        counters[step] = Counters(window, tuple(values[position] for values in rates))
+    return [
+        StepPlan(
+            queue[i], execution[i], cpu[i], per_step_count[i], per_step_pressure[i], counters[i]
+        )
+        for i in range(count)
+    ]
+
+
+def shifted_value(bins: NumericBins, rng: random.Random) -> float:
+    span = bins.edges[-1] - bins.edges[0]
+    return bins.edges[-1] + span * rng.uniform(SHIFT_MIN_SPANS, SHIFT_MAX_SPANS)
+
+
+def shifted_steps(reference: Reference, steps: list[StepPlan]) -> list[StepPlan]:
+    """The baseline's steps with queue, execution and CPU time above their top edges.
+
+    The samples are the baseline's; a bracket is lengthened only where the longer execution no
+    longer fits in it, since a bracket covers its step.
+    """
+    rng = random.Random(f"{RANDOM_SEED}:shifted")
+    queue_bins, execution_bins = (
+        reference.bins("queue_seconds"),
+        reference.bins("execution_seconds"),
+    )
+    duration_bins, cpu_bins = reference.bins("duration_seconds"), reference.bins("cpu_seconds")
+    shifted = []
+    for step in steps:
+        queue = shifted_value(queue_bins, rng) if queue_bins.has_range else step.queue_seconds
+        execution = (
+            shifted_value(execution_bins, rng)
+            if execution_bins.has_range
+            else step.execution_seconds
+        )
+        if duration_bins.has_range:
+            # Raise execution where needed so the sum is above the duration's top edge as well.
+            execution = max(execution, shifted_value(duration_bins, rng) - queue)
+        cpu = step.cpu_seconds
+        if cpu is not None and cpu_bins.has_range:
+            cpu = shifted_value(cpu_bins, rng)
+        counters = step.counters
+        if counters is not None:
+            floor = execution + MIN_BRACKET_SLACK_NS / NANOSECONDS_PER_SECOND
+            counters = replace(counters, window_seconds=max(counters.window_seconds, floor))
+        shifted.append(
+            replace(
+                step,
+                queue_seconds=queue,
+                execution_seconds=execution,
+                cpu_seconds=cpu,
+                counters=counters,
             )
-        planned_runs.append(tuple(timings))
-    undriven = tuple(
-        name for name in reference.features if name not in {feature.name for feature in features}
-    )
+        )
+    return shifted
+
+
+def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
+    """Every run's steps for this phase. Deterministic for a reference, phase and run count."""
+    steps = baseline_steps(reference, runs * STEPS_PER_RUN)
+    if phase == "shifted":
+        steps = shifted_steps(reference, steps)
     return Plan(
         phase,
-        reference.feature_version,
-        features,
-        tuple(planned_runs),
-        expected,
-        expected_missing,
-        undriven,
+        tuple(tuple(steps[run * STEPS_PER_RUN : (run + 1) * STEPS_PER_RUN]) for run in range(runs)),
     )
 
 
-def step_events(run_id: UUID, timings: Sequence[StepTiming]) -> list[StepEvent]:
-    """Every step's queued, running and completed events, in order."""
-    trace_id = uuid4().hex
+def sample(
+    run_id: UUID, tick_ns: int, metric: str, value: float | None, observed_at: datetime
+) -> ResourceSample:
+    return ResourceSample(
+        contract_version=CONTRACT_VERSION,
+        record_type="resource_sample",
+        run_id=run_id,
+        task_id=TASK_ID,
+        observed_at=observed_at,
+        clock_id=CLOCK_ID,
+        sample_id=uuid4(),
+        resource_id=RESOURCE_ID,
+        service_id=SERVICE_ID,
+        resource_class=RESOURCE_CLASS,
+        tick_ns=tick_ns,
+        metric=metric,
+        unit=METRICS[metric][1],
+        value=value,
+        availability="measured" if value is not None else "unavailable",
+        reason=None if value is not None else UNAVAILABLE_REASON,
+    )
+
+
+def step_events(
+    run_id: UUID, step_id: str, step: StepPlan, ticks: tuple[int, int, int], trace_id: str
+) -> list[StepEvent]:
+    """The step's queued, running and completed events for (submitted, started, finished)."""
+    submitted, started, finished = ticks
+    span_id = uuid4().hex[:16]
+    if int(span_id, 16) == 0:
+        span_id = "0000000000000001"  # span IDs must be nonzero
+    attached = step.sample_count > 0
     events = []
-    for timing in timings:
-        span_id = uuid4().hex[:16]
-        if int(span_id, 16) == 0:
-            span_id = "0000000000000001"  # span IDs must be nonzero
-        for sequence, state in enumerate(("queued", "running", "completed")):
-            events.append(
-                StepEvent(
-                    contract_version=CONTRACT_VERSION,
-                    record_type="step_event",
-                    run_id=run_id,
-                    task_id=TASK_ID,
-                    event_id=uuid4(),
-                    step_id=timing.step_id,
-                    step_type=STEP_TYPE,
-                    parent_step_id=None,
-                    trace_id=trace_id,
-                    span_id=span_id,
-                    resource_id=None,
-                    service_id=None,
-                    sequence=sequence,
-                    state=state,
-                    observed_at=datetime.now(UTC),
-                    clock_id=CLOCK_ID,
-                    submitted_tick_ns=timing.submitted_tick_ns,
-                    started_tick_ns=None if state == "queued" else timing.started_tick_ns,
-                    finished_tick_ns=timing.finished_tick_ns if state == "completed" else None,
-                    cpu_seconds=timing.cpu_seconds if state == "completed" else None,
-                    cpu_scope=(
-                        "process"
-                        if state == "completed" and timing.cpu_seconds is not None
-                        else None
-                    ),
-                    reason=None,
-                )
+    for sequence, state in enumerate(("queued", "running", "completed")):
+        completed = state == "completed"
+        events.append(
+            StepEvent(
+                contract_version=CONTRACT_VERSION,
+                record_type="step_event",
+                run_id=run_id,
+                task_id=TASK_ID,
+                event_id=uuid4(),
+                step_id=step_id,
+                step_type=STEP_TYPE,
+                parent_step_id=None,
+                trace_id=trace_id,
+                span_id=span_id,
+                resource_id=RESOURCE_ID if attached else None,
+                service_id=SERVICE_ID if attached else None,
+                sequence=sequence,
+                state=state,
+                observed_at=datetime.now(UTC),
+                clock_id=CLOCK_ID,
+                submitted_tick_ns=submitted,
+                started_tick_ns=None if state == "queued" else started,
+                finished_tick_ns=finished if completed else None,
+                cpu_seconds=step.cpu_seconds if completed else None,
+                cpu_scope="process" if completed and step.cpu_seconds is not None else None,
+                reason=None,
             )
+        )
     return events
 
 
-def planned_feature_values(plan: Plan) -> tuple[dict[str, list[float]], Counter[str]]:
-    """Each driven feature's measured values over all planned steps, and how many steps read it
-    as missing, from the repo's own feature code."""
-    compute = COMPUTE_BY_FEATURE_VERSION[plan.feature_version]
-    values: dict[str, list[float]] = {feature.name: [] for feature in plan.features}
-    missing: Counter[str] = Counter()
+def run_records(run_id: UUID, steps: Sequence[StepPlan]) -> list[Record]:
+    """A run's step events, then its resource samples, laid out on one clock.
+
+    Steps are STEP_GAP_NS apart. Each step's counters are read once just before its start and
+    once just after its finish, the bracket's slack split evenly; its avg10 and throttling
+    readings are evenly spaced from its start inside the window.
+    """
+    trace_id = uuid4().hex
+    observed_at = datetime.now(UTC)
+    events: list[Record] = []
+    samples: list[Record] = []
+    counters = dict.fromkeys(COUNTER_METRICS, COUNTER_ORIGIN_USEC)
+    cursor, previous_finish = TICK_ORIGIN_NS, 0
+    for position, step in enumerate(steps):
+        queue_ns, execution_ns = (
+            seconds_to_ns(step.queue_seconds),
+            seconds_to_ns(step.execution_seconds),
+        )
+        if step.counters is None:
+            window_ns = execution_ns + MIN_BRACKET_SLACK_NS
+        else:
+            window_ns = max(
+                seconds_to_ns(step.counters.window_seconds), execution_ns + MIN_BRACKET_SLACK_NS
+            )
+        before = (window_ns - execution_ns) // 2
+        opening = max(cursor, previous_finish + queue_ns - before)
+        started = opening + before
+        finished = started + execution_ns
+        closing = opening + window_ns
+        events += step_events(
+            run_id,
+            f"{STEP_ID_PREFIX}-step-{position + 1:02d}",
+            step,
+            (started - queue_ns, started, finished),
+            trace_id,
+        )
+        for index, metric in enumerate(COUNTER_METRICS):
+            opened = None if step.counters is None else counters[metric]
+            samples.append(sample(run_id, opening, metric, opened, observed_at))
+            if step.counters is not None:
+                gain_usec = step.counters.rates[index] * window_ns / NANOSECONDS_PER_MICROSECOND
+                counters[metric] += gain_usec
+            samples.append(sample(run_id, closing, metric, counters[metric], observed_at))
+        for reading in range(step.sample_count):
+            tick = started + reading * execution_ns // step.sample_count
+            samples.append(sample(run_id, tick, PSI_METRIC, step.pressure_avg10, observed_at))
+            samples.append(sample(run_id, tick, THROTTLED_METRIC, THROTTLED_USEC, observed_at))
+        cursor, previous_finish = closing + STEP_GAP_NS, finished
+    return events + samples
+
+
+def feature_rows(run_id: UUID, records: Sequence[Record]) -> list[FeatureRowV2]:
+    """The run's step-features-v2 rows, as the worker computes them from these records."""
+    events = [record for record in records if isinstance(record, StepEvent)]
+    samples = [record for record in records if isinstance(record, ResourceSample)]
+    computed = compute_feature_rows_v2(events, samples, SAMPLING_INTERVAL_SECONDS)
+    if (
+        computed.invalid_step_ids
+        or computed.incomplete_step_ids
+        or len(computed.rows) != len(events) // EVENTS_PER_STEP
+    ):
+        raise DemoError(f"run {run_id}: the planned steps did not all produce feature rows")
+    return computed.rows
+
+
+def load_monitor_decide() -> ModuleType:
+    """deploy/model-monitor/decide.py, by path: the monitor folder is not a package."""
+    spec = importlib.util.spec_from_file_location("model_monitor_decide", MONITOR_DECIDE)
+    if spec is None or spec.loader is None:
+        raise DemoError(f"cannot load {MONITOR_DECIDE}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("model_monitor_decide", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def offline_verdict(reference: Reference, rows_by_run: Sequence[Sequence[FeatureRowV2]]) -> Any:
+    """The monitor's verdict on these rows alone: the worker's binning, then decide.py."""
+    decide = load_monitor_decide()
+    inputs = [model_input_row(row) for rows in rows_by_run for row in rows]
+    features = {}
+    for name, entry in reference.document["features"].items():
+        bins_key = "edges" if entry["kind"] == "numeric" else "categories"
+        spec = FeatureSpec(name=name, kind=entry["kind"], **{bins_key: entry[bins_key]})
+        counts, missing = bin_counts([row[name] for row in inputs], spec)
+        features[name] = {"counts": counts, "missing": missing}
+    counts = {"steps": len(inputs), "runs": len(rows_by_run), "features": features}
+    return decide.decide(reference.document, counts, decide.load_thresholds(DRIFT_THRESHOLDS))
+
+
+def preflight(reference: Reference, plan: Plan) -> Any:
+    """Check the planned runs are valid live evidence, that shifted timings are above their top
+    edges, and return the monitor's offline verdict on these runs alone."""
     preflight_run_id = UUID(int=1)
-    for timings in plan.runs:
-        try:
-            computed = compute(step_events(preflight_run_id, timings), [], None)
-        except ValueError as error:
-            raise DemoError(f"the planned steps are not valid live evidence: {error}") from error
-        if len(computed.rows) != len(timings) or computed.invalid_step_ids:
-            raise DemoError("the planned steps did not all produce feature rows")
-        for row in computed.rows:
-            row_values = row.features.model_dump()
-            for name, collected in values.items():
-                if row_values[name] is None:
-                    missing[name] += 1
-                else:
-                    collected.append(row_values[name])
-    return values, missing
-
-
-def preflight(plan: Plan) -> dict[str, str]:
-    """Check every driven value lands where the phase intends; describe each feature's outcome."""
-    computed, missing = planned_feature_values(plan)
-    described = {}
-    for feature in plan.features:
-        values = computed[feature.name]
-        expected_missing = plan.expected_missing.get(feature.name)
-        if expected_missing is not None and missing[feature.name] != expected_missing:
-            raise DemoError(f"planned {feature.name} readings are not missing as planned")
-        missing_note = (
-            f"; {expected_missing} missing (training missing share {feature.missing_share:g})"
-            if expected_missing
-            else ""
-        )
-        if feature.bins is None:
-            described[feature.name] = f"no training range: held fixed{missing_note}"
-            continue
-        bins = [feature.bins.bin_of(value) for value in values]
-        if plan.phase == "shifted":
-            if any(index != feature.bins.top_bin for index in bins):
-                raise DemoError(f"planned {feature.name} values are not all above the top edge")
-            described[feature.name] = (
-                f"all {len(values)} measured above the top edge {feature.bins.edges[-1]:g} "
-                f"(lowest {min(values):g}){missing_note}"
-            )
-            continue
-        expected = plan.expected_bins.get(feature.name)
-        if expected is None:  # duration in the baseline: the sum of drawn values, not drawn
-            described[feature.name] = (
-                f"follows queue + execution: {sum(1 for i in bins if i == feature.bins.top_bin)}"
-                f" of {len(values)} in the top bin"
-            )
-            continue
-        counted = {index: bins.count(index) for index in set(bins)}
-        if counted != dict(expected):
-            raise DemoError(
-                f"planned {feature.name} values do not land in their planned bins; the "
-                "reference's bins may be narrower than a nanosecond tick"
-            )
-        proportion = (
-            "measured and missing readings in proportion to the training shares and missing share"
-            if feature.name in plan.expected_missing
-            else "in proportion to the training shares"
-        )
-        described[feature.name] = (
-            f"{len(values)} measured across {len(counted)} of {feature.bins.top_bin + 1} bins"
-            f"{missing_note}; {proportion}"
-        )
-    return described
+    try:
+        rows_by_run = [
+            feature_rows(preflight_run_id, run_records(preflight_run_id, steps))
+            for steps in plan.runs
+        ]
+    except ValueError as error:  # pydantic's ValidationError included
+        raise DemoError(f"the planned steps are not valid live evidence: {error}") from None
+    if plan.phase == "shifted":
+        for name in TIMING_INPUTS:
+            bins = reference.bins(name)
+            values = [getattr(row.features, name) for rows in rows_by_run for row in rows]
+            if bins.has_range and any(bins.bin_of(value) != bins.top_bin for value in values):
+                raise DemoError(f"planned {name} values are not all above the top edge")
+    return offline_verdict(reference, rows_by_run)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -792,13 +1004,18 @@ def registration() -> RunCreate:
         task_id=TASK_ID,
         configuration_digest=SYNTHETIC_CONFIGURATION_DIGEST,
         clock_ids=[CLOCK_ID],
-        resources=[],
+        resources=[
+            ResourceRegistration(
+                resource_id=RESOURCE_ID, service_id=SERVICE_ID, resource_class=RESOURCE_CLASS
+            )
+        ],
+        sampling_interval_seconds=SAMPLING_INTERVAL_SECONDS,
         model=MODEL_LABEL,
     )
 
 
-def post_run(worker: LiveWorker, timings: Sequence[StepTiming]) -> UUID:
-    """Register one run, start it, send its steps in one batch and complete it."""
+def post_run(worker: LiveWorker, steps: Sequence[StepPlan]) -> UUID:
+    """Register one run, start it, send its records in batches and complete it."""
     run_id = worker.send("/v1/live/runs", registration(), CreateResult).run_id
     try:
         running = worker.send(
@@ -806,13 +1023,15 @@ def post_run(worker: LiveWorker, timings: Sequence[StepTiming]) -> UUID:
             RunChange(change_id=uuid4(), expected_revision=0, state="running", reason=None),
             ChangeResult,
         )
-        result = worker.send(
-            f"/v1/live/runs/{run_id}/records",
-            LiveBatch(records=step_events(run_id, timings)),
-            BatchResult,
-        )
-        if result.gaps or any(ack.disposition != "applied" for ack in result.acknowledgements):
-            raise DemoError(f"run {run_id}: the worker did not apply every step event")
+        records = run_records(run_id, steps)
+        for first in range(0, len(records), MAX_BATCH_RECORDS):
+            result = worker.send(
+                f"/v1/live/runs/{run_id}/records",
+                LiveBatch(records=records[first : first + MAX_BATCH_RECORDS]),
+                BatchResult,
+            )
+            if result.gaps or any(ack.disposition != "applied" for ack in result.acknowledgements):
+                raise DemoError(f"run {run_id}: the worker did not apply every record")
     except DemoError as error:
         raise DemoError(f"{error} (run {run_id} was left open)") from None
     try:
@@ -894,9 +1113,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def print_plan(
-    plan: Plan, reference: Reference, base_url: str, outcomes: Mapping[str, str]
-) -> None:
+def print_plan(plan: Plan, reference: Reference, base_url: str, verdict: Any) -> None:
     steps = len(plan.runs) * STEPS_PER_RUN
     print(
         f"Synthetic {plan.phase} runs for {base_url}: {len(plan.runs)} runs, {steps} steps, "
@@ -904,15 +1121,18 @@ def print_plan(
     )
     print(
         f"Reference: {reference.model_identity or 'model identity not recorded'}, "
-        f"{plan.feature_version}"
+        f"{reference.feature_version}"
     )
-    for name, outcome in outcomes.items():
-        print(f"  {name}: {outcome}")
-    if plan.undriven:
-        print(
-            f"  not driven ({len(plan.undriven)}): {', '.join(plan.undriven)}; posted runs carry "
-            "no resource samples and no model, test or retrieval timings"
-        )
+    print(
+        f"Offline score of these {len(plan.runs)} runs alone ({DRIFT_THRESHOLDS.name}): "
+        f"{verdict.status}" + (f" ({verdict.reason})" if verdict.reason else "")
+    )
+    for name, feature in sorted(verdict.features.items()):
+        print(f"  {name}: PSI {feature.psi:.3f} {feature.status}")
+    print(
+        "  The live check scores every closed run in its window, earlier runs included, so its "
+        "verdict can differ."
+    )
 
 
 def main(argv: Sequence[str] | None = None, post: Post = default_post) -> int:
@@ -924,15 +1144,15 @@ def main(argv: Sequence[str] | None = None, post: Post = default_post) -> int:
         token = read_token(args.token_env)
         reference = load_reference(args.reference)
         plan = build_plan(reference, phase, runs)
-        outcomes = preflight(plan)
+        verdict = preflight(reference, plan)
     except DemoError as error:
         print(f"demo_drift: {error}", file=sys.stderr)
         return EXIT_USAGE
-    print_plan(plan, reference, base_url, outcomes)
+    print_plan(plan, reference, base_url, verdict)
     worker = LiveWorker(base_url, token, post)
     try:
-        for timings in plan.runs:
-            run_id = post_run(worker, timings)
+        for steps in plan.runs:
+            run_id = post_run(worker, steps)
             posted += 1
             print(f"  run {posted}/{len(plan.runs)} completed: {run_id}", flush=True)
     except DemoError as error:
