@@ -1,8 +1,9 @@
-"""Publish the drift metric points to Cloud Monitoring as custom metrics.
+"""Publish the drift and decay metric points to Cloud Monitoring as custom metrics.
 
 Usage: python deploy/model-monitor/publish_metrics.py --metrics DIR/metrics.json --project PROJECT_ID
-`metrics.json` is the list `run.py` writes (`alert.metric_points`): objects with `metric`
-(`agentwatch/drift/<name>`), `value` and `labels`. All points go into one `timeSeries.create`
+`metrics.json` is the list `run.py` writes (`alert.metric_points`) or `decay.py` writes for the
+weekly decay check: objects with `metric` (`agentwatch/drift/<name>` or `agentwatch/decay/<name>`),
+`value` and `labels`. All points go into one `timeSeries.create`
 request. An empty list posts nothing and exits 0, because a verdict with no reading (for example
 `no_reference`) must not become a measured zero. The command exits 1 when a point is invalid, the
 access token cannot be had or the API refuses the write.
@@ -51,7 +52,7 @@ gcloud_runner = _run.gcloud_runner
 
 API_URL = "https://monitoring.googleapis.com/v3/projects/{project}/timeSeries"
 METRIC_TYPE_PREFIX = "custom.googleapis.com/"
-METRIC_NAME = re.compile(r"agentwatch/drift/[a-z][a-z0-9_]{0,62}")
+METRIC_NAME = re.compile(r"agentwatch/(?:drift|decay)/[a-z][a-z0-9_]{0,62}")
 PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{3,61}[a-z0-9]")
 ERROR_STATUS = re.compile(r"[A-Z][A-Z_]{0,39}")  # a google.rpc.Code name such as PERMISSION_DENIED
 TOKEN_COMMAND = ("gcloud", "auth", "print-access-token")
@@ -89,7 +90,9 @@ def _validated(points: Sequence[object]) -> list[tuple[str, float, dict[str, str
             raise PublishError(f"{where} is not an object")
         metric, value = entry.get("metric"), entry.get("value")
         if not isinstance(metric, str) or not METRIC_NAME.fullmatch(metric):
-            raise PublishError(f"{where}: metric must be an agentwatch/drift/<name> string")
+            raise PublishError(
+                f"{where}: metric must be an agentwatch/drift/<name> or agentwatch/decay/<name> string"
+            )
         if (
             isinstance(value, bool)
             or not isinstance(value, int | float)
@@ -198,9 +201,12 @@ def main(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = argparse.ArgumentParser(
-        prog="publish_metrics.py", description="Publish drift metric points to Cloud Monitoring."
+        prog="publish_metrics.py",
+        description="Publish drift and decay metric points to Cloud Monitoring.",
     )
-    parser.add_argument("--metrics", required=True, type=Path, help="the metrics.json run.py wrote")
+    parser.add_argument(
+        "--metrics", required=True, type=Path, help="the metrics.json run.py or decay.py wrote"
+    )
     parser.add_argument("--project", required=True, help="the GCP project id")
     args = parser.parse_args(argv)
 

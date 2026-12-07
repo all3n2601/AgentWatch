@@ -1,8 +1,9 @@
-"""Decide whether a drift breach starts the Model pipeline workflow, at most once a day.
+"""Decide whether a drift or decay breach starts the Model pipeline workflow, at most once a day.
 
 Usage: python deploy/model-monitor/retrain.py --verdict PATH --runs PATH --output-dir DIR
            [--allow-candidate] [--already-dispatched]
-Run from the repository root. --verdict is the lane's drift-verdict.json (`drift-verdict-v1`) and
+Run from the repository root. --verdict is the lane's drift-verdict.json (`drift-verdict-v1`) or the
+decay check's retrain-input.json (decay.py writes it; `kind` "decay", `lane` "production") and
 --runs the JSON of
 `gh run list --workflow model.yaml --event workflow_dispatch --json createdAt,event,status`. RUN_URL is
 optional and only labels the Slack message.
@@ -12,7 +13,10 @@ candidate lane sees synthetic demo traffic, so it counts only with --allow-candi
 while a Model pipeline `workflow_dispatch` run created within the cooldown exists, whatever its
 status; that list is `gh run list --workflow model.yaml --event workflow_dispatch`. A dispatch whose
 creation time cannot be trusted blocks (fail closed). The cooldown stops a retrain on every
-6-hourly check while a breach persists.
+6-hourly check while a breach persists, and is shared by drift and decay: either kind's dispatch
+blocks the other's. A document without `kind` is a drift verdict; a decay document is decided only
+for the production lane, never the candidate lane (decay is evaluated for production only, so
+--allow-candidate does not widen it), and a `kind` that is neither is refused.
 
 It writes retrain.json (`{"trigger", "reason"}`) always and retrain-slack.json only when the
 workflow should be dispatched (a stale one is removed), prints `trigger=true` or `trigger=false` for
@@ -53,12 +57,17 @@ write_atomic = _run.write_atomic
 
 COOLDOWN_HOURS = 24
 DISPATCH_EVENT = "workflow_dispatch"  # how this workflow starts a retrain; only these runs count
+DRIFT_KIND = "drift"  # a document without `kind` is a drift verdict
+DECAY_KIND = "decay"
+KINDS = (DRIFT_KIND, DECAY_KIND)
 RETRAIN_LANES = ("production",)  # the lanes whose breach starts a retrain by default
 CANDIDATE_LANE = "candidate"  # sees synthetic demo traffic, so it retrains only when allowed
 CANDIDATE_REFUSAL = (
     "candidate lane breaches are reported but never start a retrain "
     "unless retrain_on_candidate is set"
 )
+DECAY_LANE = "production"
+DECAY_LANE_REFUSAL = "decay is evaluated for the production lane only; this lane never retrains"
 ALREADY_DISPATCHED = "a retrain was already dispatched in this run"
 LANE_LIMIT = 64
 RESULT_FILE = "retrain.json"
@@ -105,7 +114,8 @@ def retrain_decision(
     """Whether to dispatch the Model pipeline workflow for this verdict.
 
     Only a breach of a real (not dry) run on a known lane retrains; the candidate lane only with
-    `allow_candidate`, and then at most one dispatch per `cooldown_hours`. With
+    `allow_candidate` and only for drift (a decay document is for the production lane alone), and
+    then at most one dispatch per `cooldown_hours`, whichever kind dispatched last. With
     `already_dispatched` (an earlier lane of the same run dispatched), no further one is started. `recent_runs` are the
     Model pipeline `workflow_dispatch` runs as `gh run list` reports them.
     """
@@ -114,7 +124,12 @@ def retrain_decision(
         return RetrainDecision(False, f"the verdict is {status!r}; only a breach retrains")
     if document.get("dry_run"):
         return RetrainDecision(False, "the verdict is from a dry run; a dry run starts nothing")
+    kind = document.get("kind", DRIFT_KIND)
+    if kind not in KINDS:
+        return RetrainDecision(False, f"the verdict kind {str(kind)[:LANE_LIMIT]!r} is not known")
     lane = document.get("lane")
+    if kind == DECAY_KIND and lane != DECAY_LANE:
+        return RetrainDecision(False, DECAY_LANE_REFUSAL)
     if lane == CANDIDATE_LANE:
         if not allow_candidate:
             return RetrainDecision(False, CANDIDATE_REFUSAL)
@@ -127,7 +142,9 @@ def retrain_decision(
         return RetrainDecision(
             False, f"{blocking}; at most one retrain starts per {cooldown_hours} hours"
         )
-    return RetrainDecision(True, "the verdict is a breach and no recent Model pipeline dispatch")
+    return RetrainDecision(
+        True, f"the {kind} verdict is a breach and no recent Model pipeline dispatch"
+    )
 
 
 def _escape(value: object) -> str:
@@ -138,9 +155,10 @@ def slack_payload(document: Mapping[str, object], run_url: str) -> dict[str, str
     """The Slack message for a dispatched retrain; names the run and never a credential."""
     lane = str(document.get("lane"))[:LANE_LIMIT]
     demo = " This is a candidate-lane (demo traffic) breach." if lane == CANDIDATE_LANE else ""
+    kind = "decay" if document.get("kind") == DECAY_KIND else "drift"
     lines = [
         (
-            f"AgentWatch model drift breach on the {lane} lane: retraining was dispatched through"
+            f"AgentWatch model {kind} breach on the {lane} lane: retraining was dispatched through"
             f" the Model pipeline workflow on main.{demo}"
         ),
         "The deploy workflow deploys the result only if the pipeline's gates admit it.",
@@ -191,7 +209,7 @@ def main(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = argparse.ArgumentParser(
-        prog="retrain.py", description="Decide whether a drift breach retrains the model."
+        prog="retrain.py", description="Decide whether a drift or decay breach retrains the model."
     )
     parser.add_argument("--verdict", required=True, type=Path)
     parser.add_argument("--runs", required=True, type=Path)

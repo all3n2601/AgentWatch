@@ -167,6 +167,25 @@ def test_the_metric_must_be_a_short_agentwatch_drift_name(metric):
     assert post.calls == []
 
 
+def test_the_decay_metric_is_published_as_a_custom_metric_and_may_be_negative():
+    # A negative drop (the re-score beat the registered figure) is a measurement, not an error.
+    post = RecordingPost()
+    labels = {"lane": "production", "model_version": "m-aaaaaaaaaaaa"}
+    assert send([point("agentwatch/decay/macro_f1_drop", -0.012, labels)], post) == 1
+    [series] = post.calls[0][2]["timeSeries"]
+    assert series["metric"]["type"] == "custom.googleapis.com/agentwatch/decay/macro_f1_drop"
+    assert series["metric"]["labels"] == labels
+    assert series["points"][0]["value"] == {"doubleValue": -0.012}
+
+
+@pytest.mark.parametrize("metric", ["agentwatch/decay", "agentwatch/decay/", "agentwatch/decay/A"])
+def test_a_malformed_decay_metric_name_is_refused(metric):
+    post = RecordingPost()
+    with pytest.raises(publish_metrics.PublishError, match="metric"):
+        send([point(metric=metric)], post)
+    assert post.calls == []
+
+
 def test_a_point_that_is_not_a_mapping_or_lacks_a_field_is_refused():
     post = RecordingPost()
     with pytest.raises(publish_metrics.PublishError):
