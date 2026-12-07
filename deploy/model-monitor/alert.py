@@ -28,7 +28,9 @@ def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None
     """The previous verdict when it is a well-formed, non-dry-run one for the same lane and model."""
     if not isinstance(previous, dict) or previous.get("version") != VERDICT_VERSION:
         return None
-    if previous.get("dry_run"):  # nothing was sent for it, so it carries no alert state
+    # A dry run's verdict is ignored as previous state: nothing was sent for it. The workflow never
+    # uploads one under the state artifact name either (monitor-model.yaml), so this is a backstop.
+    if previous.get("dry_run"):
         return None
     if previous.get("status") not in STATUSES:
         return None
