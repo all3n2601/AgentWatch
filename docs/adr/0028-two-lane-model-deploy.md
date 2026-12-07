@@ -75,18 +75,16 @@ exist.**
 - **Deploy identity.** A separate service account on the existing workload-identity pool with its
   `main`-only condition; the owner runs the IAM steps ([runbook](../cloud-run-deployment.md#automatic-deploys)).
 
-**Consequences.** The candidate lane is the part that can run today; the production lane runs
-only against a stubbed `gcloud` in tests and is **unverified against a real champion**. Neither
-lane has run against Cloud Run: the candidate lane needs the owner's one-time setup and a first
-live run, and the output shapes of `gcloud` and the missing-package error text are assumptions
-checked only against stubs. A deploy rebuilds the image (up to about half an hour). Two runs for
+**Consequences.** The candidate lane has run against Cloud Run (2026-12-07: a deploy, then a skip as
+already serving; [runbook](../cloud-run-deployment.md#automatic-deploys)). The production lane runs
+only against a stubbed `gcloud` in tests and is **unverified against a real champion**, and the
+missing-package error text is an assumption checked only against stubs. A deploy rebuilds the image (up to about half an hour). Two runs for
 one lane never overlap, and a manual run queued behind a running one can be replaced by a newer
 queued run for the same lane. The deploy service account holds `roles/run.admin` at project level because the
 driver deletes a failed first service and `--allow-unauthenticated` sets an IAM policy. That lets it
 modify or delete any Cloud Run service in the project and set any service's IAM policy, which is
 broader than model CI's account, and anything running on `main` can act as it. The driver's delete
 is aimed only at the candidate service constant, but the role does not enforce that. A narrower role
-with an IAM condition on the resource name is the follow-up once the first live run shows which
-permissions are used ([runbook](../cloud-run-deployment.md#automatic-deploys)). Eligibility
+with an IAM condition on the resource name is the follow-up, still open after the passing candidate run ([runbook](../cloud-run-deployment.md#automatic-deploys)). Eligibility
 rules, gates and thresholds are unchanged and nothing promotes a model automatically. Monitoring,
 drift detection and retraining are separate tasks.

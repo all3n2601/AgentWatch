@@ -1899,19 +1899,17 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
   [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 147 unit tests with a stubbed `gcloud` and
   stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 147 passed) and `actionlint` v1.7.12
-  on the workflow (clean). **Not verified:** the workflow ran once on GitHub (2026-12-07, below) and failed before any deploy; neither lane has
-  run against Cloud Run; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
+  on the workflow (clean). **Verified live later the same day:** the candidate lane (below). **Not verified:** the production
+  lane against a real champion; an automatic run after the "Model pipeline" workflow; the one-time setup ran on 2026-12-07 (deploy service account and roles, workload identity
   binding, `GCP_DEPLOY_SERVICE_ACCOUNT`, the candidate database and its secret, both service-token
   secrets in Secret Manager and GitHub); its permissions were checked with the read-only IAM policy
   troubleshooter, not by running a deploy.
   The registry has no `attribution-champion` package, so the production lane can only report "no
-  champion" and is **unverified against a real champion**; the candidate lane is unverified against
-  Cloud Run until the first dry run and live run. Unverified assumptions: that
-  `gcloud run deploy --labels` also labels the revision (serving state is read from revision labels); the shapes of
-  the `gcloud` JSON the driver parses; the Cloud Run tag-length limit (the driver enforces a
+  champion" and is **unverified against a real champion**. At the time of writing the candidate lane
+  had not run on Cloud Run; it has since (below). Assumptions that were open then: the Cloud Run tag-length limit (the driver enforces a
   conservative 46 characters for service name plus tag); the text of the missing-package error;
-  the deploy service account's roles, including what `gcloud builds submit` needs beyond Cloud
-  Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
+  the deploy service account's roles (the live runs found what `gcloud builds submit` needed beyond
+  Cloud Build editor, below); that a `workflow_run` job satisfies the `main`-only workload-identity condition.
   The candidate database was created and owned by its own user on 2026-12-07 (query output in the
   runbook); the candidate worker started against it and ran its migrations only in run
   47779895705 (below).
@@ -1920,8 +1918,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   deleted on any failure before its check passes, and `gha-creds-*.json` is excluded from the build
   context. The deploy service account's project-level `roles/run.admin` is broad (runbook, Role
   choices). The calibration check is a consistency check against the same registry version, not an
-  independent pin. Open: the owner's setup, the first live runs (dry-run candidate, then
-  candidate), a real champion, and a measured deploy duration.
+  independent pin. Open then, since closed for the candidate lane (below): the owner's setup, the first live runs
+  and a measured deploy duration. Still open: a real champion.
   2026-12-07 first live run (`lane=candidate`, `dry_run=false`, Actions run 47772165157): failed in
   `gcloud builds submit` with "forbidden from accessing the bucket [agentwatch-512815_cloudbuild]".
   Cause (read from the gcloud source): without `--gcs-source-staging-dir`, gcloud also calls
@@ -1941,9 +1939,21 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   the first check with HTTP 401 from Cloud Run's front door during the roughly 80 s access-policy
   delay of a new public service (a fresh hello service probe saw 401 to bearer requests from t+0 to
   t+71 s and 200 from t+81 s). The driver's first check of a created service now retries up to 12
-  times, 15 s apart (`fix/deploy-first-check-wait`; 147 passed, 4 of them new and failing before the
-  change). That change has not been run live: the candidate lane remains **unverified end to end**
-  until a run passes.
+  times, 15 s apart (#152; 147 passed, 4 of them new and failing before the change).
+  2026-12-07 **candidate lane verified live.** Run 47784179033 (`lane=candidate`, `dry_run=false`):
+  built the image, created `agentwatch-worker-candidate`, first check passed on attempt 5, outcome
+  `deployed` (version `m-008af1ca3879`, 100% traffic, tag `v-008af1ca3879`, labels `deploy-run`,
+  `model-package`, `model-version`, `pinned=false`); deploy step 4 min 1 s, job 4 min 33 s. Run
+  47784999587 right after it ended `skipped` ("already serving with the same pin") in 37 s with no
+  build. Also confirmed live: the delete-on-failure of a created service (each of the four failed
+  runs left none behind), that revision labels carry the serving state, that the deploy account
+  needs no Secret Manager role, and that `agentwatch-web` and `agentwatch-worker` were untouched.
+  **Still not verified:** the production lane against a real champion (the registry has no
+  `attribution-champion` package); an automatic run after the "Model pipeline" workflow (the
+  `workflow_run` identity condition; every live run was a manual dispatch on `main`); the Cloud Run
+  tag-length limit; the missing-package error text. The deploy account's project-wide
+  `roles/run.admin` and its act-as grant on the Compute default account (Editor) are still broader
+  than needed. Monitoring, drift detection and retraining (tasks 2 and 3) are not started.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.
