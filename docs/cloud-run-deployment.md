@@ -478,7 +478,8 @@ shows the verdict in the job summary, and posts nothing to Slack, publishes no m
 state (its artifact is `drift-verdict-<lane>-dry-run`). Do this once per lane before relying on the
 schedule. **What a first run looks like:** both lanes report `no_reference` ("no training reference
 is registered for model version ..." for the candidate, which serves `m-008af1ca3879`, a version
-built before references existed; no model version label for production, which has no champion).
+built before references existed; for production, which serves the champion `m-a44672268ac2`, also
+"no training reference is registered", since that model was pushed before references existed).
 The reference is pushed only with a model version the pipeline pushes; a version that already exists
 is skipped, so a version registered before references existed does not get one on a rerun.
 **Open: backfilling a reference for an already-registered version is not built.** Until a model

@@ -1858,14 +1858,10 @@ attribution. If ML does not outperform rules, report that result rather than wea
 - [ ] Add operational metrics and repeated-bottleneck alerts.
 - [ ] Run bounded canary evaluations on isolated test capacity.
 - [ ] Monitor feature drift and known-label quality without presenting drift alone as accuracy loss.
-  2026-12-07 (branch `feature/model-drift-monitoring`, not merged; design
-  [model drift monitoring](superpowers/specs/2026-12-07-model-drift-monitoring-design.md)): the
-  worker serves `POST /v1/live/drift`, a platform-only endpoint that counts the served model's live
-  feature rows from closed runs into caller-supplied bins and returns counts only (no PSI, no
-  threshold, no reference in the worker). Verified by `services/worker/tests/test_drift.py` and
-  `test_drift_api.py` (isolated-schema PostgreSQL). Not built and still open: the PSI decision
-  script, the scheduled monitor workflow, Cloud Monitoring metrics, the decay check, and any check
-  against real Cloud SQL data.
+  2026-12-07 (branch `feature/model-drift-monitoring`, not merged; see the Milestone 7 item
+  "Monitor the serving model for input drift" for what was built and verified): input drift is
+  monitored by a scheduled workflow; **the known-label quality half is not covered**: the decay
+  re-score is a separate PR (below) and live traffic has no labels, so no F1 is reported on it.
 - [ ] Build Airflow retraining with versioned inputs and tracked output models.
 - [ ] Add CI promotion gates and rollback to a previous model.
   2026-11-15 (branch `feature/model-ci-cd`, not merged): `.github/workflows/model.yaml` runs the
@@ -1961,7 +1957,51 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `workflow_run` identity condition; every live run was a manual dispatch on `main`); the Cloud Run
   tag-length limit; the missing-package error text. The deploy account's project-wide
   `roles/run.admin` and its act-as grant on the Compute default account (Editor) are still broader
-  than needed. Monitoring, drift detection and retraining (tasks 2 and 3) are not started.
+  than needed. Monitoring, drift detection and the retraining trigger are in the next item
+  (`feature/model-drift-monitoring`, not merged).
+- [ ] Monitor the serving model for input drift on a schedule, report it, and start retraining on a breach.
+  2026-12-07 (branch `feature/model-drift-monitoring`, not merged; PR #154 draft;
+  [ADR 0029](adr/0029-model-drift-monitoring.md), design
+  [model drift monitoring](superpowers/specs/2026-12-07-model-drift-monitoring-design.md), runbook
+  [Monitoring](cloud-run-deployment.md#monitoring)): model CI builds the training reference
+  (`pipelines/model/src/agentwatch_model/reference_stats.py`, `make reference-stats`) and pushes it as
+  a third package, `attribution-reference`, under the model's version; the worker serves the
+  counting-only `POST /v1/live/drift` (platform principals only; completed steps of closed runs in
+  the window, no PSI and no reference in the worker); `deploy/model-monitor/` decides a verdict
+  (`ok`, `warn`, `breach`, `insufficient_data`, `no_reference`) from the declared `drift-v1.toml`
+  (PSI warn 0.10 and breach 0.25 per feature, 3 breaching features, at least 500 steps from 10
+  runs, a 24 hour window every 6 hours), writes a `drift-verdict-v1` file, publishes Cloud
+  Monitoring metrics and alerts Slack; `.github/workflows/monitor-model.yaml` runs it every 6 hours
+  per lane; on a real breach `retrain.py` dispatches `model.yaml` at most once per 24 hours. The
+  pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
+  model: the trigger path is automated, the data refresh is not.
+  Ran (2026-12-07, local, commit `ce721f39`): `uv run pytest deploy/model-monitor/tests
+  deploy/model-deploy/tests -q`, 475 passed (stubbed `gcloud`, worker, Monitoring and `gh`);
+  `AGENTWATCH_TEST_DATABASE_URL=<dedicated test database> uv run pytest services/worker/tests
+  pipelines/model/tests -q -rs`, 2070 passed, none skipped (the drift endpoint's tests,
+  `test_drift.py` and `test_drift_api.py`, use an isolated schema; the reference builder and the
+  package staging are in `test_reference_stats.py` and `test_ci_report.py`);
+  `uvx --from actionlint-py actionlint` on `monitor-model.yaml`, `model.yaml` and `deploy-model.yaml`,
+  no findings (no shellcheck installed, so no shell lint).
+  **Not verified, and not run:** the monitor workflow on GitHub (it cannot run before it is on
+  `main` and has never run); the schedule; the monitor service account and its workload-identity
+  binding (the owner-run setup is not done); the `gh run download` of the previous verdict;
+  Cloud Monitoring writes and the alert policies (their `gcloud` commands are unverified); the
+  drift endpoint against Cloud SQL; a real breach; the retraining dispatch with the job's
+  `GITHUB_TOKEN` and the `workflow_run` deploy that should follow; and the training reference's
+  step population against the completed-steps rule the endpoint counts. **No reference exists for
+  any model already in the registry** (no backfill): the champion `m-a44672268ac2` and the candidate
+  `m-008af1ca3879` have none, so their first real verdict is `no_reference`, and until a model with
+  a reference is deployed no verdict is a measurement. The candidate worker has no live traffic, so
+  its real checks report `insufficient_data`.
+  **Scope change:** the decay re-score (plan task 8, `feature/model-decay-rescore`) and the synthetic
+  drift demo (plan task 7, `feature/drift-demo-script`) were handed to a teammate as separate PRs;
+  they are not merged and not verified here. With the decay check open, the "model performance" half
+  of monitoring is not covered; input drift is. The retraining trigger (task 3 of the deploy plan)
+  was added to this PR.
+  Open: merge to `main`, then run the monitor once per lane as a dry run and read the first real
+  verdicts; owner-run setup; backfill or a new model with a reference; the decay check and the demo;
+  a real breach through the retraining dispatch and the deploy that follows.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.

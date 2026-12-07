@@ -1,8 +1,12 @@
 # Model input-drift and decay monitoring (design)
 
 Date: 2026-12-07. Status: approved by the owner on 2026-12-07, including the proposed thresholds and the synthetic-traffic demo. Second of three tasks; see
-[the deploy design's sequencing](2026-12-07-automated-model-deploy-design.md#sequencing). Task 3
-(the retraining trigger) consumes what this task produces and is not built here.
+[the deploy design's sequencing](2026-12-07-automated-model-deploy-design.md#sequencing).
+**Built on `feature/model-drift-monitoring` (not merged):** sections 1 to 4 and 6, plus the
+retraining trigger (task 3), which was added to this change; see
+[ADR 0029](../../adr/0029-model-drift-monitoring.md). **Scope changed:** the decay check (section 5)
+and the demo (section 7) were handed to a teammate as separate PRs and are not built or verified here,
+and the reference backfill described in section 1 was not built. Nothing here has run on GitHub or GCP.
 
 ## Intent
 

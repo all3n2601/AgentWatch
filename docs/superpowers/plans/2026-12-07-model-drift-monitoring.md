@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-model-drift-monitoring-design.md`
 
+**Status (2026-12-07):** tasks 1 to 6 and 9 were built on `feature/model-drift-monitoring` (not merged), plus a
+retraining trigger (breach, then a `model.yaml` dispatch at most once per 24 hours) that this plan did not list; it
+is task 3 of the deploy plan. **Scope changed:** task 7 (synthetic demo, `feature/drift-demo-script`) and task 8
+(decay re-score, `feature/model-decay-rescore`) were handed to a teammate as separate PRs and are not built,
+merged or verified here. See [ADR 0029](../../adr/0029-model-drift-monitoring.md).
+
 ## Global Constraints
 
 - Thresholds are declared before any live evaluation in `deploy/model-monitor/drift-v1.toml` and changed only by a new version file: per-feature PSI warn 0.10 and breach 0.25; at least 500 live steps and at least 10 distinct runs for a verdict; at most 200 runs read per check, newest first; window 24 hours, checked every 6 hours; model `breach` at 3 or more breaching features, `warn` when any feature warns or breaches; PSI zero-share floor 0.0001.
