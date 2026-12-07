@@ -14,6 +14,9 @@ status; that list is `gh run list --workflow model.yaml --event workflow_dispatc
 creation time cannot be trusted blocks (fail closed). The cooldown stops a retrain on every
 6-hourly check while a breach persists.
 
+A second command, `redeploy-message --outcome OUTCOME [--pipeline-run-id ID] --output FILE`, writes
+the Slack message that ends the chain after the dispatch (see `redeploy_slack_payload`).
+
 It writes retrain.json (`{"trigger", "reason"}`) always and retrain-slack.json only when the
 workflow should be dispatched (a stale one is removed), prints `trigger=true` or `trigger=false` for
 $GITHUB_OUTPUT, and exits 0 for every decision and 1 when an input cannot be read. It dispatches
@@ -63,6 +66,14 @@ ALREADY_DISPATCHED = "a retrain was already dispatched in this run"
 LANE_LIMIT = 64
 RESULT_FILE = "retrain.json"
 SLACK_FILE = "retrain-slack.json"
+REDEPLOY_COMMAND = "redeploy-message"
+# Outcomes of the chain after the dispatch that are not a GitHub conclusion; any other outcome is
+# the Model pipeline run's own conclusion (`failure`, `cancelled`, `skipped`, ...).
+OUTCOME_SUCCESS = "success"
+OUTCOME_NOT_FOUND = "not_found"
+OUTCOME_POLL_TIMEOUT = "poll_timeout"
+OUTCOME_DEPLOY_DISPATCH_FAILED = "deploy_dispatch_failed"
+OUTCOME_LIMIT = 64
 
 
 @dataclass(frozen=True)
@@ -149,6 +160,60 @@ def slack_payload(document: Mapping[str, object], run_url: str) -> dict[str, str
     return {"text": "\n".join(_escape(line) for line in lines)}
 
 
+def redeploy_slack_payload(outcome: str, pipeline_run_id: str, run_url: str) -> dict[str, str]:
+    """The Slack message that makes the end of the retrain chain visible.
+
+    `outcome` is `success` (the Model pipeline run succeeded and the deploys were dispatched),
+    `not_found` (the run the retrain started never appeared), `poll_timeout` (it did not finish in
+    time), `deploy_dispatch_failed` (it succeeded but a deploy could not be dispatched) or the
+    run's own conclusion (`failure`, `cancelled`, ...). Every outcome but `success` and
+    `deploy_dispatch_failed` says plainly that no deploy was dispatched.
+    """
+    outcome = outcome[:OUTCOME_LIMIT]
+    pipeline = (
+        f"Model pipeline run {pipeline_run_id[:OUTCOME_LIMIT]}"
+        if pipeline_run_id
+        else "the Model pipeline run"
+    )
+    prefix = "AgentWatch model drift retrain:"
+    if outcome == OUTCOME_SUCCESS:
+        lines = [
+            (
+                f"{prefix} {pipeline} succeeded, so the deploy workflow was dispatched for the"
+                " candidate lane, then the production lane."
+            ),
+            (
+                "Each deploy skips a lane that is pinned or already serves the newest version, so"
+                " a skipped deploy is expected when the pipeline's gates admitted no new model."
+            ),
+        ]
+    elif outcome == OUTCOME_NOT_FOUND:
+        lines = [
+            (
+                f"{prefix} could not find the Model pipeline run that retraining started within"
+                " two minutes, so no deploy was dispatched."
+            )
+        ]
+    elif outcome == OUTCOME_POLL_TIMEOUT:
+        lines = [
+            (
+                f"{prefix} {pipeline} did not finish within 50 minutes, so no deploy was"
+                " dispatched. Check the run and deploy by hand if it pushed a model."
+            )
+        ]
+    elif outcome == OUTCOME_DEPLOY_DISPATCH_FAILED:
+        lines = [
+            (
+                f"{prefix} {pipeline} succeeded, but the workflow could not dispatch a deploy."
+                " Check the Deploy model runs and deploy by hand if a lane is missing."
+            )
+        ]
+    else:
+        lines = [f"{prefix} {pipeline} ended with {outcome}, so no deploy was dispatched."]
+    lines.append(f"Run: {run_url or 'not available'}")
+    return {"text": "\n".join(_escape(line) for line in lines)}
+
+
 class InputError(Exception):
     """An input file that cannot be used; the message is one line and quotes no file content."""
 
@@ -184,12 +249,36 @@ def _clear_outputs(output_dir: Path) -> None:
         (output_dir / name).unlink(missing_ok=True)
 
 
+def _redeploy_message_main(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog=f"retrain.py {REDEPLOY_COMMAND}",
+        description="Write the Slack message for the end of the retrain chain.",
+    )
+    parser.add_argument("--outcome", required=True)
+    parser.add_argument("--pipeline-run-id", default="")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+    if not args.outcome.strip():
+        print("retrain: could not write the message: the outcome is empty", file=sys.stderr)
+        return 1
+    payload = redeploy_slack_payload(args.outcome, args.pipeline_run_id, env.get("RUN_URL", ""))
+    try:
+        write_atomic(args.output, _json_text(payload))
+    except OSError as error:
+        print(f"retrain: could not write the message: {type(error).__name__}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     env: Mapping[str, str] | None = None,
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments and arguments[0] == REDEPLOY_COMMAND:
+        return _redeploy_message_main(arguments[1:], os.environ if env is None else env)
     parser = argparse.ArgumentParser(
         prog="retrain.py", description="Decide whether a drift breach retrains the model."
     )
@@ -206,7 +295,7 @@ def main(
         action="store_true",
         help="let a candidate-lane breach start a retrain (its traffic is synthetic demo traffic)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     run_url = (os.environ if env is None else env).get("RUN_URL", "")
     try:
         _clear_outputs(args.output_dir)

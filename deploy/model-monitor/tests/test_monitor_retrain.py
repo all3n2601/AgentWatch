@@ -398,3 +398,82 @@ def test_the_writes_leave_no_temporary_files(tmp_path: Path, capsys) -> None:
     assert cli(tmp_path, verdict("breach"), [], capsys) == 0
     names = sorted(path.name for path in (tmp_path / "out").iterdir())
     assert names == ["retrain-slack.json", "retrain.json"]
+
+
+# --- the message that ends the chain: retrain -> pipeline -> redeploy ---------------------------
+
+
+def test_a_successful_pipeline_says_the_redeploy_was_dispatched_candidate_first() -> None:
+    text = retrain.redeploy_slack_payload("success", "123", RUN_URL)["text"]
+    assert "succeeded" in text
+    assert "dispatched" in text
+    assert text.index("candidate") < text.index("production")
+    assert "123" in text
+    assert RUN_URL in text
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "skipped"])
+def test_a_pipeline_that_did_not_succeed_says_nothing_is_redeployed(conclusion: str) -> None:
+    text = retrain.redeploy_slack_payload(conclusion, "123", RUN_URL)["text"]
+    assert "no deploy" in text.lower()
+    assert conclusion in text
+    assert "dispatched the deploy" not in text
+
+
+def test_a_wait_that_ran_out_says_so_in_plain_words() -> None:
+    text = retrain.redeploy_slack_payload("poll_timeout", "123", RUN_URL)["text"]
+    assert "did not finish" in text
+    assert "no deploy" in text.lower()
+
+
+def test_a_pipeline_run_that_never_appeared_is_not_reported_as_a_failure() -> None:
+    text = retrain.redeploy_slack_payload("not_found", "", RUN_URL)["text"]
+    assert "could not find" in text
+    assert "no deploy" in text.lower()
+
+
+def test_a_failed_deploy_dispatch_says_which_step_broke() -> None:
+    text = retrain.redeploy_slack_payload("deploy_dispatch_failed", "123", RUN_URL)["text"]
+    assert "could not dispatch" in text
+    assert "Deploy model" in text
+
+
+def test_the_redeploy_text_escapes_a_hostile_outcome_and_url() -> None:
+    text = retrain.redeploy_slack_payload("<!channel> & x", "1<2", "<http://x|y>&")["text"]
+    assert "<" not in text
+    assert ">" not in text
+    assert "&lt;!channel&gt; &amp; x" in text
+
+
+def test_an_empty_run_url_is_said_not_blank() -> None:
+    assert "not available" in retrain.redeploy_slack_payload("success", "123", "")["text"]
+
+
+def test_the_redeploy_message_command_writes_a_slack_file(tmp_path: Path) -> None:
+    target = tmp_path / "redeploy-slack.json"
+    status = retrain.main(
+        [
+            "redeploy-message",
+            "--outcome",
+            "failure",
+            "--pipeline-run-id",
+            "55",
+            "--output",
+            str(target),
+        ],
+        {"RUN_URL": RUN_URL},
+    )
+    assert status == 0
+    text = json.loads(target.read_text(encoding="utf-8"))["text"]
+    assert "failure" in text
+    assert RUN_URL in text
+
+
+def test_the_redeploy_message_command_rejects_an_empty_outcome(tmp_path: Path, capsys) -> None:
+    target = tmp_path / "redeploy-slack.json"
+    status = retrain.main(
+        ["redeploy-message", "--outcome", "", "--output", str(target)], {"RUN_URL": RUN_URL}
+    )
+    assert status == 1
+    assert not target.exists()
+    assert "outcome" in capsys.readouterr().err
