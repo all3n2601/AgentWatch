@@ -101,10 +101,27 @@ def load_thresholds(path: Path) -> Thresholds:
 
 def _is_number(value: object) -> bool:
     """A finite int or float; bool is an int subclass but never a reading."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float is not a usable reading
+        return False
 
 
-def psi(reference_shares: Sequence[float], live_counts: Sequence[int], floor: float) -> float:
+def _whole_count(counts: Mapping[str, Any], key: str) -> int:
+    """`counts[key]` as a non-negative whole number; anything else is a malformed payload."""
+    if key not in counts:
+        raise ValueError(f"live counts are missing {key!r}")
+    value = counts[key]
+    if not _is_number(value) or value < 0 or value != int(value):
+        raise ValueError(f"live counts {key!r} must be a finite whole number >= 0, got {value!r}")
+    return int(value)
+
+
+def psi(
+    reference_shares: Sequence[float], live_counts: Sequence[int | float], floor: float
+) -> float:
     """Population stability index: the sum over bins of (l - r) * ln(l / r).
 
     `l` is the live share (count over all live rows, missing bin included) and `r` the reference
@@ -199,8 +216,8 @@ def decide(
         return Verdict("no_reference", 0, 0, {}, "no reference statistics for this model")
     if counts is None:
         return Verdict("insufficient_data", 0, 0, {}, "no live counts were read")
-    steps = counts["steps"]
-    runs = counts["runs"]
+    steps = _whole_count(counts, "steps")
+    runs = _whole_count(counts, "runs")
     truncated_by = counts.get("truncated_by")
     shortfalls = []
     if steps < thresholds.min_steps:

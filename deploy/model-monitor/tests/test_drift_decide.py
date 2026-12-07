@@ -209,6 +209,58 @@ def test_decide_refuses_a_malformed_reference_share_naming_the_feature(bad_share
         decide(reference, counts_of(drifting=matching_counts()), THRESHOLDS)
 
 
+BAD_TOTALS = [
+    pytest.param(math.nan, id="nan"),
+    pytest.param(math.inf, id="inf"),
+    pytest.param(-1, id="negative"),
+    pytest.param(True, id="bool"),
+    pytest.param("1000", id="string"),
+    pytest.param(12.5, id="fractional"),
+    pytest.param(10**400, id="huge-int"),
+]
+
+
+@pytest.mark.parametrize("key", ["steps", "runs"])
+@pytest.mark.parametrize("bad", BAD_TOTALS)
+def test_decide_refuses_malformed_steps_and_runs(key, bad):
+    counts = counts_of(feature=matching_counts())
+    counts[key] = bad
+    with pytest.raises(ValueError, match=key):
+        decide(reference_of(feature=uniform_ten()), counts, THRESHOLDS)
+
+
+@pytest.mark.parametrize("key", ["steps", "runs"])
+def test_decide_refuses_missing_steps_and_runs(key):
+    counts = counts_of(feature=matching_counts())
+    del counts[key]
+    with pytest.raises(ValueError, match=key):
+        decide(reference_of(feature=uniform_ten()), counts, THRESHOLDS)
+
+
+def test_psi_refuses_a_live_count_too_large_for_a_float():
+    with pytest.raises(ValueError, match="live count"):
+        psi([0.5, 0.5], [10**400, 100], FLOOR)
+
+
+def test_decide_names_the_feature_for_a_live_count_too_large_for_a_float():
+    live = {"counts": [10**400] + [100] * 9, "missing": 0}
+    with pytest.raises(ValueError, match="'drifting'"):
+        decide(reference_of(drifting=uniform_ten()), counts_of(drifting=live), THRESHOLDS)
+
+
+def test_steps_and_runs_at_the_minimum_pass_and_one_below_does_not():
+    reference = reference_of(feature=uniform_ten())
+    live = matching_counts(500)
+    assert decide(reference, counts_of(500, 10, feature=live), THRESHOLDS).status == "ok"
+    assert (
+        decide(reference, counts_of(499, 10, feature=live), THRESHOLDS).status
+        == "insufficient_data"
+    )
+    assert (
+        decide(reference, counts_of(500, 9, feature=live), THRESHOLDS).status == "insufficient_data"
+    )
+
+
 def test_shifted_distribution_breaches():
     reference = reference_of(feature=uniform_ten())
     verdict = decide(reference, counts_of(feature=shifted_counts()), THRESHOLDS)
