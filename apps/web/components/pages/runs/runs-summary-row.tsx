@@ -64,7 +64,12 @@ export function RunsSummaryRow({
           // The first label ("of 28 loaded match") is the longest, so its tile is wider.
           <li
             key={item.id}
-            className={cn(TILE, index === 0 ? "md:flex-[1.6]" : "md:flex-1")}
+            className={cn(
+              TILE,
+              index === 0
+                ? "md:min-w-52 md:flex-[1.6]"
+                : "md:min-w-36 md:flex-1",
+            )}
           >
             <item.icon
               aria-hidden
@@ -83,7 +88,7 @@ export function RunsSummaryRow({
         ))}
         {trend.days.length > 0 && (
           <li
-            className={cn(TILE, "col-span-2 md:min-w-72 md:flex-[1.6]")}
+            className={cn(TILE, "col-span-2 md:min-w-60 md:flex-[1.6]")}
             aria-label="Runs per day"
           >
             <span className="shrink-0 text-sm font-medium text-ink-muted">

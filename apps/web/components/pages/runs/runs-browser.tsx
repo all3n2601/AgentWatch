@@ -325,7 +325,7 @@ export function RunsBrowser({
       aria-label="Filter runs"
       className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap"
     >
-      <div className="relative col-span-2 min-w-0 md:max-w-sm md:flex-1">
+      <div className="relative col-span-2 min-w-0 md:max-w-sm md:min-w-60 md:flex-1">
         <label htmlFor={searchId} className="sr-only">
           Search runs by ID, task, workload or model
         </label>

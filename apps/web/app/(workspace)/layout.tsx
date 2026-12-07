@@ -4,6 +4,7 @@ import { SessionUnavailable } from "@/components/auth/session-unavailable";
 import { WorkspaceFrame } from "@/components/shell/app-shell";
 import { summarizeAccount } from "@/lib/account-summary";
 import { loadEnterpriseChoices } from "@/lib/enterprise-options";
+import { insightConfig } from "@/lib/insights";
 import { NEXT_PATH_HEADER } from "@/lib/proxy-core";
 import { requireSession, WorkerUnavailableError } from "@/lib/session";
 import { webAuthMode } from "@/lib/web-auth";
@@ -41,6 +42,11 @@ export default async function WorkspaceLayout({
       account={summarizeAccount(session, {
         canSignOut: webAuth === "required",
       })}
+      memberAssistant={
+        session.user.role === "enterprise_member"
+          ? { enabled: insightConfig(process.env) !== null }
+          : undefined
+      }
     >
       {children}
     </WorkspaceFrame>

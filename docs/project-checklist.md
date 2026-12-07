@@ -3958,6 +3958,30 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   least 1280 x 760 px (`app/design-system.css`). In a smaller window every page stacks and the page scrolls. Lowering the
   threshold to 1024 x 640 was tried and reverted: the layouts that use `xl:` columns (the run detail, the enterprise page,
   Health, Runs) overlap or squeeze below 1280 px, so a smaller window needs those pages reworked first.
+- [x] The enterprise Home has the research Overview's campus layout, and every enterprise page has the Investigation
+  Assistant (2026-12-06). Home: the title block, then the 3D campus with three callouts over it (run outcomes, failure
+  share, queue share; the lower two give way on a window shorter than 800 / 896 px) and a "Run evidence" panel
+  overlapping its foot (runs per model or steps by type, how runs ended, where step time goes), with the detail panels
+  below inside the page's own column. The assistant sits in the shared frame (`components/shell/member-assistant.tsx`),
+  so every member page has it and it keeps its state between pages: open on Home from 1440 px, a slim tab on other
+  pages and in a narrower window, and an opened or closed choice holds. The admin's dataset Home is as it was (I
+  restyled it by mistake first, then restored it). **Access change:** `/api/assistant` was admin-only because its tools
+  read the research dataset and saved history; it is now open to any signed-in session, and the server (never the
+  request) picks the scope from the session role. A member's scope has two tools only (`search_runs`, `get_run`),
+  reads only the live runs the worker returns for their own enterprise (`enterpriseSources`), never the dataset, import
+  map or saved history, and uses an enterprise system prompt; a member's chat is told to ask their administrator rather
+  than which server settings to change. Verified by new unit tests in `tests/assistant.test.ts` (sources that throw if
+  the dataset or saved history is read, platform arguments and tools refused for a member, a short run id resolves
+  only against their own runs, the endpoint receives the enterprise prompt and two tools) and an updated
+  `tests/guard-coverage.test.ts` (the route must stay session-guarded and take its scope from the role), the new
+  `e2e/member-assistant.spec.ts` (present on every page, open on Home and a tab elsewhere, choice persists, no operator
+  text for a member, route answers a member and 401s a signed-out visitor, admin pages unchanged), `e2e/home-live.spec.ts`
+  and the enterprise Home layout checks at 1280 and 390 px; unit tests 920 of 920. **Not verified:** the member assistant
+  against a real model endpoint (only a fake one; the demo has none configured, so the chat box is off), the pages with
+  the assistant open at widths below 1440 px, and the full Playwright suite after this change (only the specs above were
+  run).
+- [x] The local demo seeds its data again whenever its worker restarts (`e2e/demo-api.sh`, run under the restart loop;
+  the restart loop now logs each exit status), so the demo no longer shows an empty enterprise after a restart.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.

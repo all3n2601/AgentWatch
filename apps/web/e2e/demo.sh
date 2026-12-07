@@ -35,8 +35,9 @@ keep_alive() {
   local log="$1"; shift
   (
     while :; do
-      "$@" >>"$log" 2>&1 || true
-      echo "[demo] $1 exited; restarting" >>"$log"
+      "$@" >>"$log" 2>&1
+      status=$?
+      echo "[demo] $(date +%T) $1 exited with status $status; restarting" >>"$log"
       sleep 1
     done
   ) </dev/null >/dev/null 2>&1 &
@@ -73,7 +74,7 @@ case "${1:-}" in
     : >/tmp/agentwatch-demo-web.log
     : >/tmp/agentwatch-demo-proxy.log
     FIXTURE_API_PORT=$API_PORT FIXTURE_DEV_SESSION=1 \
-      keep_alive /tmp/agentwatch-demo-api.log node --import tsx e2e/fixture-api.ts
+      keep_alive /tmp/agentwatch-demo-api.log bash e2e/demo-api.sh
     until curl -fs "http://127.0.0.1:$API_PORT/v1/live/runs" >/dev/null; do sleep 0.5; done
     # A production build refuses to write invite links without a trusted public origin.
     if [ "${DEMO_MODE:-dev}" = "prod" ]; then web_command=start; else web_command=dev; fi
@@ -95,8 +96,12 @@ case "${1:-}" in
     curl -fs -H "Authorization: Bearer aw_sess_TEST_DEV_MEMBER" \
       "http://127.0.0.1:$API_PORT/v1/auth/me" >/dev/null \
       || { echo "the kept member session is not accepted" >&2; exit 1; }
-    E2E_IDENTITY_CONTROL_URL="http://127.0.0.1:$API_PORT/__control" \
-      node --import tsx e2e/demo-seed.ts
+    # The worker seeds its synthetic data once it is up (e2e/demo-api.sh); wait for it to show.
+    for _ in $(seq 1 120); do
+      curl -fs -H "Authorization: Bearer aw_sess_TEST_DEV_ADMIN" \
+        "http://127.0.0.1:$API_PORT/v1/admin/enterprises" | grep -q '"run_count":[1-9]' && break
+      sleep 0.5
+    done
     echo "Admin:    http://127.0.0.1:$WEB_PORT/admin/overview (no sign-in needed)"
     echo "Member:   http://127.0.0.1:$MEMBER_PORT/ (no sign-in needed; Acme Research)"
     ;;

@@ -126,9 +126,15 @@ function AssistantTurn({
 export function AssistantChat({
   enabled,
   suggestions = [],
+  audience = "operator",
 }: {
   /** False when the server has no assistant endpoint configured. */
   enabled: boolean;
+  /**
+   * Who is reading. An enterprise member is not told which server settings turn the assistant
+   * on (that is operator information); they are told to ask their administrator.
+   */
+  audience?: "operator" | "member";
   /** Starter questions, centred in the empty conversation until the first one. */
   suggestions?: string[];
 }) {
@@ -334,7 +340,11 @@ export function AssistantChat({
           onKeyDown={onKeyDown}
           disabled={!enabled}
           placeholder={
-            enabled ? "Ask AgentWatch…" : "Assistant is off on this server"
+            enabled
+              ? "Ask AgentWatch…"
+              : audience === "member"
+                ? "The assistant is not turned on yet"
+                : "Assistant is off on this server"
           }
           className="max-h-32 min-h-11 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-ink outline-none placeholder:text-ink-subtle disabled:cursor-not-allowed"
         />
@@ -354,7 +364,9 @@ export function AssistantChat({
         <Info className="size-3.5 shrink-0" aria-hidden />
         {enabled
           ? "Answers cite retrieved records; figures not in them are left out."
-          : "Set AGENTWATCH_INSIGHTS_URL and AGENTWATCH_INSIGHTS_MODEL to enable chat."}
+          : audience === "member"
+            ? "Ask your AgentWatch administrator to turn the assistant on."
+            : "Set AGENTWATCH_INSIGHTS_URL and AGENTWATCH_INSIGHTS_MODEL to enable chat."}
       </p>
     </div>
   );

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { PolicyAccessProvider } from "@/components/policy-access";
 import { EnterpriseSelector } from "@/components/shell/enterprise-selector";
+import { MemberAssistant } from "@/components/shell/member-assistant";
 import { NavRail } from "@/components/shell/nav-rail";
 import { navigationFor } from "@/components/shell/navigation";
 import { TopBar } from "@/components/shell/top-bar";
@@ -24,6 +25,7 @@ export function WorkspaceFrame({
   role,
   enterprises,
   webAuth,
+  memberAssistant,
 }: {
   children: React.ReactNode;
   account?: AccountSummary;
@@ -33,6 +35,11 @@ export function WorkspaceFrame({
   enterprises: readonly EnterpriseChoice[] | null;
   /** With web auth `off` there is no account: no Admin item and no enterprise selector. */
   webAuth: WebAuthMode;
+  /**
+   * An enterprise member's assistant, beside every page: `enabled` says whether the server has an
+   * assistant endpoint. Omitted for platform admins, whose pages place their own assistant.
+   */
+  memberAssistant?: { enabled: boolean };
 }) {
   return (
     <div className="aw-canvas min-h-dvh fit:flex fit:h-dvh fit:flex-col fit:overflow-hidden">
@@ -60,12 +67,32 @@ export function WorkspaceFrame({
           items={navigationFor(role, webAuth)}
           className="md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:shrink-0 fit:static fit:h-full fit:max-h-none"
         />
-        <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">
-          <PolicyAccessProvider
-            canReadCurrentPolicy={role === "platform_admin"}
+        <div
+          className={cn(
+            "min-w-0 flex-1 fit:h-full fit:min-h-0",
+            // With the member assistant the content and the rail share this column: the rail
+            // is first in the markup, so below xl it is a bar above the page, and from xl it
+            // sits to the right.
+            memberAssistant &&
+              "flex flex-col gap-4 xl:flex-row xl:gap-6 fit:items-stretch",
+          )}
+        >
+          {memberAssistant && (
+            <div className="xl:sticky xl:top-4 xl:order-last xl:self-start fit:static fit:h-full fit:min-h-0 fit:[&>aside]:h-full">
+              <MemberAssistant enabled={memberAssistant.enabled} />
+            </div>
+          )}
+          <div
+            className={cn(
+              memberAssistant && "min-w-0 flex-1 fit:h-full fit:min-h-0",
+            )}
           >
-            {children}
-          </PolicyAccessProvider>
+            <PolicyAccessProvider
+              canReadCurrentPolicy={role === "platform_admin"}
+            >
+              {children}
+            </PolicyAccessProvider>
+          </div>
         </div>
       </div>
     </div>

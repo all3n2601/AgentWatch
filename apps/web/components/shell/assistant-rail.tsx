@@ -4,13 +4,22 @@ import * as React from "react";
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const WIDE_QUERY = "(min-width: 80rem)";
+const QUERIES = {
+  wide: "(min-width: 80rem)",
+  "extra-wide": "(min-width: 90rem)",
+} as const;
 
-function subscribeWide(onChange: () => void) {
-  const query = window.matchMedia(WIDE_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+function subscribeTo(queryText: string) {
+  return (onChange: () => void) => {
+    const query = window.matchMedia(queryText);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  };
 }
+const SUBSCRIBERS = {
+  wide: subscribeTo(QUERIES.wide),
+  "extra-wide": subscribeTo(QUERIES["extra-wide"]),
+};
 
 /**
  * Collapsible right rail for the investigation assistant. Collapsed, it is a
@@ -18,8 +27,9 @@ function subscribeWide(onChange: () => void) {
  * The content stays mounted while collapsed so a draft question survives.
  *
  * `defaultOpen="wide"` starts expanded only where the rail has its own column
- * (xl and up), so narrow screens are not pushed down by an open panel. The
- * user's own toggle always wins.
+ * (xl and up), so narrow screens are not pushed down by an open panel;
+ * `"extra-wide"` only from 1440 px, for a page whose own layout needs the room.
+ * The user's own toggle always wins.
  */
 export function AssistantRail({
   title = "Investigation Assistant",
@@ -28,17 +38,18 @@ export function AssistantRail({
   className,
 }: {
   title?: string;
-  defaultOpen?: boolean | "wide";
+  defaultOpen?: boolean | "wide" | "extra-wide";
   children: React.ReactNode;
   className?: string;
 }) {
+  const sized = typeof defaultOpen === "string" ? defaultOpen : "wide";
   const wide = React.useSyncExternalStore(
-    subscribeWide,
-    () => window.matchMedia(WIDE_QUERY).matches,
+    SUBSCRIBERS[sized],
+    () => window.matchMedia(QUERIES[sized]).matches,
     () => false,
   );
   const [choice, setOpen] = React.useState<boolean | null>(null);
-  const open = choice ?? (defaultOpen === "wide" ? wide : defaultOpen);
+  const open = choice ?? (typeof defaultOpen === "string" ? wide : defaultOpen);
   const panelId = React.useId();
 
   return (

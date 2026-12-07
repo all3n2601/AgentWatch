@@ -27,12 +27,13 @@ import {
   LiveNotes,
 } from "./live-home-panels";
 import { LiveModelSwitcher } from "./live-model-switcher";
-import { RunHealthRail } from "./run-health-rail";
+import { RunCallouts, RunEvidencePanel } from "./run-evidence-panel";
 
 /**
  * Home for an enterprise's recorded live runs (a member's, or a platform admin's chosen
  * scope). Server-rendered from one load, with no polling; it never shows the research
- * dataset, its release or the assistant. Its 3D campus is fed by `lib/live-campus-status.ts`,
+ * dataset or its release (the member's assistant sits beside every page, in the frame, and reads
+ * only their own enterprise's runs). Its 3D campus is fed by `lib/live-campus-status.ts`,
  * not the dataset's `campus-status.ts`: live runs have no clean-replay baseline, so no stage
  * is judged by excess wait and the scene says so (tone null, "Not judged"/"Unavailable").
  * Loading, empty, busy and unavailable loads draw no scene: there is nothing to draw.
@@ -106,33 +107,35 @@ export function LiveHome({
   const { selected } = overview;
   return (
     <>
-      {/* In the one-screen layout the title block and the scene fill the first screen, less a
-          strip that shows the evidence panel below them (the panels scroll inside the page's
-          own main column). The title block is in normal flow above the scene, not floating
-          over it, so its scope lines (a 128-character model label included) never cover the
-          scene's building chips. */}
-      <div className="grid gap-4 fit:h-[calc(100%-4rem)] fit:shrink-0 fit:grid-cols-[minmax(0,3fr)_minmax(19rem,2fr)]">
-        <div className="flex min-w-0 flex-col gap-3 fit:min-h-0">
-          <LiveHomeHeader
-            scopeName={scopeName}
-            unassigned={enterprise === UNASSIGNED_SCOPE}
-            overview={overview}
-            listTruncated={load.listTruncated}
-            allTime={load.allTime}
-          />
-          <CampusLiveScene
-            className="fit:min-h-0 fit:flex-1"
-            stages={liveCampusStages(overview)}
-            traffic={liveCampusTraffic(overview)}
-            labels={liveCampusLabels(overview)}
-            caption={LIVE_CAMPUS_CAPTION}
-            interactiveCaption={LIVE_CAMPUS_INTERACTIVE_CAPTION}
-            legendItems={LIVE_LEGEND_ITEMS}
-            legendSize="readable"
-            legendClassName="fit:max-w-[26rem]"
-          />
-        </div>
-        <RunHealthRail overview={overview} className="fit:min-h-0" />
+      {/* In the one-screen layout the scene fills the first screen with its callouts over it and
+          the evidence panel overlapping its foot, as in the research Overview; the detail panels
+          below scroll inside the page's own main column. The title block is in normal flow
+          above the scene, so its scope lines (a 128-character model label included) never cover
+          the scene's building chips. */}
+      <div className="space-y-3 fit:flex fit:h-full fit:shrink-0 fit:flex-col fit:space-y-0 fit:gap-3">
+        <LiveHomeHeader
+          scopeName={scopeName}
+          unassigned={enterprise === UNASSIGNED_SCOPE}
+          overview={overview}
+          listTruncated={load.listTruncated}
+          allTime={load.allTime}
+        />
+        <CampusLiveScene
+          className="fit:min-h-0 fit:flex-1 fit:pb-8"
+          overlay={<RunCallouts overview={overview} />}
+          stages={liveCampusStages(overview)}
+          traffic={liveCampusTraffic(overview)}
+          labels={liveCampusLabels(overview)}
+          caption={LIVE_CAMPUS_CAPTION}
+          interactiveCaption={LIVE_CAMPUS_INTERACTIVE_CAPTION}
+          legendItems={LIVE_LEGEND_ITEMS}
+          legendSize="readable"
+          legendClassName="fit:max-w-[26rem]"
+        />
+        <RunEvidencePanel
+          overview={overview}
+          className="fit:z-10 fit:-mt-6 fit:shrink-0"
+        />
       </div>
       <div className="mt-4 space-y-4">
         <LiveModelSwitcher
