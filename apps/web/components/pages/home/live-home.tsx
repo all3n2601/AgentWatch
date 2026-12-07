@@ -26,7 +26,7 @@ import {
   LiveEvidencePanel,
   LiveNotes,
 } from "./live-home-panels";
-import { LiveModelSwitcher } from "./live-model-switcher";
+import { LiveModelSelect } from "./live-model-select";
 import { RunCallouts, RunEvidencePanel } from "./run-evidence-panel";
 
 /**
@@ -131,6 +131,13 @@ export function LiveHome({
           legendItems={LIVE_LEGEND_ITEMS}
           legendSize="readable"
           legendClassName="fit:max-w-[26rem]"
+          topControl={
+            <LiveModelSelect
+              groups={overview.groups}
+              selectedKey={selected.key}
+              enterprise={enterprise}
+            />
+          }
         />
         <RunEvidencePanel
           overview={overview}
@@ -138,11 +145,6 @@ export function LiveHome({
         />
       </div>
       <div className="mt-4 space-y-4">
-        <LiveModelSwitcher
-          groups={overview.groups}
-          selectedKey={selected.key}
-          enterprise={enterprise}
-        />
         <LiveEvidencePanel
           overview={overview}
           listTruncated={load.listTruncated}
