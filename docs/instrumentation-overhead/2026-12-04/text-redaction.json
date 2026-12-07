@@ -1,0 +1,366 @@
+{
+  "method": "trace-redaction-v2",
+  "extra_rules": [
+    "window titles under 'windows open:' replaced; process names kept",
+    "host paths containing a space replaced whole before redact_text",
+    "UTF-8 byte-order mark removed; line endings LF"
+  ],
+  "files": [
+    {
+      "file": "host-checks/ollama-1-before.txt",
+      "source_sha256": "092215218e0a27cf0aa473ae5510cba609c6697461af2c51ac228757d068aced",
+      "sha256": "5964538704d95b5d2bed1a7eadced60d858a5816e585b7bc390f3172e6ad061c",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-2-after.txt",
+      "source_sha256": "16b825980ad04a52642e97ccc5dad97da94d7320713ade51ac4b49a55a149214",
+      "sha256": "dc5810635af752c808ebf8553fc77a503cec911704f267412699b3ce4f1cbefc",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-2-before.txt",
+      "source_sha256": "318b9836d2e4347d5422a9b0142b46f2e7a2625dd17723ed72fba0695978b459",
+      "sha256": "31922726f1be284be3f4b2671fe3bee26c1a71a919b8ef575ddd3c3141b5adf8",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-v1-1-before.txt",
+      "source_sha256": "9e21d6dde0e3b22fa722fb22610fb1cbf58536a3cfae0600174ca5925246854a",
+      "sha256": "85e8cecc74499df326b382a038f252376d2f8b4fe4167cefb4e545a318790a7d",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-v1-2-after.txt",
+      "source_sha256": "d8e0c139853374e0ea01c49d996a0a74ac283ea9eee5d314958e8273346d7818",
+      "sha256": "832c659c7bec78bdec62454ed24be72083b296224fd4d5c3f3a785b63856c302",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-v1-2-before.txt",
+      "source_sha256": "c1c1984ec8dd365ef82fe00d0af881a5088727423ae3622d9e62c91e0c375416",
+      "sha256": "43e391525d73a9845998a7e68b5b7f00b8572d504ffb02a0dc438602acb927d0",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-with-gpm-1-before.txt",
+      "source_sha256": "2b348fada35abb32f554b2d98fddd903a714ca55c72584b38814672ed048d258",
+      "sha256": "4250bb7e31f89d73b94f510a5305afc6173d568704c6db8a83bfa902b3d71ea4",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/ollama-with-gpm-2-before.txt",
+      "source_sha256": "0418777403ebe318c4af1baaf22ff559a2502d8c11c0a67b82586f56f5f3af2b",
+      "sha256": "0dff63cd655fc8e10265ff2fae025612819c11e4e72dac51dd6250c2e4eb2644",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/per-step-1-before.txt",
+      "source_sha256": "4ef72d31955b1fa7567cb51934fee5447cf341470c564220259a81378779de0e",
+      "sha256": "a7417b5e1d8af682a57937f0701482130f2ca9e38c320b5b3674967c8ccd8c32",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/per-step-2-after.txt",
+      "source_sha256": "ca3ad90db13734dfb95de7d7ef5f1097590026dde5ad390b084261f7eaaeb56a",
+      "sha256": "9058b2bbb21c798ffb3293a496c98b6f7977de4242539dc706442fec8a6de90a",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/per-step-2-before.txt",
+      "source_sha256": "e0df533f75105d0dae6747b74061169f060793b0058f707bcc03bc9873350888",
+      "sha256": "20d192c47be723c0c597e9f5d1ff75b6bccf3ae4e741f6dbc736a9de77a0a786",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/vllm-1-before.txt",
+      "source_sha256": "0654ed77f1e6165023b55b018f51058fc295f6ef1c5d262d362522df3bb0eeee",
+      "sha256": "5ca02c56773774a654f435047f5edd30fb63ccb7bd857326ac7e668929e9c379",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/vllm-2-after.txt",
+      "source_sha256": "f1de761900507ec3a8fb7ce32d0c1d7689b10f0b26a8c60af8a03697f01cae75",
+      "sha256": "b0f455e32d35bf6ddefee54f7e5c635d6559c283a5ee2ddc7cac8ad3f6f8718f",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/vllm-2-before.txt",
+      "source_sha256": "b218805c406787243b859ec5f4d7f7c6579a9175767291c627b2b969cd19db84",
+      "sha256": "25408bcbe1c2dfbc7b67324c24d944bcd680dc749258241aee383dca013db011",
+      "replacements": {
+        "window_title": 2
+      },
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "host-checks/vllm-container.txt",
+      "source_sha256": "f09c697253fe177c91f1eaeac1d02edf46776f75d5a95c932f03f012baf85c55",
+      "sha256": "1755f03da6f4086fe8fbc861cf8b3839c7b32805b81beb0d13de3e0837b2dba2",
+      "replacements": {},
+      "utf8_bom_removed": true,
+      "crlf_to_lf": true
+    },
+    {
+      "file": "attempts/per-step/attempt-1/notes.txt",
+      "source_sha256": "a2290a46836f73df492691a28670fe48defe79adeff024882e6e6a32ce9da297",
+      "sha256": "a2290a46836f73df492691a28670fe48defe79adeff024882e6e6a32ce9da297",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/per-step/attempt-1/run.log",
+      "source_sha256": "0fb6c1ff597250d04880003ce3ff5ffe4a737e2f964465d91b497c2da7179be2",
+      "sha256": "7e66f599e78d9b2d009f4fb30849faeb7e49952186f6caa33ed9a9c126f83892",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/per-step/attempt-1/api.log",
+      "source_sha256": "3d7df94629c69a456e001db7fd1fb090d246271356f52407400a42fea4938d78",
+      "sha256": "3d7df94629c69a456e001db7fd1fb090d246271356f52407400a42fea4938d78",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/per-step/attempt-2/notes.txt",
+      "source_sha256": "74085f03dcc5beb38139e47a1e38f7faa1dd56039015ff86d29329ca0ea63090",
+      "sha256": "74085f03dcc5beb38139e47a1e38f7faa1dd56039015ff86d29329ca0ea63090",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/per-step/attempt-2/run.log",
+      "source_sha256": "0e0679e7cc4349d2bad5f3e52cff270fb66281b3518520d70b6f51ad05774cef",
+      "sha256": "89492b86d9c73a0c276c1771851c6428d7ee526651bbe6920a3eb7e4e56d6ba5",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/per-step/attempt-2/api.log",
+      "source_sha256": "6f4acd56d11294a0e0837d8ac6287ee69d205d1cf2a0496c5c295ec199ac05c4",
+      "sha256": "6f4acd56d11294a0e0837d8ac6287ee69d205d1cf2a0496c5c295ec199ac05c4",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-dcgm/attempt-1/notes.txt",
+      "source_sha256": "b8ef946b95109566a773990e18cf38bf6d20f1110811e0532472e89790b79939",
+      "sha256": "c11ceba75ca97ac1690dd271363422af5735d94f2f55375f573be9b4fa925399",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-dcgm/attempt-1/run.log",
+      "source_sha256": "07965dec9456577ca2d091bc1ad35e9d6ca57bc02071719e8691c8fc34b52e51",
+      "sha256": "d2366b759314d64b8fdc9e0c69d249ae2d27763a265c324dafea2c9ea3ed21bc",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-dcgm/attempt-2/notes.txt",
+      "source_sha256": "b47a8b0a869bb33e1eea508f0d86c4719c54aa2d349761fb034dceb5aba78a45",
+      "sha256": "aa7b9647bb6b03f4228a6f4a95069b53750c6eec7fb277b6e1fc0f6b576092e8",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-dcgm/attempt-2/run.log",
+      "source_sha256": "295c2ac7480d7982cdfa3d73b7974bc9896f3c7c09c415d8d2cf5d799f90ea71",
+      "sha256": "f3fc626129b0959d489adf1578336250ae042fcf5476fcc70f2456401a6ce81d",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/vllm/attempt-1/notes.txt",
+      "source_sha256": "99d5c3b5bcfce0da25f5795d51c19107f9c186a155b8b62b7159015ffe187b60",
+      "sha256": "94b0db22969202694ff2fec09cafcb546e7f390db46805c4bad3b0c06091b53c",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/vllm/attempt-1/run.log",
+      "source_sha256": "d1c8203c67adb47cb07cd2dac221e0586b7442d5bc97f475e2c7e3b371271fb7",
+      "sha256": "e23517f882e8ee01bb51f19b88dd96411d4058a23e0f5a2f65b66d05c170fcd5",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/vllm/attempt-2/notes.txt",
+      "source_sha256": "5ccd7d878318ce022aa4b36c5e9670b7b96694f2635d42e2f877d391c2ce3443",
+      "sha256": "b0be07afd84316356dbabfaddfbfda8a648618004e7187f8094c900950bf64e1",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/vllm/attempt-2/run.log",
+      "source_sha256": "4e563506376b3b06b865dd84688d5512628cc8c3f00ae7b0fa2069b61c696eda",
+      "sha256": "0011135255139dc891570bb5340f14b03cca27fc4e140f5d0af07abec08c4173",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-gpm/attempt-1/notes.txt",
+      "source_sha256": "570288cbe0ecfbfc7d10c880aa82a314da56b7a0cad5056007904d1e6bed73a6",
+      "sha256": "bb30970be4682c5c0326aae7cd1fbed26593dd47e1c6521e5bba959cf057e219",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-gpm/attempt-1/run.log",
+      "source_sha256": "5bca3769ba936a8f832d775f9b2fe377c1b23ddb0d298198f560d48bda3588cd",
+      "sha256": "6e4f6f9a811b139f09bc4cf8ff049a8853ec21ed02af5e23dadaf1c82e0869fe",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-gpm/attempt-2/notes.txt",
+      "source_sha256": "040eb2a36c22b6546cf5e0cc5c62eb1aaf05f89de6f3376e972d7dc085e6b8eb",
+      "sha256": "5831f9a127bb576b187e5691c01b7985d75a9005f26a689d9c516a949ab23def",
+      "replacements": {
+        "path_with_space": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-with-gpm/attempt-2/run.log",
+      "source_sha256": "d8f62806012c352819896922c1a765d53df31927964923df1521416de2b61883",
+      "sha256": "8a31d7c95e86a172eb90fb3c145863af97e90a267bf9b2bd859fb87670101c6a",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-v1/attempt-1/notes.txt",
+      "source_sha256": "53536ebd425df0f38f9c857759578c1461f07d3b8777624d5db0e24e7726dc72",
+      "sha256": "53536ebd425df0f38f9c857759578c1461f07d3b8777624d5db0e24e7726dc72",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-v1/attempt-1/run.log",
+      "source_sha256": "69872852313330f9863ab0e018bb7fb26aee768e919b30aa8e42f3f228b5cad8",
+      "sha256": "0e0e1e10205a9d23527e338b4b91b1dafe85888b12d4006f8c5669b1b667cb39",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-v1/attempt-2/notes.txt",
+      "source_sha256": "1539efa283e7f15e51c505a0f8b805d4f7e03bd1aa41d2013be083d2cc77befe",
+      "sha256": "1539efa283e7f15e51c505a0f8b805d4f7e03bd1aa41d2013be083d2cc77befe",
+      "replacements": {},
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    },
+    {
+      "file": "attempts/ollama-v1/attempt-2/run.log",
+      "source_sha256": "fcc844377a473139328cd85628a8aaa3a1070add95f230359531460afeb1737d",
+      "sha256": "22a1f1df11a3981a79d35c45cfb6eaddf31afccaaf9a4bd9f330ac5f5723d992",
+      "replacements": {
+        "path": 1
+      },
+      "utf8_bom_removed": false,
+      "crlf_to_lf": false
+    }
+  ]
+}

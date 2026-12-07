@@ -1,0 +1,47 @@
+observed_utc=2026-12-05T20:17:56.605182111Z
+wsl_loadavg=0.45 0.67 0.86
+wsl_cpu_pressure=some avg10=0.14 avg60=0.05 avg300=0.00 total=3634989625
+wsl_busiest_processes:
+    PID %CPU %MEM COMMAND
+    462  128  0.3 python
+      1  5.8  0.0 systemd
+     44  2.9  0.1 systemd-journal
+    216  2.1  0.1 unattended-upgr
+    159  2.1  0.0 networkd-dispat
+     83  1.8  0.0 systemd-udevd
+    162  1.6  0.1 snapd
+    371  1.5  0.0 systemd
+    164  0.7  0.0 systemd-logind
+    167  0.7  0.0 wsl-pro-service
+    274  0.4  0.0 systemd-timedat
+    179  0.4  0.0 rsyslogd
+    133  0.4  0.0 chronyd-starter
+    144  0.4  0.0 dbus-daemon
+     76  0.4  0.0 systemd-resolve
+gpu:
+name, pstate, utilization.gpu [%], memory.used [MiB], memory.total [MiB], power.draw [W]
+NVIDIA GeForce RTX 5070 Laptop GPU, P8, 0 %, 5763 MiB, 8151 MiB, 5.36 W
+gpu_compute_processes:
+pid, process_name, used_gpu_memory [MiB]
+84, [Not Found], [N/A]
+windows_battery_status=2 (2 = on AC power, 1 = discharging)
+windows_power_scheme=Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+windows_cpu_percent_3s_mean=8.0
+windows_processes_with_a_window:
+  ApplicationFrameHost pid=90456
+  Code pid=173396
+  explorer pid=13348
+  SystemSettings pid=194904
+  TextInputHost pid=19708
+windows_busiest_processes (percent of one core, now):
+  WmiPrvSE#1 pid=191020 cpu=167
+  SearchIndexer pid=89784 cpu=95
+  System pid=4 cpu=62
+  LogiPluginService pid=201252 cpu=14
+  WmiPrvSE#2 pid=215260 cpu=14
+  logioptionsplus_agent pid=202004 cpu=14
+  vmmemWSL pid=65548 cpu=4
+  com.docker.backend#1 pid=50024 cpu=4
+  MsMpEng pid=5896 cpu=4
+  Code#8 pid=139132 cpu=4
+windows_gpu_engine_use_by_process (nonzero percent):

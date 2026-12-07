@@ -50,6 +50,23 @@ client = LiveClient("https://agentwatch.example.com", api_key=key)  # the argume
 Runs recorded with a key belong to that key's enterprise. Members of other enterprises cannot
 read them.
 
+Check which enterprise a key records into before you record anything:
+
+```python
+identity = client.whoami()
+print(identity.kind)  # "sdk_key"
+print(identity.enterprise.name if identity.enterprise else "none (runs are unassigned)")
+print(identity.key.visible_prefix if identity.key else None)  # never the full key
+```
+
+`whoami()` reports what the worker resolved for the credential: `kind` (`sdk_key`,
+`platform_service`, `platform_admin` or `member`), the `enterprise` (`enterprise_id`, `name`,
+`status`) and, for an SDK key, the `key` (`key_id`, `name`, `visible_prefix`). The platform
+service token, and open mode without a credential, report `platform_service` with `enterprise`
+`None`: runs recorded with them are unassigned. (A valid key sent to an open-mode worker still
+reports `sdk_key` with its enterprise.) A revoked or unknown key still raises
+`AgentWatchAuthError` (`401`), and a suspended enterprise raises it with `403`.
+
 ## Record a run
 
 [`examples/record_run.py`](examples/record_run.py) registers a run, records one step with its

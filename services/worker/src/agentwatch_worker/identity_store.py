@@ -1199,3 +1199,17 @@ class IdentityStore:
                     (row["key_id"], timedelta(seconds=KEY_USED_UPDATE_SECONDS)),
                 )
             return row
+
+    def describe_key(self, key_id: UUID) -> dict[str, Any] | None:
+        """A live key's name and visible prefix with its enterprise, or None if revoked or gone.
+
+        Never selects `key_hash`. Unlike `resolve_key` it does not refresh `last_used_at`.
+        """
+        with self.store.connect() as conn:
+            return conn.execute(
+                "SELECT k.key_id, k.name, k.visible_prefix, k.enterprise_id, "
+                "e.name AS enterprise_name, e.status AS enterprise_status "
+                "FROM api_keys k JOIN enterprises e ON e.enterprise_id = k.enterprise_id "
+                "WHERE k.key_id=%s AND k.revoked_at IS NULL",
+                (key_id,),
+            ).fetchone()

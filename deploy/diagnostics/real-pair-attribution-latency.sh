@@ -35,28 +35,16 @@ fi
 candidates=$(cd "$1" && pwd)
 calibration=$(cd "$2" && pwd)
 
-# A dedicated database keeps the measurement's runs out of everyone's development history. The
-# URL is parsed as libpq reads it: the name is the decoded path, and a query parameter that could
-# choose another database (dbname, service) is refused rather than interpreted.
+# A dedicated, local database keeps the measurement's runs out of everyone's development
+# history: latency_database.py refuses a shared name, a non-loopback host and any URL parameter
+# that could choose another database or server. After `uv sync` it also refuses a database that
+# already holds runs.
+# libpq also reads these from the environment, and they could point a connection at another
+# server, database or service than the URL names; the checks and the worker use the URL alone.
+unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS PGTARGETSESSIONATTRS PGLOADBALANCEHOSTS
+script_dir=$(cd "$(dirname "$0")" && pwd)
 database_url="${AGENTWATCH_LATENCY_DATABASE_URL:-}"
-check_database_url='
-import sys
-from urllib.parse import parse_qsl, unquote, urlsplit
-
-url = urlsplit(sys.argv[1])
-if url.scheme not in ("postgres", "postgresql"):
-    sys.exit("Set AGENTWATCH_LATENCY_DATABASE_URL to a dedicated PostgreSQL database URL (see the runbook)")
-chosen = sorted({key for key, _ in parse_qsl(url.query, keep_blank_values=True)} & {"dbname", "service"})
-if chosen:
-    sys.exit(f"Name the database in the URL path only, without a {chosen[0]} parameter")
-name = unquote(url.path[1:] if url.path.startswith("/") else url.path)
-if not name or "/" in name:
-    sys.exit("The database URL must name one database in its path")
-if name.lower() in ("agentwatch", "agentwatch_test"):
-    sys.exit(f"Use a dedicated database for the measurement, not {name!r}")
-print(name)
-'
-if ! database_name=$(python3 -c "$check_database_url" "$database_url"); then
+if ! database_name=$(python3 "$script_dir/latency_database.py" url "$database_url"); then
   exit 2
 fi
 
@@ -210,6 +198,14 @@ if ! uv sync --frozen --all-packages >"$out/uv-sync.log" 2>&1; then
   echo "uv sync failed; see $out/uv-sync.log" >&2
   exit 2
 fi
+# The reason goes to the terminal only: a failing check could print host paths, which the
+# evidence folder must not hold.
+"$python_bin" "$script_dir/latency_database.py" empty "$database_url"
+check_status=$?
+if [ "$check_status" -ne 0 ]; then
+  echo "refused=database check failed with exit status $check_status (reason on the terminal)" >>"$out/session.txt"
+  exit 2
+fi
 
 worker_pid=
 stop_worker() {
@@ -254,18 +250,67 @@ tool_arguments=(--base-url "$api_url" --candidates-dir "$candidates" --calibrati
   --agent-timeout-seconds "$agent_timeout_seconds" --output "$out/report.json"
   --agent-log-dir "$out/agent-logs" --contract "$contract")
 
+# The tool runs in the background so that a stop signal reaching this script is passed on: the
+# tool then stops the current agent and writes its failed report, and this script waits for it
+# before taking the closing host check and stopping the worker. A background job of a
+# non-interactive shell ignores SIGINT, so INT is passed on as TERM, which the tool handles.
+tool_pid=
+stop_signal=
+late_signal=
+forward_signal() {
+  if [ -z "$tool_pid" ]; then
+    stop_signal=${stop_signal:-$1} # passed on once the tool's process ID is known
+  elif kill -0 "$tool_pid" 2>/dev/null; then
+    stop_signal=${stop_signal:-$1}
+    kill -s "$2" "$tool_pid" 2>/dev/null
+  else
+    late_signal=${late_signal:-$1} # the tool had already ended: nothing to pass on
+  fi
+}
+wait_for_tool() {
+  local code again
+  while :; do
+    wait "$tool_pid"
+    code=$?
+    [ "$code" -le 128 ] && return "$code"
+    # Above 128: a trapped signal interrupted `wait`, or the tool ended on a signal.
+    if kill -0 "$tool_pid" 2>/dev/null; then
+      continue # still finishing its report
+    fi
+    # It exited, perhaps just after the interrupted wait. Bash keeps a reaped child's status, so
+    # one more wait returns it; 127 means it was already returned, and `code` is that status.
+    wait "$tool_pid"
+    again=$?
+    [ "$again" -ne 127 ] && code=$again
+    return "$code"
+  done
+}
+
 # The tool passes its environment to each agent; DCGM and GPM sampling stay off.
 unset AGENTWATCH_DCGM_URL AGENTWATCH_GPM_FILE
 host_check "$out/environment-before.txt"
+trap 'forward_signal TERM TERM' TERM
+trap 'forward_signal HUP HUP' HUP
+trap 'forward_signal INT TERM' INT
 if [ "$mode" = preflight ]; then
   "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" --preflight-only \
-    -- "${agent_command[@]}" >"$out/pair-identity.json"
-  status=$?
-  [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
+    -- "${agent_command[@]}" >"$out/pair-identity.json" &
 else
-  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}"
-  status=$?
+  "$python_bin" -m agentwatch_worker.agent_run_latency "${tool_arguments[@]}" -- "${agent_command[@]}" &
 fi
+tool_pid=$!
+# A signal that arrived before the tool's process ID was known is passed on now.
+if [ -n "$stop_signal" ]; then
+  kill -s TERM "$tool_pid" 2>/dev/null
+fi
+wait_for_tool
+status=$?
+# The tool has ended. A stop signal now is recorded, not obeyed, so the closing host check (up to
+# 90 s), the report's hash and the session's closing lines are still written.
+trap 'late_signal=${late_signal:-TERM}' TERM
+trap 'late_signal=${late_signal:-HUP}' HUP
+trap 'late_signal=${late_signal:-INT}' INT
+[ "$mode" = preflight ] && [ "$status" -eq 0 ] && cat "$out/pair-identity.json"
 host_check "$out/environment-after.txt"
 stop_worker
 if [ -f "$out/report.json" ]; then
@@ -274,6 +319,8 @@ fi
 {
   echo "finished_utc=$(date -u +%FT%T.%NZ)"
   echo "tool_exit_status=$status"
+  if [ -n "$stop_signal" ]; then echo "stop_signal=$stop_signal (passed on to the tool)"; fi
+  if [ -n "$late_signal" ]; then echo "late_signal=$late_signal (after the tool ended; ignored)"; fi
 } >>"$out/session.txt"
 echo "Evidence: $out (exit status $status)"
 exit "$status"

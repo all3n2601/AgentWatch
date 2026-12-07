@@ -1,0 +1,43 @@
+{
+  "abstain_when": "calibrated top-label confidence is below abstention_threshold",
+  "abstention_threshold": 0.481752965998632,
+  "blocks_promotion": true,
+  "candidates": {
+    "predictions_sha256": "25d1043eca630c95edebed772cfcca2a56254aeb4350d86f91f3f66063086aa5",
+    "report_sha256": "402e6863e04814c51e07a53380876f1f9ff8da964fd079f1608f2c5b1c20afd4",
+    "run_id": "3dbeaf7cc77e4f3eab2ed6ed1d910913"
+  },
+  "contract": {
+    "hash": "90a68610",
+    "status": "accepted",
+    "version": "eval-contract-v7"
+  },
+  "fit_split": "validation",
+  "fitted": true,
+  "gates": {
+    "abstention": "pass",
+    "calibration": "pass"
+  },
+  "method": "temperature_scaling",
+  "model_files": {
+    "classifier": {
+      "file": "classifier.txt",
+      "sha256": "6b91c4b564b63451742728095d8df1b3f9c6e110fab269e1a48de45e2c9fe373"
+    },
+    "regressor": {
+      "file": "regressor.txt",
+      "sha256": "b7f63006e06b80133954e7c994dc3076f0544073c2653c33256d06e6c9894bd6"
+    }
+  },
+  "probability_columns": [
+    "none",
+    "cpu_sandbox",
+    "inference",
+    "retrieval"
+  ],
+  "reason": null,
+  "status": "evaluated",
+  "temperature": 1.0099787196598018,
+  "training_version": "training-v3+71c4dd58",
+  "version": "calibration-v1+08119e78"
+}
