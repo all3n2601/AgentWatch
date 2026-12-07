@@ -104,7 +104,7 @@ def check_model_status(
         return [f"model status request returned HTTP {status}, expected 200"]
     try:
         view = json.loads(body)
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):  # bad text, a non-str body, absurd nesting
         return ["model status response is not valid JSON"]
     if not isinstance(view, dict):
         return ["model status response is not a JSON object"]

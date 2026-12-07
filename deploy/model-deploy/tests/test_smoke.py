@@ -123,6 +123,23 @@ def test_non_json_body_reports_problem() -> None:
     assert "<html>" not in problems[0]
 
 
+def test_deeply_nested_json_reports_problem_instead_of_raising() -> None:
+    problems = check(FakeFetch(body="[" * 500_000 + "]" * 500_000))
+    assert len(problems) == 1
+    assert "JSON" in problems[0]
+    assert TOKEN not in problems[0]
+
+
+def test_non_text_body_reports_problem_instead_of_raising() -> None:
+    def returns_no_body(url: str, headers: Mapping[str, str], timeout: float):
+        return 200, None
+
+    problems = check(returns_no_body)
+    assert len(problems) == 1
+    assert "JSON" in problems[0]
+    assert TOKEN not in problems[0]
+
+
 def test_non_object_json_reports_problem() -> None:
     assert len(check(FakeFetch(body="[1, 2]"))) == 1
 
