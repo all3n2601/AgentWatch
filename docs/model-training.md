@@ -61,9 +61,13 @@ The defaults are the current contract (`eval-contract-v7`, which makes `split-v7
 20: the 18 of `step-features-v2`, then `model_server_psi_stall_fraction` and
 `model_server_psi_full_stall_fraction`;
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)).
-`AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs to reproduce a
-model trained on it (`step-features-v2`, 18 inputs); an unknown version stops the command, and a
-row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
+`AGENTWATCH_MODEL_FEATURE_VERSION` names another served feature version's inputs: an earlier one
+to reproduce a model trained on it (`step-features-v2`, 18 inputs), or the opt-in
+`step-features-v5` (57 inputs; [ADR 0025](adr/0025-step-features-v5-live-step-timings.md)),
+which needs a `split-v9` split of a `steps-v1.7` release made with
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml` (proposed) and
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.7.pbtxt`. An unknown version stops the
+command, and a row without one of the named inputs fails the attempt. The first `steps-v1.5` release,
 `steps-v1.5+6e19097f890b`, was built on 2026-12-05 and is not yet versioned; `steps-v1.5.pbtxt`
 was re-frozen from it, and it passed the TFDV gate. A split made under another contract is refused with the contract to pass, and a release
 checked against another frozen schema is refused by name. The evaluated
@@ -256,6 +260,30 @@ Nine contract gates pass; instrumentation overhead and attribution latency were
 `not_evaluated` in this attempt. `cpu_sandbox` remains the weakest class (recall 0.732 over the
 310 test steps after abstention), and its counter features are missing more often than other
 classes' ([data card](data-card.md#dataset-v4-steps-v140281b301593d)).
+
+## Exploratory results on `steps-v1.7` (validation only)
+
+On 2026-12-06, a local exploratory attempt trained `training-v3+71c4dd58` on the 57
+`step-features-v5` inputs ([ADR 0025](adr/0025-step-features-v5-live-step-timings.md)) of the
+local release `steps-v1.7+66d9c40a59b0`, split `split-v9+08abb3e976ce` (verified to place
+exactly `split-v7+8f30a508bba3`'s groups, experiments and train and validation rows):
+
+```sh
+AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5 python -m agentwatch_model.train_candidates \
+  --explore --split <split-v9 file> --contract pipelines/model/evaluation-contract-v9.toml \
+  --output <directory> --tracking-uri <directory>
+```
+
+`--explore` scores validation only; no test row was opened or scored, and no gate was evaluated.
+The classifier stopped early on validation at iteration 68 (the `split-v7` champion: 86). On the
+identical 14,187 single-label validation rows (374 `cpu_sandbox`), against that champion:
+macro F1 0.926 (0.911), `cpu_sandbox` average precision 0.885 (0.824), argmax `cpu_sandbox`
+recall 0.829 (0.799) and precision 0.801 (0.727), and recall at precision ≥ 0.70, an oracle
+threshold on validation, 0.906 (0.848). The full table, the thresholds chosen on train
+out-of-fold probabilities, the breakdowns by step type and worker level, and the comparison with
+the study are in ADR 0025. Validation also chose the round, so these figures are slightly
+optimistic, and they are development evidence: test evaluation, the agent-runner-v8 overhead
+measurement and a real agent-runner-v8 run remain open.
 
 ## Tuning and training-v2
 

@@ -27,6 +27,44 @@ single-class test steps labeled `cpu_sandbox`, separately for rows whose
 count. Abstentions count as misses. It shows whether the new input helps where it exists, without
 the rows that lack it hiding the difference; it never blocks or allows promotion.
 
+**`eval-contract-v9` (proposed, local, 2026-12-06).** Kept beside the live `eval-contract-v7` as
+`pipelines/model/evaluation-contract-v9.toml`, and not in force. Proposed by Benoy on 2026-12-06,
+before any model was trained or scored on `step-features-v5` rows. It pins `steps-v1.7` and
+selects `split-v9` and `split-assignment-v9.toml` (`split-v7`'s assignment with
+`feature_versions` naming `step-features-v5`); every threshold, the reported metric and every
+other value is `eval-contract-v7`'s, and a model under it takes 57 inputs
+([ADR 0025](adr/0025-step-features-v5-live-step-timings.md)). `split-v9` keeps `split-v7`'s test
+task groups, so results on it are development evidence under the same count. No model may be
+promoted under it before agent-runner-v8's instrumentation overhead is measured and an overhead
+declaration names it. `eval-contract-v8` is the name of an unmerged change and is not used.
+Until it is accepted, `eval-contract-v7` stays the default contract; `split-v9` work passes
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml`. Its evidence declarations,
+proposed on 2026-12-06 before any `split-v9` test evaluation: `overhead-evidence-v11`
+(`pipelines/model/overhead-evidence-v11.toml`, pass it as `OVERHEAD_EVIDENCE`) lists the three
+protocol v8 verdicts measured that day
+([evidence](instrumentation-overhead/2026-12-06-protocol-v8/README.md)), and the first
+`step-features-v5` pair's latency session is declared in
+[its own declaration](attribution-latency/step-features-v5-pair-declaration.md). For that pair
+Benoy also set a [real-run check](real-run-checks/2026-12-06-step-features-v5/declaration.md) as
+an additional pre-promotion requirement; it is not a gate of this contract.
+
+**`eval-contract-v10` (proposed, local, 2026-12-06).** Kept beside the live `eval-contract-v7`
+and the kept `eval-contract-v9` as `pipelines/model/evaluation-contract-v10.toml` (identifier
+`09a7ae79`), and not in force. Proposed by Benoy on 2026-12-06, before any run of its test tasks
+was recorded. It is `eval-contract-v9` with only the split changed: it selects `split-v10` and
+`split-assignment-v10.toml`, whose test task groups are five tasks no evaluation has scored
+(`fix-festival-days`, `fix-title-sort`, `fix-basket-default`, `fix-phone-digits`,
+`fix-timeout-units`) and whose `retired_task_groups` are `split-v9`'s five test task groups, whose
+rows go to no split and are counted in `split_v10_checks.retired_task_groups`
+([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)). Every threshold, the schema (`steps-v1.7`)
+and the reported metric are `eval-contract-v9`'s. On a release without rows of the new tasks,
+`split-v10`'s train and validation rows are exactly `split-v9`'s, so a pair trained on
+`split-v9` needs no retraining; until the new tasks are recorded its test split is empty.
+`split-v10` work passes `EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v10.toml` and
+`OVERHEAD_EVIDENCE=pipelines/model/overhead-evidence-v12.toml`; `overhead-evidence-v12` accepts
+`overhead-evidence-v11`'s three protocol v8 verdicts for this contract, since the inputs and
+instrumentation are unchanged. No evaluation on `split-v10` is recorded in the ledger yet.
+
 `eval-contract-v6` (2026-12-05) is kept unchanged as `pipelines/model/evaluation-contract-v6.toml`.
 It was proposed by Benoy Joseph on 2026-12-05, before any run of the new tasks was recorded, and
 is accepted only through approval of the pull request that adds it by the repository owner and
@@ -366,7 +404,7 @@ test split (**Proposed**), a new test split is frozen from newly measured runs.
 
 No code enforces that cap, and a split that keeps earlier test tasks on the same evidence would
 restart a count kept per split name. So every recorded evaluation that scored a test split is
-declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v2`), and `make
+declared in `pipelines/model/test-split-uses.toml` (`test-split-uses-v4`), and `make
 train-candidates` and `make calibrate` put `test_split_uses` in every evaluated report
 (`agentwatch_model.evaluation_ledger`): the recorded evaluations on that split and on other
 splits sharing one of its test task groups, the cap (marked not enforced), and `evidence`.
@@ -414,6 +452,13 @@ reused test set; the ledger counts them as the seventh and eighth recorded evalu
 tasks. A promotion claim needs a test split frozen from newly measured runs. The ledger also
 reports `development` for any split that shares a test task group with a recorded evaluation on
 another split, since those tasks' results have already been seen.
+
+`split-v10` (`eval-contract-v10`, proposed 2026-12-06) is the test split of new test tasks: its
+five test task groups were declared before any of them was recorded, and `split-v9`'s test task
+groups, scored by every evaluation above and by the `split-v6` to `split-v9` evaluations in the
+ledger, are retired to no split ([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)). Its first
+recorded evaluation is `held_out` evidence unless the ledger by then lists another evaluation of
+one of those five tasks.
 
 Each evaluation report records the contract version and contract hash, the dataset version, the
 full `label_version` including its fingerprint, the test-split hash, every gate's outcome (pass,

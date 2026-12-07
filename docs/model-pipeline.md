@@ -31,7 +31,13 @@ split, `EVALUATION_CONTRACT` for the make targets) and the frozen `steps-v1.4.pb
 also gets the kept `overhead-evidence-v5.toml` (`OVERHEAD_EVIDENCE`). The script also exports
 `AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2`: the pipeline trains and scores the inputs
 that variable names, by default the current `step-features-v3` (20 inputs), and the evaluated
-model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns.
+model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns. The
+opt-in `step-features-v5` (57 inputs, [ADR 0025](adr/0025-step-features-v5-live-step-timings.md))
+needs a `steps-v1.7` release (`make dataset DATASET_SCHEMA=steps-v1.7`) and is selected with
+`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5`,
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.7.pbtxt` and
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml` (proposed); the orchestrated
+pipeline does not run it.
 
 The live contract is `eval-contract-v7` (`split-v7` of `steps-v1.5`,
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)); `eval-contract-v6` (`split-v6`,

@@ -63,6 +63,7 @@ from agentwatch_model.held_out_rows import (
     HeldOutError,
     held_out_rows,
     load_truths,
+    rows_feature_version,
     run_directory,
 )
 from agentwatch_model.held_out_scorers import (
@@ -288,7 +289,9 @@ def score_rows(
     The checks, in order: the model reproduces M03's validation predictions and M04's test
     predictions, then no scored run or plan appears in any split row. The report also carries
     `feature_availability`, each feature's presence on the scored steps against train."""
-    rows, refused, summaries, unjudged = held_out_rows(truth_dirs, sweep_root)
+    rows, refused, summaries, unjudged = held_out_rows(
+        truth_dirs, sweep_root, rows_feature_version(model.inputs)
+    )
     if not rows:
         raise NoStepScored(refused, unjudged)
     split_rows = {name: loader(split, name, contract_path, frozen_schema) for name in SPLIT_NAMES}

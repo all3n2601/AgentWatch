@@ -38,7 +38,7 @@ import pyarrow.parquet as pq
 
 from agentwatch_data.build import DATASET_FILE
 from agentwatch_data.files import json_text, write_atomic
-from agentwatch_data.split_assignment import MISSING_FEATURE_VERSION
+from agentwatch_data.split_assignment import MISSING_FEATURE_VERSION, RETIRED_KEY
 from agentwatch_data.splits import GROUP_KEYS, SPLITS, SPLITS_DIR
 
 SLICE_METHOD = "slices-v2"  # bump when attributes, metrics, or thresholds change
@@ -90,17 +90,21 @@ READING_AVAILABILITY = {
 # an attribute whose real values could equal one of them would need distinct markers.
 UNRECORDED = "(unrecorded)"  # a null attribute, such as agent_model on non-agent runs
 UNASSIGNED = "unassigned"  # rows whose task the split file does not place
-# Rows in no split: runs of a source not allowed in test, and under split-v3 rows of another
-# feature definition or of the held-out natural-overload set.
+# Rows in no split: runs of a source not allowed in test, under split-v3 rows of another
+# feature definition or of the held-out natural-overload set, and under split-v10 rows of a
+# retired task group.
 EXCLUDED = "excluded"
 SPLIT_V3_CHECKS = "split_v3_checks"
-# split-v4 to split-v7 keep split-v3's placement rules, so their checks are read the same way.
+# split-v4 to split-v7, split-v9 and split-v10 keep split-v3's placement rules, so their checks
+# are read the same way.
 SPLIT_V3_RULES_CHECKS = (
     SPLIT_V3_CHECKS,
     "split_v4_checks",
     "split_v5_checks",
     "split_v6_checks",
     "split_v7_checks",
+    "split_v9_checks",
+    "split_v10_checks",
 )
 # Read when the release has them, so a split-v3 split places rows as make_split did.
 SPLIT_V3_COLUMNS = ("experiment", "feature_version", "protocol_sha256")
@@ -148,7 +152,8 @@ class SliceError(RuntimeError):
 class Assignment:
     """Where a split file put each row: by its group (the split's group key), unless its run
     was excluded. A split-v3 file also names the training experiments it sent to validation,
-    the feature definitions it left out and the held-out protocol hashes."""
+    the feature definitions it left out and the held-out protocol hashes; a split-v10 file also
+    names the retired task groups it left out."""
 
     groups: dict[str, str]
     excluded_runs: frozenset[str]
@@ -156,6 +161,7 @@ class Assignment:
     validation_experiments: frozenset[str] = frozenset()
     left_out_feature_versions: frozenset[str] = frozenset()
     held_out_protocol_sha256: frozenset[str] = frozenset()
+    retired_groups: frozenset[str] = frozenset()
 
     def split_of(self, row: dict[str, object]) -> str:
         if row["run_id"] in self.excluded_runs:
@@ -167,7 +173,10 @@ class Assignment:
             self.left_out_feature_versions
         ):
             return EXCLUDED
-        split = self.groups.get(str(row[self.group_key]), UNASSIGNED)
+        group = str(row[self.group_key])
+        if group in self.retired_groups:
+            return EXCLUDED
+        split = self.groups.get(group, UNASSIGNED)
         if split == "train" and row.get("experiment") in self.validation_experiments:
             return "validation"
         return split
@@ -223,23 +232,28 @@ def load_assignment(split: Path, release: Path) -> Assignment:
 
 
 def v3_rules_checks(document: dict) -> object:
-    """The split-v3 to split-v7 checks of a split document; None for earlier methods."""
+    """The split-v3 to split-v7, split-v9 or split-v10 checks of a split document; None for
+    earlier methods."""
     present = [key for key in SPLIT_V3_RULES_CHECKS if key in document]
     if len(present) > 1:
         raise ValueError(f"split file has more than one of {present}")
     return document[present[0]] if present else None
 
 
-def split_v3_placement(checks: object) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
-    """Validation experiments, left-out feature definitions and held-out hashes (split-v3+)."""
+def split_v3_placement(
+    checks: object,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
+    """Validation experiments, left-out feature definitions and held-out hashes (split-v3+),
+    and retired task groups (split-v10+; none in an earlier file)."""
     if checks is None:
-        return frozenset(), frozenset(), frozenset()
+        return frozenset(), frozenset(), frozenset(), frozenset()
     if not isinstance(checks, dict):
         raise TypeError(f"{' or '.join(SPLIT_V3_RULES_CHECKS)} must be an object")
     return (
         frozenset(map(str, checks["validation_experiments"])),
         frozenset(map(str, checks["excluded_feature_versions"])),
         frozenset(map(str, checks["held_out_evaluation"]["protocol_sha256"])),
+        frozenset(map(str, checks.get(RETIRED_KEY, {}))),
     )
 
 

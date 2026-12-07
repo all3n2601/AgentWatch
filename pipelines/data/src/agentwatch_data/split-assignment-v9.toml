@@ -1,0 +1,31 @@
+# Frozen split-v9 assignment (eval-contract-v9). A change to this file requires a new split
+# version and a new test split. It is split-v7 (ADR 0022) with only feature_versions changed: it
+# splits step-features-v5 rows (steps-v1.7) instead of step-features-v3 rows; see
+# docs/adr/0025-step-features-v5-live-step-timings.md. split-v8 is the name of an unmerged change.
+# Decided on 2026-12-06, before any model was trained or scored on step-features-v5 rows.
+version = "split-v9"
+
+# Only rows of these feature definitions are split.
+feature_versions = ["step-features-v5"]
+
+# A row using one of these methods must be on a declared test task; on any other task the split
+# is refused. Unchanged from split-v7.
+held_out_injection_methods = ["worker_queue_blocker", "prefill-flood-openai-chat-v1"]
+
+# Unchanged from split-v7: the same five test task groups.
+test_task_groups = [
+  "fix-window-count",
+  "fix-median-even",
+  "fix-config-precedence",
+  "fix-duration-hours",
+  "fix-page-offset",
+]
+
+# The A06 natural-overload sweeps stay held out of every split, unchanged from split-v7.
+[held_out_protocol]
+version = "natural-overload-sweep-v1"
+sha256 = [
+  "22e26dc7536fe5e88e3d9ea9f01445a754788ce587b1626d6a4eb055ec4524b9",
+  "1608deee2a3bcb5245b07d73e13e73dcd1e82702ef14aa683ecd94144e0f18cd",
+  "a16b2a1469fbccb94b715ab9718b482b3539776d994efa7e1c4fb4964ddad25e",
+]

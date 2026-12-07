@@ -16,7 +16,10 @@ from agentwatch_worker.ollama import CHAT_TIMEOUT_SECONDS
 # before the run closes, so each step has a reading at or after its finish.
 # v6 (ADR 0022): with a cgroup reader configured, the model server container's cgroup CPU PSI
 # totals are read just before and just after every model call (`model_call_metrics`).
-RUNNER_VERSION = "agent-runner-v6"
+# v8 (ADR 0024): each executed model call, test run and retrieval call's terminal step event
+# carries its timings (`model_call_timing`, `test_run_timing`, `retrieval_timing`), which were
+# only in the run evidence before. v7 is taken by the unmerged step-task CPU wait (ADR 0023).
+RUNNER_VERSION = "agent-runner-v8"
 MODEL_BACKENDS = ("ollama", "vllm")
 # Model calls stream so the runner observes the first output. Recorded so that a different
 # transport, if one is added, never shares a digest with streamed runs.

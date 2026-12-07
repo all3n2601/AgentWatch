@@ -1,6 +1,7 @@
 """The instrumentation-overhead and attribution-latency gates on synthetic evidence files."""
 
 import json
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
@@ -171,6 +172,96 @@ def test_the_committed_declaration_accepts_protocol_v6s_three_measurements(contr
     given = overhead_gate(contract, selection, v7_files)
     assert given["outcome"] == "not_evaluated"
     assert given["undeclared_files"] == sorted(path.name for path in v7_files)
+
+
+V11_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-06-protocol-v8"
+# overhead-evidence-v11, beside the live overhead-evidence-v10, for eval-contract-v9 (ADR 0025).
+V11_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v11.toml"
+V9_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v9.toml"
+# The SHA-256 of each protocol v8 verdict file overhead-evidence-v11 accepts.
+V11_ACCEPTED = {
+    "per-step-overhead-verdict.json": (
+        "agent-overhead-v3",
+        "bb4216f904bfceb1fdf7f1f2f8b3d64ffbd02fd57704880be3d1aa413e57692c",
+    ),
+    "ollama-v7-overhead-verdict.json": (
+        "resource-sampling-overhead-v7",
+        "6ab902680d15672dd2421c37c199275bdbbaed0199790738f570766486435dbb",
+    ),
+    "vllm-v8-overhead-verdict.json": (
+        "resource-sampling-overhead-v8",
+        "77743b7cc6774bc6e2810d611c38aa40c5ecd8b84087550ed32d50c71c37bd2b",
+    ),
+}
+
+
+def test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_contract_v9(
+    contract,
+):
+    """overhead-evidence-v11 accepts the protocol v8 verdicts (agent-runner-v8's step timings)
+    for eval-contract-v9 only; the protocol v6 verdicts accepted for eval-contract-v7 do not
+    count under it, and it does not count under the live contract."""
+    v9_contract = load_contract(V9_CONTRACT)
+    selection = load_overhead_selection(V11_DECLARATION)
+    assert selection.version == "overhead-evidence-v11"
+    assert selection.evaluation_contract == v9_contract.version == "eval-contract-v9"
+    assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v8"
+    required = [(need.protocol, need.host_label) for need in selection.required]
+    assert required == [
+        ("agent-overhead-v3", LAPTOP),
+        ("resource-sampling-overhead-v7", LAPTOP),
+        ("resource-sampling-overhead-v8", LAPTOP),
+    ]
+    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
+    # Declared but not given: nothing is counted.
+    gate = overhead_gate(v9_contract, selection, [])
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
+    # The committed protocol v8 verdict files are the accepted ones, and together they pass.
+    files = [V11_VERDICTS / name for name in V11_ACCEPTED]
+    assert {path.name: sha256_of(path) for path in files} == {
+        name: sha for name, (_, sha) in V11_ACCEPTED.items()
+    }
+    assert {(entry.protocol, entry.sha256) for entry in selection.accepted} == set(
+        V11_ACCEPTED.values()
+    )
+    passed = overhead_gate(v9_contract, selection, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    # The protocol v6 verdicts, accepted for eval-contract-v7, are given but not counted.
+    v10_files = [V10_VERDICTS / name for name in V10_ACCEPTED]
+    given = overhead_gate(v9_contract, selection, v10_files)
+    assert given["outcome"] == "not_evaluated"
+    assert given["undeclared_files"] == sorted(path.name for path in v10_files)
+    # Under the live contract this declaration is not the one that counts.
+    assert overhead_gate(contract, selection, files)["outcome"] == "not_evaluated"
+
+
+# overhead-evidence-v12, for eval-contract-v10 (split-v10, ADR 0026): v11's verdicts unchanged.
+V12_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v12.toml"
+V10_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
+
+
+def test_the_v12_declaration_is_v11_for_eval_contract_v10(contract):
+    """eval-contract-v10 changes only eval-contract-v9's split, so overhead-evidence-v12 accepts
+    the same protocol v8 verdicts for it; neither declaration counts under the other contract."""
+    v9_contract, v10_contract = load_contract(V9_CONTRACT), load_contract(V10_CONTRACT)
+    v11, v12 = load_overhead_selection(V11_DECLARATION), load_overhead_selection(V12_DECLARATION)
+    assert v12.version == "overhead-evidence-v12"
+    assert v12.evaluation_contract == v10_contract.version == "eval-contract-v10"
+    assert v12.acceptance_protocol == v11.acceptance_protocol
+    assert v12.required == v11.required and v12.accepted == v11.accepted
+    parsed_v11 = tomllib.loads(V11_DECLARATION.read_text(encoding="utf-8"))
+    parsed_v12 = tomllib.loads(V12_DECLARATION.read_text(encoding="utf-8"))
+    for key in ("version", "evaluation_contract"):
+        del parsed_v11[key], parsed_v12[key]
+    assert parsed_v12 == parsed_v11
+    files = [V11_VERDICTS / name for name in V11_ACCEPTED]
+    passed = overhead_gate(v10_contract, v12, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    assert overhead_gate(v10_contract, v11, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(v9_contract, v12, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(contract, v12, files)["outcome"] == "not_evaluated"
 
 
 def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():

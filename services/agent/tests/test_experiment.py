@@ -653,7 +653,7 @@ def test_a_prefill_flood_replaces_the_competing_injector_on_vllm(mean_task, plan
         clock,
         90.0,
         settings=settings,
-        plan=replace(plan, task_id="fix-median-even-r1"),
+        plan=replace(plan, task_id="fix-title-sort-r1"),
         task=mean_task,
         model_url=VLLM_URL,
         model_backend="vllm",
@@ -711,7 +711,7 @@ def test_the_competing_protocol_is_unchanged_and_prefill_is_recorded():
 
 def test_experiment_cli_refuses_a_prefill_flood_on_ollama(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("AGENTWATCH_MODEL_BACKEND", raising=False)
-    base = ["experiment", "--task", "fix-median-even", "--output-dir", str(tmp_path)]
+    base = ["experiment", "--task", "fix-title-sort", "--output-dir", str(tmp_path)]
     assert cli.main([*base, "--inference-method", "prefill-flood"]) == 2
     assert "needs the vllm model backend" in capsys.readouterr().err
     with pytest.raises(SystemExit) as exit_info:
@@ -723,23 +723,34 @@ def test_experiment_cli_refuses_a_prefill_flood_on_ollama(tmp_path, capsys, monk
 REPOSITORY = Path(__file__).resolve().parents[3]
 
 
-def live_test_task_groups() -> list[str]:
-    """The test task groups of the assignment the live evaluation contract selects."""
-    contract_path = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
-    contract = tomllib.loads(contract_path.read_text(encoding="utf-8"))
-    assignment = (contract_path.parent / contract["splits"]["assignment"]).resolve()
+# The contract whose split new runs are recorded for (split-v10, ADR 0026).
+RECORDING_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
+
+
+def recording_test_task_groups() -> list[str]:
+    """The test task groups of the assignment the recording contract selects."""
+    contract = tomllib.loads(RECORDING_CONTRACT.read_text(encoding="utf-8"))
+    assignment = (RECORDING_CONTRACT.parent / contract["splits"]["assignment"]).resolve()
     return tomllib.loads(assignment.read_text(encoding="utf-8"))["test_task_groups"]
 
 
-def test_the_prefill_task_groups_are_the_live_split_test_task_groups():
-    assert list(PREFILL_TEST_TASK_GROUPS) == live_test_task_groups()
+def test_the_prefill_task_groups_are_the_split_v10_test_task_groups():
+    assert list(PREFILL_TEST_TASK_GROUPS) == recording_test_task_groups()
 
 
 @pytest.mark.parametrize(
-    "task_id", ["fix-median-even-r1", "fix-window-count-r2", "fix-config-precedence-r1"]
+    "task_id", ["fix-festival-days-r1", "fix-title-sort-r2", "fix-timeout-units-r1"]
 )
 def test_a_prefill_flood_is_allowed_on_a_declared_test_task(task_id):
     ExperimentSettings(cpu_workers=1, inference_method="prefill-flood").require_task(task_id)
+
+
+@pytest.mark.parametrize("task_id", ["fix-median-even-r1", "fix-page-offset-r1"])
+def test_a_prefill_flood_is_refused_on_a_retired_test_task(task_id):
+    # split-v10 leaves a retired group's rows out of every split, so a flood there adds nothing.
+    settings = ExperimentSettings(cpu_workers=1, inference_method="prefill-flood")
+    with pytest.raises(ValueError, match="test task groups .* not 'fix-"):
+        settings.require_task(task_id)
 
 
 def test_a_prefill_flood_is_refused_on_a_training_task(mean_task, plan):

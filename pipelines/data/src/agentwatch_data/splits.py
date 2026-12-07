@@ -63,6 +63,7 @@ from agentwatch_data.labels import NO_INJECTION
 from agentwatch_data.schema import RESOURCE_CLASSES, SOURCES, Role, columns_from, feature_columns
 from agentwatch_data.split_assignment import (
     MIXED,
+    RETIRED_KEY,
     Assignment,
     AssignmentError,
     load_assignment,
@@ -77,12 +78,25 @@ from agentwatch_data.split_assignment import VERSION_V4 as SPLIT_V4
 from agentwatch_data.split_assignment import VERSION_V5 as SPLIT_V5
 from agentwatch_data.split_assignment import VERSION_V6 as SPLIT_V6
 from agentwatch_data.split_assignment import VERSION_V7 as SPLIT_V7
+from agentwatch_data.split_assignment import VERSION_V9 as SPLIT_V9
+from agentwatch_data.split_assignment import VERSION_V10 as SPLIT_V10
 from agentwatch_data.split_positions import HASH_METHOD, SPLITS, assign
 
 SPLIT_METHOD = HASH_METHOD  # split-v1: groups are assigned by their hash position alone
-# split-v2 to split-v7 partition by a frozen assignment file instead of hashing alone
-# (split_assignment); split-v4 to split-v7 keep split-v3's rules with other assignment files.
-METHODS = (SPLIT_METHOD, SPLIT_V2, SPLIT_V3, SPLIT_V4, SPLIT_V5, SPLIT_V6, SPLIT_V7)
+# split-v2 to split-v7, split-v9 and split-v10 partition by a frozen assignment file instead of
+# hashing alone (split_assignment); split-v4 to split-v7, split-v9 and split-v10 keep split-v3's
+# rules with other assignment files (split-v10 also retires task groups).
+METHODS = (
+    SPLIT_METHOD,
+    SPLIT_V2,
+    SPLIT_V3,
+    SPLIT_V4,
+    SPLIT_V5,
+    SPLIT_V6,
+    SPLIT_V7,
+    SPLIT_V9,
+    SPLIT_V10,
+)
 PARTITIONS = {
     SPLIT_V2: partition_v2,
     SPLIT_V3: partition_v3,
@@ -90,6 +104,8 @@ PARTITIONS = {
     SPLIT_V5: partition_v3,
     SPLIT_V6: partition_v3,
     SPLIT_V7: partition_v3,
+    SPLIT_V9: partition_v3,
+    SPLIT_V10: partition_v3,
 }
 NO_RESOURCE = RESOURCE_CLASSES[0]  # "none": the class of a step no resource slowed
 # Replay roles the design-encoding report contrasts: injected load against its clean control.
@@ -946,6 +962,12 @@ def assignment_lines(split: dict) -> list[str]:
             + (", ".join(f"{name} {n['rows']} rows" for name, n in left_out.items()) or "none"),
             f"held-out evaluation set: {checks['held_out_evaluation']['rows']} rows",
         ]
+    if checks is not None and RETIRED_KEY in checks:
+        retired = checks[RETIRED_KEY]
+        lines.append(
+            "left out (retired test task groups): "
+            + (", ".join(f"{name} {n['rows']} rows" for name, n in retired.items()) or "none")
+        )
     return lines
 
 

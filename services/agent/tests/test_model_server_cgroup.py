@@ -623,7 +623,7 @@ def test_the_configuration_declares_the_model_call_metrics(mean_task, server, tm
     runner, outcome = run_with_reader(mean_task, server, tmp_path)
     configuration = evidence_of(outcome)["configuration"]
     assert configuration["model_call_metrics"] == list(MODEL_CALL_METRIC_NAMES)
-    assert configuration["runner_version"] == "agent-runner-v6"
+    assert configuration["runner_version"] == "agent-runner-v8"
     plain = AgentRunner(
         task=mean_task, model=PublishedModel(SOLVE_MEAN), transport=server, output_dir=tmp_path
     )

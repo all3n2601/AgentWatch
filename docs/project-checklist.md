@@ -1212,6 +1212,22 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
   recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
   vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
+  2026-12-06 (local, `feature/cpu-contention-live-timings`): five more tasks, revision 1, as new
+  task groups for a fresh test split: `fix-festival-days` (inclusive date range missing its last
+  day), `fix-title-sort` (titles sorted case-sensitively instead of ignoring case),
+  `fix-basket-default` (a caller's empty basket replaced because the check is falsy, not
+  `is None`), `fix-phone-digits` (dots, spaces and brackets kept, fixed in the format file) and
+  `fix-timeout-units` (milliseconds multiplied by 1000 instead of divided). Fixture tests fail
+  unpatched and pass only with the documented patch, and searching each task's title ranks its
+  contract document first (`services/agent/tests/test_tasks.py`). Open: no model has run them,
+  so solvability on `qwen3:1.7b` is not measured, and their split assignment is not declared.
+  2026-12-06 (later, same branch): declared as `split-v10`'s five test task groups before any of
+  them was recorded ([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)); solvability is still
+  not measured.
+  2026-12-06 (later): `fix-title-sort` failed its first solvability pilot (0 of 5: the model
+  always applied the Z-to-A decoy); its decoy became a length sort (`2adde87`) before any
+  recording, after which the pilot passed 5 of 5. Recorded solvability: 5 of 5 for every task on
+  GPU Ollama (`replay-batch-20261206`) and 3 of 3 on vLLM (`prefill-batch-20261206`).
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -3671,6 +3687,286 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
 
+### Overhead protocol v8 for agent-runner-v8's step timings — declared 2026-12-06
+
+- [x] Implemented 2026-12-06 (local branch `feature/overhead-protocol-runner-v8`, on
+  `feature/live-step-timings`): `overhead --step-timings` (`agent-overhead-v3`) ends each
+  instrumented step as agent-runner-v8 ends a `run_tests` step (finish tick first, then the test
+  run's CPU time and `test_run_timing` on the terminal event) and times it from just before the
+  step's start to just after its terminal event; `sampling-overhead --model-server-cgroup-reader
+  --step-timings` (`resource-sampling-overhead-v7`, `-v8` with service probes) streams every
+  request on a request thread and runs each sampled request as a model call step whose terminal
+  event carries `model_call_timing`. Both report `step_timings` counts
+  (`agentwatch_agent.step_timing_counts`). `overhead_verdict` accepts
+  `instrumentation-overhead-acceptance-v8` and the three measurement protocols. Tests:
+  `test_overhead.py`, `test_sampling_overhead.py`, `test_step_timing_counts.py`, `test_cli.py`,
+  `pipelines/data/tests/test_overhead_verdict.py`.
+- [x] Declared 2026-12-06, before any measurement:
+  [`instrumentation-overhead-acceptance-v8`](instrumentation-overhead-protocol-v8.md) (v6's rules,
+  budget and thresholds; attempt count from zero; per-attempt evidence of the timing objects).
+  A proposal until the owner and the promotion-check owner approve it.
+- [x] Measured 2026-12-06 on `rtx5070-laptop-wsl2`, attempt 2 of each accepted under
+  `opt-contract-v2`: `agent-overhead-v3` +1.17%, `resource-sampling-overhead-v7` (Ollama)
+  +1.71%, `resource-sampling-overhead-v8` (vLLM) +1.65%; attempts 1 kept
+  ([record and verdicts](instrumentation-overhead/2026-12-06-protocol-v8/README.md)). Declared
+  for `eval-contract-v9` as `overhead-evidence-v11` (`c486188`,
+  `test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_contract_v9`).
+- [ ] Open: owner and promotion-check owner approval of the protocol, the measurements and
+  `overhead-evidence-v11`; a protocol for a runner that takes both agent-runner-v7's step-task
+  readings and these timings; CI.
+
+### Live step timings on terminal step events (agent-runner-v8, ADR 0024) — 2026-12-06
+
+Local branch `feature/live-step-timings` (not pushed). A train-only study of readings the runner
+records but only wrote to `agent-evidence.json` found per-call model-server timings, test
+subprocess timings and retrieval service timings were the strongest unused `cpu_sandbox`
+evidence; live ingestion could not see them.
+
+- [x] `live-contracts-v1` gains three optional, strict StepEvent objects, allowed only on an
+  executed step's terminal event of the matching type: `model_call_timing` (Ollama token counts
+  and durations in seconds, the two derived differences, the runner's request wall time, the
+  request tick inside the step's execution, time to first output and to the last chunk),
+  `test_run_timing` (test subprocess wall time, unittest's own elapsed time) and
+  `retrieval_timing` (search wall and thread CPU time). Unreported values are null, never 0.
+  Absent fields are omitted from dumps, so older events serialize exactly as before. Updated
+  together: `agentwatch_sdk.live`, `api/openapi/live.json`, `@agentwatch/sdk` `live.ts`, the web
+  read schema (`apps/web/lib/live-api-schema.ts`, optional fields), `docs/live-ingestion.md`,
+  `docs/shared-event-contracts.md` and `services/agent/README.md`.
+- [x] Worker: payloads are JSONB and idempotency compares whole payloads, so no migration was
+  needed. Tests (`services/worker/tests/test_live_step_timings.py`, PostgreSQL): stored and
+  returned timings; an exact retry adds nothing; another timing (or none) under the same
+  `event_id` is `409`; a misplaced timing is `422` and rolls back the whole batch; a terminal
+  event stored as an older worker wrote it (no keys) reads back unchanged and its exact retry is
+  still idempotent.
+- [x] `agentwatch_sdk.evidence_timings` builds the objects from the runner's evidence records,
+  using only what the runner knows when the step ends (no vLLM trace-joined breakdown;
+  malformed values null). `agent-runner-v8` computes a model call's request timing before its
+  terminal event and sends each timing; `services/agent/tests/test_runner.py` asserts every
+  terminal event's timing equals the mapping applied to the evidence the run wrote, and that a
+  failed call carries only the runner's own values. v7 is reserved by the unmerged
+  `feature/per-step-cpu-wait` (ADR 0023); merge order per-step-cpu-wait, then this branch.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_live_timings`: 5,382 passed, 3 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks
+  whose DVC data is not in the copy). Two failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`;
+  both fail the same way on unmodified `origin/main`); the third was a wrong case in the new
+  test file, fixed, and the file then passed 44 of 44. Windows: `pnpm lint`, `pnpm typecheck`
+  and `pnpm build` clean; `pnpm test` 753 of 756 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, also failing on `origin/main`).
+- [x] Review fixes, 2026-12-06: a model request the run stopped waiting for (run limit) sends
+  null `client_wall_seconds` and `time_to_last_chunk_seconds` (lower bounds, not the
+  request's); a derived difference within the Ollama request timing's 1 µs tolerance below zero
+  is 0, not null; a `run_tests` call cut short by the run limit carries its `test_run_timing`
+  and records its evidence; each step's finish tick is taken before its timing is built, so the
+  timing work stays outside the step's execution; vLLM usage stays out of the token keys (its
+  prompt count is the whole prompt) and the docs now say so. Tests: `test_runner.py`,
+  `test_steps.py`, `test_live_step_timings.py`. Checks: `uv run ruff check .` and
+  `ruff format --check` clean; in WSL with `agentwatch_test_live_timings`, `services/agent/tests`
+  plus the worker's live timing, contract, API and Ollama tests: 1,754 passed, 1 failed (the
+  non-git-copy `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, also failing on
+  `origin/main`). `api/openapi/live.json` regenerated (description only); TypeScript unchanged.
+- [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
+  protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
+  go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
+
+### step-features-v5 from live step timings, steps-v1.7 and split-v9 (ADR 0025) — 2026-12-06
+
+Local branch `feature/step-features-live-timings` (not pushed), on top of
+`feature/live-step-timings` (ADR 0024). Merge order: `feature/per-step-cpu-wait`, then
+`feature/live-step-timings`, then this branch.
+
+- [x] `agentwatch_features.live_v5`: `step-features-v3` unchanged plus the 37 `ALL_noC` inputs of
+  the 2026-12-06 study (model server 11, GPU 5, previous-step gap 1, test and retrieval
+  sub-timings 8, host PSI 5, within-run ratios 7), null never zero for missing operands, zero
+  denominators, inapplicable step types and zero medians; no v5 value, context wait or history
+  for unexecuted and `other` steps; per-clock histories; bounded lineage (`context_sample_ids`,
+  `history_step_count`, `history_sha256`); live waits (`open_bracket_step_ids`, the host PSI
+  total stream strictly past the window); only wanted rows extended in a live pass. No input
+  excluded. Tests: `packages/features/tests/test_live_features_v5.py`.
+- [x] Serving: `MODEL_INPUTS_V5` (57) in `INPUTS_BY_FEATURE_VERSION`; a 57-input pair loads and
+  is served with v5 rows, 18- and 20-input pairs unchanged; the worker reads the whole run's step
+  events for v5 and audits the new lineage (`test_inputs.py`, `test_served_model_load.py`,
+  `test_live_feature_join.py`, `test_attribution_store.py`, `test_attribution_record.py`). The
+  web attribution view reads v5 records and refuses a v5 value or lineage on an unexecuted or
+  `other` step (`attribution-view.test.ts`). The close audit flags a row whose history changed
+  (an earlier submission ingested late, which agent-runner never sends; `test_attribution_store.py`).
+  Held-out scoring joins rows of the scored pair's feature version (`test_held_out_rows.py`).
+- [x] Dataset `steps-v1.7` (37 appended nullable FEATURE columns) with step timings backfilled
+  from `agent-evidence.json` by the runner's own mapping (`agentwatch_data.timing_backfill`),
+  labelled in each manifest's `step_timings`; decided by `configuration.runner_version`
+  (agent-runner-v8 or later used as recorded, never overwritten; contradicting timings
+  rejected); a refused backfilled step is left out of the history (`test_replay_rows.py`,
+  `test_dataset_schema.py`). Opt-in: the defaults stay `steps-v1.5`, `step-features-v3` and
+  `eval-contract-v7` (`make dataset DATASET_SCHEMA=steps-v1.7`; a test asserts the defaults
+  belong together, `pipelines/model/tests/test_features.py`). `tests/contract/test_step_timing_features.py`
+  shows backfilled and carried timings give the same v5 rows, and the worker computes the same
+  rows and model inputs as the dataset builder.
+- [x] `split-v9` (`split-assignment-v9.toml`) and `eval-contract-v9` (proposed; thresholds of
+  `eval-contract-v7`, which stays live) (`test_split_v9.py`, `test_dataset_splits.py`).
+- [x] Local release `steps-v1.7+66d9c40a59b0` (94,990 rows, 1,537 rejections, TFDV gate passed;
+  `steps-v1.7.pbtxt` frozen from it) and `split-v9+08abb3e976ce`, verified programmatically to
+  place exactly `split-v7+8f30a508bba3`'s groups, validation experiments, excluded runs, counts
+  and train/validation rows (test by groups and counts only). Neither is versioned with DVC.
+- [x] Exploratory training (`train_candidates --explore`, `training-v3+71c4dd58`, validation
+  only): classifier iteration 68; on the identical 14,187 validation rows, against the `split-v7`
+  champion: macro F1 0.926 (0.911), `cpu_sandbox` AP 0.885 (0.824), argmax `cpu_sandbox` R/P
+  0.829/0.801 (0.799/0.727), recall at precision ≥ 0.70 (validation oracle) 0.906 (0.848). Full
+  table and deviations from the study in ADR 0025.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_features_timings`: 5,521 passed, 2 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks whose
+  DVC data is not in the copy); both failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`,
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`).
+  `pipelines/validation/tests` 86 passed (TFDV 1.21.0); `pipelines/orchestration/tests` 95
+  passed. Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 756 of 759
+  (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Review fixes, 2026-12-06 (ADR 0025, "Review fixes and value check"): defaults restored
+  and v1.7/v5/v9 opt-in; held-out rows by the pair's feature version; strict host PSI total
+  wait; per-clock history and bounded lineage; no v5 value or wait for unexecuted and `other`
+  steps; only wanted rows extended (bisect peak stall, set of used readings); refused
+  backfilled steps out of the history; backfill decided by `runner_version`; the web view
+  refuses v5 values on unexecuted or `other` steps. Value check: `steps-v1.7` rebuilt from the
+  same evidence with the changed code is the same `steps-v1.7+66d9c40a59b0` (same
+  `rows_sha256`, 1,537 rejections); all 94,990 rows, 64,025 of them train and validation,
+  equal NaN-aware in every column, so the release, split, candidate and validation table were
+  not rebuilt. Checks: `uv run ruff check .` clean, `ruff format --check` on the 41 changed
+  Python files clean; full `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,552
+  passed, 2 failed, 32 skipped (the same two environment-only failures and the same skips as
+  above); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 758 of 761 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Merged `feature/live-step-timings` at `ccb5593` (abandoned requests, in-tolerance derived
+  differences, run-limit test runs, earlier finish ticks), 2026-12-06. The recorded evidence has
+  no abandoned request and no negative derived difference, so the rebuilt release is again
+  `steps-v1.7+66d9c40a59b0` (same `rows_sha256`, 0 of 94,990 rows changed; TFDV gate passed),
+  `split-v9+08abb3e976ce` re-verified against `split-v7+8f30a508bba3`, and a retrain with
+  `train_candidates --explore` into a new directory chose iteration 68 with byte-identical model
+  files and predictions; the validation table is unchanged (ADR 0025). Checks after the merge:
+  `uv run ruff check .` clean, `ruff format --check` on the 48 changed Python files clean; full
+  `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,558 passed, 2 failed (the same
+  two environment-only failures), 32 skipped (28 Docker isolation, 4 held-out DVC data not
+  pulled); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  No TypeScript or web file changed in the merge.
+- [x] Combined branch `feature/cpu-contention-live-timings` (this branch merged with
+  `feature/overhead-protocol-runner-v8`, `3f6e924`, `f94b85f`), 2026-12-06: full `uv run pytest`
+  (WSL): 5,584 passed, 2 failed (the same two environment-only failures), 32 skipped; `pnpm
+  test` failed only the 3 Windows-only `sdk-snippets` and `sdk-wheel` tests.
+- [x] Test evaluation, 2026-12-06, the one Benoy authorised, at `c486188` after the evidence
+  declarations (`overhead-evidence-v11`, the
+  [latency declaration](attribution-latency/step-features-v5-pair-declaration.md), the
+  [real-run check](real-run-checks/2026-12-06-step-features-v5/declaration.md)): macro F1 0.922
+  (rules 0.210, `split-v7` pair 0.913), calibrated 0.920, MAE 0.0647, ECE 0.0023, abstention
+  0.33%, bias check pass; `inference` recall 0.924 against the `split-v7` pair's 0.978. Ledger
+  `test-split-uses-v3`; `split-v9` is development evidence
+  ([record](model-evaluation/2026-12-06-step-features-v5/README.md)).
+- [x] Real-pair latency, 2026-12-06 (identity `f3f65c8`): client p95 2.69 s over 203 steps,
+  none never visible, `ready_not_promoted` throughout; one host deviation (Windows Settings app
+  open, idle) reported ([record](attribution-latency/2026-12-06-step-features-v5-pair/README.md)).
+  The final calibration with both evidence files passes all eleven `eval-contract-v9` gates
+  (`blocks_promotion: false`, test predictions byte-identical).
+- [x] Real-run check, 2026-12-06: **FAIL**. Live v5 rows, inputs and pair scoring 100% (a);
+  clean steps predicted `cpu_sandbox` 0.0% (b, pass); 16-worker model-call and test steps
+  predicted `cpu_sandbox` 86.0% against the `split-v7` pair's 90.1% on the same 659 steps (c,
+  fail). Live latency median 0.28 s, timing coverage 100%, 0 rejected records
+  ([record](real-run-checks/2026-12-06-step-features-v5/README.md)). The pair was therefore not
+  registered, no `champion` change and no DVC push.
+- [x] Post-hoc label-rule scoring of that check (`b4ee6e8`): 48 of the 51 16-worker model calls
+  the v5 pair called `none` were not slowed under the label rule. A second real-run check,
+  declared afterwards and disclosed as chosen after the first result (`a9a25ef`), scored both
+  pairs against the label rule on fresh same-session baselines: **PASS** (`344789c`), v5
+  `cpu_sandbox` recall / precision / F1 0.880 / 0.603 / 0.715 against the `split-v7` pair's
+  0.852 / 0.595 / 0.701, clean false alarms 0%
+  ([record](real-run-checks/2026-12-06-step-features-v5-label-rule/README.md)). The first
+  check's FAIL stands as recorded.
+- [x] A test split of new test tasks: `split-v10`, below.
+- [ ] Open: owner acceptance of `eval-contract-v9`.
+
+### split-v10: five fresh test tasks, split-v9's test groups retired (ADR 0026) — 2026-12-06
+
+Local branch `feature/cpu-contention-live-timings` (not pushed). Decided by Benoy on 2026-12-06,
+before any run of the five new tasks (commit `89cdf04`) was recorded.
+
+- [x] `split-assignment-v10.toml` (`split-v10`, identifier `0ef40b71`): `split-v9` with
+  `test_task_groups` = `fix-festival-days`, `fix-title-sort`, `fix-basket-default`,
+  `fix-phone-digits`, `fix-timeout-units`, and a new `retired_task_groups` key naming `split-v9`'s
+  five test task groups. Retired rows go to no split, held-out-method rows on them are left out
+  rather than refused, and `split_v10_checks.retired_task_groups` counts rows and runs per retired
+  group (slices count them as `excluded`). A retired group may not be a test group; only
+  `split-v10` accepts the key, so `split-v9` and earlier are unchanged.
+- [x] `eval-contract-v10` (`pipelines/model/evaluation-contract-v10.toml`, `proposed`,
+  identifier `09a7ae79`): `eval-contract-v9` with only `version` and the split changed; every
+  threshold unchanged. Kept beside the live `eval-contract-v7` (still the default) and the kept
+  `eval-contract-v9`; selected with `EVALUATION_CONTRACT`. `overhead-evidence-v12`
+  (`pipelines/model/overhead-evidence-v12.toml`) is `overhead-evidence-v11`'s three protocol v8
+  verdicts for `eval-contract-v10`.
+- [x] `PREFILL_TEST_TASK_GROUPS` is now the five new tasks, pinned to `split-assignment-v10.toml`
+  by `services/agent/tests/test_experiment.py`; a flood on a retired group is refused.
+- [x] Tests: `pipelines/data/tests/test_split_v10.py` (packaged assignment and contract, invalid
+  assignments, retired rows in no split and counted, train and validation exactly `split-v9`'s
+  without the new tasks and `split-v9`'s less their rows with them, test only the new tasks' rows,
+  held-out methods on retired, new-test and training groups, `split-v9` retiring nothing, slices);
+  `test_dataset_splits.py` (`split-v10` on a built `steps-v1.7` release: train and validation
+  rows equal `split-v9`'s, empty test, retired counts, CLI line); `test_evidence_gates.py`
+  (`overhead-evidence-v12`).
+- [x] Checks, 2026-12-06 (WSL Ubuntu): `uv run ruff check .` clean; `uv run pytest pipelines/data
+  pipelines/model services/agent/tests`: 3,636 passed, 11 skipped, 1 failed (the known
+  environment-only `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, `git check-attr` in
+  a worktree mounted from Windows).
+- [x] Recorded the five new tasks, 2026-12-06, each batch declared before it ran:
+  `replay-batch-20261206` (GPU Ollama, cgroup reader, 5 tasks × 12 conditions × 3 rounds = 180
+  experiments, all `completed`; its first attempt stopped at a preflight-selection bug and is kept
+  apart) and `prefill-batch-20261206` (vLLM prefill-flood, 20 experiments, all `completed`).
+- [x] Release `steps-v1.7+53429e1e159d` (111,256 rows; TFDV gate passed) from the DVC v6 store
+  plus the 200 experiments (1,134 entries; one store-wide replay identity check, 0 conflicts,
+  because `add_experiment` re-reads the whole store per add). `split-v10+1412566426e7`: train and
+  validation row-for-row `split-v9`'s (49,387 and 14,638), test 16,266 rows of the five new
+  tasks only; the contract's held-out method count and the class minimums are met.
+- [x] Held-out test evaluation, 2026-12-06, at `60de908`: the `step-features-v5` pair
+  (byte-identical model files to the `split-v9` pair), macro F1 0.919 (rules 0.212), nine of
+  nine quality gates pass, `cpu_sandbox` recall / precision / F1 0.871 / 0.780 / 0.823,
+  `test_split_uses.evidence` `held_out`; ledger `test-split-uses-v4`
+  ([record](model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Latency session under `eval-contract-v10` (identity `6bdceb1`): client p95 2.54 s over 203
+  steps, none never visible ([record](attribution-latency/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Final calibration at `9d211bd` with `overhead-evidence-v12` and that report: all eleven
+  gates pass, `blocks_promotion: false`, test predictions byte-identical. Registered with
+  `register-model` (`registry-v2+63b9fa9b`): version 1, `champion`, eligible, bias pass.
+- [x] DVC: `data/evidence.dvc` (38,080 files) and `data/datasets.dvc` (73 files) versioned and
+  pushed; every file of the previous versions is kept unchanged.
+- [ ] Open: owner and promotion-check owner acceptance of `eval-contract-v10`,
+  `overhead-evidence-v12` and the declarations; PR CI.
+- [ ] Open, separate task: `agentwatch_data.evidence.add_experiment` re-reads every stored
+  experiment for each add (about one minute per experiment on a 900-entry store).
+
+### Review fixes on PR #146 — 2026-12-07
+
+A code review of the PR found five defects, fixed here with regression tests, and two docstring
+claims, corrected. None changes a released row: the steps-v1.7 release rebuilt from the same
+1,134 evidence entries with these fixes is byte-identical (`steps-v1.7+53429e1e159d`,
+`steps.parquet` SHA-256 `b68334bd...`), so the split-v10 evaluation and the champion's evidence
+are unchanged.
+
+- [x] `timing_backfill`: only a `completed` or `failed` terminal event gets a backfilled timing,
+  as agent-runner-v8 sends none on a cancelled step; a model call's request tick is kept only
+  when its `stream_timing` names the step event's clock.
+- [x] `runner`: a model call whose reply metrics cannot be read as a request timing still
+  completes; the error is recorded as the call's `timing_error`.
+- [x] step-features-v5 context features: a GPU or host PSI reading more than one second older
+  than its feature's window is missing, never a stale value (`MAX_READING_AGE_NS`).
+- [x] `sampling_overhead` (v7, v8): a sampled request's step is cancelled when a sampler or the
+  cgroup read fails, so no step is left queued.
+- [x] Docstrings: a live v5 pass computes the v3 rows of the whole run (one pass over the longest
+  recorded run, 15 steps, takes under 10 ms); `overhead_verdict` does not check the step-timing
+  counts, which the operator checks as the protocol v8 record does.
+- [x] Checks (WSL Ubuntu): ruff check and format clean on the changed files; `pytest` of the
+  agent runner, sampling overhead and step-timing tests, `packages/features`, the step-timing
+  contract tests, the dataset split tests and `services/worker/tests`: 1,668 passed, 1 failed
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`: `built_from_commit` is `unknown` because
+  the worktree's git metadata is a Windows path in WSL; unrelated to these changes).
+- [ ] Not changed: one PR for the whole task, as the owner asked; the second real-run check's
+  criterion stays as recorded in its README.
 ### Platform-admin Overview — 2026-12-05
 
 Design: `docs/superpowers/specs/2026-12-05-admin-overview-design.md`. A new `/admin/overview` page,
