@@ -32,6 +32,8 @@ REFERENCE_FILE = "reference-stats.json"
 REFERENCE_VERSION = "reference-stats-v1"
 COMMAND_TIMEOUT_SECONDS = 300.0
 ERROR_TEXT_LIMIT = 500
+# Same bound as the worker response (smoke.MAX_BODY_BYTES; a test keeps the two equal).
+MAX_REFERENCE_BYTES = 1_000_000
 VERSION_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")  # a Cloud Run label value
 # gcloud prints `<status>: <message>` for an API error: matching that form, not any "not found"
 # text, keeps an unrelated error from reading as a missing package (same rule as the deploy driver).
@@ -192,10 +194,18 @@ def fetch_reference(
             _confirm_repository(run, repository, location, project, version)
             return None
         path = Path(directory) / REFERENCE_FILE
+        if path.is_symlink():
+            raise MonitorError(f"the {REFERENCE_FILE} for {version} is a symbolic link")
         if not path.is_file():
             raise MonitorError(f"registry version {version} has no {REFERENCE_FILE}")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_REFERENCE_BYTES + 1)
+        if len(raw) > MAX_REFERENCE_BYTES:
+            raise MonitorError(
+                f"the {REFERENCE_FILE} for {version} is larger than {MAX_REFERENCE_BYTES} bytes"
+            )
         try:
-            return _validated_reference(json.loads(path.read_text(encoding="utf-8")))
+            return _validated_reference(json.loads(raw.decode("utf-8")))
         except ValueError as error:  # includes the JSON and Unicode decode errors
             raise MonitorError(f"the reference for {version} is not valid JSON") from error
 

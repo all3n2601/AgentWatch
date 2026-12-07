@@ -345,7 +345,11 @@ def test_service_without_a_model_version_label_is_no_reference(tmp_path):
     verdict = read_verdict(output)
     assert verdict["status"] == "no_reference"
     assert verdict["model_version"] is None
+    assert "model-version" in verdict["reason"]
     assert gcloud.called("artifacts generic download") == []
+    # No model version to label a series with, and nothing was measured: no points, no "None".
+    assert json.loads((output / "metrics.json").read_text(encoding="utf-8")) == []
+    assert "None" not in (output / "metrics.json").read_text(encoding="utf-8")
 
 
 def test_insufficient_live_rows_are_reported_as_insufficient_data(tmp_path):
@@ -681,15 +685,46 @@ def test_metric_points_labels_and_values():
     ]
 
 
-def test_metric_points_omit_psi_max_without_features():
-    points = run.metric_points(current_verdict("insufficient_data", steps=3, features={}))
+def test_metric_points_omit_psi_max_when_a_decided_verdict_has_no_features():
+    points = run.metric_points(current_verdict("ok", steps=900, features={}))
 
     assert [p["metric"] for p in points] == [
         "agentwatch/drift/breached_features",
         "agentwatch/drift/rows",
     ]
-    assert points[0]["value"] == 0
-    assert points[1]["value"] == 3
+    assert [p["value"] for p in points] == [0, 900]
+
+
+def test_metric_points_for_no_reference_are_empty():
+    assert run.metric_points(current_verdict("no_reference", steps=0, features={})) == []
+
+
+def test_metric_points_for_insufficient_data_report_only_the_rows_read():
+    points = run.metric_points(current_verdict("insufficient_data", steps=3, features={}))
+
+    assert points == [
+        {
+            "metric": "agentwatch/drift/rows",
+            "value": 3,
+            "labels": {"lane": "production", "model_version": MODEL_VERSION},
+        }
+    ]
+
+
+@pytest.mark.parametrize("status", ["ok", "warn", "breach"])
+def test_metric_points_for_a_decided_verdict_carry_every_point(status):
+    document = verdict_with_features(status=status)
+
+    assert [p["metric"] for p in run.metric_points(document)] == [
+        "agentwatch/drift/psi_max",
+        "agentwatch/drift/breached_features",
+        "agentwatch/drift/rows",
+    ]
+
+
+@pytest.mark.parametrize("status", ["ok", "warn", "breach", "insufficient_data", "no_reference"])
+def test_metric_points_never_label_a_missing_model_version(status):
+    assert run.metric_points(verdict_with_features(status=status, model_version=None)) == []
 
 
 def test_slack_payload_names_the_lane_model_verdict_breaches_and_top_features():
@@ -889,3 +924,215 @@ def test_gcloud_runner_returns_stdout_and_raises_on_failure():
     assert run.gcloud_runner([sys.executable, "-c", "print('ok')"]).strip() == "ok"
     with pytest.raises(run.GcloudError, match="exit 3"):
         run.gcloud_runner([sys.executable, "-c", "import sys; sys.exit(3)"])
+
+
+# --- fix round 1: alerted_at, response shape, outputs and setup errors -------------------------
+
+
+def write_previous(tmp_path: Path, document: dict) -> Path:
+    path = tmp_path / "previous.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def carried_alerted_at(tmp_path: Path, alerted_at: object) -> object:
+    """Run an ok check after an ok previous with this `alerted_at`; nothing alerts."""
+    previous = write_previous(tmp_path, {**previous_verdict("ok"), "alerted_at": alerted_at})
+    _, output, _, _ = drive(tmp_path, None, None, "--previous", str(previous))
+    assert not (output / "slack.json").exists()
+    return read_verdict(output)["alerted_at"]
+
+
+def test_a_valid_alerted_at_is_carried_forward_as_utc(tmp_path):
+    assert carried_alerted_at(tmp_path, "2026-12-08T05:00:00-05:00") == "2026-12-08T10:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "alerted_at",
+    [
+        {"when": "2026-12-08T10:00:00+00:00"},
+        12345,
+        True,
+        ["2026-12-08T10:00:00+00:00"],
+        "x" * 1_000_000,
+        "yesterday",
+        "2026-12-08T10:00:00",  # naive
+        "2026-12-09T10:00:00+00:00",  # in the future
+    ],
+    ids=["dict", "number", "bool", "list", "megabyte", "garbage", "naive", "future"],
+)
+def test_an_unreadable_alerted_at_is_dropped_not_carried_forward(tmp_path, alerted_at):
+    assert carried_alerted_at(tmp_path, alerted_at) is None
+
+
+def test_an_alerted_at_in_the_future_is_unreadable_so_a_reminder_is_due():
+    future = previous_verdict("breach", alerted_at=NOW + timedelta(hours=1))
+
+    assert run.should_alert(future, current_verdict("breach"), now=NOW) == "reminder"
+
+
+def test_dry_run_does_not_record_an_alert_that_was_not_sent(tmp_path):
+    gcloud, post = breach_gcloud_and_post()
+    _, output, _, _ = drive(tmp_path, gcloud, post, "--dry-run")
+
+    assert read_verdict(output)["alerted_at"] is None
+
+
+def test_dry_run_keeps_the_previous_alerted_at(tmp_path):
+    alerted = NOW - timedelta(hours=25)
+    previous = write_previous(tmp_path, previous_verdict("breach", alerted_at=alerted))
+    gcloud, post = breach_gcloud_and_post()
+    _, output, _, _ = drive(tmp_path, gcloud, post, "--dry-run", "--previous", str(previous))
+
+    assert read_verdict(output)["alerted_at"] == alerted.isoformat()
+
+
+@pytest.mark.parametrize("features", [[], None, "x", {"latency_a": [1, 2]}, {"latency_a": {}}])
+def test_a_counts_response_with_the_wrong_shape_fails_the_run(tmp_path, features):
+    body = worker_response()
+    if features is None:
+        del body["features"]
+    else:
+        body["features"] = features
+    code, output, _, _ = drive(tmp_path, post=FakePost(body=body))
+
+    assert code == 1
+    assert "drift response" in (output / "summary.md").read_text(encoding="utf-8")
+    assert not (output / "drift-verdict.json").exists()
+
+
+@pytest.mark.parametrize("missing", ["steps", "runs"])
+def test_a_counts_response_without_steps_or_runs_fails_the_run(tmp_path, missing):
+    body = worker_response()
+    del body[missing]
+    code, output, _, _ = drive(tmp_path, post=FakePost(body=body))
+
+    assert code == 1
+    assert (output / "summary.md").is_file()
+
+
+def test_a_stale_slack_file_is_removed_when_no_alert_is_due(tmp_path):
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "slack.json").write_text('{"text": "old"}', encoding="utf-8")
+    _, output, _, _ = drive(tmp_path)
+
+    assert not (output / "slack.json").exists()
+
+
+def test_a_stale_slack_file_is_removed_on_a_dry_run(tmp_path):
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "slack.json").write_text('{"text": "old"}', encoding="utf-8")
+    gcloud, post = breach_gcloud_and_post()
+    _, output, _, _ = drive(tmp_path, gcloud, post, "--dry-run")
+
+    assert not (output / "slack.json").exists()
+
+
+def test_a_stale_slack_file_is_removed_when_the_run_fails(tmp_path):
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "slack.json").write_text('{"text": "old"}', encoding="utf-8")
+    code, output, _, _ = drive(tmp_path, post=FakePost(500, {}))
+
+    assert code == 1
+    assert not (output / "slack.json").exists()
+
+
+def test_the_reference_download_is_capped_in_size(tmp_path):
+    padding = " " * (run.MAX_BODY_BYTES + 1)
+    with pytest.raises(run.MonitorError, match="larger than"):
+        fetch(FakeGcloud(reference=json.dumps(reference_document()) + padding), tmp_path)
+
+
+def test_the_reference_cap_matches_the_worker_response_cap():
+    assert run._registry.MAX_REFERENCE_BYTES == run.MAX_BODY_BYTES
+
+
+def test_a_symlinked_reference_is_refused(tmp_path):
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(reference_document()), encoding="utf-8")
+
+    class SymlinkingGcloud(FakeGcloud):
+        def __call__(self, command):
+            if " ".join(command[1:4]) != "artifacts generic download":
+                return super().__call__(command)
+            self.commands.append(list(command))
+            flags = dict(part.split("=", 1) for part in command[4:])
+            destination = Path(flags["--destination"])
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / flags["--name"]).symlink_to(outside)
+            return ""
+
+    with pytest.raises(run.MonitorError, match="symbolic link"):
+        fetch(SymlinkingGcloud(), tmp_path)
+
+
+def test_an_unusable_thresholds_file_fails_with_a_summary_line(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "bad.toml"
+    bad.write_text('version = "drift-v9"\npsi_warn = "high"\n', encoding="utf-8")
+    monkeypatch.setattr(run, "THRESHOLDS_FILE", bad)
+    code, output, _, post = drive(tmp_path)
+    err = capsys.readouterr().err
+
+    assert code == 1
+    assert post.calls == []
+    assert "thresholds" in (output / "summary.md").read_text(encoding="utf-8")
+    assert err.count("\n") == 1 and "thresholds" in err
+    assert TOKEN not in err
+
+
+def test_a_missing_thresholds_file_fails_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "THRESHOLDS_FILE", tmp_path / "absent.toml")
+    code, output, _, _ = drive(tmp_path)
+
+    assert code == 1
+    assert "thresholds" in (output / "summary.md").read_text(encoding="utf-8")
+
+
+def test_an_unwritable_output_directory_exits_one_with_one_stderr_line(tmp_path, capsys):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, not a directory", encoding="utf-8")
+    code = run.main(
+        ["--lane", "production", "--output-dir", str(blocker / "out")],
+        ENV,
+        runner=FakeGcloud(),
+        post=FakePost(),
+        clock=lambda: NOW,
+        workdir=tmp_path,
+    )
+    err = capsys.readouterr().err
+
+    assert code == 1  # and the failure-path write did not raise over the original error
+    assert err.count("\n") == 1
+    assert "could not write" in err
+    assert TOKEN not in err
+
+
+def test_a_failure_summary_is_still_written_when_the_directory_is_writable(tmp_path):
+    code, output, _, _ = drive(tmp_path, post=FakePost(error=OSError("boom")))
+
+    assert code == 1
+    assert "drift check failed" in (output / "summary.md").read_text(encoding="utf-8")
+
+
+def test_worker_text_in_the_summary_cannot_inject_markdown_or_html(tmp_path):
+    detail = "# Pwned\n| a | b |\n<script>alert(1)</script> `code` [x](http://evil.example)"
+    _, output, _, _ = drive(tmp_path, post=FakePost(409, {"detail": detail}))
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+
+    assert "<script>" not in summary
+    assert "`code`" not in summary
+    assert "&lt;script&gt;" in summary
+    reason_line = next(line for line in summary.splitlines() if line.startswith("- Reason:"))
+    assert "\n" not in reason_line
+    assert len(summary.splitlines()) == len(summary.rstrip("\n").splitlines())
+    assert not any(line.startswith(("#", "|")) for line in summary.splitlines()[2:])
+    assert read_verdict(output)["reason"].startswith("# Pwned")  # the record keeps what was said
+
+
+def test_the_conflict_reason_keeps_its_300_character_cap(tmp_path):
+    _, output, _, _ = drive(tmp_path, post=FakePost(409, {"detail": "x" * 1000}))
+
+    assert len(read_verdict(output)["reason"]) == 300

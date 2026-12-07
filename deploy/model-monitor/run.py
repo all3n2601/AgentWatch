@@ -68,6 +68,8 @@ should_alert = _alert.should_alert
 metric_points = _alert.metric_points
 slack_payload = _alert.slack_payload
 summary_markdown = _alert.summary_markdown
+markdown_text = _alert.markdown_text
+carried_alerted_at = _alert.carried_alerted_at
 usable_previous = _alert.usable_previous
 isoformat = _alert.isoformat
 VERDICT_VERSION = _alert.VERDICT_VERSION
@@ -209,11 +211,16 @@ def run_monitor(
     now: datetime,
     workdir: Path,
     previous: object,
+    dry_run: bool = False,
 ) -> Outcome:
-    """Run the check and return the verdict document and the alert due; MonitorError on failure."""
+    """Run the check and return the verdict document and the alert due; MonitorError on failure.
+
+    A dry run still decides whether an alert is due but does not record it as sent: `alerted_at`
+    keeps the previous alert's time.
+    """
     token = env.get(TOKEN_ENV, "")
     try:
-        return _check(lane, env, runner, post, now, workdir, previous)
+        return _check(lane, env, runner, post, now, workdir, previous, dry_run)
     except MonitorError as error:
         raise MonitorError(scrub(str(error), token)) from None
 
@@ -226,12 +233,18 @@ def _check(
     now: datetime,
     workdir: Path,
     previous: object,
+    dry_run: bool,
 ) -> Outcome:
     missing = [n for n in ("GCP_PROJECT_ID", "GCP_LOCATION", TOKEN_ENV) if not env.get(n)]
     if missing:
         raise MonitorError(f"{', '.join(missing)} is not set")
     project, region, token = env["GCP_PROJECT_ID"], env["GCP_LOCATION"], env[TOKEN_ENV]
-    thresholds = load_thresholds(THRESHOLDS_FILE)
+    try:
+        thresholds = load_thresholds(THRESHOLDS_FILE)
+    except (OSError, ValueError, TypeError) as error:  # TOMLDecodeError is a ValueError
+        raise MonitorError(
+            f"the thresholds file {THRESHOLDS_FILE.name} is unusable: {error}"
+        ) from error
     serving = read_serving(lane, project=project, region=region, runner=runner)
     reference: dict | None = None
     verdict: Verdict
@@ -263,10 +276,10 @@ def _check(
     )
     alert = should_alert(previous, document, now=now)
     usable = usable_previous(previous, document)
-    if alert is not None:
+    if alert is not None and not dry_run:
         document["alerted_at"] = isoformat(now)
-    elif usable is not None:
-        document["alerted_at"] = usable.get("alerted_at")
+    else:
+        document["alerted_at"] = carried_alerted_at(usable, now)
     return Outcome(document, alert)
 
 
@@ -281,10 +294,27 @@ def _drift_verdict(
     served = mapping_field(counts, "identity").get("classifier_sha256")
     if served != reference["classifier_sha256"]:
         return Verdict("no_reference", 0, 0, {}, "reference does not belong to the serving model")
+    _require_counts_shape(counts)
     try:
         return decide(reference, counts, thresholds)
     except (ValueError, KeyError, TypeError) as error:
         raise MonitorError(f"the drift counts were refused: {error}") from error
+
+
+def _require_counts_shape(counts: Mapping[str, Any]) -> None:
+    """Refuse a 200 body that is not the documented response before `decide` reads it.
+
+    The worker's contract is features: name -> {counts: list, missing: int}; `decide` checks the
+    numbers, this checks the containers it indexes into.
+    """
+    features = counts.get("features")
+    if not isinstance(features, dict):
+        raise MonitorError("the drift response has no features mapping")
+    for name, feature in features.items():
+        if not isinstance(feature, dict) or not isinstance(feature.get("counts"), list):
+            raise MonitorError(f"the drift response's feature {name!r} has no counts list")
+        if "missing" not in feature:
+            raise MonitorError(f"the drift response's feature {name!r} has no missing count")
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -326,6 +356,34 @@ def write_outputs(outcome: Outcome, output_dir: Path, token: str, *, dry_run: bo
         files["slack.json"] = _json_text(slack_payload(document, outcome.alert, run_url))
     for name, text in files.items():
         write_atomic(output_dir / name, scrub(text, token))
+    if "slack.json" not in files:  # an alert file from an earlier run must not be posted again
+        (output_dir / "slack.json").unlink(missing_ok=True)
+
+
+def _failure_text(error: Exception) -> str:
+    if isinstance(error, MonitorError):
+        return str(error)
+    return f"could not write the outputs: {type(error).__name__}: {error}"
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _record_failure(output_dir: Path, lane: str, message: str) -> None:
+    """Best effort: a failed check leaves a summary line and no alert to post.
+
+    An unwritable directory is the likely reason this runs at all, so a second failure here must
+    not replace the error being reported.
+    """
+    try:
+        (output_dir / "slack.json").unlink(missing_ok=True)
+        write_atomic(
+            output_dir / "summary.md",
+            f"## Model drift: {lane}\n\n- The drift check failed: {markdown_text(message)}\n",
+        )
+    except OSError:
+        pass
 
 
 def main(
@@ -355,14 +413,12 @@ def main(
                 now=clock(),
                 workdir=workdir or Path(scratch),
                 previous=read_previous(args.previous),
+                dry_run=args.dry_run,
             )
         write_outputs(outcome, args.output_dir, token, dry_run=args.dry_run)
-    except MonitorError as error:
-        message = scrub(str(error), token)
-        write_atomic(
-            args.output_dir / "summary.md",
-            f"## Model drift: {args.lane}\n\n- The drift check failed: {message}\n",
-        )
+    except (MonitorError, OSError) as error:
+        message = _one_line(scrub(_failure_text(error), token))
+        _record_failure(args.output_dir, args.lane, message)
         print(f"{args.lane}: drift check failed: {message}", file=sys.stderr)
         return 1
     print(f"{args.lane}: {outcome.document['status']} (alert: {outcome.alert or 'none'})")

@@ -12,6 +12,7 @@ from typing import Any
 VERDICT_VERSION = "drift-verdict-v1"
 REMINDER_INTERVAL = timedelta(hours=24)
 TOP_FEATURES = 3
+MAX_TIMESTAMP_CHARACTERS = 64  # far above any ISO 8601 timestamp; bounds a hostile value
 ALERTING = ("warn", "breach")
 QUIET = ("insufficient_data", "no_reference")
 STATUSES = ("ok", *ALERTING, *QUIET)
@@ -32,15 +33,30 @@ def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None
     return previous if same else None
 
 
-def _alerted_at(previous: Mapping[str, Any]) -> datetime | None:
+def _alerted_at(previous: Mapping[str, Any], now: datetime) -> datetime | None:
+    """The time of the previous alert, or None when the value cannot be trusted.
+
+    Only a timezone-aware ISO 8601 string that is not after `now` is trusted: a naive one cannot
+    be compared with `now`, and one in the future would silence reminders until that time.
+    """
     raw = previous.get("alerted_at")
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > MAX_TIMESTAMP_CHARACTERS:
         return None
     try:
         moment = datetime.fromisoformat(raw)
     except ValueError:
         return None
-    return moment if moment.tzinfo is not None else None
+    if moment.tzinfo is None or moment > now:
+        return None
+    return moment
+
+
+def carried_alerted_at(previous: Mapping[str, Any] | None, now: datetime) -> str | None:
+    """The previous alert's time, re-serialised as UTC, for a run that does not alert itself."""
+    if previous is None:
+        return None
+    moment = _alerted_at(previous, now)
+    return isoformat(moment) if moment is not None else None
 
 
 def should_alert(
@@ -65,13 +81,25 @@ def should_alert(
         return "changed"
     if status not in ALERTING:
         return None
-    alerted = _alerted_at(usable)
+    alerted = _alerted_at(usable, now)
     return "reminder" if alerted is None or now - alerted >= REMINDER_INTERVAL else None
 
 
 def metric_points(document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Custom metric points (the workflow adds the `custom.googleapis.com/` prefix)."""
-    labels = {"lane": document["lane"], "model_version": str(document["model_version"])}
+    """Custom metric points (the workflow adds the `custom.googleapis.com/` prefix).
+
+    Only what was measured is reported, since a zero would claim a reading that was never taken:
+    no points without a model version to label them or for `no_reference`, only the rows read for
+    `insufficient_data`, and every point for a decided verdict (`psi_max` needs at least one
+    feature).
+    """
+    status, model_version = document["status"], document["model_version"]
+    if model_version is None or status == "no_reference":
+        return []
+    labels = {"lane": document["lane"], "model_version": model_version}
+    rows = {"metric": "agentwatch/drift/rows", "value": document["steps"], "labels": labels}
+    if status == "insufficient_data":
+        return [rows]
     features = document["features"]
     points: list[dict[str, Any]] = []
     if features:
@@ -81,8 +109,7 @@ def metric_points(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     points.append(
         {"metric": "agentwatch/drift/breached_features", "value": breached, "labels": labels}
     )
-    points.append({"metric": "agentwatch/drift/rows", "value": document["steps"], "labels": labels})
-    return points
+    return [*points, rows]
 
 
 def _escape(value: object) -> str:
@@ -108,20 +135,34 @@ def slack_payload(document: Mapping[str, Any], reason: str, run_url: str) -> dic
     return {"text": "\n".join(_escape(line) for line in lines)}
 
 
+MARKDOWN_ESCAPES = str.maketrans(
+    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "`": "&#96;", "[": "&#91;", "]": "&#93;"}
+)
+
+
+def markdown_text(value: object) -> str:
+    """Text from outside this driver, safe on one Markdown line: no HTML, code, link or heading."""
+    text = " ".join(str(value).split()).translate(MARKDOWN_ESCAPES)
+    return "\\" + text if text[:1] in ("#", "|") else text
+
+
 def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
     lines = [
         f"## Model drift: {document['lane']}",
         "",
         f"- Verdict: {document['status']}",
-        f"- Model: {document['model_version']} ({document['model_package']})",
+        (
+            f"- Model: {markdown_text(document['model_version'])} "
+            f"({markdown_text(document['model_package'])})"
+        ),
         f"- Live rows: {document['steps']} steps from {document['runs']} runs"
         f" in the last {document['window_hours']} h"
         + (f", read stopped early ({document['truncated_by']})" if document["truncated"] else ""),
-        *([f"- Reason: {document['reason']}"] if document["reason"] else []),
+        *([f"- Reason: {markdown_text(document['reason'])}"] if document["reason"] else []),
         f"- Alert: {alert or 'none'}",
         f"- Run: {document['run_url'] or 'not available'}",
         *(
-            f"- {name}: PSI {feature['psi']:.3f} ({feature['status']})"
+            f"- {markdown_text(name)}: PSI {feature['psi']:.3f} ({feature['status']})"
             for name, feature in _top_features(document)
         ),
     ]
