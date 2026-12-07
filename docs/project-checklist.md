@@ -486,6 +486,27 @@ These can be completed before adding an agent.
   plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
   versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
   check passed (884 experiments, 8 releases, 9 splits).
+  2026-12-05 (`feature/model-regression-comparison`, local): the contract's regression check
+  ran with the new `make compare-models` on `split-v7+8f30a508bba3`. The `split-v7` pair passes
+  against the `split-v6` pair (macro F1 0.9126 against 0.9086, clean `none` rate 0.99935 against
+  0.99914, MAE 0.0700 against 0.0736) and against the 2026-12-04 pair (0.8215, 0.99935, 0.0894;
+  clean `none` drop exactly 0: 6 of 9,287 clean steps not `none` for both). Each pair reproduced
+  its recorded report and test predictions on its own split first
+  ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md),
+  `pipelines/model/tests/test_compare_models.py`). Nothing is accepted or promoted. The latency
+  session record (report `c1f23133e2d1…`, 20:18:12 to 20:19:43 UTC) is committed as a redacted
+  copy in `docs/attribution-latency/2026-12-05-split-v7-pair/`. The pair had no declaration of
+  its own with its identity committed before the session, so under the
+  [evaluation contract](evaluation-contract.md) its report is not counted.
+  2026-12-05 (same branch): the final calibration was found on the operator's machine and is
+  committed byte for byte: `calibration.json`
+  `4199519f7c62dd3220f7a5c1dbe36a11ee49abde16c4433219061c4c5a7a1d13`, `blocks_promotion: false`,
+  all 11 gates `pass`, written 20:34:13Z at `9b3a1d0` with `overhead-evidence-v10` and latency
+  report `c1f23133e2d1…`. The pre-latency calibration
+  `4e3a81a5582447d2022e914bcf87272ede791ef75a201856d29502709295405b` (`blocks_promotion: true`)
+  is committed beside it. Its latency gate rests on a report that is not counted, so the pair
+  is not eligible for promotion on this file; a declared session and a new calibration are
+  needed ([calibrations](model-evaluation/2026-12-05-split-v7-calibration/README.md)).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -1414,16 +1435,46 @@ frozen evaluation sets without tuning against them.
   gate passed for the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
   evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
-  `within_budget` and accepted in `overhead-evidence-v5`
+  `within_budget` and listed in `overhead-evidence-v5` (none accepted: see the 2026-12-05 entry below)
   ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
   under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
-  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
-  the operator's evidence because it holds host paths). The final `make calibrate` with that
+  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`; a redacted
+  copy is now committed, below). The final `make calibrate` with that
   evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
-  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
-  `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
-  repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  disparity 0.074 for the evaluated `training-v3` against 0.10; the 0.081 first recorded here
+  was the unweighted `training-v2`'s). `register-model` registered it as version 1 of
+  `agentwatch-attribution` in a local registry that stands in for GCP; promotion needs
+  approval by Allen (all3n2601) and Rohit (r7bb), and this record is development evidence, so
+  it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
+  2026-12-05 (`fix/restore-real-pair-latency-evidence`, local): #132's last nine commits
+  (`bc87e21`..`f1a9f92`, after its reviewed head `b4aca54`) never reached main through #139 and
+  are restored. Evidence: redacted copies of the session
+  ([`2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md); the report is
+  now committed, original SHA-256 `43b32e1a4b63…`), the calibration, bias check and local
+  registration ([`model-evaluation/2026-12-04/`](model-evaluation/2026-12-04/README.md)), and
+  the protocol v2 overhead attempts, host checks and the two set-aside Ollama verdicts (four attempts)
+  ([`instrumentation-overhead/2026-12-04/`](instrumentation-overhead/2026-12-04/README.md)).
+  Findings recorded there: the latency session is deviated (the Windows Settings app was open
+  in both after checks); overhead measurement 2 ran out of order with attempts beyond the limit,
+  and measurement 3's attempt 2 ran while `OneDrive.Sync.Service` was running, so neither can
+  count under the strict rule. At #132's last review the promotion-check owner did not accept
+  measurement 1 either (host checks of the ten busiest processes only, a file-sync client
+  minutes later, processes outside the allowed list), so none of the three is accepted.
+  `overhead-evidence-v5.toml` is kept unchanged and still lists all three; whether
+  `eval-contract-v5`'s declaration is corrected is open. The latency gate still computes
+  `pass` from report `43b32e1a…`: it has no input for a deviated session. The 2026-12-04
+  calibration folder must not be served (it reads `ready_promoted`). Code: the latency gate is
+  `inconclusive` when `rows_without_terminal_sent` is not empty or `proxy.unparsed_bodies` is
+  above 0, and `not_evaluated` when either is missing or malformed; the session script passes
+  TERM, HUP and INT to the tool and waits for its report; `deploy/diagnostics/latency_database.py`
+  refuses a shared database name, a non-loopback host, URL parameters that choose another
+  database or server, and a database that already holds runs; only the first stop signal
+  interrupts the session; a stop signal once the runs end or fail, while the report is built,
+  is held so the report is still written, and one after the tool ends is recorded
+  (`late_signal`) while the session closes
+  (`test_agent_run_latency.py`, `test_latency_database.py`,
+  `test_real_pair_attribution_latency.py`, `test_evidence_gates.py`).
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
   `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
   before any run of the four second-set tasks
@@ -1489,6 +1540,23 @@ frozen evaluation sets without tuning against them.
   - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
     entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
     `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
+  - **Regression comparison, 2026-12-05** (`feature/model-regression-comparison`, local). The
+    contract's regression check ran with the new `make compare-models` on
+    `split-v6+ae8fa086c3b4`. The `split-v6` pair **fails** against the 2026-12-04 pair on the
+    clean `none` rate alone: 0.99891 against 0.99918 (8 against 6 of 7,347 clean steps not
+    `none`), where the limit allows no drop. Its macro F1 is 0.0836 higher (0.9112 against
+    0.8276) and its MAE 0.0121 lower (0.0716 against 0.0837). On the two new test tasks the
+    2026-12-04 pair scores macro F1 0.705 (`fix-duration-hours`) and 0.741 (`fix-page-offset`),
+    against 0.911 and 0.930. Both pairs reproduced their recorded reports and test predictions
+    on their own splits first
+    ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md)).
+  - **Evidence committed, 2026-12-05** (same branch). The latency session record (report
+    `75cd77af5d84…`, 10:04:34 to 10:06:00 UTC) is a redacted copy in
+    `docs/attribution-latency/2026-12-05-split-v6-pair/`. The pair had no declaration of its own
+    with its identity committed before the session, so under the
+    [evaluation contract](evaluation-contract.md) its report is not counted. The protocol v3
+    overhead verdicts, attempt notes and host checks are redacted copies in
+    `docs/instrumentation-overhead/2026-12-05/protocol-v3/`.
   2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
   evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
   evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
@@ -3602,3 +3670,23 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
+
+### Platform-admin Overview — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-overview-design.md`. A new `/admin/overview` page,
+first in the admin sub-navigation; `/admin` is still the enterprise list. It reads the Customer
+health analysis and the first audit page only, so there is no worker or API change.
+
+- [x] Summary figures, Needs attention (the worker's own "help" and "watch" judgements), Recent
+  admin activity, a weekly runs-per-enterprise chart with an always-visible table, and the
+  unassigned run counts. Unassigned runs are never added into the enterprise totals; "no baseline"
+  is shown when last week had no run; each section says "could not be read" when the worker cannot
+  answer, never an empty list or a zero. Verified by `tests/admin-overview-view.test.ts` and
+  `tests/admin-overview-data.test.ts` (21), `e2e/admin-overview.spec.ts` (loaded, empty, analysis
+  down), and the new Overview step in `e2e/auth-layout.spec.ts` ("the admin analyses fit …") at
+  390, 768, 1280 px and 200% zoom, including the accessibility scan.
+- [x] Local checks on this branch: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  776 of 776; Playwright `admin-overview`, `admin-analysis` and `admin` specs 20 of 20.
+- [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
+  fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
+- [ ] Still open: CI and review. The full Playwright suite was not run on this branch.

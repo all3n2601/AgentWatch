@@ -28,8 +28,9 @@ Protocol v3 was measured first, the same day.
   repository owner's written acceptance. The gate
   accepts verdicts of one acceptance protocol only, so v4 re-measured all three.
 - **How v4 differs from v3.** It is v3 word for word, with the attempt count restarted and a line-ending check added.
-- **The v3 results.** They are kept in the operator's `.data/overhead-v3-20261205/`, are not
-  accepted, and are not discarded.
+- **The v3 results.** They are not accepted and not discarded. Redacted copies of the three
+  verdicts, every attempt's notes and logs, and every host check are in
+  [`protocol-v3/`](protocol-v3/README.md), with the attempt times and each file's SHA-256.
 
 ## Settings
 
@@ -100,8 +101,8 @@ Each combined verdict is `within_budget`, with every attempt's 95% interval uppe
 
 ## Files
 
-The attempt files, attempt notes, host checks and the v3 results are kept in the operator's
-`.data/overhead-v4-20261205/` and `.data/overhead-v3-20261205/`, and are not committed. The
-attempt files were written with an absolute `--output-dir`, so they hold host paths. Share them
-only as a copy made with `redact` that passes `check-redaction`. The three verdict files here
-contain no host path.
+The v4 attempt files, attempt notes and host checks are kept in the operator's
+`.data/overhead-v4-20261205/` and are not committed. The attempt files were written with an
+absolute `--output-dir`, so they hold host paths. Share them only as a copy made with `redact`
+that passes `check-redaction`. The three verdict files here contain no host path. The v3 results
+are committed as redacted copies in [`protocol-v3/`](protocol-v3/README.md).

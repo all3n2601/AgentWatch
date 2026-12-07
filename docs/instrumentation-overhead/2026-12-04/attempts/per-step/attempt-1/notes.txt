@@ -1,0 +1,17 @@
+kind: per-step attempt: 1
+commit: 88faaa5b1377078a8f5ff1597f5293d0a37334e7 dirty: 0
+start_utc: 2026-12-04T23:14:29Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 777 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+     44 14.9 systemd-journal
+      1 12.5 systemd
+    373  8.9 systemd
+    159  5.9 networkd-dispat
+     85  5.0 systemd-udevd
+    267  4.3 unattended-upgr
+    162  3.3 snapd
+    401  2.1 bash
+api: uvicorn in WSL on 127.0.0.1:8092, database agentwatch_overhead (dedicated)
+end_utc: 2026-12-04T23:14:33Z exit: 0

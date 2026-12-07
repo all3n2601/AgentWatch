@@ -217,9 +217,15 @@ synthetic workload does not measure the latency a served step sees, so `syntheti
 the field existed) cannot show that its run completed, so it is `not_evaluated` too; this is
 not tied to a new report version, because every such report on record is synthetic. Otherwise
 the gate is `not_evaluated` with the reason, as it is when the report's `model_states_seen`,
-`serving_key_changed` or `steps_never_visible` count is malformed. A failed run, a run that saw
-any model state other than the final ready one (`model_states_seen` must be exactly that
-state) or a changed serving key, or any step that never became visible is `inconclusive`. The
+`serving_key_changed` or `steps_never_visible` count, `rows_without_terminal_sent` list or
+`proxy.unparsed_bodies` count is malformed or missing. A failed run, a run that saw any model
+state other than the final ready one (`model_states_seen` must be exactly that state) or a
+changed serving key, any step that never became visible, any attribution row whose step's
+terminal event the tool never saw forwarded (`rows_without_terminal_sent` not empty), or any
+request or response body the tool's proxy could not parse (`proxy.unparsed_bodies` above 0)
+is `inconclusive`: each means a step may be missing from the p95. The last two conditions
+were added on 2026-12-05 at review, after the first real-pair session; that session's report
+has an empty list and 0. The
 nearest-rank p95 of client latency is recomputed from the report's steps and must match the
 value it records. With at least 30 steps, a p95 of at most 15.0 s passes and above it fails.
 Because the calibration version is fixed by `calibration.toml`, the report can be measured on
@@ -228,6 +234,18 @@ the calibrated pair and `make calibrate` run again with it. The committed report
 never count, and `make measure-attribution-latency` writes synthetic reports. A report of real
 agent runs comes from `agentwatch_worker.agent_run_latency`, which records a `status` and
 `synthetic_workload: false`.
+The committed real-pair report and its evidence are in
+[`attribution-latency/2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md).
+That session is deviated (the Windows Settings app was opened during it), so under the strict
+rule it does not stand as promotion evidence, although the gate computes `pass` from the
+report: the report has no deviation field, and the gate judges only what the report records.
+
+**What the latency measures.** The contract's statistic is the time "from step completion to
+a visible attribution". The gate measures it from just before the tool's recording proxy first
+forwards the request carrying a step's terminal event to the live API, on the tool's monotonic
+clock, to the first poll response holding that step's attribution. The agent's own time
+between finishing a step and sending that request (its batching and periodic flush) is not
+included, and a delivery retry counts against the latency.
 
 **Minimum steps:** a report with fewer than `MIN_LATENCY_STEPS` = 30 measured steps is
 `inconclusive`, whatever its p95. The floor was declared on 2026-12-04, before any report of a
@@ -256,7 +274,13 @@ adds it by the repository owner and sole CODEOWNER, Allen (all3n2601), and by th
 owner, Rohit (r7bb), and until both approve it is a proposal. The A07 verdicts recorded before
 protocol v2 do not qualify. Benoy listed the three protocol v2 verdicts measured on 2026-12-04
 for `eval-contract-v5` (`overhead-evidence-v5`;
-[evidence](instrumentation-overhead/2026-12-04/README.md)). The declaration is now
+[evidence](instrumentation-overhead/2026-12-04/README.md)). Measurements 2 and 3 of those do not meet protocol v2
+as written (measurement 2 ran out of order with attempts beyond the limit, and measurement 3's
+attempt 2 ran while a file-sync client was running); PR #132 withdrew them, but that correction
+did not reach main. At #132's last review the promotion-check owner did not accept measurement
+1 either: its host checks list only the ten busiest processes, a file-sync client appears
+minutes later, and processes outside the allowed list ran. Whether `overhead-evidence-v5` is
+corrected is open. The declaration is now
 `overhead-evidence-v7`, for `eval-contract-v6`. `overhead-evidence-v6` accepted nothing, because
 the v5 acceptances were for another contract. v7 lists the three verdicts measured on
 2026-12-05 under protocol v4 ([evidence](instrumentation-overhead/2026-12-05/README.md)).

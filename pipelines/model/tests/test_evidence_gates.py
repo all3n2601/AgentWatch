@@ -198,7 +198,7 @@ def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
     assert passed["outcome"] == "pass", passed.get("reason")
     assert passed["missing"] == [] and passed["undeclared_files"] == []
     # The verdicts overhead-evidence-v5 accepted for eval-contract-v5 are given but not counted.
-    v5_files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
+    v5_files = sorted(COMMITTED_VERDICTS / name for name in V5_ACCEPTED)
     assert len(v5_files) == 3
     given = overhead_gate(contract, selection, v5_files)
     assert given["outcome"] == "not_evaluated"
@@ -496,6 +496,9 @@ def test_a_latency_report_above_the_limit_fails(tmp_path, contract):
         ({"never_visible": 1}, "never became visible"),
         ({"status": "failed"}, "is failed"),
         ({"serving_key_changed": True}, "changed during the run"),
+        # A row with no terminal event seen, or a body the proxy could not read, can hide a step.
+        ({"rows_without_terminal_sent": ["run/step"]}, "1 attribution row(s)"),
+        ({"unparsed_bodies": 2}, "could not parse 2 body(ies)"),
     ],
 )
 def test_an_incomplete_latency_run_is_inconclusive(tmp_path, contract, options, message):
@@ -523,6 +526,11 @@ def test_the_run_must_have_seen_only_the_final_ready_state(tmp_path, contract, s
         ({"steps_never_visible": {"count": "0"}}, "is not a count"),
         ({"steps_never_visible": {"count": -1}}, "is not a count"),
         ({"steps_never_visible": 0}, "is not a count"),
+        ({"rows_without_terminal_sent": None}, "rows_without_terminal_sent is not a list"),
+        ({"rows_without_terminal_sent": [1]}, "rows_without_terminal_sent is not a list"),
+        ({"proxy": None}, "unparsed_bodies None is not a count"),
+        ({"proxy": {"unparsed_bodies": True}}, "unparsed_bodies True is not a count"),
+        ({"proxy": {"unparsed_bodies": -1}}, "unparsed_bodies -1 is not a count"),
     ],
 )
 def test_a_malformed_latency_run_record_is_not_evaluated(tmp_path, contract, change, message):

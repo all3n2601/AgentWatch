@@ -1,4 +1,5 @@
 import type { CustomerHealth, ServerLoad } from "./admin-analysis-schema";
+import { overviewView, type OverviewView } from "./admin-overview-view";
 import type {
   AdminUser,
   AuditEvent,
@@ -359,5 +360,37 @@ export async function loadAuditPageWith(
     before,
     cursorIgnored: supplied && before === undefined,
     actorsResolved: users.ok,
+  };
+}
+
+/** The Overview lists this many of the newest audit events; the Audit log has the rest. */
+export const RECENT_AUDIT_LIMIT = 5;
+
+export type AdminOverviewData = {
+  health: Loaded<OverviewView>;
+  audit: Loaded<AuditRow[]>;
+};
+
+/**
+ * What the Overview shows: the Customer health summary and the newest audit events, read in
+ * parallel. Each section reports `unavailable` on its own, so an audit outage never hides the
+ * health figures and a health outage never reads as zero runs or an empty audit log.
+ */
+export async function loadAdminOverviewWith(
+  identity: Pick<IdentityApi, "customerHealth" | "audit" | "listUsers">,
+): Promise<AdminOverviewData> {
+  const [health, audit] = await Promise.all([
+    loadCustomerHealthWith(identity),
+    loadAuditPageWith(identity, undefined),
+  ]);
+  return {
+    health:
+      health.status === "ok"
+        ? { status: "ok", data: overviewView(health.data) }
+        : health,
+    audit:
+      audit.status === "ok"
+        ? { status: "ok", data: audit.events.slice(0, RECENT_AUDIT_LIMIT) }
+        : audit,
   };
 }

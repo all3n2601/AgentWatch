@@ -1,0 +1,18 @@
+kind: per-step attempt: 3
+commit: 7b676d263009eebc72c36de92e8c67f86b309c2d dirty: 0
+start_utc: 2026-12-05T04:07:28Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 937 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+      1 14.2 systemd
+    374 13.1 systemd
+    216  6.5 unattended-upgr
+     44  6.4 systemd-journal
+    135  6.3 networkd-dispat
+     83  5.3 systemd-udevd
+    162  3.5 snapd
+    163  2.1 systemd-logind
+api: uvicorn in WSL on 127.0.0.1:8092, database agentwatch_overhead (dedicated)
+end_utc: 2026-12-05T04:07:33Z exit: 0
+v3-check overhead.json: protocol agent-overhead-v1 (want agent-overhead-v1) runner agent-runner-v5 final_rounds 30 (checked 2026-12-05 after the attempt; the attempt script's own check read the wrong field and printed nothing)

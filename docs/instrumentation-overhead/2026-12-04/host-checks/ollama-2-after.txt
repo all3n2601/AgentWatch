@@ -1,0 +1,24 @@
+== host check after ollama attempt 2
+utc: 2026-12-04T23:17:51Z
+power: line=Online battery=79%
+power scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+cpu total over 10 s: 8.4% of 16 logical CPUs
+busiest processes (% of all CPUs):
+  powershell [178276] 1.68%
+  Code [200552] 0.83%
+  Code [77820] 0.45%
+  logioptionsplus_agent [204788] 0.44%
+  LogiPluginService [204752] 0.3%
+  LenovoVantage-(SmartColorAddin) [190188] 0.24%
+  LenovoVantage-(LenovoAdaptiveModesAddin) [187420] 0.23%
+  python [148440] 0.11%
+  Code [201900] 0.11%
+  claude [193080] 0.09%
+windows open:
+  Code: <window title removed>
+  TextInputHost: <window title removed>
+msedgewebview2 processes: 11 (embedded web views; listed, judged by hand)
+gpu 3D use by process (%):
+  dwm [2132] 7.32
+  Code [77820] 6.2
+RESULT: PASS

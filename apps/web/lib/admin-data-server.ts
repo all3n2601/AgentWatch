@@ -1,6 +1,7 @@
 import "server-only";
 import { SERVER_LOAD_DAYS } from "./admin-analysis-schema";
 import {
+  loadAdminOverviewWith,
   loadAuditPageWith,
   loadCustomerHealthWith,
   loadEnterpriseKeysWith,
@@ -34,3 +35,5 @@ export const loadCustomerHealth = () =>
   loadCustomerHealthWith(sessionIdentityApi());
 export const loadServerLoad = () =>
   loadServerLoadWith(sessionIdentityApi(), SERVER_LOAD_DAYS);
+export const loadAdminOverview = () =>
+  loadAdminOverviewWith(sessionIdentityApi());
