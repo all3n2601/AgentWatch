@@ -1869,6 +1869,9 @@ attribution. If ML does not outperform rules, report that result rather than wea
   and the verdict/message commands on real `make model-pipeline-run` output. Not run on GitHub;
   the GCP push and Slack delivery have not been exercised, and the champion comparison does not
   persist across CI runs, so this stays open.
+  2026-12-07: a deploy path that can serve an earlier registry version exists in
+  `.github/workflows/deploy-model.yaml` (a manual run with `version` pins production), but it is
+  unverified and no champion exists to roll back to; see Milestone 7. This stays open.
 - [ ] Integrate Grafana/Alertmanager if they add operational value alongside the product dashboard.
 
 **Exit test:** A degraded candidate is rejected. Drift/canary failure triggers the intended workflow.
@@ -1886,6 +1889,30 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   signed-in browser session, a live run recorded into the deployment, or a scored prediction on
   it. The Go control plane, agent runner and GPU serving are not containerized; the images are
   built by hand, not CI.
+- [ ] Automate the model deploy from the registry to Cloud Run, in two lanes, with a check before
+  traffic moves and a rollback.
+  2026-12-07 (branch `feature/model-deploy-workflow`, not merged): `.github/workflows/deploy-model.yaml`
+  and the driver `deploy/model-deploy/` (`decide.py`, `smoke.py`, `run.py`) deploy the newest
+  `attribution-champion` version to `agentwatch-worker` (production lane) and the newest
+  `attribution-candidate` version to a new `agentwatch-worker-candidate` service (candidate lane,
+  served not promoted, own database and secrets); `deploy/cloudbuild/verify_model.py` and
+  `worker.yaml` are lane-aware ([runbook](cloud-run-deployment.md#automatic-deploys),
+  [ADR 0028](adr/0028-two-lane-model-deploy.md)). Ran: 105 unit tests with a stubbed `gcloud` and
+  stubbed HTTP (`uv run pytest deploy/model-deploy/tests -q`, 105 passed) and `actionlint` v1.7.12
+  on the workflow (clean). **Not verified:** the workflow has not run on GitHub; neither lane has
+  run against Cloud Run; the owner's one-time setup (service account, workload identity binding,
+  candidate database, two service-token secrets, `GCP_DEPLOY_SERVICE_ACCOUNT`) is not recorded as done.
+  The registry has no `attribution-champion` package, so the production lane can only report "no
+  champion" and is **unverified against a real champion**; the candidate lane is unverified against
+  Cloud Run until the first dry run and live run. Unverified assumptions: that
+  `gcloud run deploy --labels` also labels the revision (serving state is read from revision labels); the shapes of
+  the `gcloud` JSON the driver parses; the Cloud Run tag-length limit (the driver enforces a
+  conservative 46 characters for service name plus tag); the text of the missing-package error;
+  the deploy service account's roles, including what `gcloud builds submit` needs beyond Cloud
+  Build editor; that a `workflow_run` job satisfies the `main`-only workload-identity condition.
+  The calibration check is a consistency check against the same registry version, not an
+  independent pin. Open: the owner's setup, the first live runs (dry-run candidate, then
+  candidate), a real champion, and a measured deploy duration.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.
