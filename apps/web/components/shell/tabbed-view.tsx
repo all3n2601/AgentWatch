@@ -74,6 +74,27 @@ export function TabbedView({
     }
   }
 
+  // One tab is not a choice: no tab bar (its label and count would only repeat the header), and
+  // no tab panel either, so nothing refers to a tab that is not there.
+  if (tabs.length === 1)
+    return (
+      <div
+        className={cn("flex flex-col gap-3 fit:h-full fit:min-h-0", className)}
+      >
+        {header && <div className="shrink-0">{header}</div>}
+        <div
+          className={cn(
+            "min-w-0 fit:min-h-0 fit:flex-1",
+            fill
+              ? "fit:overflow-hidden fit:[&>*]:h-full"
+              : "fit:overflow-y-auto fit:pr-1",
+          )}
+        >
+          {tabs[0].content}
+        </div>
+      </div>
+    );
+
   return (
     <div
       className={cn("flex flex-col gap-3 fit:h-full fit:min-h-0", className)}

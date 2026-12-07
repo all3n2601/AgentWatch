@@ -3950,6 +3950,14 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   (`components/pages/runs/runs-summary-row.tsx`; the counts and the chart's numbers are also text). Verified by
   `e2e/runs-filters.spec.ts`, `e2e/large-runs.spec.ts` and `e2e/a11y.spec.ts` (30 of 30; only these were run for this
   change) and by screenshots in light and dark at 1440 x 900. Not checked by eye at phone width.
+- [x] A tab bar with a single tab is not drawn (2026-12-06): the Runs page showed an "All runs 28" bar that only repeated
+  the count above it; `TabbedView` now renders a lone tab's content without the bar or a tab panel. Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/compare-runs.spec.ts`, `e2e/large-runs.spec.ts`, `e2e/a11y.spec.ts`,
+  `e2e/keyboard.spec.ts` and `e2e/responsive.spec.ts` (50 of 50, F04 `test.fail()` aside).
+- [ ] Known limit, found 2026-12-06: the one-screen layout (`fit:`, pages do not scroll, only tables do) needs a window of at
+  least 1280 x 760 px (`app/design-system.css`). In a smaller window every page stacks and the page scrolls. Lowering the
+  threshold to 1024 x 640 was tried and reverted: the layouts that use `xl:` columns (the run detail, the enterprise page,
+  Health, Runs) overlap or squeeze below 1280 px, so a smaller window needs those pages reworked first.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.
