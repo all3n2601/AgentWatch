@@ -4,7 +4,6 @@ import { Suspense } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { AdminAlert } from "@/components/pages/admin/admin-alert";
 import { SectionLoading } from "@/components/pages/admin/admin-section";
-import { AdminSubnav } from "@/components/pages/admin/admin-subnav";
 import { AuditTable } from "@/components/pages/admin/audit-table";
 import { WorkspacePage } from "@/components/shell/app-shell";
 import { PageHeader } from "@/components/shell/page-header";
@@ -96,13 +95,13 @@ export default async function AuditPage({
   const { before } = await searchParams;
   return (
     <WorkspacePage>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          compact
           title="Audit log"
           description="Account, invite, key and status changes, newest first"
           info="Events never include secrets or tokens."
         />
-        <AdminSubnav current="audit" />
         <Suspense fallback={<SectionLoading label="Loading the audit log" />}>
           <AuditBody before={before} />
         </Suspense>

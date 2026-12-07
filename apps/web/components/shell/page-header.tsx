@@ -14,6 +14,7 @@ export function PageHeader({
   scope,
   info,
   actions,
+  compact = false,
   className,
 }: {
   title: React.ReactNode;
@@ -21,6 +22,8 @@ export function PageHeader({
   scope?: React.ReactNode;
   info?: React.ReactNode;
   actions?: React.ReactNode;
+  /** A smaller title and subtitle, for the dense admin list pages. */
+  compact?: boolean;
   className?: string;
 }) {
   const infoTip = info ? (
@@ -30,23 +33,42 @@ export function PageHeader({
   ) : null;
   return (
     <div
+      data-slot="page-header"
       className={cn(
         "flex flex-wrap items-end justify-between gap-4",
         className,
       )}
     >
       <div className="min-w-0">
-        <h1 className="text-[1.75rem] leading-tight font-bold tracking-tight text-ink sm:text-4xl">
+        <h1
+          data-slot="page-title"
+          className={cn(
+            "leading-tight font-bold tracking-tight text-ink",
+            compact ? "text-2xl" : "text-[1.75rem] sm:text-4xl",
+          )}
+        >
           {title}
         </h1>
         {description && (
-          <p className="mt-1 text-base text-ink-muted sm:text-lg">
+          <p
+            data-slot="page-subtitle"
+            className={cn(
+              "mt-1 text-ink-muted",
+              compact ? "text-sm" : "text-base sm:text-lg",
+            )}
+          >
             {description}
             {!scope && infoTip}
           </p>
         )}
         {scope && (
-          <p className="mt-1 text-base text-ink-muted tabular-nums sm:text-lg">
+          <p
+            data-slot="page-subtitle"
+            className={cn(
+              "mt-1 text-ink-muted tabular-nums",
+              compact ? "text-sm" : "text-base sm:text-lg",
+            )}
+          >
             {scope}
             {infoTip}
           </p>

@@ -19,7 +19,12 @@ from agentwatch_worker.identity_limits import (
     LOGIN_FAILURE_WINDOW_SECONDS,
     MAX_PASSWORD_LENGTH,
 )
-from agentwatch_worker.live_limits import IDENTITY_MAX_BODY_BYTES, MAX_BODY_BYTES, body_cap
+from agentwatch_worker.live_limits import (
+    ENTERPRISE_PROFILE_MAX_BODY_BYTES,
+    IDENTITY_MAX_BODY_BYTES,
+    MAX_BODY_BYTES,
+    body_cap,
+)
 from psycopg.errors import LockNotAvailable
 from test_tenancy_live import bearer, new_run
 from test_tenancy_other_routes import flatten_routes
@@ -53,6 +58,8 @@ EXPECTED_ROUTES = {
     ("GET", ENTERPRISES),
     ("POST", ENTERPRISES),
     ("PATCH", ENTERPRISES + "/{enterprise_id}"),
+    ("GET", ENTERPRISES + "/{enterprise_id}/profile"),
+    ("PUT", ENTERPRISES + "/{enterprise_id}/profile"),
     ("GET", ENTERPRISES + "/{enterprise_id}/keys"),
     ("GET", USERS),
     ("PATCH", USERS + "/{user_id}"),
@@ -925,7 +932,7 @@ def test_minting_responses_are_not_cacheable(auth_client, tenants):
         (ACCEPT, "POST"),
         (RESET, "POST"),
         (LOGOUT, "POST"),
-        (ENTERPRISES, "POST"),
+        (f"{ENTERPRISES}/{uuid4()}", "PATCH"),
         (f"{USERS}/{uuid4()}", "PATCH"),
         (INVITES, "POST"),
         (OWN_KEYS, "POST"),
@@ -942,6 +949,25 @@ def test_identity_bodies_are_size_bounded_before_authentication(auth_client, ten
         assert response.json() == {"detail": f"Request exceeds {IDENTITY_MAX_BODY_BYTES} bytes"}
 
 
+@pytest.mark.parametrize(
+    "path,method",
+    [(ENTERPRISES, "POST"), (f"{ENTERPRISES}/{uuid4()}/profile", "PUT")],
+)
+def test_enterprise_profile_bodies_are_bounded_at_their_larger_cap(
+    auth_client, tenants, path, method
+):
+    cap = ENTERPRISE_PROFILE_MAX_BODY_BYTES
+    assert cap > IDENTITY_MAX_BODY_BYTES
+    response = auth_client.request(
+        method,
+        path,
+        content=b" " * (cap + 1),
+        headers={"Content-Type": "application/json"} | bearer(tenants.admin_token),
+    )
+    assert response.status_code == 413
+    assert response.json() == {"detail": f"Request exceeds {cap} bytes"}
+
+
 def test_a_normal_identity_body_is_not_refused_by_the_bound(auth_client, tenants):
     response = auth_client.post(LOGIN, json={"email": "a@x.example.com", "password": password()})
     assert response.status_code == 401
@@ -949,7 +975,7 @@ def test_a_normal_identity_body_is_not_refused_by_the_bound(auth_client, tenants
 
 def test_body_cap_for_identity_prefixes_is_smaller_than_live():
     assert IDENTITY_MAX_BODY_BYTES == 16 * 1024
-    for path in (LOGIN, ENTERPRISES, OWN_KEYS, f"{USERS}/{uuid4()}"):
+    for path in (LOGIN, f"{ENTERPRISES}/{uuid4()}/keys", OWN_KEYS, f"{USERS}/{uuid4()}"):
         assert body_cap(path) == (IDENTITY_MAX_BODY_BYTES, "Request")
     assert body_cap(RUNS) == (MAX_BODY_BYTES, "Live request")
     assert body_cap("/v1/authx/login") is None

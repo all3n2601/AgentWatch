@@ -101,10 +101,11 @@ class AttributionRecord(ResponseModel):
     """One terminal step's attribution record, as the worker built and stored it.
 
     `feature_row` is the stored FeatureRow of `feature_version` (docs/step-features.md) and is
-    left untyped here: `step-features-v3` (`agentwatch_features.FeatureRowV3`) when the served
-    pair was trained on steps-v1.5 or no pair is served, `step-features-v2`
-    (`agentwatch_features.FeatureRowV2`) when it was trained on steps-v1.4, and
-    `step-features-v1` in rows stored before steps-v1.4. `missing_inputs` lists the model inputs
+    left untyped here: `step-features-v5` (`agentwatch_features.FeatureRowV5`) when the served
+    pair was trained on steps-v1.7, `step-features-v3` (`agentwatch_features.FeatureRowV3`) when
+    it was trained on steps-v1.5, `step-features-v2` (`agentwatch_features.FeatureRowV2`) when it
+    was trained on steps-v1.4 or no pair is served, and `step-features-v1` in rows stored before
+    steps-v1.4. `missing_inputs` lists the model inputs
     passed as missing (NaN, never 0). A record attributes the resource a step likely waited on;
     it does not establish a cause.
     """

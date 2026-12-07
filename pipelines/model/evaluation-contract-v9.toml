@@ -1,0 +1,141 @@
+# Evaluation targets and model promotion gates, declared before any model is evaluated.
+# Meaning, rationale, and the change policy are in docs/evaluation-contract.md.
+# Never edit a threshold after seeing test-split results; change the version instead.
+# Reports identify this file by SHA-256 of its parsed contents as canonical JSON, so line
+# endings and comments do not change the identifier.
+# Kept beside the live evaluation-contract.toml (eval-contract-v7), which it does not replace:
+# v9 is for development on step-features-v5 rows (ADR 0025) until its overhead evidence exists.
+# v9 changes only the split and the schema it reads: [splits] selects split-v9 and its
+# assignment file (split-assignment-v9.toml), and [dataset] pins steps-v1.7. split-v9 is split-v7
+# splitting step-features-v5 rows (steps-v1.7, 57 model inputs) instead of step-features-v3 rows,
+# so the same tasks, experiments and methods land in the same splits. Every threshold, the
+# reported metric and every other value is eval-contract-v7's (and so eval-contract-v2's).
+# eval-contract-v8 is the name of an unmerged change and is not used here.
+version = "eval-contract-v9"
+# Proposed by Benoy on 2026-12-06, before any model was trained or scored on step-features-v5
+# rows. The thresholds are eval-contract-v2's, which Rohit (M02 owner) accepted on 2026-11-05.
+# No model may be promoted under it before agent-runner-v8's instrumentation overhead is
+# measured (ADR 0024) and an overhead declaration names this contract.
+status = "proposed"
+
+[dataset]
+# Later compatible minor versions (steps-v1.x, which only add columns) are also accepted. v9 pins
+# steps-v1.7, the first schema whose replay rows follow step-features-v5, the only rows split-v9
+# splits; a release of another feature definition is refused, not split empty.
+schema_version = "steps-v1.7"
+accept_compatible_minor_versions = true
+# Each rule is pinned exactly: a label-rule change can change labels, so schema compatibility
+# never permits a different label version. A release is accepted when every label version it
+# holds is listed here. Reports record the release's full label_version with each fingerprint,
+# for example labels-v1.1+2c495a72,labels-v2+d803a9c6.
+label_rules = ["labels-v1.1", "labels-v2"]
+# Must match RESOURCE_CLASSES in pipelines/data/src/agentwatch_data/schema.py.
+classes = ["none", "cpu_sandbox", "inference", "retrieval"]
+classification_target = "label_resource"
+regression_target = "label_excess_fraction"
+# Only measured runs may appear in the final test split (see docs/data-card.md).
+test_sources = ["measured"]
+
+[splits]
+# split-v9 partitions by the frozen assignment file, resolved against this file's directory,
+# with split-v3's rules; changing that file requires a new split version and test split.
+method = "split-v9"
+group_key = "task_group"
+assignment = "../data/src/agentwatch_data/split-assignment-v9.toml"
+train_fraction = 0.70
+validation_fraction = 0.15
+test_fraction = 0.15
+# At least this many injection methods, from the injection_method lineage column, appear
+# only in the test split. split-v9 holds out worker_queue_blocker and
+# prefill-flood-openai-chat-v1 through the assignment file, as split-v3 to split-v7 did; until a
+# release has step-features-v5 rows of one of them on a test task, this check is not met.
+held_out_injection_methods = 1
+# split-v9 groups by task_group, so test shares no task with training; validation takes whole
+# experiments of training tasks. Its test task groups are split-v7's five.
+require_unseen_tasks = true
+# Mixed-contention cases must appear in the test split; training may also contain them.
+require_mixed_contention_in_test = true
+# Proposed. Below any of these counts, the affected gate is inconclusive.
+min_test_steps_per_class = 30
+min_clean_test_steps = 100
+min_mixed_contention_test_steps = 30
+
+[reported]
+# Reported with every calibration and never a gate, declared on 2026-12-05 before any
+# step-features-v3 row existed: recall of cpu_sandbox on the test split, separately for rows
+# whose model_server_psi_stall_fraction was measured and rows where it is null (older runs, steps
+# that are not model calls, refused brackets). It shows whether the new input helps where it
+# exists without letting the rows that lack it hide that. Abstentions count as misses, as in
+# [classification].
+cpu_sandbox_recall_by_model_server_reading = true
+
+[leakage]
+# Checked on the training split before evaluation. If any single feature's one-vs-rest
+# AUC for label_resource exceeds this bound, evaluation is blocked. Proposed.
+max_single_feature_auc = 0.98
+
+[classification]
+primary_metric = "macro_f1"
+# An abstained step counts as a miss for its true class.
+abstention_scoring = "incorrect"
+# Absolute macro F1 gain over the rule baseline on the mixed-contention test subset.
+min_gain_over_rules_mixed = 0.10
+# The model must not be worse than the rule baseline on the full test split.
+min_gain_over_rules_overall = 0.0
+
+[clean_runs]
+# Share of steps predicted "none"; abstentions count as misses. Gated on clean steps
+# alone, because baseline steps are the label reference, and on baseline and clean together.
+min_none_rate_clean = 0.95
+min_none_rate_baseline_and_clean = 0.95
+
+[regression]
+metric = "mae"
+# Proposed.
+max_mae = 0.10
+# The model must have lower MAE than every constant reference: the training-split mean
+# and zero, which is strong because most steps have no excess latency.
+constant_references = ["training_mean", "zero"]
+
+[calibration]
+# The abstention threshold is chosen on this split and never on the test split.
+fit_split = "validation"
+# Top-label ECE: confidence of the predicted class, equal-width bins, all test steps
+# scored before abstention.
+metric = "top_label_expected_calibration_error"
+ece_bins = 10
+# Proposed.
+max_ece = 0.05
+# Proposed. Maximum share of steps abstained, applied to each scope below.
+max_abstention_rate = 0.20
+abstention_rate_scopes = ["overall", "per_true_class", "mixed_contention"]
+
+[overhead]
+# Proposed. Median step wall-time increase over uninstrumented runs on a declared workload.
+max_median_wall_time_increase = 0.05
+# Proposed statistic for the plan's "about 15 seconds": 95th percentile time from step
+# completion to a visible attribution.
+max_attribution_latency_p95_seconds = 15.0
+
+[promotion]
+# A gate that is inconclusive or not evaluated blocks promotion; it never counts as a pass.
+unevaluated_gate_blocks_promotion = true
+# A candidate must pass every gate above and must not regress against each reference,
+# compared on the same frozen test split and dataset version. Comparing against the best
+# accepted model stops small allowed drops from accumulating across promotions.
+regression_references = ["incumbent", "best_accepted_on_test_split"]
+max_macro_f1_drop = 0.01
+max_clean_none_rate_drop = 0.0
+max_mae_increase = 0.01
+# Proposed. After this many promotion evaluations, freeze a new test split from newly
+# measured runs so repeated comparisons cannot overfit one split. No code enforces it: every
+# recorded test-split evaluation is declared in test-split-uses.toml, and each evaluated report
+# carries the count for its test tasks (`test_split_uses`). split-v5's test rows are split-v4's
+# tasks on the same evidence; split-v6 keeps those rows and adds two new test tasks, and
+# split-v7 tests on split-v6's tasks with rows recorded before and after agent-runner-v6
+# (ADR 0021, ADR 0022); split-v9 tests on the same tasks and rows (ADR 0025). A new split name
+# does not restart the count, so their results are development evidence, not held-out evidence,
+# and the ledger says how many evaluations the test tasks have had.
+max_promotion_evaluations_per_test_split = 5
+# With no registered model yet, the rule baseline is the incumbent for classification.
+first_incumbent = "rule_baseline"

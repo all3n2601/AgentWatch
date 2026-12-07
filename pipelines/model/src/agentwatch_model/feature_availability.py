@@ -39,7 +39,7 @@ from agentwatch_model.held_out_model import (
     check_reproduces_validation,
     load_frozen_classifier,
 )
-from agentwatch_model.held_out_rows import HeldOutError, held_out_rows
+from agentwatch_model.held_out_rows import HeldOutError, held_out_rows, rows_feature_version
 from agentwatch_model.rule_baseline import DEFAULT_SCHEMA, EXIT_ERROR, split_identity
 from agentwatch_model.score_held_out import (
     DEFAULT_CALIBRATED,
@@ -329,7 +329,9 @@ def run(
     pinned frozen pair, as in score-held-out; only tests of synthetic pairs pass others."""
     check_output(output)
     model = load_frozen_classifier(candidates_dir, calibrated_dir, split, versions)
-    rows, refused, summaries, unjudged = held_out_rows(truth_dirs, sweep_root)
+    rows, refused, summaries, unjudged = held_out_rows(
+        truth_dirs, sweep_root, rows_feature_version(model.inputs)
+    )
     if not rows:
         raise AvailabilityError("no held-out step has a truth to describe")
     # The same model and row checks as score-held-out, so the report describes only rows that

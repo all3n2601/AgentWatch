@@ -18,6 +18,7 @@
     "@react-three/fiber": "9.8.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "echarts": "^6.1.0",
     "hyparquet": "^1.33.0",
     "lucide-react": "^1.49.0",
     "next": "16.3.6",

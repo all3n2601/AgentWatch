@@ -27,6 +27,7 @@ from agentwatch_sdk.live import (
     RunSnapshot,
     RunStateCounts,
     State,
+    WhoAmI,
 )
 from agentwatch_sdk.policy import (
     PolicyChange,
@@ -267,6 +268,15 @@ class LiveClient:
 
     def get_run_policy(self, run_id: UUID) -> RunPolicy:
         return self._request(f"/v1/live/runs/{UUID(str(run_id))}/policy", RunPolicy)
+
+    def whoami(self) -> WhoAmI:
+        """The identity the worker resolves for this credential: its kind, enterprise and key.
+
+        The enterprise is None for the platform service token and for open mode without a
+        credential, whose runs are unassigned. A rejected key raises AgentWatchAuthError; the
+        response never carries the token.
+        """
+        return self._request("/v1/live/whoami", WhoAmI)
 
     def run_state_counts(self) -> RunStateCounts:
         """Every run the credential may read, counted by state; not limited to one list page."""

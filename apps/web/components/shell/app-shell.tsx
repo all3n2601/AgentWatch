@@ -1,6 +1,7 @@
 import * as React from "react";
 import { PolicyAccessProvider } from "@/components/policy-access";
 import { EnterpriseSelector } from "@/components/shell/enterprise-selector";
+import { MemberAssistant } from "@/components/shell/member-assistant";
 import { NavRail } from "@/components/shell/nav-rail";
 import { navigationFor } from "@/components/shell/navigation";
 import { TopBar } from "@/components/shell/top-bar";
@@ -24,6 +25,7 @@ export function WorkspaceFrame({
   role,
   enterprises,
   webAuth,
+  memberAssistant,
 }: {
   children: React.ReactNode;
   account?: AccountSummary;
@@ -33,6 +35,11 @@ export function WorkspaceFrame({
   enterprises: readonly EnterpriseChoice[] | null;
   /** With web auth `off` there is no account: no Admin item and no enterprise selector. */
   webAuth: WebAuthMode;
+  /**
+   * An enterprise member's assistant, beside every page: `enabled` says whether the server has an
+   * assistant endpoint. Omitted for platform admins, whose pages place their own assistant.
+   */
+  memberAssistant?: { enabled: boolean };
 }) {
   return (
     <div className="aw-canvas min-h-dvh fit:flex fit:h-dvh fit:flex-col fit:overflow-hidden">
@@ -60,12 +67,32 @@ export function WorkspaceFrame({
           items={navigationFor(role, webAuth)}
           className="md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:shrink-0 fit:static fit:h-full fit:max-h-none"
         />
-        <div className="min-w-0 flex-1 fit:h-full fit:min-h-0">
-          <PolicyAccessProvider
-            canReadCurrentPolicy={role === "platform_admin"}
+        <div
+          className={cn(
+            "min-w-0 flex-1 fit:h-full fit:min-h-0",
+            // With the member assistant the content and the rail share this column: the rail
+            // is first in the markup, so below xl it is a bar above the page, and from xl it
+            // sits to the right.
+            memberAssistant &&
+              "flex flex-col gap-4 xl:flex-row xl:gap-6 fit:items-stretch",
+          )}
+        >
+          {memberAssistant && (
+            <div className="xl:sticky xl:top-4 xl:order-last xl:self-start fit:static fit:h-full fit:min-h-0 fit:[&>aside]:h-full">
+              <MemberAssistant enabled={memberAssistant.enabled} />
+            </div>
+          )}
+          <div
+            className={cn(
+              memberAssistant && "min-w-0 flex-1 fit:h-full fit:min-h-0",
+            )}
           >
-            {children}
-          </PolicyAccessProvider>
+            <PolicyAccessProvider
+              canReadCurrentPolicy={role === "platform_admin"}
+            >
+              {children}
+            </PolicyAccessProvider>
+          </div>
         </div>
       </div>
     </div>
@@ -98,7 +125,9 @@ export function WorkspacePage({
     // narrows the main column; from xl it moves to the right.
     <div
       className={cn(
-        "grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:gap-6 fit:h-full fit:items-stretch",
+        "grid grid-cols-1 items-start gap-4 fit:h-full fit:items-stretch",
+        // The rail column and its gap exist only when there is a rail.
+        rail && "xl:grid-cols-[minmax(0,1fr)_auto] xl:gap-6",
         className,
       )}
     >
@@ -112,6 +141,11 @@ export function WorkspacePage({
         tabIndex={focusable ? 0 : undefined}
         className={cn(
           "min-w-0 xl:col-start-1 xl:row-start-1 fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:overflow-y-auto",
+          // The scrollbar is thin and sits at the window's right edge, not between the cards:
+          // main grows into the frame's padding and takes the same padding back inside. A page
+          // with a rail keeps its own column edge, because the rail sits there.
+          "fit:[scrollbar-color:var(--color-ink-subtle)_transparent] fit:[scrollbar-width:thin]",
+          !rail && "fit:-mr-6 fit:-mb-3 fit:pr-6 fit:pb-3",
           focusable &&
             "outline-none focus-visible:ring-[3px] focus-visible:ring-brand/40",
         )}

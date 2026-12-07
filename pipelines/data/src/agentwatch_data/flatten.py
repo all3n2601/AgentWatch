@@ -2,9 +2,9 @@
 
 Rows carry identity, feature, rule, and provenance columns. Labels and release metadata are
 added later by the labeling and build stages. The steps-v1.3 replay columns describe replay
-evidence only, and the steps-v1.4 step-features-v2 counter features and the steps-v1.5
-step-features-v3 model server features are defined only for live journals, so run rows leave
-them null.
+evidence only, and the steps-v1.4 step-features-v2 counter features, the steps-v1.5
+step-features-v3 model server features and the steps-v1.7 step-features-v5 timing features are
+defined only for live journals, so run rows leave them null.
 """
 
 import logging
@@ -16,7 +16,7 @@ from itertools import pairwise
 from agentwatch_features.legacy import LEGACY_FEATURE_VERSION, window_readings
 
 from agentwatch_data.extract import TELEMETRY_PRESENT, RawRun, Rejection
-from agentwatch_data.schema import SCHEMA_VERSION, brief, finite_number
+from agentwatch_data.schema import COLUMNS, CURRENT_SCHEMA, DatasetSchema, brief, finite_number
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,17 @@ def telemetry_status(run: RawRun, steps: list[tuple[str, dict]]) -> str:
     return TELEMETRY_PRESENT if overlaps else NO_OVERLAP
 
 
-def flatten_run(run: RawRun) -> list[dict]:
+def replay_only_columns(schema: DatasetSchema) -> tuple[str, ...]:
+    """REPLAY_ONLY_COLUMNS plus the columns a later schema appends to the current one (the
+    steps-v1.7 step-features-v5 timing features, read only from live journals and their runs'
+    evidence, ADR 0025)."""
+    current = {column.name for column in COLUMNS}
+    return REPLAY_ONLY_COLUMNS + tuple(
+        column.name for column in schema.columns if column.name not in current
+    )
+
+
+def flatten_run(run: RawRun, schema: DatasetSchema = CURRENT_SCHEMA) -> list[dict]:
     result = run.result
     experiment = result["experiment"]
     steps = conditioned_steps(result)
@@ -181,10 +191,10 @@ def flatten_run(run: RawRun) -> list[dict]:
         "telemetry_status": status,
         "sampling_interval_seconds": declared,
         "measured_sampling_interval_seconds": measured,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": schema.version,
         "source_sha256": run.source_sha256,
         "feature_version": LEGACY_FEATURE_VERSION,
-    } | dict.fromkeys(REPLAY_ONLY_COLUMNS)
+    } | dict.fromkeys(replay_only_columns(schema))
     return [
         shared
         | {
@@ -203,12 +213,14 @@ def flatten_run(run: RawRun) -> list[dict]:
     ]
 
 
-def flatten_runs(runs: list[RawRun]) -> tuple[list[dict], list[Rejection]]:
+def flatten_runs(
+    runs: list[RawRun], schema: DatasetSchema = CURRENT_SCHEMA
+) -> tuple[list[dict], list[Rejection]]:
     """Flatten every run; a run whose structure is untrustworthy is rejected, not fatal."""
     rows, rejections = [], []
     for run in runs:
         try:
-            rows.extend(flatten_run(run))
+            rows.extend(flatten_run(run, schema))
         except FlattenError as error:
             logger.warning("Rejected run %s at flattening: %s", run.run_id, error)
             rejections.append(Rejection(run.origin or f"run {run.run_id}", str(error)))

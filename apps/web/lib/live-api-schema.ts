@@ -41,6 +41,39 @@ const recordBase = {
   clock_id: z.string(),
 };
 
+const measuredSeconds = z.number().finite().nonnegative().nullable();
+const measuredCount = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(Number.MAX_SAFE_INTEGER)
+  .nullable();
+
+// Optional per-step timings on terminal events (agent-runner-v8, ADR 0024). Absent on events of
+// older runners; a null value inside is a reading the runner or model server did not report.
+const modelCallTimingSchema = z.looseObject({
+  prompt_tokens: measuredCount,
+  output_tokens: measuredCount,
+  prompt_eval_seconds: measuredSeconds,
+  output_eval_seconds: measuredSeconds,
+  server_load_seconds: measuredSeconds,
+  server_total_seconds: measuredSeconds,
+  server_unattributed_seconds: measuredSeconds,
+  client_wall_seconds: measuredSeconds,
+  client_outside_server_seconds: measuredSeconds,
+  request_tick_ns: tick.nullable(),
+  time_to_first_output_seconds: measuredSeconds,
+  time_to_last_chunk_seconds: measuredSeconds,
+});
+const testRunTimingSchema = z.looseObject({
+  subprocess_wall_seconds: measuredSeconds,
+  reported_test_seconds: measuredSeconds,
+});
+const retrievalTimingSchema = z.looseObject({
+  service_wall_seconds: measuredSeconds,
+  service_thread_cpu_seconds: measuredSeconds,
+});
+
 export const stepEventSnapshotSchema = z.looseObject({
   ...recordBase,
   record_type: z.literal("step_event"),
@@ -60,6 +93,9 @@ export const stepEventSnapshotSchema = z.looseObject({
   cpu_seconds: z.number().finite().nonnegative().nullable(),
   cpu_scope: z.enum(["process", "process_and_children"]).nullable(),
   reason: z.string().nullable(),
+  model_call_timing: modelCallTimingSchema.nullable().optional(),
+  test_run_timing: testRunTimingSchema.nullable().optional(),
+  retrieval_timing: retrievalTimingSchema.nullable().optional(),
 }) satisfies z.ZodType<StepEventSnapshot>;
 
 export const resourceSampleSnapshotSchema = z.looseObject({

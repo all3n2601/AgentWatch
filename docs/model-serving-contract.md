@@ -25,6 +25,26 @@ a pair may take 20 inputs: the 18 below, then `model_server_psi_stall_fraction` 
 (`ServedModel.feature_version`) and reports as the model status's `feature_version`. Any other
 list is refused (`features_mismatch`).
 
+From `steps-v1.7` (2026-12-06, local and unmerged;
+[ADR 0025](adr/0025-step-features-v5-live-step-timings.md)) a pair may also take 57 inputs
+(`MODEL_INPUTS_V5`): the 20 of `step-features-v3`, then the 37 `step-features-v5` features in
+the order of [step features](step-features.md#step-timings-and-run-context-step-features-v5).
+Such a pair is served with `step-features-v5` rows; 18- and 20-input pairs keep `step-features-v2`
+and `step-features-v3` rows. A booster whose feature count differs from its list fails at load
+(`model_load_failed`), and a row without one of the 57 inputs is refused. The step-own inputs
+need the timings agent-runner-v8 sends on terminal step events
+([ADR 0024](adr/0024-live-step-timings.md)): from an earlier runner they are missing (NaN), where
+the training rows had them backfilled from the run's evidence, so a 57-input pair should score
+agent-runner-v8 runs only. Live, the worker holds an executed, non-`other` v5 step until each
+GPU and host PSI `avg10` stream on its clock has a reading at or after its finish + 0.25 s (the
+host PSI total stream one strictly after it) and every earlier-submitted step on its clock has
+ended; if such a stream stops, the step waits until the run closes. The audit at the run's close
+compares each stored row's context readings and `history_sha256`. Held-out scoring of a 57-input
+pair joins backfilled `step-features-v5` rows; other pairs keep `step-features-v3` rows. A
+57-input pair is opt-in (`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5` on a `steps-v1.7`
+release); the default pair stays the 20-input one. No 57-input pair may be promoted before
+agent-runner-v8's overhead is measured.
+
 From `steps-v1.4` (2026-12-04, local, unmerged;
 [ADR 0020](adr/0020-step-features-v2-bracketing-cpu-counters.md)) the model takes 18 inputs, the
 last four the `step-features-v2` counter features, and the worker serves `step-features-v2` rows
@@ -99,8 +119,9 @@ Encoding (`packages/attribution/src/agentwatch_attribution/inputs.py`, `encode` 
 - Columns follow `features` order exactly; a row without one of them is refused.
 - The definitions, units and clocks are those of the dataset schema
   (`pipelines/data/src/agentwatch_data/schema.py`); a server computing them from live spans
-  must use the same windows, brackets and clocks as `step-features-v2`
-  ([step features](step-features.md)); the worker computes them with the same function.
+  must use the same windows, brackets and clocks as `step-features-v2` (and `-v3` or `-v5` for
+  20- or 57-input pairs; [step features](step-features.md)); the worker computes them with the
+  same functions.
 - Live, the worker keeps a step pending until each usable counter stream on its clock has a
   reading at or after its finish (normally up to one sampling interval later), so a served step
   does not lack counter inputs that its training rows had only because the closing reading was

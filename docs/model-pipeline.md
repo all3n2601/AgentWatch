@@ -31,7 +31,13 @@ split, `EVALUATION_CONTRACT` for the make targets) and the frozen `steps-v1.4.pb
 also gets the kept `overhead-evidence-v5.toml` (`OVERHEAD_EVIDENCE`). The script also exports
 `AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v2`: the pipeline trains and scores the inputs
 that variable names, by default the current `step-features-v3` (20 inputs), and the evaluated
-model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns.
+model was trained on `step-features-v2`'s 18; a `steps-v1.4` release has no v3 columns. The
+opt-in `step-features-v5` (57 inputs, [ADR 0025](adr/0025-step-features-v5-live-step-timings.md))
+needs a `steps-v1.7` release (`make dataset DATASET_SCHEMA=steps-v1.7`) and is selected with
+`AGENTWATCH_MODEL_FEATURE_VERSION=step-features-v5`,
+`VALIDATION_SCHEMA=pipelines/validation/schema/steps-v1.7.pbtxt` and
+`EVALUATION_CONTRACT=pipelines/model/evaluation-contract-v9.toml` (proposed); the orchestrated
+pipeline does not run it.
 
 The live contract is `eval-contract-v7` (`split-v7` of `steps-v1.5`,
 [ADR 0022](adr/0022-step-features-v3-model-server-cpu-stall.md)); `eval-contract-v6` (`split-v6`,
@@ -84,6 +90,32 @@ A registered version's `source` is where its artifacts were logged: inside the i
 `.data/model-pipeline/` on the host, so open that tracking database from the same layout. On a
 Linux host the bind mount is written by the image's user (uid 10001); give that uid write access
 to `.data/model-pipeline/` first (Docker Desktop on macOS needs nothing).
+
+## Regression comparison across splits
+
+The registry compares a model only with a champion scored on the same split, so a pair evaluated
+on an earlier split is never compared there. The contract's `[promotion]` check
+(`regression_references`, `max_macro_f1_drop`, `max_clean_none_rate_drop`, `max_mae_increase`)
+is run with `make compare-models SPLIT=<split.json> CANDIDATE=<pair folder>
+REFERENCES="<pair folders>"`
+([`compare_models.py`](../pipelines/model/src/agentwatch_model/compare_models.py),
+`model-regression-comparison-v1`). A pair folder is a `train-candidates` output. Each pair is
+scored on the split's test rows with the inputs of the feature definition its preprocessing
+records, through the report builder `train-candidates` uses, and nothing is fitted. A pair is
+refused when its model, preprocessing or prediction files do not match the hashes its report
+records, when its preprocessing disagrees with the report on classes or iterations, or when any
+test task group of the split was one of its own training or validation groups. On the split a pair was evaluated
+on, every recorded test prediction's step, label and excess fraction, and the report's macro F1,
+clean `none` rate, MAE and rules macro F1, must come back (within 1e-9); the record's
+`reproduced_own_report` says whether that check ran, and it is false for a pair whose report
+records another split or none. Pass
+`EVALUATION_CONTRACT` and `VALIDATION_SCHEMA` for the split's contract and frozen schema, as for
+`make train-candidates`. The results go to a new folder (`COMPARISON_OUTPUT`, default
+`.data/model-comparison`; an existing folder is refused): `comparison.json` and each pair's
+report. It exits 0 when every reference passes or there is no reference (`not_compared`), 1 when
+any limit fails or cannot be judged, and 2 when an input is refused. It compares the uncalibrated
+candidate reports, which registration also reads. The first results are in
+[the 2026-12-05 comparison](model-evaluation/2026-12-05-regression-comparison/README.md).
 
 ## Run of 2026-11-15
 

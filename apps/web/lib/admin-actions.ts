@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import {
   createAdminActions,
   type AdminResult,
-  type CreateEnterpriseState,
+  type NewEnterpriseResult,
   type EnterpriseStatus,
   type InviteState,
   type LinkResult,
@@ -28,11 +28,25 @@ function actions() {
   });
 }
 
-export async function createEnterpriseAction(
-  previous: CreateEnterpriseState,
-  form: FormData,
-): Promise<CreateEnterpriseState> {
-  return actions().createEnterprise(previous, form);
+export async function createEnterpriseWithProfileAction(input: {
+  name: string;
+  slug: string;
+  profile: unknown;
+  invitees: readonly string[];
+}): Promise<NewEnterpriseResult> {
+  return actions().createEnterpriseWithProfile(input);
+}
+
+export async function saveEnterpriseProfileAction(
+  enterpriseId: string,
+  profile: unknown,
+  expectedUpdatedAt: string | null,
+): Promise<AdminResult> {
+  return actions().saveEnterpriseProfile(
+    enterpriseId,
+    profile,
+    expectedUpdatedAt,
+  );
 }
 
 export async function setEnterpriseStatusAction(

@@ -25,9 +25,10 @@ from agentwatch_attribution.inputs import feature_matrix as inputs_matrix
 from agentwatch_features import FEATURE_NAMES, FEATURE_NAMES_V2, FEATURE_VERSION
 
 # Which served feature version the pipeline trains and scores: the current inputs
-# (step-features-v3, 20, ADR 0022) unless the operator names an earlier version to reproduce a
-# model trained on it, as run_pipeline.sh does for the evaluated split-v5 model
-# (step-features-v2, 18 inputs). A release must hold every input of the version named.
+# (step-features-v3, 20, ADR 0022) unless the operator names another version: an earlier one to
+# reproduce a model trained on it, as run_pipeline.sh does for the evaluated split-v5 model
+# (step-features-v2, 18 inputs), or the opt-in step-features-v5 (57, ADR 0025) to train on a
+# steps-v1.7 release. A release must hold every input of the version named.
 FEATURE_VERSION_VARIABLE = "AGENTWATCH_MODEL_FEATURE_VERSION"
 
 
@@ -51,10 +52,10 @@ BOOLEANS = "true is 1.0, false is 0.0"
 COUNTER_INPUTS = FEATURE_NAMES_V2[len(FEATURE_NAMES) :]
 STEP_FEATURES_V1_INPUTS = tuple(name for name in MODEL_INPUTS_V2 if name not in COUNTER_INPUTS)
 # The inputs of a pair trained on rows of one feature definition, by that definition's version.
-# Training uses FEATURES; serving takes the served versions (step-features-v2 and -v3).
+# Training uses FEATURES; serving takes the served versions (step-features-v2, -v3 and -v5).
 # step-features-v1's 14 inputs are kept so the frozen M03/M04 pair, trained on dataset v1, can
 # still be scored by score-held-out and described by the feature-availability report:
-# step-features-v2 and -v3 compute each of them unchanged, so a later row read through these
+# step-features-v2, -v3 and -v5 compute each of them unchanged, so a later row read through these
 # inputs gives the v1 row's values.
 INPUTS_BY_FEATURE_VERSION: dict[str, tuple[str, ...]] = {
     FEATURE_VERSION: STEP_FEATURES_V1_INPUTS,

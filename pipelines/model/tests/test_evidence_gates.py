@@ -1,6 +1,7 @@
 """The instrumentation-overhead and attribution-latency gates on synthetic evidence files."""
 
 import json
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
@@ -173,6 +174,96 @@ def test_the_committed_declaration_accepts_protocol_v6s_three_measurements(contr
     assert given["undeclared_files"] == sorted(path.name for path in v7_files)
 
 
+V11_VERDICTS = REPOSITORY / "docs" / "instrumentation-overhead" / "2026-12-06-protocol-v8"
+# overhead-evidence-v11, beside the live overhead-evidence-v10, for eval-contract-v9 (ADR 0025).
+V11_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v11.toml"
+V9_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v9.toml"
+# The SHA-256 of each protocol v8 verdict file overhead-evidence-v11 accepts.
+V11_ACCEPTED = {
+    "per-step-overhead-verdict.json": (
+        "agent-overhead-v3",
+        "bb4216f904bfceb1fdf7f1f2f8b3d64ffbd02fd57704880be3d1aa413e57692c",
+    ),
+    "ollama-v7-overhead-verdict.json": (
+        "resource-sampling-overhead-v7",
+        "6ab902680d15672dd2421c37c199275bdbbaed0199790738f570766486435dbb",
+    ),
+    "vllm-v8-overhead-verdict.json": (
+        "resource-sampling-overhead-v8",
+        "77743b7cc6774bc6e2810d611c38aa40c5ecd8b84087550ed32d50c71c37bd2b",
+    ),
+}
+
+
+def test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_contract_v9(
+    contract,
+):
+    """overhead-evidence-v11 accepts the protocol v8 verdicts (agent-runner-v8's step timings)
+    for eval-contract-v9 only; the protocol v6 verdicts accepted for eval-contract-v7 do not
+    count under it, and it does not count under the live contract."""
+    v9_contract = load_contract(V9_CONTRACT)
+    selection = load_overhead_selection(V11_DECLARATION)
+    assert selection.version == "overhead-evidence-v11"
+    assert selection.evaluation_contract == v9_contract.version == "eval-contract-v9"
+    assert selection.acceptance_protocol == "instrumentation-overhead-acceptance-v8"
+    required = [(need.protocol, need.host_label) for need in selection.required]
+    assert required == [
+        ("agent-overhead-v3", LAPTOP),
+        ("resource-sampling-overhead-v7", LAPTOP),
+        ("resource-sampling-overhead-v8", LAPTOP),
+    ]
+    assert [(entry.protocol, entry.host_label) for entry in selection.accepted] == required
+    # Declared but not given: nothing is counted.
+    gate = overhead_gate(v9_contract, selection, [])
+    assert gate["outcome"] == "not_evaluated" and gate["missing"] == []
+    # The committed protocol v8 verdict files are the accepted ones, and together they pass.
+    files = [V11_VERDICTS / name for name in V11_ACCEPTED]
+    assert {path.name: sha256_of(path) for path in files} == {
+        name: sha for name, (_, sha) in V11_ACCEPTED.items()
+    }
+    assert {(entry.protocol, entry.sha256) for entry in selection.accepted} == set(
+        V11_ACCEPTED.values()
+    )
+    passed = overhead_gate(v9_contract, selection, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    # The protocol v6 verdicts, accepted for eval-contract-v7, are given but not counted.
+    v10_files = [V10_VERDICTS / name for name in V10_ACCEPTED]
+    given = overhead_gate(v9_contract, selection, v10_files)
+    assert given["outcome"] == "not_evaluated"
+    assert given["undeclared_files"] == sorted(path.name for path in v10_files)
+    # Under the live contract this declaration is not the one that counts.
+    assert overhead_gate(contract, selection, files)["outcome"] == "not_evaluated"
+
+
+# overhead-evidence-v12, for eval-contract-v10 (split-v10, ADR 0026): v11's verdicts unchanged.
+V12_DECLARATION = REPOSITORY / "pipelines" / "model" / "overhead-evidence-v12.toml"
+V10_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
+
+
+def test_the_v12_declaration_is_v11_for_eval_contract_v10(contract):
+    """eval-contract-v10 changes only eval-contract-v9's split, so overhead-evidence-v12 accepts
+    the same protocol v8 verdicts for it; neither declaration counts under the other contract."""
+    v9_contract, v10_contract = load_contract(V9_CONTRACT), load_contract(V10_CONTRACT)
+    v11, v12 = load_overhead_selection(V11_DECLARATION), load_overhead_selection(V12_DECLARATION)
+    assert v12.version == "overhead-evidence-v12"
+    assert v12.evaluation_contract == v10_contract.version == "eval-contract-v10"
+    assert v12.acceptance_protocol == v11.acceptance_protocol
+    assert v12.required == v11.required and v12.accepted == v11.accepted
+    parsed_v11 = tomllib.loads(V11_DECLARATION.read_text(encoding="utf-8"))
+    parsed_v12 = tomllib.loads(V12_DECLARATION.read_text(encoding="utf-8"))
+    for key in ("version", "evaluation_contract"):
+        del parsed_v11[key], parsed_v12[key]
+    assert parsed_v12 == parsed_v11
+    files = [V11_VERDICTS / name for name in V11_ACCEPTED]
+    passed = overhead_gate(v10_contract, v12, files)
+    assert passed["outcome"] == "pass", passed.get("reason")
+    assert passed["missing"] == [] and passed["undeclared_files"] == []
+    assert overhead_gate(v10_contract, v11, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(v9_contract, v12, files)["outcome"] == "not_evaluated"
+    assert overhead_gate(contract, v12, files)["outcome"] == "not_evaluated"
+
+
 def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
     """overhead-evidence-v7 accepts the protocol v4 verdicts for eval-contract-v6, not v5's."""
     contract = load_contract(V6_CONTRACT)
@@ -198,7 +289,7 @@ def test_the_kept_v7_declaration_accepts_protocol_v4s_three_measurements():
     assert passed["outcome"] == "pass", passed.get("reason")
     assert passed["missing"] == [] and passed["undeclared_files"] == []
     # The verdicts overhead-evidence-v5 accepted for eval-contract-v5 are given but not counted.
-    v5_files = sorted(COMMITTED_VERDICTS.glob("*-overhead-verdict.json"))
+    v5_files = sorted(COMMITTED_VERDICTS / name for name in V5_ACCEPTED)
     assert len(v5_files) == 3
     given = overhead_gate(contract, selection, v5_files)
     assert given["outcome"] == "not_evaluated"
@@ -496,6 +587,9 @@ def test_a_latency_report_above_the_limit_fails(tmp_path, contract):
         ({"never_visible": 1}, "never became visible"),
         ({"status": "failed"}, "is failed"),
         ({"serving_key_changed": True}, "changed during the run"),
+        # A row with no terminal event seen, or a body the proxy could not read, can hide a step.
+        ({"rows_without_terminal_sent": ["run/step"]}, "1 attribution row(s)"),
+        ({"unparsed_bodies": 2}, "could not parse 2 body(ies)"),
     ],
 )
 def test_an_incomplete_latency_run_is_inconclusive(tmp_path, contract, options, message):
@@ -523,6 +617,11 @@ def test_the_run_must_have_seen_only_the_final_ready_state(tmp_path, contract, s
         ({"steps_never_visible": {"count": "0"}}, "is not a count"),
         ({"steps_never_visible": {"count": -1}}, "is not a count"),
         ({"steps_never_visible": 0}, "is not a count"),
+        ({"rows_without_terminal_sent": None}, "rows_without_terminal_sent is not a list"),
+        ({"rows_without_terminal_sent": [1]}, "rows_without_terminal_sent is not a list"),
+        ({"proxy": None}, "unparsed_bodies None is not a count"),
+        ({"proxy": {"unparsed_bodies": True}}, "unparsed_bodies True is not a count"),
+        ({"proxy": {"unparsed_bodies": -1}}, "unparsed_bodies -1 is not a count"),
     ],
 )
 def test_a_malformed_latency_run_record_is_not_evaluated(tmp_path, contract, change, message):

@@ -806,6 +806,240 @@
         }
       }
     },
+    "/v1/admin/enterprises/{enterprise_id}/profile": {
+      "get": {
+        "tags": [
+          "platform admin"
+        ],
+        "summary": "Get Enterprise Profile",
+        "operationId": "get_enterprise_profile_v1_admin_enterprises__enterprise_id__profile_get",
+        "parameters": [
+          {
+            "name": "enterprise_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Enterprise Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseProfileOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "platform admin"
+        ],
+        "summary": "Put Enterprise Profile",
+        "operationId": "put_enterprise_profile_v1_admin_enterprises__enterprise_id__profile_put",
+        "parameters": [
+          {
+            "name": "enterprise_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Enterprise Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterpriseProfileReplace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseProfileOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential absent, malformed, unknown, revoked or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Principal not allowed on this route, or its enterprise is suspended (a deactivated user's sessions are revoked, so its tokens get 401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal storage failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or statement timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unparseable body or invalid Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request body upload exceeds 10 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with existing state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/enterprises/{enterprise_id}": {
       "patch": {
         "tags": [
@@ -2779,6 +3013,254 @@
         ],
         "title": "ChangePasswordRequest"
       },
+      "Cluster": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "node_count": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Node Count"
+          },
+          "gpu_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Model"
+          },
+          "gpus_per_node": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 0.0,
+            "title": "Gpus Per Node",
+            "description": "0 for a cluster without GPUs."
+          },
+          "vram_gb_per_gpu": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 2048.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Gb Per Gpu"
+          },
+          "cpu_cores_per_node": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4096.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores Per Node"
+          },
+          "ram_gb_per_node": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Gb Per Node"
+          },
+          "interconnect": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "pcie",
+                  "nvlink",
+                  "infiniband",
+                  "ethernet_rdma",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interconnect"
+          },
+          "storage_tb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Tb"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "node_count",
+          "gpus_per_node"
+        ],
+        "title": "Cluster"
+      },
+      "Company": {
+        "properties": {
+          "legal_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legal Name"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "size_band": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "1-10",
+                  "11-50",
+                  "51-200",
+                  "201-1000",
+                  "1001-5000",
+                  "5000+"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Band"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^https?://[^\\s]{1,190}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "ISO 3166-1 alpha-2, upper case."
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone",
+            "description": "An IANA name such as Europe/Paris."
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pilot",
+                  "standard",
+                  "enterprise"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "contract_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Start"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Company"
+      },
       "CustomerHealthOut": {
         "properties": {
           "as_of": {
@@ -2828,6 +3310,17 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]{1,38}$",
             "title": "Slug"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseProfile-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the admin declares about the enterprise. Stored in the same transaction as the enterprise, so a profile that cannot be stored creates nothing."
           }
         },
         "additionalProperties": false,
@@ -2956,6 +3449,139 @@
         ],
         "title": "EnterpriseOut"
       },
+      "EnterpriseProfile-Input": {
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/Company"
+          },
+          "people": {
+            "$ref": "#/components/schemas/People-Input"
+          },
+          "infrastructure": {
+            "$ref": "#/components/schemas/Infrastructure"
+          },
+          "workloads": {
+            "$ref": "#/components/schemas/Workloads"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EnterpriseProfile"
+      },
+      "EnterpriseProfile-Output": {
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/Company"
+          },
+          "people": {
+            "$ref": "#/components/schemas/People-Output"
+          },
+          "infrastructure": {
+            "$ref": "#/components/schemas/Infrastructure"
+          },
+          "workloads": {
+            "$ref": "#/components/schemas/Workloads"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EnterpriseProfile"
+      },
+      "EnterpriseProfileOut": {
+        "properties": {
+          "enterprise_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Enterprise Id"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseProfile-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no profile has been declared for this enterprise."
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sums of the declared clusters; null when there is no profile."
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enterprise_id",
+          "schema_version",
+          "profile",
+          "totals",
+          "updated_at"
+        ],
+        "title": "EnterpriseProfileOut"
+      },
+      "EnterpriseProfileReplace": {
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/EnterpriseProfile-Input"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At",
+            "description": "The `updated_at` the caller read, or null if it read no profile. A different value is refused with 409 instead of overwriting a newer edit."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "profile"
+        ],
+        "title": "EnterpriseProfileReplace"
+      },
       "EnterpriseRef": {
         "properties": {
           "enterprise_id": {
@@ -3053,6 +3679,30 @@
           "active_key_count": {
             "type": "integer",
             "title": "Active Key Count"
+          },
+          "declared_gpu_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Gpu Count",
+            "description": "GPUs the admin declared in the enterprise profile (nodes times GPUs per node); null when no cluster is declared. Declared, not measured."
+          },
+          "declared_node_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Node Count",
+            "description": "Nodes the admin declared in the enterprise profile; null when none."
           }
         },
         "type": "object",
@@ -3065,7 +3715,9 @@
           "run_count",
           "last_run_at",
           "user_count",
-          "active_key_count"
+          "active_key_count",
+          "declared_gpu_count",
+          "declared_node_count"
         ],
         "title": "EnterpriseSummaryOut"
       },
@@ -3091,6 +3743,85 @@
           "detail"
         ],
         "title": "ErrorResponse"
+      },
+      "Escalation-Input": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "email",
+                  "slack",
+                  "pagerduty",
+                  "phone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Escalation"
+      },
+      "Escalation-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
+            "title": "Email"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "email",
+                  "slack",
+                  "pagerduty",
+                  "phone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Escalation"
       },
       "FlagOut": {
         "properties": {
@@ -3208,6 +3939,76 @@
           "key_used_update_seconds"
         ],
         "title": "HealthThresholdsOut"
+      },
+      "Infrastructure": {
+        "properties": {
+          "deployment_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cloud",
+                  "on_premises",
+                  "hybrid"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Model"
+          },
+          "providers": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Providers"
+          },
+          "regions": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Regions"
+          },
+          "orchestrator": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "kubernetes",
+                  "slurm",
+                  "nomad",
+                  "ray",
+                  "bare_metal",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orchestrator"
+          },
+          "clusters": {
+            "items": {
+              "$ref": "#/components/schemas/Cluster"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Clusters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Infrastructure"
       },
       "InviteCreate": {
         "properties": {
@@ -3617,6 +4418,102 @@
         ],
         "title": "KeysOut"
       },
+      "Limits": {
+        "properties": {
+          "max_active_keys": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Active Keys"
+          },
+          "data_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Retention Days"
+          },
+          "default_sampling_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 3600.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Sampling Interval Seconds"
+          },
+          "run_quota_per_day": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Quota Per Day"
+          },
+          "gpu_hour_budget_per_month": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Hour Budget Per Month"
+          },
+          "data_residency_region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Residency Region"
+          },
+          "sso_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sso Required"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Limits"
+      },
       "LoadDayOut": {
         "properties": {
           "day": {
@@ -3849,6 +4746,100 @@
         ],
         "title": "PasswordChangedOut"
       },
+      "People-Input": {
+        "properties": {
+          "primary_admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "technical_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Escalation-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "People"
+      },
+      "People-Output": {
+        "properties": {
+          "primary_admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "technical_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Escalation-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "People"
+      },
       "PeopleOut": {
         "properties": {
           "active": {
@@ -3885,6 +4876,88 @@
           "last_sign_in_at"
         ],
         "title": "PeopleOut"
+      },
+      "Person-Input": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Person"
+      },
+      "Person-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Person"
+      },
+      "ProfileTotals": {
+        "properties": {
+          "clusters": {
+            "type": "integer",
+            "title": "Clusters"
+          },
+          "nodes": {
+            "type": "integer",
+            "title": "Nodes"
+          },
+          "gpus": {
+            "type": "integer",
+            "title": "Gpus"
+          },
+          "vram_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Gb",
+            "description": "Total GPU memory; null unless every cluster with GPUs declares its VRAM."
+          }
+        },
+        "type": "object",
+        "required": [
+          "clusters",
+          "nodes",
+          "gpus",
+          "vram_gb"
+        ],
+        "title": "ProfileTotals",
+        "description": "Sums of the declared clusters. A figure is null when a cluster leaves out what it needs."
       },
       "ProjectionOut": {
         "properties": {
@@ -4502,6 +5575,73 @@
           "median_sample_payload_bytes"
         ],
         "title": "WeightOut"
+      },
+      "Workloads": {
+        "properties": {
+          "frameworks": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Frameworks"
+          },
+          "kinds": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "training",
+                "fine_tuning",
+                "inference",
+                "batch"
+              ]
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Kinds"
+          },
+          "expected_runs_per_day": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Runs Per Day"
+          },
+          "peak_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Concurrent Runs"
+          },
+          "models_served": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Models Served"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Workloads"
       }
     }
   }

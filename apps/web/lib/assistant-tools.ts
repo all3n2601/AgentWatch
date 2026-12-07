@@ -173,6 +173,25 @@ const schemas = {
 export type ToolName = keyof typeof schemas;
 export const TOOL_NAMES = Object.keys(schemas) as ToolName[];
 
+/**
+ * Whose data the assistant answers from. `platform`: a platform admin, with the research dataset
+ * and every store. `enterprise`: a member, with only their own enterprise's live runs (the worker
+ * scopes those by the session) and two tools: no dataset, no saved history, no other enterprise.
+ */
+export type AssistantScope = "platform" | "enterprise";
+
+/** The tools an enterprise member's assistant may call; anything else is refused as unknown. */
+export const ENTERPRISE_TOOL_NAMES = ["search_runs", "get_run"] as const;
+
+/** Their search has no source, condition, model or sort: those only exist for the dataset. */
+const enterpriseSearchSchema = z
+  .object({
+    outcome: z.enum(["passed", "failed", "any"]).default("any"),
+    task: taskArg,
+    limit: z.number().int().min(1).max(20).default(10),
+  })
+  .strict();
+
 /** OpenAI-compatible tool definitions sent with each chat request. */
 export const TOOL_DEFINITIONS = [
   {
@@ -246,6 +265,35 @@ export const TOOL_DEFINITIONS = [
     },
   },
 ] as const;
+
+/** The tool definitions sent to the model for this scope. */
+export function toolDefinitionsFor(scope: AssistantScope) {
+  if (scope === "platform") return TOOL_DEFINITIONS;
+  const get = TOOL_DEFINITIONS.find((d) => d.function.name === "get_run");
+  return [
+    {
+      type: "function",
+      function: {
+        name: "search_runs",
+        description:
+          "Find this enterprise's recorded runs, newest first: state, when it was recorded, step count and the share of its step time spent waiting in a queue. Only this enterprise's runs are visible.",
+        parameters: {
+          type: "object",
+          properties: {
+            outcome: { type: "string", enum: ["passed", "failed", "any"] },
+            task: {
+              type: "string",
+              description: "Task name, exact or partial.",
+            },
+            limit: { type: "integer", minimum: 1, maximum: 20 },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    ...(get ? [get] : []),
+  ] as const;
+}
 
 // ------------------------------------------------------------------ tools
 
@@ -440,7 +488,16 @@ async function getRun(
   args: z.infer<(typeof schemas)["get_run"]>,
   sources: AssistantSources,
 ): Promise<ToolOutput> {
-  const id = args.run_id;
+  let id = args.run_id;
+  // A short id (the form the assistant quotes) is resolved against the live runs this caller can
+  // see, so it can only ever name one of their own runs.
+  if (id.length < 36) {
+    const live = await sources.liveRuns();
+    const found = live.ok
+      ? live.value.filter((run) => run.id.startsWith(id))
+      : [];
+    if (found.length === 1) id = found[0].id;
+  }
   const dataset = await sources.dataset();
   const importMap = await sources.importMap();
   const datasetMatches = dataset.ok
@@ -587,8 +644,11 @@ export async function runTool(
   name: string,
   rawArguments: string,
   sources: AssistantSources,
+  scope: AssistantScope = "platform",
 ): Promise<ToolOutput> {
-  if (!(TOOL_NAMES as string[]).includes(name))
+  const allowed: readonly string[] =
+    scope === "enterprise" ? ENTERPRISE_TOOL_NAMES : TOOL_NAMES;
+  if (!allowed.includes(name))
     return {
       content: bounded({ error: `Unknown tool ${name}.` }),
       records: [],
@@ -603,6 +663,29 @@ export async function runTool(
     };
   }
   const tool = name as ToolName;
+  if (scope === "enterprise" && tool === "search_runs") {
+    const own = enterpriseSearchSchema.safeParse(parsedJson);
+    if (!own.success)
+      return {
+        content: bounded({
+          error: `Invalid arguments: ${own.error.issues.map((i) => i.message).join("; ")}`,
+        }),
+        records: [],
+      };
+    try {
+      return await searchRuns(
+        { ...own.data, source: "live", sort: "newest" },
+        sources,
+      );
+    } catch {
+      return {
+        content: bounded({
+          error: "The data for this tool could not be read.",
+        }),
+        records: [],
+      };
+    }
+  }
   const parsed = schemas[tool].safeParse(parsedJson);
   if (!parsed.success)
     return {

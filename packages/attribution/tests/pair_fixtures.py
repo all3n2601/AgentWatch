@@ -16,7 +16,13 @@ from pathlib import Path
 import lightgbm
 import numpy as np
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_attribution.inputs import MODEL_INPUTS, MODEL_INPUTS_V2, feature_matrix
+from agentwatch_attribution.inputs import (
+    MODEL_INPUTS,
+    MODEL_INPUTS_V2,
+    MODEL_INPUTS_V3,
+    MODEL_INPUTS_V5,
+    feature_matrix,
+)
 
 PREPROCESSING = "preprocessing.json"
 CALIBRATION = "calibration.json"
@@ -36,20 +42,23 @@ FIXED = {"deterministic": True, "num_threads": 1, "seed": 0, "verbose": -1, "for
 SETTINGS = {"learning_rate": 0.3, "num_leaves": 7, "min_data_in_leaf": 5}
 # The step-features-v2 counter inputs (ADR 0020), the last four of MODEL_INPUTS_V2.
 V2_INPUTS = MODEL_INPUTS_V2[-4:]
-# The step-features-v3 model server inputs (ADR 0022), the two MODEL_INPUTS adds to them.
-V3_INPUTS = MODEL_INPUTS[len(MODEL_INPUTS_V2) :]
+# The step-features-v3 model server inputs (ADR 0022), the two MODEL_INPUTS_V3 adds to them.
+V3_INPUTS = MODEL_INPUTS_V3[len(MODEL_INPUTS_V2) :]
+# The step-features-v5 timing and context inputs (ADR 0025), the 37 MODEL_INPUTS_V5 adds to v3's.
+V5_INPUTS = MODEL_INPUTS_V5[len(MODEL_INPUTS_V3) :]
 
 
 def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
-    """Generated step rows over MODEL_INPUTS; a quarter have no CPU-pressure reading.
+    """Generated step rows over MODEL_INPUTS_V5; a quarter have no CPU-pressure reading.
 
-    The step-features-v2 counter inputs and the step-features-v3 model server inputs each come
-    from their own generator, so the draws of the other inputs (and the labels made from them)
-    are the ones they were before v2.
+    The step-features-v2 counter inputs, the step-features-v3 model server inputs and the
+    step-features-v5 timing inputs each come from their own generator, so the draws of the other
+    inputs (and the labels made from them) are the ones they were before v2.
     """
     rng = np.random.default_rng(seed)
     counters = np.random.default_rng(seed + 1)
     model_server = np.random.default_rng(seed + 2)
+    timings = np.random.default_rng(seed + 3)
     rows: list[dict[str, object]] = []
     for _ in range(count):
         queue = float(rng.uniform(0.0, 5.0))
@@ -78,6 +87,7 @@ def synthetic_rows(count: int, seed: int = SEED) -> list[dict[str, object]]:
             }
             | counter_inputs(counters)
             | model_server_inputs(model_server)
+            | timing_inputs(timings)
         )
     return rows
 
@@ -102,6 +112,14 @@ def model_server_inputs(rng: np.random.Generator) -> dict[str, object]:
     return {
         "model_server_psi_stall_fraction": some,
         "model_server_psi_full_stall_fraction": float(rng.uniform(0.0, some)),
+    }
+
+
+def timing_inputs(rng: np.random.Generator) -> dict[str, object]:
+    """step-features-v5 timing and context inputs; each is missing in about a third of the rows,
+    as a step reads only its own step type's timings."""
+    return {
+        name: None if rng.uniform() < 1 / 3 else float(rng.uniform(0.0, 2.0)) for name in V5_INPUTS
     }
 
 
@@ -198,14 +216,14 @@ def write_synthetic_pair(
 
     regressor_offset is added to every regressor target, so a positive offset makes the
     regressor predict above the [0, 1] excess-fraction clip. `inputs` trains the boosters on,
-    and lists in preprocessing.json, a subset of MODEL_INPUTS, such as the 14 a pair trained
+    and lists in preprocessing.json, a subset of MODEL_INPUTS_V5, such as the 14 a pair trained
     before step-features-v2 takes.
     """
     candidates_dir, calibration_dir = root / "candidates", root / "calibration"
     candidates_dir.mkdir(parents=True)
     calibration_dir.mkdir(parents=True)
     rows = synthetic_rows(TRAINING_ROWS)
-    features = feature_matrix(rows)[:, [MODEL_INPUTS.index(name) for name in inputs]]
+    features = feature_matrix(rows, inputs)
     index = {name: position for position, name in enumerate(RESOURCE_CLASSES)}
     classes = np.array([index[synthetic_label(row)] for row in rows], dtype=np.float64)
     queue_fraction = features[:, inputs.index("queue_fraction")]

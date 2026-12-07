@@ -17,11 +17,27 @@ export interface NavRailItem {
   icon: ReactNode;
   /** Pinned to the rail's foot (settings, help). */
   placement?: "main" | "footer";
+  /** Listed under a labelled heading after the workspace pages. */
+  group?: "admin";
+  /** Active only on `href` itself (and `alsoActiveUnder`), not on every page below it. */
+  exact?: boolean;
+  /** Other path prefixes that also mark this item active. */
+  alsoActiveUnder?: readonly string[];
 }
 
-function isActive(pathname: string, href: string) {
-  if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
+const GROUP_LABELS = { admin: "Admin" } as const;
+
+function under(pathname: string, prefix: string) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function isActive(pathname: string, item: NavRailItem) {
+  if (item.href === "/") return pathname === "/";
+  const alsoUnder = (item.alsoActiveUnder ?? []).some((prefix) =>
+    under(pathname, prefix),
+  );
+  if (item.exact) return pathname === item.href || alsoUnder;
+  return under(pathname, item.href) || alsoUnder;
 }
 
 function RailLink({
@@ -80,8 +96,25 @@ export function NavRail({
   const pathname = usePathname();
   const { preferences } = usePreferences();
   const expanded = preferences.sidebar === "expanded";
-  const main = items.filter((item) => item.placement !== "footer");
+  const main = items.filter(
+    (item) => item.placement !== "footer" && !item.group,
+  );
+  const admin = items.filter(
+    (item) => item.placement !== "footer" && item.group === "admin",
+  );
   const footer = items.filter((item) => item.placement === "footer");
+  const renderItem = (item: NavRailItem, first?: boolean) => (
+    <li
+      key={item.href}
+      className={cn(first && "md:mt-auto md:border-t md:border-line md:pt-1.5")}
+    >
+      <RailLink
+        item={item}
+        active={isActive(pathname, item)}
+        expanded={expanded}
+      />
+    </li>
+  );
   return (
     <nav
       aria-label="Main navigation"
@@ -93,21 +126,26 @@ export function NavRail({
     >
       {/* One list, so the footer item fills the next grid cell on narrow screens. */}
       <ul className="grid grid-cols-5 gap-1 md:flex md:flex-1 md:flex-col md:gap-1.5">
-        {[...main, ...footer].map((item) => (
+        {main.map((item) => renderItem(item))}
+        {admin.length > 0 && (
           <li
-            key={item.href}
             className={cn(
-              item === footer[0] &&
-                "md:mt-auto md:border-t md:border-line md:pt-1.5",
+              "col-span-5 mt-1 border-t border-line pt-1.5 md:mt-1.5",
+              !expanded && "md:text-center",
             )}
           >
-            <RailLink
-              item={item}
-              active={isActive(pathname, item.href)}
-              expanded={expanded}
-            />
+            <p
+              className={cn(
+                "px-2 text-[11px] font-semibold tracking-wide text-ink-subtle uppercase",
+                !expanded && "md:sr-only",
+              )}
+            >
+              {GROUP_LABELS.admin}
+            </p>
           </li>
-        ))}
+        )}
+        {admin.map((item) => renderItem(item))}
+        {footer.map((item, index) => renderItem(item, index === 0))}
       </ul>
     </nav>
   );

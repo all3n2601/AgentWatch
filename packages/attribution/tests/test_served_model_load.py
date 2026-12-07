@@ -11,6 +11,7 @@ from agentwatch_attribution.inputs import (
     MODEL_INPUTS,
     MODEL_INPUTS_V2,
     MODEL_INPUTS_V3,
+    MODEL_INPUTS_V5,
     FeatureError,
 )
 from agentwatch_attribution.served_model import (
@@ -331,6 +332,19 @@ def test_a_20_input_pair_scores_step_features_v3_rows(pair: Pair) -> None:
     served = load_served_model(*pair)
     assert served.feature_version == "step-features-v3"
     assert served.inputs == MODEL_INPUTS == MODEL_INPUTS_V3
+    [prediction] = served.predict([dict.fromkeys(MODEL_INPUTS_V3, 0.5)])
+    assert set(prediction.calibrated_probabilities) == set(RESOURCE_CLASSES)
+
+
+def test_a_57_input_pair_scores_step_features_v5_rows(tmp_path: Path) -> None:
+    served = load_served_model(*write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V5))
+    assert served.feature_version == "step-features-v5"
+    assert served.inputs == MODEL_INPUTS_V5
+    # A step without its timings (such as a retrieval step's model-call inputs) reaches the
+    # models as NaN, never as zero.
+    row = dict.fromkeys(MODEL_INPUTS_V3, 0.5) | dict.fromkeys(MODEL_INPUTS_V5[20:])
+    [prediction] = served.predict([row])
+    assert set(prediction.calibrated_probabilities) == set(RESOURCE_CLASSES)
 
 
 def test_an_18_input_pair_still_loads_and_scores_step_features_v2_rows(tmp_path: Path) -> None:
@@ -348,12 +362,34 @@ def test_a_20_input_pair_refuses_a_row_without_the_model_server_inputs(pair: Pai
         served.predict([dict.fromkeys(MODEL_INPUTS_V2, 0.5)])
 
 
+def test_a_57_input_pair_refuses_a_row_without_the_timing_inputs(tmp_path: Path) -> None:
+    served = load_served_model(*write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V5))
+    with pytest.raises(FeatureError, match="model_output_seconds_per_token"):
+        served.predict([dict.fromkeys(MODEL_INPUTS_V3, 0.5)])
+
+
 def test_a_v2_booster_behind_a_v3_feature_list_is_model_load_failed(tmp_path: Path) -> None:
     pair = write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V2)
     rewrite(pair[0] / PREPROCESSING, lambda document: document.update(features=list(MODEL_INPUTS)))
     error = refusal(pair)
     assert error.check == "model_load_failed"
     assert f"takes 18 features, expected {len(MODEL_INPUTS_V3)}" in str(error)
+
+
+def test_a_v3_booster_behind_a_v5_feature_list_is_model_load_failed(tmp_path: Path) -> None:
+    pair = write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V3)
+    rewrite(
+        pair[0] / PREPROCESSING, lambda document: document.update(features=list(MODEL_INPUTS_V5))
+    )
+    error = refusal(pair)
+    assert error.check == "model_load_failed"
+    assert f"takes 20 features, expected {len(MODEL_INPUTS_V5)}" in str(error)
+
+
+def test_a_partial_timing_feature_list_is_features_mismatch(tmp_path: Path) -> None:
+    # The v3 inputs plus only the model-call timings name no served feature version.
+    error = refusal(write_synthetic_pair(tmp_path, inputs=MODEL_INPUTS_V5[:31]))
+    assert error.check == "features_mismatch"
 
 
 @pytest.mark.parametrize("key", ["classifier", "regressor"])

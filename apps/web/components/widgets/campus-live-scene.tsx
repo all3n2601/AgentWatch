@@ -307,6 +307,7 @@ export function CampusLiveScene({
   legendClassName,
   overlay,
   header,
+  topControl,
   className,
 }: {
   stages: Record<StageId, StageStatus>;
@@ -331,6 +332,11 @@ export function CampusLiveScene({
   overlay?: ReactNode;
   /** Page title block; in the one-screen layout it floats over the scene. */
   header?: ReactNode;
+  /**
+   * A control that sits on top of the scene: above it when stacked, and in the scene's
+   * top-right corner in the one-screen layout.
+   */
+  topControl?: ReactNode;
   className?: string;
 }) {
   const webgl = useSyncExternalStore(noSubscribe, supportsWebGL, () => false);
@@ -464,6 +470,11 @@ export function CampusLiveScene({
       )}
     >
       {header && <div className={cn("order-1", FLOATING)}>{header}</div>}
+      {topControl && (
+        <div className="order-1 fit:absolute fit:top-0 fit:right-2 fit:z-20">
+          {topControl}
+        </div>
+      )}
       <div
         ref={frame}
         className="relative order-2 aspect-(--scene-aspect) fit:absolute fit:inset-x-0 fit:top-14 fit:bottom-0 fit:aspect-auto"

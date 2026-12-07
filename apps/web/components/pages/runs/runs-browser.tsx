@@ -17,7 +17,7 @@ import { FilterSelect } from "@/components/ui/filter-select";
 import { TabbedView, type TabbedViewTab } from "@/components/shell/tabbed-view";
 import { GlassPanel } from "@/components/ui/glass-panel";
 import { AlertBanner } from "@/components/widgets/alert-banner";
-import { StatStrip } from "@/components/widgets/stat";
+import { RunsSummaryRow } from "./runs-summary-row";
 import {
   EmptyState,
   ErrorState,
@@ -325,7 +325,7 @@ export function RunsBrowser({
       aria-label="Filter runs"
       className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap"
     >
-      <div className="relative col-span-2 min-w-0 md:max-w-sm md:flex-1">
+      <div className="relative col-span-2 min-w-0 md:max-w-sm md:min-w-60 md:flex-1">
         <label htmlFor={searchId} className="sr-only">
           Search runs by ID, task, workload or model
         </label>
@@ -630,8 +630,8 @@ export function RunsBrowser({
             />
           )}
           {filterBar}
-          <StatStrip
-            label="Loaded runs matching the filters"
+          <RunsSummaryRow
+            rows={filtered}
             items={[
               {
                 id: "total",

@@ -24,20 +24,30 @@ call's edge readings. Replay rows now follow step-features-v3, whose other featu
 step-features-v2's, unchanged; rows of replays recorded before agent-runner-v6 (or without a
 cgroup reader), steps that are not model calls, and run rows leave the two columns null.
 
+steps-v1.7 keeps every steps-v1.5 column name, type and role and appends 37 FEATURE columns of
+step-features-v5 (ADR 0025): each step's own model-call, test-run and retrieval timings and its
+run's GPU, host PSI and earlier-step context. Replay rows now follow step-features-v5, whose other
+features are step-features-v3's, unchanged; the step timings of journals recorded before
+agent-runner-v8 are backfilled from their runs' `agent-evidence.json` (agentwatch_data.timing_backfill).
+Run rows leave the 37 columns null. steps-v1.6 is the schema of the unmerged step-features-v4
+change (ADR 0023) and is not part of this lineage.
+
+The current schema, which the build writes by default, is steps-v1.5 (CURRENT_SCHEMA, the one
+eval-contract-v7 pins). steps-v1.7 is opt-in (DATASET_SCHEMAS, `build --schema-version`) until
+an evaluation contract pinning it is accepted (ADR 0025).
+
 REPLAY_LABEL_COLUMNS describes the rows of replay-experiment labels (replay_labels.py), before
 features are joined and they become release rows.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
 from agentwatch_attribution.classes import RESOURCE_CLASSES
-from agentwatch_features import FEATURE_VERSION_V3, LEGACY_FEATURE_VERSION
+from agentwatch_features import FEATURE_VERSION_V3, FEATURE_VERSION_V5, LEGACY_FEATURE_VERSION
 from agentwatch_features.live_v3 import STALL_FRACTION_TOLERANCE
-
-SCHEMA_VERSION = "steps-v1.5"
 
 SOURCES = ("measured", "simulated", "rcaeval")
 KINDS = ("cpu", "coding", "agent_replay")
@@ -70,9 +80,11 @@ REPLAY_LABEL_BASES = (
 )
 # A release mixes both rule sets, so label_basis allows either one's bases.
 RELEASE_LABEL_BASES = tuple(dict.fromkeys(LABEL_BASES + REPLAY_LABEL_BASES))
-# Run rows follow the steps-v1.2 window; replay rows follow step-features-v3 (steps-v1.4 replay
-# rows followed step-features-v2 and steps-v1.3's step-features-v1; steps-v1.5 holds neither).
+# Run rows follow the steps-v1.2 window; steps-v1.5 replay rows follow step-features-v3
+# (steps-v1.4 replay rows followed step-features-v2 and steps-v1.3's step-features-v1;
+# steps-v1.5 holds neither), and steps-v1.7 replay rows follow step-features-v5.
 FEATURE_VERSIONS = (LEGACY_FEATURE_VERSION, FEATURE_VERSION_V3)
+FEATURE_VERSIONS_V1_7 = (LEGACY_FEATURE_VERSION, FEATURE_VERSION_V5)
 INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
 FLOAT64_EXACT_INTEGER = 2**53
 
@@ -392,6 +404,338 @@ COLUMNS = (
     ),
 )
 
+# steps-v1.7 (opt-in): the 37 step-features-v5 FEATURE columns appended to COLUMNS (ADR 0025).
+TIMING_COLUMNS = (
+    # steps-v1.7: step-features-v5 timing features (docs/step-features.md, ADR 0025), in the study's
+    # ALL_noC order; null where the step type does not apply, an operand is missing, a
+    # denominator is zero or the run has no earlier value, never zero for missing
+    Column(
+        "model_output_seconds_per_token",
+        "float64",
+        Role.FEATURE,
+        "Model call: server generation seconds per output token (Ollama eval_duration / eval_count)",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_prompt_seconds_per_token",
+        "float64",
+        Role.FEATURE,
+        "Model call: server prompt-evaluation seconds per prompt token",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_server_load_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: server model-load seconds the server reported",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_server_unattributed_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: server total minus its load, prompt and generation seconds (estimate)",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_client_outside_server_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: runner wall time around the request minus the server total (estimate across two clocks)",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_time_to_first_output_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: seconds from the request to the first streamed output",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_first_output_to_last_chunk_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: time to the last chunk minus time to the first output, in seconds; may be negative",
+        True,
+    ),
+    Column(
+        "model_request_offset_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: seconds from the step's start tick to its request tick",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_output_tokens",
+        "int64",
+        Role.FEATURE,
+        "Model call: output tokens the server reported",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_prompt_tokens",
+        "int64",
+        Role.FEATURE,
+        "Model call: prompt tokens the server reported",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_runner_overhead_seconds",
+        "float64",
+        Role.FEATURE,
+        "Model call: execution_seconds minus the runner's wall time around the request; signed",
+        True,
+    ),
+    Column(
+        "gpu_utilization_mean_percent",
+        "float64",
+        Role.FEATURE,
+        "Mean whole-device GPU utilization over the step window plus 0.25 s each side, in percent",
+        True,
+        minimum=0,
+        maximum=100,
+    ),
+    Column(
+        "gpu_utilization_max_percent",
+        "float64",
+        Role.FEATURE,
+        "Maximum whole-device GPU utilization over that window, in percent",
+        True,
+        minimum=0,
+        maximum=100,
+    ),
+    Column(
+        "gpu_sm_clock_mean_mhz",
+        "float64",
+        Role.FEATURE,
+        "Mean GPU SM clock over that window, in MHz",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "gpu_power_mean_watts",
+        "float64",
+        Role.FEATURE,
+        "Mean GPU power over that window, in watts",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "gpu_memory_utilization_mean_percent",
+        "float64",
+        Role.FEATURE,
+        "Mean GPU memory-controller utilization over that window, in percent",
+        True,
+        minimum=0,
+        maximum=100,
+    ),
+    Column(
+        "previous_step_gap_seconds",
+        "float64",
+        Role.FEATURE,
+        "Submission tick minus the previous history step's finish tick, in seconds; may be negative",
+        True,
+    ),
+    Column(
+        "test_subprocess_wall_seconds",
+        "float64",
+        Role.FEATURE,
+        "Test run: runner wall time around the test subprocess, in seconds",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "test_startup_seconds",
+        "float64",
+        Role.FEATURE,
+        "Test run: subprocess wall seconds minus the seconds the test framework reported; signed",
+        True,
+    ),
+    Column(
+        "test_cpu_seconds_per_wall_second",
+        "float64",
+        Role.FEATURE,
+        "Test run: the step's cpu_seconds / subprocess wall seconds",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "test_outside_subprocess_seconds",
+        "float64",
+        Role.FEATURE,
+        "Test run: execution_seconds minus subprocess wall seconds; signed",
+        True,
+    ),
+    Column(
+        "retrieval_service_wall_seconds",
+        "float64",
+        Role.FEATURE,
+        "Retrieval: the search service's own wall time, in seconds",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "retrieval_service_cpu_seconds",
+        "float64",
+        Role.FEATURE,
+        "Retrieval: the calling thread's CPU time during the search, in seconds",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "retrieval_cpu_seconds_per_wall_second",
+        "float64",
+        Role.FEATURE,
+        "Retrieval: service thread CPU seconds / service wall seconds",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "retrieval_outside_service_seconds",
+        "float64",
+        Role.FEATURE,
+        "Retrieval: execution_seconds minus service wall seconds; signed",
+        True,
+    ),
+    Column(
+        "host_psi_stall_fraction_before_start",
+        "float64",
+        Role.FEATURE,
+        "Host PSI some stall / wall time from the latest total at or before start - 1 s to the earliest at or after start",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "host_psi_peak_stall_fraction",
+        "float64",
+        Role.FEATURE,
+        "Largest host PSI some stall fraction between consecutive totals overlapping start - 0.5 s to finish + 0.25 s",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "host_psi_avg10_before_start",
+        "float64",
+        Role.FEATURE,
+        "Latest host PSI some avg10 at or before the step's start, in percent",
+        True,
+        minimum=0,
+        maximum=100,
+    ),
+    Column(
+        "host_psi_avg10_max",
+        "float64",
+        Role.FEATURE,
+        "Maximum host PSI some avg10 from start - 1 s to finish + 0.25 s (or the latest before), in percent",
+        True,
+        minimum=0,
+        maximum=100,
+    ),
+    Column(
+        "host_psi_avg10_change_since_run_start",
+        "float64",
+        Role.FEATURE,
+        "host_psi_avg10_before_start minus the run's first avg10 reading, in percentage points",
+        True,
+        minimum=-100,
+        maximum=100,
+    ),
+    Column(
+        "model_output_seconds_per_token_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Output seconds per token / median of the run's earlier model calls",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_prompt_seconds_per_token_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Prompt seconds per token / median of the run's earlier model calls",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_client_outside_server_seconds_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Client outside server seconds / median of the run's earlier model calls",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_server_unattributed_seconds_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Server unattributed seconds / median of the run's earlier model calls",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "model_server_load_seconds_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Server load seconds / median of the run's earlier model calls",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "test_subprocess_wall_seconds_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "Test subprocess wall seconds / median of the run's earlier test runs",
+        True,
+        minimum=0,
+    ),
+    Column(
+        "execution_seconds_to_run_median",
+        "float64",
+        Role.FEATURE,
+        "execution_seconds / median of the run's earlier steps of the same type and step-id prefix",
+        True,
+        minimum=0,
+    ),
+)
+# steps-v1.7 keeps every steps-v1.5 column, with feature_version allowing step-features-v5
+# instead of step-features-v3, and appends TIMING_COLUMNS.
+COLUMNS_V1_7 = (
+    *(
+        replace(column, allowed=FEATURE_VERSIONS_V1_7)
+        if column.name == "feature_version"
+        else column
+        for column in COLUMNS
+    ),
+    *TIMING_COLUMNS,
+)
+
+
+@dataclass(frozen=True)
+class DatasetSchema:
+    """A schema version the build can write: its columns and its replay rows' feature version."""
+
+    version: str
+    columns: tuple[Column, ...]
+    replay_feature_version: str
+
+
+STEPS_V1_5 = DatasetSchema("steps-v1.5", COLUMNS, FEATURE_VERSION_V3)
+STEPS_V1_7 = DatasetSchema("steps-v1.7", COLUMNS_V1_7, FEATURE_VERSION_V5)
+DATASET_SCHEMAS = {schema.version: schema for schema in (STEPS_V1_5, STEPS_V1_7)}
+# What the build writes, the split and the model read by default: the schema eval-contract-v7
+# pins. steps-v1.7 stays opt-in until an evaluation contract pinning it is accepted.
+CURRENT_SCHEMA = STEPS_V1_5
+SCHEMA_VERSION = CURRENT_SCHEMA.version
+
 COLUMNS_BY_NAME = {column.name: column for column in COLUMNS}
 
 # Replay label rows (replay_labels.ROW_KEYS, in that order). A name shared with COLUMNS reuses
@@ -474,14 +818,14 @@ LEAKY_COLUMNS = frozenset(
 RELEASE_COLUMNS = frozenset({"dataset_version"})
 
 
-def contract() -> dict:
+def contract(schema: DatasetSchema = CURRENT_SCHEMA) -> dict:
     """The column contract as JSON-ready data, shipped with every release as schema.json.
 
     Tools that cannot import this package (the TFDV quality gate runs in its own
     environment) read the contract from the release instead.
     """
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": schema.version,
         "columns": [
             {
                 "name": column.name,
@@ -493,7 +837,7 @@ def contract() -> dict:
                 "maximum": column.maximum,
                 "allow_empty": column.allow_empty,
             }
-            for column in COLUMNS
+            for column in schema.columns
         ],
     }
 
@@ -520,12 +864,12 @@ def columns_from(document: dict) -> tuple[Column, ...]:
     )
 
 
-def columns_with(role: Role) -> list[str]:
-    return [column.name for column in COLUMNS if column.role == role]
+def columns_with(role: Role, columns: tuple[Column, ...] = COLUMNS) -> list[str]:
+    return [column.name for column in columns if column.role == role]
 
 
-def feature_columns() -> list[str]:
-    return columns_with(Role.FEATURE)
+def feature_columns(columns: tuple[Column, ...] = COLUMNS) -> list[str]:
+    return columns_with(Role.FEATURE, columns)
 
 
 def finite_number(value) -> float | None:

@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { newSignedOutPage, signInAsAdmin, signUpMember } from "./auth-helpers";
-import { resetAuthFixture, setAnalysisMode } from "./identity-control";
+import {
+  newSignedOutPage,
+  signInAsAdmin,
+  signUpMember,
+  mainNavigation,
+} from "./auth-helpers";
+import {
+  resetAuthFixture,
+  setAnalysisMode,
+  takeAuthDatabaseDown,
+} from "./identity-control";
 
 // The platform-admin analyses (Customer health, Server load) against the scripted worker
 // (e2e/fixture-identity.ts) with web auth `required`. The companies, tasks and counts come from
@@ -12,12 +21,11 @@ test("an admin reads who needs help, each journey, activity and the rules", asyn
   page,
 }) => {
   await signInAsAdmin(page);
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
-    .getByRole("link", { name: "Customer health" })
+  await mainNavigation(page)
+    .getByRole("link", { name: "Health", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Customer health" }),
+    page.getByRole("heading", { level: 1, name: "Health", exact: true }),
   ).toBeVisible();
   await expect(page.locator('[data-slot="analysis-answer"]')).toHaveText(
     "2 of 5 companies need help now: 1 is stuck before a first run, and Cedar Works is failing more than usual; 2 of 5 run every week.",
@@ -77,14 +85,21 @@ test("an admin reads server load by keyboard and sees the storage estimate label
   await signInAsAdmin(page);
   await page.goto("/admin/load");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Server load" }),
+    page.getByRole("heading", { level: 1, name: "Health", exact: true }),
   ).toBeVisible();
+  // The headline sentence and the caveat are now told by the story tiles and an "i"; the
+  // sentences stay in the page for screen readers.
   await expect(
     page.getByText(
       /^The server stored 120,000 reports on 3 days in the last 90 days/,
     ),
-  ).toBeVisible();
-  await expect(page.getByText(/This is volume, not strain/)).toBeVisible();
+  ).toBeAttached();
+  await expect(page.getByText(/This is volume, not strain/)).toBeAttached();
+  const story = page.getByRole("region", { name: "What the server stored" });
+  await expect(story).toContainText("120,000");
+  await expect(story).toContainText("30,000");
+  await expect(story).toContainText("30 times a typical busy minute");
+  await expect(story).toContainText("92%");
 
   const daily = page.getByRole("group", { name: /Reports received per day/ });
   const days = daily.getByRole("img");
@@ -107,7 +122,10 @@ test("an admin reads server load by keyboard and sees the storage estimate label
     page.getByText(
       "Unassigned (platform producers) sent 92% of the 120,000 reports.",
     ),
-  ).toBeVisible();
+  ).toBeAttached();
+  await expect(
+    page.getByRole("region", { name: "Who sends it" }),
+  ).toContainText("110,000 reports");
   await expect(
     page
       .getByRole("region", { name: "Bursts: the busiest minutes" })
@@ -214,7 +232,10 @@ test("at 390 pixels the status table stacks and nothing scrolls sideways", async
   await signInAsAdmin(page);
   for (const path of ["/admin/health", "/admin/load?view=storage"]) {
     await page.goto(path);
-    await expect(page.locator('[data-slot="analysis-answer"]')).toBeVisible();
+    // The stack page has two answers: the checks' and the server load's.
+    await expect(
+      page.locator('[data-slot="analysis-answer"]').first(),
+    ).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
@@ -225,4 +246,148 @@ test("at 390 pixels the status table stacks and nothing scrolls sideways", async
     .getByRole("row", { name: /Birch Labs/ })
     .locator('td[data-label="Status"]');
   await expect(status).toHaveCSS("display", "block");
+});
+
+test("Health has two sections, Enterprises and Our stack, that link to each other", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/health");
+  const sections = page.getByRole("navigation", { name: "Health sections" });
+  await expect(
+    sections.getByRole("link", { name: "Enterprises" }),
+  ).toHaveAttribute("aria-current", "page");
+  await sections.getByRole("link", { name: "Our stack" }).click();
+  await expect(page).toHaveURL(/\/admin\/load$/);
+  await expect(
+    sections.getByRole("link", { name: "Our stack" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    mainNavigation(page).getByRole("link", { name: "Health", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await sections.getByRole("link", { name: "Enterprises" }).click();
+  await expect(page).toHaveURL(/\/admin\/health$/);
+});
+
+test("Our stack shows the measured checks and lists Google Cloud as not connected", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/load");
+
+  const checks = page.getByRole("region", { name: "Service checks" });
+  const api = checks.getByRole("listitem").filter({ hasText: "Ingestion API" });
+  await expect(api).toContainText("Answering");
+  await expect(api).toContainText(/\/healthz answered in \d+ ms/);
+  await expect(
+    checks.getByRole("listitem").filter({ hasText: "Database" }),
+  ).toContainText("Reachable");
+  await expect(
+    checks.getByRole("listitem").filter({ hasText: "Last report received" }),
+  ).toContainText("ago");
+  await expect(
+    page.getByText(/^The ingestion API and its database are answering\./),
+  ).toBeVisible();
+
+  const cloud = page.getByRole("region", { name: "Google Cloud" });
+  await expect(cloud).toContainText("Not connected yet");
+  await expect(cloud).toContainText("Cloud Run services");
+  await expect(cloud).toContainText("Cloud SQL database");
+  // The existing server-load views still follow the checks.
+  await expect(page.getByText(/This is volume, not strain/)).toBeVisible();
+});
+
+test("when the worker's database is unreachable Our stack says so and the page still loads", async ({
+  page,
+  request,
+}) => {
+  await takeAuthDatabaseDown(request);
+  await signInAsAdmin(page);
+  await page.goto("/admin/load");
+  const database = page
+    .getByRole("region", { name: "Service checks" })
+    .getByRole("listitem")
+    .filter({ hasText: "Database" });
+  await expect(database).toContainText("Not reachable");
+  await expect(database).toContainText("/readyz answered 503");
+  await expect(
+    page.getByText(
+      "The ingestion API is answering but cannot reach its database.",
+    ),
+  ).toBeVisible();
+});
+
+test("Health draws a chart on each Enterprises tab and one for the last seven days of our stack", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/health");
+  const ready = async (name: string) => {
+    const region = page.getByRole("region", { name, exact: true });
+    await expect(region.getByRole("img").first()).toHaveAttribute(
+      "data-chart-ready",
+      "true",
+    );
+    return region;
+  };
+  const status = await ready("Companies by status");
+  await expect(status).toContainText("Needs help now: 2");
+
+  await page.getByRole("tab", { name: "Journeys" }).click();
+  const first = await ready("Time from creation to first run");
+  await expect(first).toContainText("No run yet");
+
+  await page.getByRole("tab", { name: "Activity" }).click();
+  const recording = await ready("Companies recording each week");
+  await expect(recording).toContainText("Companies with a run, by week");
+
+  await page.goto("/admin/load");
+  const hourly = await ready("Last 7 days, hour by hour");
+  await expect(hourly).toContainText(
+    /records were stored in the last 168 hours/,
+  );
+});
+
+test("on a large screen no Health tab scrolls the page: its panels scroll inside themselves", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAsAdmin(page);
+  const views: [string, string[]][] = [
+    [
+      "/admin/health",
+      ["Who needs help", "Journeys", "Activity", "Why this status?"],
+    ],
+    [
+      "/admin/load",
+      ["Over time", "Time of day", "Senders and bursts", "Storage"],
+    ],
+  ];
+  for (const [path, tabs] of views)
+    for (const tab of tabs) {
+      await page.goto(path);
+      await page
+        .getByRole("tab", { name: new RegExp(`^${tab.replace("?", "\\?")}`) })
+        .click();
+      await expect(page.getByRole("tab", { selected: true })).toContainText(
+        tab.replace("?", ""),
+      );
+      const overflow = await page.evaluate(() => {
+        const main = document.querySelector("main");
+        return {
+          page:
+            document.documentElement.scrollHeight -
+            document.documentElement.clientHeight,
+          main: main ? main.scrollHeight - main.clientHeight : 0,
+        };
+      });
+      expect(
+        overflow.page,
+        `${path} ${tab}: the page scrolls`,
+      ).toBeLessThanOrEqual(0);
+      expect(
+        overflow.main,
+        `${path} ${tab}: the content area scrolls`,
+      ).toBeLessThanOrEqual(1);
+    }
 });

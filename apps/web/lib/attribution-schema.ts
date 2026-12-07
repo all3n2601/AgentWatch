@@ -47,19 +47,22 @@ export const TELEMETRY_STATUSES = [
 export type TelemetryStatus = (typeof TELEMETRY_STATUSES)[number];
 
 /**
- * The latest feature definition (ADR 0022): the worker writes `step-features-v3` rows when it
- * serves a pair trained on steps-v1.5, and `step-features-v2` rows (ADR 0020) for a pair
- * trained on steps-v1.4 or when no pair is served; the model status names which
- * (`feature_version`, absent from an older worker's status, which means v2). Rows stored
- * before steps-v1.4 are `step-features-v1`. All three stay readable and are shown in their own
- * feature-version group. Any other version is malformed.
+ * The latest feature definition (ADR 0025): the worker writes `step-features-v5` rows when it
+ * serves a pair trained on steps-v1.7, `step-features-v3` rows (ADR 0022) for a pair trained on
+ * steps-v1.5, and `step-features-v2` rows (ADR 0020) for a pair trained on steps-v1.4 or when
+ * no pair is served; the model status names which (`feature_version`, absent from an older
+ * worker's status, which means v2). Rows stored before steps-v1.4 are `step-features-v1`. All
+ * four stay readable and are shown in their own feature-version group. Any other version
+ * (`step-features-v4`, the unmerged ADR 0023 change, among them) is malformed.
  */
-export const FEATURE_VERSION = "step-features-v3";
+export const FEATURE_VERSION = "step-features-v5";
+export const FEATURE_VERSION_V3 = "step-features-v3";
 export const FEATURE_VERSION_V2 = "step-features-v2";
 export const FEATURE_VERSION_V1 = "step-features-v1";
 export const READABLE_FEATURE_VERSIONS = [
   FEATURE_VERSION_V1,
   FEATURE_VERSION_V2,
+  FEATURE_VERSION_V3,
   FEATURE_VERSION,
 ] as const;
 
@@ -189,22 +192,101 @@ const modelServerFraction = finite
  * v2 row plus the model server's cgroup CPU stall over a model call's edge readings and the
  * readings it used. Only an executed model call has those values.
  */
-export const featureRowV3Schema = z.looseObject({
+const v3Features = {
+  ...v2Features,
+  model_server_psi_stall_fraction: modelServerFraction,
+  model_server_psi_full_stall_fraction: modelServerFraction,
+};
+const v3Envelope = {
   ...featureRowEnvelope,
   step_type: z.string().min(1),
-  feature_version: z.literal(FEATURE_VERSION),
-  features: z.looseObject({
-    ...v2Features,
-    model_server_psi_stall_fraction: modelServerFraction,
-    model_server_psi_full_stall_fraction: modelServerFraction,
-  }),
   counter_sample_ids: z.array(z.uuid()),
   model_server_sample_ids: z.array(z.uuid()),
+};
+export const featureRowV3Schema = z.looseObject({
+  ...v3Envelope,
+  feature_version: z.literal(FEATURE_VERSION_V3),
+  features: z.looseObject(v3Features),
+});
+
+const nonNegative = finite.min(0).nullable();
+const signed = finite.nullable();
+const percent = finite.min(0).max(100).nullable();
+const count = z.number().int().min(0).nullable();
+/**
+ * The 37 `step-features-v5` timing and context features (packages/features, `live_v5.py`), in
+ * `TIMING_FEATURES` order. Differences of two measured durations or ticks may be negative; a
+ * null value is missing, never zero.
+ */
+const v5Features = {
+  ...v3Features,
+  model_output_seconds_per_token: nonNegative,
+  model_prompt_seconds_per_token: nonNegative,
+  model_server_load_seconds: nonNegative,
+  model_server_unattributed_seconds: nonNegative,
+  model_client_outside_server_seconds: nonNegative,
+  model_time_to_first_output_seconds: nonNegative,
+  model_first_output_to_last_chunk_seconds: signed,
+  model_request_offset_seconds: nonNegative,
+  model_output_tokens: count,
+  model_prompt_tokens: count,
+  model_runner_overhead_seconds: signed,
+  gpu_utilization_mean_percent: percent,
+  gpu_utilization_max_percent: percent,
+  gpu_sm_clock_mean_mhz: nonNegative,
+  gpu_power_mean_watts: nonNegative,
+  gpu_memory_utilization_mean_percent: percent,
+  previous_step_gap_seconds: signed,
+  test_subprocess_wall_seconds: nonNegative,
+  test_startup_seconds: signed,
+  test_cpu_seconds_per_wall_second: nonNegative,
+  test_outside_subprocess_seconds: signed,
+  retrieval_service_wall_seconds: nonNegative,
+  retrieval_service_cpu_seconds: nonNegative,
+  retrieval_cpu_seconds_per_wall_second: nonNegative,
+  retrieval_outside_service_seconds: signed,
+  host_psi_stall_fraction_before_start: nonNegative,
+  host_psi_peak_stall_fraction: nonNegative,
+  host_psi_avg10_before_start: percent,
+  host_psi_avg10_max: percent,
+  host_psi_avg10_change_since_run_start: finite.min(-100).max(100).nullable(),
+  model_output_seconds_per_token_to_run_median: nonNegative,
+  model_prompt_seconds_per_token_to_run_median: nonNegative,
+  model_client_outside_server_seconds_to_run_median: nonNegative,
+  model_server_unattributed_seconds_to_run_median: nonNegative,
+  model_server_load_seconds_to_run_median: nonNegative,
+  test_subprocess_wall_seconds_to_run_median: nonNegative,
+  execution_seconds_to_run_median: nonNegative,
+};
+
+/** The 37 features `step-features-v5` appends to v3's, in order. */
+export const V5_FEATURE_NAMES = Object.keys(v5Features).filter(
+  (name) => !(name in v3Features),
+);
+/** `EMPTY_HISTORY_SHA256` in `live_v5.py`: the SHA-256 of no history steps. */
+export const EMPTY_HISTORY_SHA256 =
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/**
+ * The web app's copy of a `step-features-v5` FeatureRow (packages/features, `live_v5.py`): the
+ * v3 row plus the step's own model-call, test-run and retrieval timings (ADR 0024) and its
+ * run's GPU, host PSI and earlier-step context, with the readings it used and the count and
+ * digest of the earlier steps it read.
+ */
+export const featureRowV5Schema = z.looseObject({
+  ...v3Envelope,
+  feature_version: z.literal(FEATURE_VERSION),
+  features: z.looseObject(v5Features),
+  context_sample_ids: z.array(z.uuid()),
+  history_step_count: z.number().int().nonnegative(),
+  history_sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type FeatureRowV1 = z.infer<typeof featureRowV1Schema>;
 export type FeatureRowV2 = z.infer<typeof featureRowV2Schema>;
 export type FeatureRowV3 = z.infer<typeof featureRowV3Schema>;
-export type FeatureRow = FeatureRowV1 | FeatureRowV2 | FeatureRowV3;
+export type FeatureRowV5 = z.infer<typeof featureRowV5Schema>;
+export type FeatureRow =
+  FeatureRowV1 | FeatureRowV2 | FeatureRowV3 | FeatureRowV5;
 
 export const attributionRecordSchema = z.looseObject({
   run_id: z.uuid(),

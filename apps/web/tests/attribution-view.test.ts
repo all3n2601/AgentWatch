@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attributionPageSchema,
+  EMPTY_HISTORY_SHA256,
   FEATURE_VERSION,
   FEATURE_VERSION_V1,
   FEATURE_VERSION_V2,
+  FEATURE_VERSION_V3,
+  V5_FEATURE_NAMES,
 } from "../lib/attribution-schema";
 import {
   attributionRow,
@@ -292,7 +295,8 @@ function v1Record(
 }
 
 test("a stored step-features-v1 row is read with the v1 definition, not as malformed", () => {
-  assert.equal(FEATURE_VERSION, "step-features-v3");
+  assert.equal(FEATURE_VERSION, "step-features-v5");
+  assert.equal(FEATURE_VERSION_V3, "step-features-v3");
   assert.equal(FEATURE_VERSION_V2, "step-features-v2");
   const result = valid(attributionItem(1, v1Record("step-1")));
   assert.equal(result.featureVersion, "step-features-v1");
@@ -664,20 +668,20 @@ function v3Record(
   } = {},
 ) {
   const feature = featureRow(RUN_ID, stepId);
-  feature.feature_version = FEATURE_VERSION;
+  feature.feature_version = FEATURE_VERSION_V3;
   feature.step_type = stepType;
   const features = feature.features as Record<string, unknown>;
   features.model_server_psi_stall_fraction = some;
   features.model_server_psi_full_stall_fraction = full;
   feature.model_server_sample_ids = ids;
   const record = attributionRecord(RUN_ID, stepId, { feature });
-  record.feature_version = FEATURE_VERSION;
+  record.feature_version = FEATURE_VERSION_V3;
   return record;
 }
 
 test("a step-features-v3 row is read and is current when the served pair uses v3", () => {
   const item = attributionItem(1, v3Record("model-call-1"));
-  const current = row(item, RUN_ID, FEATURE_VERSION);
+  const current = row(item, RUN_ID, FEATURE_VERSION_V3);
   assert.equal(current.kind, "valid", JSON.stringify(current));
   assert.equal((current as ValidRow).currentFeatures, true);
   // Under an 18-input pair the worker writes v2 rows, so a v3 row is another definition.
@@ -685,30 +689,53 @@ test("a step-features-v3 row is read and is current when the served pair uses v3
 });
 
 test("a v3 row without model server readings is valid with null values", () => {
-  valid(attributionItem(1, v3Record("tool-1", { stepType: "tool", some: null, full: null, ids: [] })));
+  valid(
+    attributionItem(
+      1,
+      v3Record("tool-1", { stepType: "tool", some: null, full: null, ids: [] }),
+    ),
+  );
 });
 
 test("model server values out of range or without their lineage are malformed", () => {
   const above = v3Record("model-call-1", { some: 1.2 });
   malformed(attributionItem(1, above));
   assert.match(
-    malformed(attributionItem(1, v3Record("model-call-1", { ids: SERVER_IDS.slice(0, 4) }))).reasons.join(" "),
+    malformed(
+      attributionItem(
+        1,
+        v3Record("model-call-1", { ids: SERVER_IDS.slice(0, 4) }),
+      ),
+    ).reasons.join(" "),
     /two readings and their reads/,
   );
   assert.match(
-    malformed(attributionItem(1, v3Record("tool-1", { stepType: "tool" }))).reasons.join(" "),
+    malformed(
+      attributionItem(1, v3Record("tool-1", { stepType: "tool" })),
+    ).reasons.join(" "),
     /Only an executed model call/,
   );
   assert.match(
-    malformed(attributionItem(1, v3Record("model-call-1", { ids: [...SERVER_IDS.slice(0, 5), SERVER_IDS[0]] }))).reasons.join(" "),
+    malformed(
+      attributionItem(
+        1,
+        v3Record("model-call-1", {
+          ids: [...SERVER_IDS.slice(0, 5), SERVER_IDS[0]],
+        }),
+      ),
+    ).reasons.join(" "),
     /lineage IDs repeat/,
   );
 });
 
 test("v2 and v3 rows under one key form two groups, the served version's current", () => {
   const rows = [
-    row(attributionItem(1, attributionRecord(RUN_ID, "step-1")), RUN_ID, FEATURE_VERSION),
-    row(attributionItem(2, v3Record("step-1")), RUN_ID, FEATURE_VERSION),
+    row(
+      attributionItem(1, attributionRecord(RUN_ID, "step-1")),
+      RUN_ID,
+      FEATURE_VERSION_V3,
+    ),
+    row(attributionItem(2, v3Record("step-1")), RUN_ID, FEATURE_VERSION_V3),
   ];
   assert.ok(rows.every((r) => r.kind === "valid"));
   assert.deepEqual(
@@ -717,6 +744,198 @@ test("v2 and v3 rows under one key form two groups, the served version's current
       ["step-features-v3", true],
       ["step-features-v2", false],
     ],
+  );
+});
+
+// step-features-v5 rows (ADR 0025) -------------------------------------------------------------
+
+/** Every step-features-v5 timing and context feature, in `TIMING_FEATURES` order. */
+const V5_FEATURES = [
+  "model_output_seconds_per_token",
+  "model_prompt_seconds_per_token",
+  "model_server_load_seconds",
+  "model_server_unattributed_seconds",
+  "model_client_outside_server_seconds",
+  "model_time_to_first_output_seconds",
+  "model_first_output_to_last_chunk_seconds",
+  "model_request_offset_seconds",
+  "model_output_tokens",
+  "model_prompt_tokens",
+  "model_runner_overhead_seconds",
+  "gpu_utilization_mean_percent",
+  "gpu_utilization_max_percent",
+  "gpu_sm_clock_mean_mhz",
+  "gpu_power_mean_watts",
+  "gpu_memory_utilization_mean_percent",
+  "previous_step_gap_seconds",
+  "test_subprocess_wall_seconds",
+  "test_startup_seconds",
+  "test_cpu_seconds_per_wall_second",
+  "test_outside_subprocess_seconds",
+  "retrieval_service_wall_seconds",
+  "retrieval_service_cpu_seconds",
+  "retrieval_cpu_seconds_per_wall_second",
+  "retrieval_outside_service_seconds",
+  "host_psi_stall_fraction_before_start",
+  "host_psi_peak_stall_fraction",
+  "host_psi_avg10_before_start",
+  "host_psi_avg10_max",
+  "host_psi_avg10_change_since_run_start",
+  "model_output_seconds_per_token_to_run_median",
+  "model_prompt_seconds_per_token_to_run_median",
+  "model_client_outside_server_seconds_to_run_median",
+  "model_server_unattributed_seconds_to_run_median",
+  "model_server_load_seconds_to_run_median",
+  "test_subprocess_wall_seconds_to_run_median",
+  "execution_seconds_to_run_median",
+] as const;
+
+/** A step-features-v5 record: the v3 fixture row plus its timings and context, mostly null. */
+function v5Record(
+  stepId: string,
+  {
+    stepType = "model_call",
+    values = {} as Record<string, number | null>,
+    contextIds = [] as string[],
+    historyCount = 0,
+    historySha256 = EMPTY_HISTORY_SHA256,
+  } = {},
+) {
+  const record = v3Record(stepId, { stepType });
+  if (stepType !== "model_call") {
+    const v3Features = (
+      record.feature_row as { features: Record<string, unknown> }
+    ).features;
+    v3Features.model_server_psi_stall_fraction = null;
+    v3Features.model_server_psi_full_stall_fraction = null;
+    (record.feature_row as Record<string, unknown>).model_server_sample_ids =
+      [];
+  }
+  const feature = record.feature_row as Record<string, unknown>;
+  feature.feature_version = FEATURE_VERSION;
+  const features = feature.features as Record<string, unknown>;
+  for (const name of V5_FEATURES) features[name] = null;
+  Object.assign(features, values);
+  feature.context_sample_ids = contextIds;
+  feature.history_step_count = historyCount;
+  feature.history_sha256 = historySha256;
+  record.feature_version = FEATURE_VERSION;
+  return record;
+}
+
+test("the web app's v5 feature names are the 37 step-features-v5 appends", () => {
+  assert.deepEqual(V5_FEATURE_NAMES, V5_FEATURES);
+});
+
+test("a step-features-v5 row is read and is current when the served pair uses v5", () => {
+  const item = attributionItem(
+    1,
+    v5Record("model-call-2", {
+      values: {
+        model_output_tokens: 37,
+        model_output_seconds_per_token: 0.02,
+        // A difference of two measured durations keeps its sign.
+        model_first_output_to_last_chunk_seconds: -0.001,
+        gpu_utilization_mean_percent: 41.5,
+        previous_step_gap_seconds: 0.004,
+      },
+      contextIds: [SERVER_IDS[0]],
+      historyCount: 1,
+      historySha256: "a".repeat(64),
+    }),
+  );
+  const current = row(item, RUN_ID, FEATURE_VERSION);
+  assert.equal(current.kind, "valid", JSON.stringify(current));
+  assert.equal((current as ValidRow).currentFeatures, true);
+  assert.equal((valid(item) as ValidRow).currentFeatures, false);
+});
+
+test("v5 timings of another step type, a misdigested empty history, or bad values are malformed", () => {
+  assert.match(
+    malformed(
+      attributionItem(
+        1,
+        v5Record("tool-1", {
+          stepType: "tool",
+          values: { model_output_tokens: 3 },
+        }),
+      ),
+    ).reasons.join(" "),
+    /model_output_tokens do not apply to a tool step/,
+  );
+  assert.match(
+    malformed(
+      attributionItem(
+        1,
+        v5Record("model-call-2", { historySha256: "a".repeat(64) }),
+      ),
+    ).reasons.join(" "),
+    /empty history has the empty history's digest/,
+  );
+  malformed(
+    attributionItem(
+      1,
+      v5Record("model-call-2", { historySha256: "not-a-digest" }),
+    ),
+  );
+  malformed(
+    attributionItem(
+      1,
+      v5Record("model-call-1", { values: { model_output_tokens: 2.5 } }),
+    ),
+  );
+  malformed(
+    attributionItem(
+      1,
+      v5Record("model-call-1", {
+        values: { gpu_utilization_max_percent: 101 },
+      }),
+    ),
+  );
+});
+
+test("an unexecuted or other step with any v5 feature or lineage is malformed", () => {
+  const unexecuted = v5Record("model-call-1", {
+    values: { gpu_utilization_mean_percent: 40 },
+  });
+  const window = (unexecuted.feature_row as { window: Record<string, unknown> })
+    .window;
+  window.started_tick_ns = null;
+  assert.match(
+    malformed(attributionItem(1, unexecuted)).reasons.join(" "),
+    /never executed, or an other step, has no v5 feature/,
+  );
+  const otherValues: Record<string, number | null>[] = [
+    { gpu_utilization_mean_percent: 40 },
+    { previous_step_gap_seconds: 0.1 },
+  ];
+  for (const values of otherValues) {
+    assert.match(
+      malformed(
+        attributionItem(
+          1,
+          v5Record("agent-run", { stepType: "other", values }),
+        ),
+      ).reasons.join(" "),
+      /never executed, or an other step, has no v5 feature/,
+    );
+  }
+  const plain = row(
+    attributionItem(1, v5Record("agent-run", { stepType: "other" })),
+    RUN_ID,
+    FEATURE_VERSION,
+  );
+  assert.equal(plain.kind, "valid", JSON.stringify(plain));
+});
+
+test("a step-features-v4 row, the unmerged ADR 0023 definition, is malformed", () => {
+  const record = v3Record("model-call-1");
+  record.feature_version = "step-features-v4";
+  (record.feature_row as Record<string, unknown>).feature_version =
+    "step-features-v4";
+  assert.match(
+    malformed(attributionItem(1, record)).reasons.join(" "),
+    /step-features-v4 is not one this view reads/,
   );
 });
 

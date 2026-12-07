@@ -486,6 +486,27 @@ These can be completed before adding an agent.
   plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
   versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
   check passed (884 experiments, 8 releases, 9 splits).
+  2026-12-05 (`feature/model-regression-comparison`, local): the contract's regression check
+  ran with the new `make compare-models` on `split-v7+8f30a508bba3`. The `split-v7` pair passes
+  against the `split-v6` pair (macro F1 0.9126 against 0.9086, clean `none` rate 0.99935 against
+  0.99914, MAE 0.0700 against 0.0736) and against the 2026-12-04 pair (0.8215, 0.99935, 0.0894;
+  clean `none` drop exactly 0: 6 of 9,287 clean steps not `none` for both). Each pair reproduced
+  its recorded report and test predictions on its own split first
+  ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md),
+  `pipelines/model/tests/test_compare_models.py`). Nothing is accepted or promoted. The latency
+  session record (report `c1f23133e2d1…`, 20:18:12 to 20:19:43 UTC) is committed as a redacted
+  copy in `docs/attribution-latency/2026-12-05-split-v7-pair/`. The pair had no declaration of
+  its own with its identity committed before the session, so under the
+  [evaluation contract](evaluation-contract.md) its report is not counted.
+  2026-12-05 (same branch): the final calibration was found on the operator's machine and is
+  committed byte for byte: `calibration.json`
+  `4199519f7c62dd3220f7a5c1dbe36a11ee49abde16c4433219061c4c5a7a1d13`, `blocks_promotion: false`,
+  all 11 gates `pass`, written 20:34:13Z at `9b3a1d0` with `overhead-evidence-v10` and latency
+  report `c1f23133e2d1…`. The pre-latency calibration
+  `4e3a81a5582447d2022e914bcf87272ede791ef75a201856d29502709295405b` (`blocks_promotion: true`)
+  is committed beside it. Its latency gate rests on a report that is not counted, so the pair
+  is not eligible for promotion on this file; a declared session and a new calibration are
+  needed ([calibrations](model-evaluation/2026-12-05-split-v7-calibration/README.md)).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -1191,6 +1212,22 @@ Data pipeline progress (2026-10-06), in `pipelines/data` and [the data card](dat
   Ollama `qwen3:1.7b`, and every task passed its declared solvability preflight 5 of 5; the
   recording and its result are described in PR #138 (`feature/split-v6-new-test-tasks`). Open:
   vLLM solvability is not measured, and the split is declared in split-v6, not on this branch.
+  2026-12-06 (local, `feature/cpu-contention-live-timings`): five more tasks, revision 1, as new
+  task groups for a fresh test split: `fix-festival-days` (inclusive date range missing its last
+  day), `fix-title-sort` (titles sorted case-sensitively instead of ignoring case),
+  `fix-basket-default` (a caller's empty basket replaced because the check is falsy, not
+  `is None`), `fix-phone-digits` (dots, spaces and brackets kept, fixed in the format file) and
+  `fix-timeout-units` (milliseconds multiplied by 1000 instead of divided). Fixture tests fail
+  unpatched and pass only with the documented patch, and searching each task's title ranks its
+  contract document first (`services/agent/tests/test_tasks.py`). Open: no model has run them,
+  so solvability on `qwen3:1.7b` is not measured, and their split assignment is not declared.
+  2026-12-06 (later, same branch): declared as `split-v10`'s five test task groups before any of
+  them was recorded ([ADR 0026](adr/0026-split-v10-fresh-test-tasks.md)); solvability is still
+  not measured.
+  2026-12-06 (later): `fix-title-sort` failed its first solvability pilot (0 of 5: the model
+  always applied the Z-to-A decoy); its decoy became a length sort (`2adde87`) before any
+  recording, after which the pilot passed 5 of 5. Recorded solvability: 5 of 5 for every task on
+  GPU Ollama (`replay-batch-20261206`) and 3 of 3 on vLLM (`prefill-batch-20261206`).
 - [x] Exclude injection configuration and label-generation metadata from model features
   (`LEAKY_COLUMNS` in `schema.py`; enforced by `test_leaky_columns_are_never_features`).
 - [ ] Evaluate the expanded rule baseline before training the learned model.
@@ -1414,16 +1451,46 @@ frozen evaluation sets without tuning against them.
   gate passed for the first `step-features-v2` pair (`training-v3+71c4dd58`, `calibration-v1+08119e78`; classifier
   `5f5124fc…`, regressor `bc9fd092…`), trained on `split-v5+c98bdd1fd1b1` (development
   evidence, not "evaluation 1 of 5": see `test-split-uses.toml`). Overhead: the three protocol v2 verdicts measured that day, all
-  `within_budget` and accepted in `overhead-evidence-v5`
+  `within_budget` and listed in `overhead-evidence-v5` (none accepted: see the 2026-12-05 entry below)
   ([evidence](instrumentation-overhead/2026-12-04/README.md)). Latency: one real-pair session
   under the declaration (`2b7879d`), 18 vLLM agent runs, 203 steps, nearest-rank p95 of client
-  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`, kept with
-  the operator's evidence because it holds host paths). The final `make calibrate` with that
+  latency 1.77 s against 15.0 s, none never visible (report SHA-256 `43b32e1a4b63…`; a redacted
+  copy is now committed, below). The final `make calibrate` with that
   evidence: 11 of 11 gates pass, `blocks_promotion` false; bias check passed on test (worst
-  disparity 0.081 against 0.10). `register-model` registered it as version 1 of
-  `agentwatch-attribution` in a local registry that stands in for GCP; promotion is the
-  repository owner's decision and this record is development evidence, so it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
+  disparity 0.074 for the evaluated `training-v3` against 0.10; the 0.081 first recorded here
+  was the unweighted `training-v2`'s). `register-model` registered it as version 1 of
+  `agentwatch-attribution` in a local registry that stands in for GCP; promotion needs
+  approval by Allen (all3n2601) and Rohit (r7bb), and this record is development evidence, so
+  it is not promoted. The `steps-v1.4` release and its split are versioned and pushed with DVC on
   `feature/step-features-v2`.
+  2026-12-05 (`fix/restore-real-pair-latency-evidence`, local): #132's last nine commits
+  (`bc87e21`..`f1a9f92`, after its reviewed head `b4aca54`) never reached main through #139 and
+  are restored. Evidence: redacted copies of the session
+  ([`2026-12-04-real-pair/`](attribution-latency/2026-12-04-real-pair/README.md); the report is
+  now committed, original SHA-256 `43b32e1a4b63…`), the calibration, bias check and local
+  registration ([`model-evaluation/2026-12-04/`](model-evaluation/2026-12-04/README.md)), and
+  the protocol v2 overhead attempts, host checks and the two set-aside Ollama verdicts (four attempts)
+  ([`instrumentation-overhead/2026-12-04/`](instrumentation-overhead/2026-12-04/README.md)).
+  Findings recorded there: the latency session is deviated (the Windows Settings app was open
+  in both after checks); overhead measurement 2 ran out of order with attempts beyond the limit,
+  and measurement 3's attempt 2 ran while `OneDrive.Sync.Service` was running, so neither can
+  count under the strict rule. At #132's last review the promotion-check owner did not accept
+  measurement 1 either (host checks of the ten busiest processes only, a file-sync client
+  minutes later, processes outside the allowed list), so none of the three is accepted.
+  `overhead-evidence-v5.toml` is kept unchanged and still lists all three; whether
+  `eval-contract-v5`'s declaration is corrected is open. The latency gate still computes
+  `pass` from report `43b32e1a…`: it has no input for a deviated session. The 2026-12-04
+  calibration folder must not be served (it reads `ready_promoted`). Code: the latency gate is
+  `inconclusive` when `rows_without_terminal_sent` is not empty or `proxy.unparsed_bodies` is
+  above 0, and `not_evaluated` when either is missing or malformed; the session script passes
+  TERM, HUP and INT to the tool and waits for its report; `deploy/diagnostics/latency_database.py`
+  refuses a shared database name, a non-loopback host, URL parameters that choose another
+  database or server, and a database that already holds runs; only the first stop signal
+  interrupts the session; a stop signal once the runs end or fail, while the report is built,
+  is held so the report is still written, and one after the tool ends is recorded
+  (`late_signal`) while the session closes
+  (`test_agent_run_latency.py`, `test_latency_database.py`,
+  `test_real_pair_attribution_latency.py`, `test_evidence_gates.py`).
   2026-12-05 (branch `feature/split-v6-new-test-tasks`, local and unmerged, no PR): `split-v6` and
   `eval-contract-v6` ([ADR 0021](adr/0021-split-v6-two-new-test-tasks.md)), proposed by Benoy
   before any run of the four second-set tasks
@@ -1489,6 +1556,23 @@ frozen evaluation sets without tuning against them.
   - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
     entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
     `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
+  - **Regression comparison, 2026-12-05** (`feature/model-regression-comparison`, local). The
+    contract's regression check ran with the new `make compare-models` on
+    `split-v6+ae8fa086c3b4`. The `split-v6` pair **fails** against the 2026-12-04 pair on the
+    clean `none` rate alone: 0.99891 against 0.99918 (8 against 6 of 7,347 clean steps not
+    `none`), where the limit allows no drop. Its macro F1 is 0.0836 higher (0.9112 against
+    0.8276) and its MAE 0.0121 lower (0.0716 against 0.0837). On the two new test tasks the
+    2026-12-04 pair scores macro F1 0.705 (`fix-duration-hours`) and 0.741 (`fix-page-offset`),
+    against 0.911 and 0.930. Both pairs reproduced their recorded reports and test predictions
+    on their own splits first
+    ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md)).
+  - **Evidence committed, 2026-12-05** (same branch). The latency session record (report
+    `75cd77af5d84…`, 10:04:34 to 10:06:00 UTC) is a redacted copy in
+    `docs/attribution-latency/2026-12-05-split-v6-pair/`. The pair had no declaration of its own
+    with its identity committed before the session, so under the
+    [evaluation contract](evaluation-contract.md) its report is not counted. The protocol v3
+    overhead verdicts, attempt notes and host checks are redacted copies in
+    `docs/instrumentation-overhead/2026-12-05/protocol-v3/`.
   2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
   evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
   evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
@@ -2865,6 +2949,22 @@ known limits: [ADR 0016](adr/0016-worker-owns-identity-and-tenancy.md); HTTP beh
   large history (no index covers state, so it scans the scope's rows within the 5 s statement
   timeout); 768 px and 200% zoom by eye (spec only); the scene is shorter in the one-screen
   layout because the title block no longer floats over it.
+  2026-12-06, SDK `whoami` (branch `feature/sdk-whoami`): new worker route
+  `GET /v1/live/whoami`, which reports the identity the worker resolves for the presented
+  credential: `kind` (`sdk_key`, `member`, `platform_admin` or `platform_service`), the
+  enterprise (id, name, status) and, for an SDK key, the key's id, name and visible prefix; never
+  the token or its hash, and the response is `Cache-Control: no-store`. A revoked or unknown key is
+  401 and a suspended enterprise's key is 403, as on every live route; only a request without a
+  credential in open mode is `platform_service`. Shared interfaces: the models `WhoAmI`,
+  `WhoAmIEnterprise` and `WhoAmIKey` (Python SDK), `LiveClient.whoami`, regenerated
+  `api/openapi/live.json` and `packages/sdk-typescript/src/live.ts`, and the SDK example
+  (`record_run.py`) that prints it. Verified: `services/worker/tests/test_whoami.py` (13, PostgreSQL
+  isolated schemas: key, second enterprise, member, platform admin, service token, revoked 401,
+  suspended 403, missing credential 401, open mode, unknown key in open mode, no secret material,
+  and a key or member whose record vanishes between authentication and lookup is 401),
+  `test_live_contracts.py` and `test_live_audit.py`, and the whoami and example tests in
+  `services/worker/tests/test_sdk_client.py`. Not verified: the e2e `sdk.spec.ts`; the route
+  against a live Cloud Run deployment; CI.
 - [ ] Assigning existing unassigned runs to an enterprise with an audit event.
 - [ ] Opaque per-scope cursors. Global `sequence` values still let one enterprise infer the
   other enterprises' aggregate registration and telemetry volume, so the spec anti-goal on
@@ -3595,3 +3695,603 @@ It does not depend on the roll-up: no file here reads `live_record_minutes`.
   (`test_gpu_probe_script.py` deselected, Windows-only). The exported contracts match the
   committed ones apart from line endings.
 - [ ] Still open: CI; the real-stack pass was not repeated after the 2026-12-04 review fixes.
+
+### Overhead protocol v8 for agent-runner-v8's step timings — declared 2026-12-06
+
+- [x] Implemented 2026-12-06 (local branch `feature/overhead-protocol-runner-v8`, on
+  `feature/live-step-timings`): `overhead --step-timings` (`agent-overhead-v3`) ends each
+  instrumented step as agent-runner-v8 ends a `run_tests` step (finish tick first, then the test
+  run's CPU time and `test_run_timing` on the terminal event) and times it from just before the
+  step's start to just after its terminal event; `sampling-overhead --model-server-cgroup-reader
+  --step-timings` (`resource-sampling-overhead-v7`, `-v8` with service probes) streams every
+  request on a request thread and runs each sampled request as a model call step whose terminal
+  event carries `model_call_timing`. Both report `step_timings` counts
+  (`agentwatch_agent.step_timing_counts`). `overhead_verdict` accepts
+  `instrumentation-overhead-acceptance-v8` and the three measurement protocols. Tests:
+  `test_overhead.py`, `test_sampling_overhead.py`, `test_step_timing_counts.py`, `test_cli.py`,
+  `pipelines/data/tests/test_overhead_verdict.py`.
+- [x] Declared 2026-12-06, before any measurement:
+  [`instrumentation-overhead-acceptance-v8`](instrumentation-overhead-protocol-v8.md) (v6's rules,
+  budget and thresholds; attempt count from zero; per-attempt evidence of the timing objects).
+  A proposal until the owner and the promotion-check owner approve it.
+- [x] Measured 2026-12-06 on `rtx5070-laptop-wsl2`, attempt 2 of each accepted under
+  `opt-contract-v2`: `agent-overhead-v3` +1.17%, `resource-sampling-overhead-v7` (Ollama)
+  +1.71%, `resource-sampling-overhead-v8` (vLLM) +1.65%; attempts 1 kept
+  ([record and verdicts](instrumentation-overhead/2026-12-06-protocol-v8/README.md)). Declared
+  for `eval-contract-v9` as `overhead-evidence-v11` (`c486188`,
+  `test_the_v11_declaration_accepts_protocol_v8s_three_measurements_for_eval_contract_v9`).
+- [ ] Open: owner and promotion-check owner approval of the protocol, the measurements and
+  `overhead-evidence-v11`; a protocol for a runner that takes both agent-runner-v7's step-task
+  readings and these timings; CI.
+
+### Live step timings on terminal step events (agent-runner-v8, ADR 0024) — 2026-12-06
+
+Local branch `feature/live-step-timings` (not pushed). A train-only study of readings the runner
+records but only wrote to `agent-evidence.json` found per-call model-server timings, test
+subprocess timings and retrieval service timings were the strongest unused `cpu_sandbox`
+evidence; live ingestion could not see them.
+
+- [x] `live-contracts-v1` gains three optional, strict StepEvent objects, allowed only on an
+  executed step's terminal event of the matching type: `model_call_timing` (Ollama token counts
+  and durations in seconds, the two derived differences, the runner's request wall time, the
+  request tick inside the step's execution, time to first output and to the last chunk),
+  `test_run_timing` (test subprocess wall time, unittest's own elapsed time) and
+  `retrieval_timing` (search wall and thread CPU time). Unreported values are null, never 0.
+  Absent fields are omitted from dumps, so older events serialize exactly as before. Updated
+  together: `agentwatch_sdk.live`, `api/openapi/live.json`, `@agentwatch/sdk` `live.ts`, the web
+  read schema (`apps/web/lib/live-api-schema.ts`, optional fields), `docs/live-ingestion.md`,
+  `docs/shared-event-contracts.md` and `services/agent/README.md`.
+- [x] Worker: payloads are JSONB and idempotency compares whole payloads, so no migration was
+  needed. Tests (`services/worker/tests/test_live_step_timings.py`, PostgreSQL): stored and
+  returned timings; an exact retry adds nothing; another timing (or none) under the same
+  `event_id` is `409`; a misplaced timing is `422` and rolls back the whole batch; a terminal
+  event stored as an older worker wrote it (no keys) reads back unchanged and its exact retry is
+  still idempotent.
+- [x] `agentwatch_sdk.evidence_timings` builds the objects from the runner's evidence records,
+  using only what the runner knows when the step ends (no vLLM trace-joined breakdown;
+  malformed values null). `agent-runner-v8` computes a model call's request timing before its
+  terminal event and sends each timing; `services/agent/tests/test_runner.py` asserts every
+  terminal event's timing equals the mapping applied to the evidence the run wrote, and that a
+  failed call carries only the runner's own values. v7 is reserved by the unmerged
+  `feature/per-step-cpu-wait` (ADR 0023); merge order per-step-cpu-wait, then this branch.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_live_timings`: 5,382 passed, 3 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks
+  whose DVC data is not in the copy). Two failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`, `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`;
+  both fail the same way on unmodified `origin/main`); the third was a wrong case in the new
+  test file, fixed, and the file then passed 44 of 44. Windows: `pnpm lint`, `pnpm typecheck`
+  and `pnpm build` clean; `pnpm test` 753 of 756 (the 3 Windows-only `sdk-snippets` and
+  `sdk-wheel` failures, also failing on `origin/main`).
+- [x] Review fixes, 2026-12-06: a model request the run stopped waiting for (run limit) sends
+  null `client_wall_seconds` and `time_to_last_chunk_seconds` (lower bounds, not the
+  request's); a derived difference within the Ollama request timing's 1 µs tolerance below zero
+  is 0, not null; a `run_tests` call cut short by the run limit carries its `test_run_timing`
+  and records its evidence; each step's finish tick is taken before its timing is built, so the
+  timing work stays outside the step's execution; vLLM usage stays out of the token keys (its
+  prompt count is the whole prompt) and the docs now say so. Tests: `test_runner.py`,
+  `test_steps.py`, `test_live_step_timings.py`. Checks: `uv run ruff check .` and
+  `ruff format --check` clean; in WSL with `agentwatch_test_live_timings`, `services/agent/tests`
+  plus the worker's live timing, contract, API and Ollama tests: 1,754 passed, 1 failed (the
+  non-git-copy `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, also failing on
+  `origin/main`). `api/openapi/live.json` regenerated (description only); TypeScript unchanged.
+- [ ] Open: instrumentation overhead must be re-measured for `agent-runner-v8` under a declared
+  protocol before any model trained on these inputs is promoted (needs GPU runs and the owner's
+  go-ahead); no agent-runner-v8 run has been recorded against a live worker yet; CI.
+
+### step-features-v5 from live step timings, steps-v1.7 and split-v9 (ADR 0025) — 2026-12-06
+
+Local branch `feature/step-features-live-timings` (not pushed), on top of
+`feature/live-step-timings` (ADR 0024). Merge order: `feature/per-step-cpu-wait`, then
+`feature/live-step-timings`, then this branch.
+
+- [x] `agentwatch_features.live_v5`: `step-features-v3` unchanged plus the 37 `ALL_noC` inputs of
+  the 2026-12-06 study (model server 11, GPU 5, previous-step gap 1, test and retrieval
+  sub-timings 8, host PSI 5, within-run ratios 7), null never zero for missing operands, zero
+  denominators, inapplicable step types and zero medians; no v5 value, context wait or history
+  for unexecuted and `other` steps; per-clock histories; bounded lineage (`context_sample_ids`,
+  `history_step_count`, `history_sha256`); live waits (`open_bracket_step_ids`, the host PSI
+  total stream strictly past the window); only wanted rows extended in a live pass. No input
+  excluded. Tests: `packages/features/tests/test_live_features_v5.py`.
+- [x] Serving: `MODEL_INPUTS_V5` (57) in `INPUTS_BY_FEATURE_VERSION`; a 57-input pair loads and
+  is served with v5 rows, 18- and 20-input pairs unchanged; the worker reads the whole run's step
+  events for v5 and audits the new lineage (`test_inputs.py`, `test_served_model_load.py`,
+  `test_live_feature_join.py`, `test_attribution_store.py`, `test_attribution_record.py`). The
+  web attribution view reads v5 records and refuses a v5 value or lineage on an unexecuted or
+  `other` step (`attribution-view.test.ts`). The close audit flags a row whose history changed
+  (an earlier submission ingested late, which agent-runner never sends; `test_attribution_store.py`).
+  Held-out scoring joins rows of the scored pair's feature version (`test_held_out_rows.py`).
+- [x] Dataset `steps-v1.7` (37 appended nullable FEATURE columns) with step timings backfilled
+  from `agent-evidence.json` by the runner's own mapping (`agentwatch_data.timing_backfill`),
+  labelled in each manifest's `step_timings`; decided by `configuration.runner_version`
+  (agent-runner-v8 or later used as recorded, never overwritten; contradicting timings
+  rejected); a refused backfilled step is left out of the history (`test_replay_rows.py`,
+  `test_dataset_schema.py`). Opt-in: the defaults stay `steps-v1.5`, `step-features-v3` and
+  `eval-contract-v7` (`make dataset DATASET_SCHEMA=steps-v1.7`; a test asserts the defaults
+  belong together, `pipelines/model/tests/test_features.py`). `tests/contract/test_step_timing_features.py`
+  shows backfilled and carried timings give the same v5 rows, and the worker computes the same
+  rows and model inputs as the dataset builder.
+- [x] `split-v9` (`split-assignment-v9.toml`) and `eval-contract-v9` (proposed; thresholds of
+  `eval-contract-v7`, which stays live) (`test_split_v9.py`, `test_dataset_splits.py`).
+- [x] Local release `steps-v1.7+66d9c40a59b0` (94,990 rows, 1,537 rejections, TFDV gate passed;
+  `steps-v1.7.pbtxt` frozen from it) and `split-v9+08abb3e976ce`, verified programmatically to
+  place exactly `split-v7+8f30a508bba3`'s groups, validation experiments, excluded runs, counts
+  and train/validation rows (test by groups and counts only). Neither is versioned with DVC.
+- [x] Exploratory training (`train_candidates --explore`, `training-v3+71c4dd58`, validation
+  only): classifier iteration 68; on the identical 14,187 validation rows, against the `split-v7`
+  champion: macro F1 0.926 (0.911), `cpu_sandbox` AP 0.885 (0.824), argmax `cpu_sandbox` R/P
+  0.829/0.801 (0.799/0.727), recall at precision ≥ 0.70 (validation oracle) 0.906 (0.848). Full
+  table and deviations from the study in ADR 0025.
+- [x] Checks, 2026-12-06: `uv run ruff check .` clean; full `uv run pytest` in WSL Ubuntu with
+  the dedicated test database `agentwatch_test_features_timings`: 5,521 passed, 2 failed, 32
+  skipped (28 Docker isolation tests without `AGENTWATCH_TEST_DOCKER`, 4 held-out checks whose
+  DVC data is not in the copy); both failures are environment-only in a non-git copy
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`,
+  `test_tasks.py::test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`).
+  `pipelines/validation/tests` 86 passed (TFDV 1.21.0); `pipelines/orchestration/tests` 95
+  passed. Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 756 of 759
+  (the 3 Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Review fixes, 2026-12-06 (ADR 0025, "Review fixes and value check"): defaults restored
+  and v1.7/v5/v9 opt-in; held-out rows by the pair's feature version; strict host PSI total
+  wait; per-clock history and bounded lineage; no v5 value or wait for unexecuted and `other`
+  steps; only wanted rows extended (bisect peak stall, set of used readings); refused
+  backfilled steps out of the history; backfill decided by `runner_version`; the web view
+  refuses v5 values on unexecuted or `other` steps. Value check: `steps-v1.7` rebuilt from the
+  same evidence with the changed code is the same `steps-v1.7+66d9c40a59b0` (same
+  `rows_sha256`, 1,537 rejections); all 94,990 rows, 64,025 of them train and validation,
+  equal NaN-aware in every column, so the release, split, candidate and validation table were
+  not rebuilt. Checks: `uv run ruff check .` clean, `ruff format --check` on the 41 changed
+  Python files clean; full `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,552
+  passed, 2 failed, 32 skipped (the same two environment-only failures and the same skips as
+  above); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  Windows: `pnpm lint`, `pnpm typecheck` and `pnpm build` clean; `pnpm test` 758 of 761 (the 3
+  Windows-only `sdk-snippets` and `sdk-wheel` failures).
+- [x] Merged `feature/live-step-timings` at `ccb5593` (abandoned requests, in-tolerance derived
+  differences, run-limit test runs, earlier finish ticks), 2026-12-06. The recorded evidence has
+  no abandoned request and no negative derived difference, so the rebuilt release is again
+  `steps-v1.7+66d9c40a59b0` (same `rows_sha256`, 0 of 94,990 rows changed; TFDV gate passed),
+  `split-v9+08abb3e976ce` re-verified against `split-v7+8f30a508bba3`, and a retrain with
+  `train_candidates --explore` into a new directory chose iteration 68 with byte-identical model
+  files and predictions; the validation table is unchanged (ADR 0025). Checks after the merge:
+  `uv run ruff check .` clean, `ruff format --check` on the 48 changed Python files clean; full
+  `uv run pytest` (WSL, `agentwatch_test_features_timings`): 5,558 passed, 2 failed (the same
+  two environment-only failures), 32 skipped (28 Docker isolation, 4 held-out DVC data not
+  pulled); `pipelines/validation/tests` 90 passed; `pipelines/orchestration/tests` 95 passed.
+  No TypeScript or web file changed in the merge.
+- [x] Combined branch `feature/cpu-contention-live-timings` (this branch merged with
+  `feature/overhead-protocol-runner-v8`, `3f6e924`, `f94b85f`), 2026-12-06: full `uv run pytest`
+  (WSL): 5,584 passed, 2 failed (the same two environment-only failures), 32 skipped; `pnpm
+  test` failed only the 3 Windows-only `sdk-snippets` and `sdk-wheel` tests.
+- [x] Test evaluation, 2026-12-06, the one Benoy authorised, at `c486188` after the evidence
+  declarations (`overhead-evidence-v11`, the
+  [latency declaration](attribution-latency/step-features-v5-pair-declaration.md), the
+  [real-run check](real-run-checks/2026-12-06-step-features-v5/declaration.md)): macro F1 0.922
+  (rules 0.210, `split-v7` pair 0.913), calibrated 0.920, MAE 0.0647, ECE 0.0023, abstention
+  0.33%, bias check pass; `inference` recall 0.924 against the `split-v7` pair's 0.978. Ledger
+  `test-split-uses-v3`; `split-v9` is development evidence
+  ([record](model-evaluation/2026-12-06-step-features-v5/README.md)).
+- [x] Real-pair latency, 2026-12-06 (identity `f3f65c8`): client p95 2.69 s over 203 steps,
+  none never visible, `ready_not_promoted` throughout; one host deviation (Windows Settings app
+  open, idle) reported ([record](attribution-latency/2026-12-06-step-features-v5-pair/README.md)).
+  The final calibration with both evidence files passes all eleven `eval-contract-v9` gates
+  (`blocks_promotion: false`, test predictions byte-identical).
+- [x] Real-run check, 2026-12-06: **FAIL**. Live v5 rows, inputs and pair scoring 100% (a);
+  clean steps predicted `cpu_sandbox` 0.0% (b, pass); 16-worker model-call and test steps
+  predicted `cpu_sandbox` 86.0% against the `split-v7` pair's 90.1% on the same 659 steps (c,
+  fail). Live latency median 0.28 s, timing coverage 100%, 0 rejected records
+  ([record](real-run-checks/2026-12-06-step-features-v5/README.md)). The pair was therefore not
+  registered, no `champion` change and no DVC push.
+- [x] Post-hoc label-rule scoring of that check (`b4ee6e8`): 48 of the 51 16-worker model calls
+  the v5 pair called `none` were not slowed under the label rule. A second real-run check,
+  declared afterwards and disclosed as chosen after the first result (`a9a25ef`), scored both
+  pairs against the label rule on fresh same-session baselines: **PASS** (`344789c`), v5
+  `cpu_sandbox` recall / precision / F1 0.880 / 0.603 / 0.715 against the `split-v7` pair's
+  0.852 / 0.595 / 0.701, clean false alarms 0%
+  ([record](real-run-checks/2026-12-06-step-features-v5-label-rule/README.md)). The first
+  check's FAIL stands as recorded.
+- [x] A test split of new test tasks: `split-v10`, below.
+- [ ] Open: owner acceptance of `eval-contract-v9`.
+
+### split-v10: five fresh test tasks, split-v9's test groups retired (ADR 0026) — 2026-12-06
+
+Local branch `feature/cpu-contention-live-timings` (not pushed). Decided by Benoy on 2026-12-06,
+before any run of the five new tasks (commit `89cdf04`) was recorded.
+
+- [x] `split-assignment-v10.toml` (`split-v10`, identifier `0ef40b71`): `split-v9` with
+  `test_task_groups` = `fix-festival-days`, `fix-title-sort`, `fix-basket-default`,
+  `fix-phone-digits`, `fix-timeout-units`, and a new `retired_task_groups` key naming `split-v9`'s
+  five test task groups. Retired rows go to no split, held-out-method rows on them are left out
+  rather than refused, and `split_v10_checks.retired_task_groups` counts rows and runs per retired
+  group (slices count them as `excluded`). A retired group may not be a test group; only
+  `split-v10` accepts the key, so `split-v9` and earlier are unchanged.
+- [x] `eval-contract-v10` (`pipelines/model/evaluation-contract-v10.toml`, `proposed`,
+  identifier `09a7ae79`): `eval-contract-v9` with only `version` and the split changed; every
+  threshold unchanged. Kept beside the live `eval-contract-v7` (still the default) and the kept
+  `eval-contract-v9`; selected with `EVALUATION_CONTRACT`. `overhead-evidence-v12`
+  (`pipelines/model/overhead-evidence-v12.toml`) is `overhead-evidence-v11`'s three protocol v8
+  verdicts for `eval-contract-v10`.
+- [x] `PREFILL_TEST_TASK_GROUPS` is now the five new tasks, pinned to `split-assignment-v10.toml`
+  by `services/agent/tests/test_experiment.py`; a flood on a retired group is refused.
+- [x] Tests: `pipelines/data/tests/test_split_v10.py` (packaged assignment and contract, invalid
+  assignments, retired rows in no split and counted, train and validation exactly `split-v9`'s
+  without the new tasks and `split-v9`'s less their rows with them, test only the new tasks' rows,
+  held-out methods on retired, new-test and training groups, `split-v9` retiring nothing, slices);
+  `test_dataset_splits.py` (`split-v10` on a built `steps-v1.7` release: train and validation
+  rows equal `split-v9`'s, empty test, retired counts, CLI line); `test_evidence_gates.py`
+  (`overhead-evidence-v12`).
+- [x] Checks, 2026-12-06 (WSL Ubuntu): `uv run ruff check .` clean; `uv run pytest pipelines/data
+  pipelines/model services/agent/tests`: 3,636 passed, 11 skipped, 1 failed (the known
+  environment-only `test_fixtures_are_lf_only_and_pinned_to_lf_on_checkout`, `git check-attr` in
+  a worktree mounted from Windows).
+- [x] Recorded the five new tasks, 2026-12-06, each batch declared before it ran:
+  `replay-batch-20261206` (GPU Ollama, cgroup reader, 5 tasks × 12 conditions × 3 rounds = 180
+  experiments, all `completed`; its first attempt stopped at a preflight-selection bug and is kept
+  apart) and `prefill-batch-20261206` (vLLM prefill-flood, 20 experiments, all `completed`).
+- [x] Release `steps-v1.7+53429e1e159d` (111,256 rows; TFDV gate passed) from the DVC v6 store
+  plus the 200 experiments (1,134 entries; one store-wide replay identity check, 0 conflicts,
+  because `add_experiment` re-reads the whole store per add). `split-v10+1412566426e7`: train and
+  validation row-for-row `split-v9`'s (49,387 and 14,638), test 16,266 rows of the five new
+  tasks only; the contract's held-out method count and the class minimums are met.
+- [x] Held-out test evaluation, 2026-12-06, at `60de908`: the `step-features-v5` pair
+  (byte-identical model files to the `split-v9` pair), macro F1 0.919 (rules 0.212), nine of
+  nine quality gates pass, `cpu_sandbox` recall / precision / F1 0.871 / 0.780 / 0.823,
+  `test_split_uses.evidence` `held_out`; ledger `test-split-uses-v4`
+  ([record](model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Latency session under `eval-contract-v10` (identity `6bdceb1`): client p95 2.54 s over 203
+  steps, none never visible ([record](attribution-latency/2026-12-06-step-features-v5-split-v10/README.md)).
+- [x] Final calibration at `9d211bd` with `overhead-evidence-v12` and that report: all eleven
+  gates pass, `blocks_promotion: false`, test predictions byte-identical. Registered with
+  `register-model` (`registry-v2+63b9fa9b`): version 1, `champion`, eligible, bias pass.
+- [x] DVC: `data/evidence.dvc` (38,080 files) and `data/datasets.dvc` (73 files) versioned and
+  pushed; every file of the previous versions is kept unchanged.
+- [ ] Open: owner and promotion-check owner acceptance of `eval-contract-v10`,
+  `overhead-evidence-v12` and the declarations; PR CI.
+- [ ] Open, separate task: `agentwatch_data.evidence.add_experiment` re-reads every stored
+  experiment for each add (about one minute per experiment on a 900-entry store).
+
+### Review fixes on PR #146 — 2026-12-07
+
+A code review of the PR found five defects, fixed here with regression tests, and two docstring
+claims, corrected. None changes a released row: the steps-v1.7 release rebuilt from the same
+1,134 evidence entries with these fixes is byte-identical (`steps-v1.7+53429e1e159d`,
+`steps.parquet` SHA-256 `b68334bd...`), so the split-v10 evaluation and the champion's evidence
+are unchanged.
+
+- [x] `timing_backfill`: only a `completed` or `failed` terminal event gets a backfilled timing,
+  as agent-runner-v8 sends none on a cancelled step; a model call's request tick is kept only
+  when its `stream_timing` names the step event's clock.
+- [x] `runner`: a model call whose reply metrics cannot be read as a request timing still
+  completes; the error is recorded as the call's `timing_error`.
+- [x] step-features-v5 context features: a GPU or host PSI reading more than one second older
+  than its feature's window is missing, never a stale value (`MAX_READING_AGE_NS`).
+- [x] `sampling_overhead` (v7, v8): a sampled request's step is cancelled when a sampler or the
+  cgroup read fails, so no step is left queued.
+- [x] Docstrings: a live v5 pass computes the v3 rows of the whole run (one pass over the longest
+  recorded run, 15 steps, takes under 10 ms); `overhead_verdict` does not check the step-timing
+  counts, which the operator checks as the protocol v8 record does.
+- [x] Checks (WSL Ubuntu): ruff check and format clean on the changed files; `pytest` of the
+  agent runner, sampling overhead and step-timing tests, `packages/features`, the step-timing
+  contract tests, the dataset split tests and `services/worker/tests`: 1,668 passed, 1 failed
+  (`test_sdk_wheel.py::test_manifest_matches_wheel`: `built_from_commit` is `unknown` because
+  the worktree's git metadata is a Windows path in WSL; unrelated to these changes).
+- [ ] Not changed: one PR for the whole task, as the owner asked; the second real-run check's
+  criterion stays as recorded in its README.
+### Platform-admin Overview — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-overview-design.md`. A new `/admin/overview` page,
+first in the admin sub-navigation; `/admin` is still the enterprise list. It reads the Customer
+health analysis and the first audit page only, so there is no worker or API change.
+
+- [x] Summary figures, Needs attention (the worker's own "help" and "watch" judgements), Recent
+  admin activity, a weekly runs-per-enterprise chart with an always-visible table, and the
+  unassigned run counts. Unassigned runs are never added into the enterprise totals; "no baseline"
+  is shown when last week had no run; each section says "could not be read" when the worker cannot
+  answer, never an empty list or a zero. Verified by `tests/admin-overview-view.test.ts` and
+  `tests/admin-overview-data.test.ts` (21), `e2e/admin-overview.spec.ts` (loaded, empty, analysis
+  down), and the new Overview step in `e2e/auth-layout.spec.ts` ("the admin analyses fit …") at
+  390, 768, 1280 px and 200% zoom, including the accessibility scan.
+- [x] Local checks on this branch: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean; `pnpm test`
+  776 of 776; Playwright `admin-overview`, `admin-analysis` and `admin` specs 20 of 20.
+- [x] The Overview was matched to the admin mockup (2026-12-05): title "Overview", a joined four-cell
+  summary, Needs attention beside a sentence-style Recent admin activity feed, the weekly chart beside
+  a Share of runs card. The weekly table moved under "Show the
+  numbers". The mockup's period selector, daily chart and expired-invite and no-key counts are not
+  built: the worker has no such data. Verified by `tests/admin-activity-view.test.ts`,
+  `tests/admin-overview-view.test.ts` (824 of 824 unit tests), and `e2e/admin-overview.spec.ts` plus
+  the layout and accessibility scan (134 of 134 `auth-chromium` and `auth-layout-*` tests).
+- [x] The workspace page's scrollbar moved to the window's right edge (2026-12-05): on `fit` screens
+  `<main>` grows into the frame's padding and takes it back inside, so the thin scrollbar no longer
+  runs between the cards; a page with a rail is unchanged, and the empty rail column and gap are
+  gone when there is no rail. Shared layout (`components/shell/app-shell.tsx`, all 21 pages). The
+  full Playwright suite passed on this branch for the first time (274 of 274).
+- [x] Unassigned history is no longer shown on the admin landing pages (2026-12-05): the owner expects
+  every run to arrive through an SDK key, so the Unassigned history card on the Overview and the
+  Unassigned section on `/admin` (Enterprises) are gone, with `unassigned-note.tsx` and the overview
+  view-model's unassigned figures. Still available, unchanged: the Unassigned choice in the Runs and
+  Home enterprise selector, and the Unassigned rows in Customer health and Server load, because
+  history recorded before accounts existed stays in the worker. The overview totals still exclude it.
+- [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
+  fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
+- [ ] Still open: CI and review. The full Playwright suite was not run on this branch.
+
+### Platform-admin Users and SDK keys pages — 2026-12-05
+
+Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stacked on the Overview page
+(`feature/admin-overview`), so it merges after it. No worker, API or database change.
+
+- [x] `/admin/users`: every user from `GET /v1/admin/users` with enterprise, role, status and creation
+  time; search and enterprise, role and status filters; read only (deactivate and password reset stay
+  on the enterprise page, linked as Manage). `/admin/keys`: every key from the per-enterprise keys
+  endpoint, read once per enterprise with at most 6 in flight; prefix only, creator email, last used
+  ("Never used" when null), stale rule (active and never used or unused 30+ days); an enterprise whose
+  keys cannot be read is listed and kept out of the totals, never counted as having zero keys.
+- [x] The admin pages moved into the sidebar (2026-12-05): a signed-in platform admin's main navigation is
+  the "Admin" group (Overview, Enterprises, Users, SDK keys, Data quality, Controls, Health, Audit log),
+  then Settings. Health is one entry for Customer health and Server load, which link to each other.
+  The workspace pages (Home, Runs, ...) are the members' sidebar. Model and DVC Registry and Reports and
+  feedback are not listed: they have no page yet. The single "Admin" item and the
+  pill row on every admin page are gone. Data quality and Controls are the workspace's existing pages,
+  unchanged, listed in that group once there is a real sign-in (with web auth off they stay among the
+  workspace pages and the group is absent). `/admin` is now titled "Enterprises". The workspace
+  pages themselves are untouched. Verified by `tests/navigation.test.ts` and the admin,
+  layout, home-live, accessibility and keyboard Playwright specs (80 of 80 plus the admin specs 45 of 45).
+- [x] Enterprises, Users and SDK keys share one list layout (2026-12-06), taken from the owner's
+  reference screenshot: a joined three-cell summary panel, status or role tabs with counts, a search and
+  filter panel with a sort and quick filters, a Table / Cards switch, and a pager with rows per page
+  (10, 25, 50, 100). Every figure is derived from the rows the worker returned: "Recording" is a last
+  run inside 7 days (an enterprise with no run is "Never recorded", not zero), and "New ..." counts
+  `created_at` per week over the last 12 weeks. The summary pieces are shared with the Overview. The
+  Board view in the reference is not built. The Users role filter became tabs, the SDK keys status filter
+  became tabs, and the summary lists are now regions. Verified by the new `tests/admin-list-page.test.ts`,
+  `tests/admin-weekly-counts.test.ts`, `tests/admin-enterprise-list-view.test.ts` and sort tests
+  (839 of 839 unit tests), new `e2e/admin-enterprises.spec.ts` and new steps in the Users and SDK keys
+  specs; the `auth-chromium` and `auth-layout-*` projects 142 of 142 including the accessibility scan.
+- [x] The Overview has richer charts (2026-12-06), drawn with Apache ECharts (ADR 0023, a new
+  dependency, loaded on demand): the weekly runs chart is now a tooltip chart, and two new cards,
+  "Activity by enterprise" (a heatmap of runs per week for the 12 busiest enterprises) and "How runs
+  ended" (finished, failed and not finished per week, all enterprises together), read the same
+  Customer health analysis. Each carries its numbers in a table under "Show the numbers". The Server
+  load and Customer health charts are unchanged: their keyboard readouts have no ECharts equivalent.
+  Verified by `tests/admin-chart-options.test.ts`, new grid and outcomes tests in
+  `tests/admin-overview-view.test.ts` (858 unit tests) and a new step in `e2e/admin-overview.spec.ts`;
+  `auth-chromium` and `auth-layout-*` for the Overview and layout specs 146 of 146 with the
+  accessibility scan. Not verified: the charts in dark mode in a browser, and with a screen reader.
+- [x] Health and the three lists have more charts, added beside the existing ones (2026-12-06, ADR 0023):
+  Enterprises ("New enterprises per week", "When enterprises last recorded a run"), Users ("New users
+  per week", "Users per enterprise"), SDK keys ("New keys per week", "When active keys were last used"),
+  Health: Enterprises ("Companies by status" donut, "Time from creation to first run", "Companies
+  recording each week") and Health: Our stack ("Last 7 days, hour by hour"). Bars print their values and
+  every chart's numbers are also written out for a screen reader; the sparkline bars in the lists'
+  summary cells were dropped because the new weekly charts replace them. No existing Server load or
+  Customer health chart was changed. A company with no run, a key never used and an enterprise that
+  never recorded are their own bars, never zero-length waits. Verified by `tests/admin-chart-data.test.ts`,
+  `tests/admin-chart-options.test.ts` and chart steps in the four admin Playwright specs. Not verified:
+  with a screen reader, and in dark mode on these pages.
+- [x] The admin charts were restyled (2026-12-06): gradient fills, rounded caps, faint dashed grid lines,
+  a frosted tooltip, a donut with rounded ends and the total in its middle, a smooth glowing line with a
+  soft fill, and a short staggered entrance (cards rise in one after another). The reference repo
+  (oncosys-cohort-studio) draws its own SVG and canvas and animates with GSAP; this keeps ECharts and
+  uses its animation and CSS, so no dependency was added. Colour tokens are read through the browser so
+  a token written as `oklch(...)` still blends. The Playwright config now sets `reducedMotion: "reduce"`
+  so screenshots, scans and geometry checks never meet a half-played entrance. Verified by
+  `tests/admin-chart-options.test.ts` (871 unit tests in all) and the chart, admin and layout Playwright
+  specs, 150 of 150. Not verified: animation timing on a slow device, and dark mode on every chart.
+- [x] New enterprises are onboarded one chapter at a time (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-enterprise-onboarding-design.md`. The worker gained migration
+  `0010_enterprise_profile.sql` (additive; one table, droppable), `GET` and `PUT
+  /v1/admin/enterprises/{id}/profile` (a stale `expected_updated_at` is refused with 409), an optional
+  `profile` on `POST /v1/admin/enterprises` (stored in the same transaction, so a profile that cannot be
+  stored creates nothing), `declared_gpu_count` and `declared_node_count` on the enterprise list, audit
+  events that name changed sections only, and a 64 KiB body cap for those routes; `api/openapi/identity.json`
+  is regenerated. The web app has `/admin/enterprises/new` (a storyboard of six chapters with a live card,
+  a draft kept in this browser, review, and one-time invite links), a "Declared profile" section on the
+  enterprise page and a Declared GPUs column and chart on the list. The profile is declared by an admin,
+  labelled so, and never mixed with measured data; a field left out is "not provided", never zero.
+  Verified: worker `pytest` against a disposable PostgreSQL (`services/worker/tests/test_enterprise_profile.py`,
+  the migration list, the contract export and body caps; 1,169 passed, 2 skipped), `ruff check`, web unit tests
+  (`enterprise-draft`, `enterprise-profile-view`, the create action) and the new `e2e/admin-onboarding.spec.ts`.
+- [ ] Not built: enforcing any limit
+  in the worker, and reading GPU inventory from customer systems.
+- [x] The two Health halves fit the window and the admin pages are smaller (2026-12-06). On a screen that
+  fits the page to the window, no Health tab scrolls the page: panels scroll inside themselves (each scroller
+  is a keyboard tab stop). The Server load views gained a "Time of day" tab. Platform-admin pages now read at
+  one step smaller, set once in `app/globals.css` from a marker the admin layout renders (spacing, type scale
+  and radii; the sidebar and top bar shrink with them). Words moved behind an "i" and icons added: tab and
+  section icons, service-check and Google Cloud icons with the measured figure beside them, funnel step icons,
+  figure icons, chart notes and panel explanations (also written for screen readers, not removed), and
+  slimmer chart cards on Enterprises, Users and SDK keys. Verified by the no-page-scroll Playwright test at
+  1440 by 900 and by measuring all eight tabs at 1280 by 800, 1440 by 900 and 1920 by 1080 (no overflow).
+- [x] The local demo has no sign-in step (2026-12-06): `apps/web/e2e/demo.sh start` puts a small proxy
+  (`e2e/demo-autologin-proxy.ts`, 127.0.0.1 only, never started by the tests) in front of the web server
+  that gives every request the scripted worker's synthetic admin session and redirects `/login` to the
+  console. The app and its auth code are unchanged, and the token is accepted only by the scripted
+  worker. `DEMO_AUTOLOGIN=0` turns it off to try the sign-in page. Checked with curl (no cookie, a stale
+  cookie, `/login`) and in the Zen tab.
+- [x] Health has two sections, Enterprises and Our stack (2026-12-06), design in
+  `docs/superpowers/specs/2026-12-06-admin-health-stack-design.md`. Our stack (`/admin/load`) now
+  leads with service checks measured by the web server when the page loads: the worker's `/healthz`
+  (with the elapsed time, monotonic clock, 3 s limit), `/readyz` (database reachable; a 503 is "Not
+  reachable", and an unanswered API leaves the database "Unknown"), and the time of the last stored
+  report (shown, not judged). The Server load views follow unchanged. The sidebar's Health item is now
+  also active on `/admin/load` (a path in `alsoActiveUnder` was ignored for non-exact items). Verified
+  by `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` (850 of 850 unit tests) and new
+  steps in `e2e/admin-analysis.spec.ts`; the scripted worker now answers `/healthz` and `/readyz`.
+- [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
+  no figures. They need a read-only Cloud Monitoring service account, a server route, declared
+  thresholds and an ADR. The Go control plane is not probed.
+- [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
+  titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
+  figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and
+  `TabbedView`, `density="compact"` on the summary panel, a new `underline` tab style), so the enterprise
+  pages keep their size. `auth-chromium` and `auth-layout-*` 142 of 142 after the change.
+- [x] Verified by `tests/admin-users-data.test.ts`, `tests/admin-users-view.test.ts` (21),
+  `tests/admin-keys-data.test.ts`, `tests/admin-keys-view.test.ts` (22), `e2e/admin-users.spec.ts`,
+  `e2e/admin-keys.spec.ts`, and the new steps in `e2e/auth-layout.spec.ts` at 390, 768, 1280 px and 200%
+  zoom with the accessibility scan. Local: `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test` 819 of 819; the five admin Playwright specs 32 of 32 and the admin layout specs 12 of 12.
+- [ ] Not verified: the "users unavailable" and "one enterprise's keys unavailable" states in the browser
+  (the scripted worker has no control to fail them; unit-tested only); the 30-day idle key path in the
+  browser (the scripted worker never records a key as used); SDK keys' table is 59 px wider than its
+  scroll region at 1280 px, so its last column scrolls inside the labelled region.
+- [ ] Not built, no backend yet: Model and DVC registry, Reports and feedback, tenant-scoped Controls,
+  Experiments and roles. Each needs its own design.
+- [ ] Still open: CI and review.
+
+### Enterprise pages: charts and motion (in progress)
+
+- [x] Home, Runs and a run's Summary tab have charts (2026-12-06), drawn with the same ECharts setup as the
+  admin console; the 3D campus on Home is unchanged. Home shows six counts (runs, completed, failed, in
+  progress, failure share, queue share) that count up, a "How runs ended" ring, runs per model, and where
+  step time goes, from the Home overview the page already loaded (`lib/live-home-rail.ts`). Runs shows runs
+  per day, split done / need attention / in progress, for the runs that match the filters
+  (`lib/runs-trend.ts`). A run's Summary tab shows queue and execution seconds per step and steps by type
+  (`lib/run-step-charts.ts`). A timing the worker did not measure is left out and counted in a note, never
+  drawn as zero; every chart's numbers are also written as text.
+- [x] Verified by `tests/live-home-rail.test.ts` (5), `tests/runs-trend.test.ts` (4),
+  `tests/run-step-charts.test.ts` (3), and the existing `e2e/home-live.spec.ts`, `e2e/auth-layout.spec.ts`
+  (390, 768, 1280 px and 200% zoom with the accessibility scan), `e2e/a11y.spec.ts`, `e2e/runs-filters.spec.ts`,
+  `e2e/run-evidence.spec.ts`, `e2e/keyboard.spec.ts`, `e2e/large-runs.spec.ts`. Local: `pnpm lint`,
+  `pnpm typecheck` clean; `pnpm test` 903 of 903; those Playwright specs 124 of 124.
+- [ ] Not verified: the new charts have no Playwright assertions of their own (the existing specs only prove
+  the pages still fit and pass the accessibility scan); the Home rail was checked by screenshot at
+  1440 x 900 only.
+- [x] Data quality, Controls, Experiments and an admin's Settings are drawn at the admin scale like the
+  `/admin` pages (2026-12-06): they live outside `/admin`, so each renders `AdminPageMarker`; a member's
+  Settings is not scaled. Verified by screenshot at 1440 x 900 and by `e2e/concurrency-controls.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/auth-layout.spec.ts`, `e2e/responsive.spec.ts`, `e2e/keyboard.spec.ts`,
+  `e2e/long-labels.spec.ts`, `e2e/admin.spec.ts`, `e2e/auth.spec.ts`, `e2e/sdk.spec.ts` (121 of 121).
+- [x] The Enterprises, Users and SDK keys pages show the summary and two or three compact charts in one row
+  (2026-12-06) instead of a summary strip over a row of charts: the summary's two cells stack on the left
+  (`ListTopRow`, `SummaryPanel columns={1}`), the weekly and recency charts sit beside it, and the separate
+  "New ..." count cell is gone (the count is in the weekly chart's note). Below 1280 px the summary takes its
+  own row. A bar with no value prints no "0" in the compact charts. Verified by
+  `e2e/admin-enterprises.spec.ts` (same-row check), `e2e/admin-users.spec.ts`, `e2e/admin-keys.spec.ts`,
+  `e2e/auth-layout.spec.ts` and `e2e/a11y.spec.ts` (78 of 78). Also fixed: the "Last report received"
+  chip on Health: Our stack overflowed the page by 1 px at 768 px when its text was "under a minute ago".
+- [x] On a screen at least 1280 x 760 px the Enterprises, Users and SDK keys pages no longer scroll as a page
+  (2026-12-06): the header, summary row, tabs, search and pager keep their height and the table takes
+  the rest and scrolls inside itself under a header that stays put (the Cards view scrolls the same way).
+  On a smaller screen the page scrolls as before. Verified by a new large-screen test in
+  `e2e/admin-enterprises.spec.ts` (page and `main` do not scroll, table taller than 250 px, pager right
+  under it) and by a 40-row check in the browser on Enterprises and Users (only the table scrolled);
+  the same specs as above pass (96 of 96). Not checked in the browser: the SDK keys table with rows (the
+  scripted demo has no keys) and the Cards view at this size.
+- [x] Controls (2026-12-06) has a status strip (status and Read again, model-request limit, test-job limit,
+  version), the limits form on the left, and the details and a scrolling version history on the right; on
+  a screen at least 1280 x 760 px the page does not scroll. Its subtitle now says it is a platform setting
+  for AgentWatch's own test runner, not an enterprise control. The local demo's scripted worker gained an
+  in-memory policy API (`e2e/fixture-policy.ts`, demo only, synthetic, resets on restart), so the page reads
+  instead of showing "Unavailable". Verified by the existing `e2e/concurrency-controls.spec.ts` and
+  `e2e/run-policy.spec.ts` (unchanged, passing), and by a new step in `e2e/auth-layout.spec.ts` that checks
+  the page fits and passes the accessibility scan at 390, 768, 1280 px and 200% zoom with the policy
+  unavailable. Not scanned for accessibility: the page with a policy read (checked by screenshot at 1440
+  x 900 and for sideways overflow at 390, 768 and 1280 px only).
+- [x] Health: Our stack tells its story with pictures first (2026-12-06). The service checks are tiles with
+  a pulsing status dot, one pill says whether the stack is answering, and Google Cloud is two dashed
+  "Not connected" tiles. Under them four tiles show what the server stored (reports with a per-day bar
+  strip, the busiest minute against a typical one, the top sender's share, the stored size and sample share).
+  The sentences these replace, and the "volume, not strain" caveat, sit behind an "i" and are still in the page
+  for screen readers; the hour chart names its busiest hour on the line (`markPoint`). Every figure is one the
+  views already held; nothing new is measured. Verified by `e2e/admin-analysis.spec.ts` (updated: the
+  headline and caveat are now checked as present, the story tiles as visible), `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/admin.spec.ts`, `e2e/analysis.spec.ts`, `e2e/responsive.spec.ts` (94 of 94) and by
+  screenshots of all four tabs at 1440 x 900 (the page does not scroll). Not redesigned: the Enterprises tab
+  of Health.
+- [x] Every platform-admin page title is the same size (2026-12-06): 20.8 px with a 12.5 px subtitle, the
+  SDK keys size, measured on Overview, Enterprises, Users, SDK keys, Health, Audit log, Data quality,
+  Controls, Experiments and an admin's Settings. One rule in `app/globals.css` sets it for any
+  `PageHeader` under the admin scale (the header marks its title and subtitle with `data-slot`), and the
+  scope line under a title now follows `compact` too. Verified by those measurements in the browser and by
+  134 of 134 admin, layout and accessibility specs. Not measured: the enterprise detail and New enterprise
+  pages (they already pass `compact`).
+- [x] Health: Our stack, Time of day (2026-12-06) has larger rounded cells (40 px tall) that print their
+  count when they have reports (for example "90K"), and under the grid a strip of bars adds the days together by
+  hour of day, so a few days still show when reports tend to arrive; the legend and the keyboard readout share
+  one footer. The grid is still one tab stop read by the arrow keys, and the hour-of-day totals are also written
+  for screen readers. Verified by screenshots in light and dark at 1440 x 900 (columns of the grid, the axis and
+  the bars line up) and by 82 of 82 `e2e/admin-analysis.spec.ts`, `e2e/auth-layout.spec.ts`,
+  `e2e/a11y.spec.ts`, `e2e/responsive.spec.ts` and `e2e/keyboard.spec.ts` checks. Not checked: the tab at
+  390 px by eye (the grid scrolls sideways inside its labelled region there, and the layout specs pass).
+- [x] The enterprise page is redesigned and has advanced controls (2026-12-06). Header with a copy-ID chip,
+  one row of figures (status with Suspend or Reactivate, runs, users, active keys, declared GPUs), tabs for
+  Users, SDK keys, Recent runs and the whole Declared profile, and a side column with a short declared
+  profile and the invite form. On a screen at least 1280 x 760 px the page does not scroll; the lists scroll
+  inside their tab. New controls: search and Active / Deactivated and Active / Revoked filters on the users and
+  keys; tick rows and Deactivate, Reactivate or Revoke them together (one after another, a failure is named and
+  never stops the rest, `lib/bulk-run.ts`); and **Edit profile**, a drawer with the new-enterprise chapters that
+  saves through the existing `PUT /v1/admin/enterprises/{id}/profile` with the time the editor read it, so a save
+  over another admin's newer one is refused and says so (`saveEnterpriseProfileAction`, `profileToDraft`,
+  `checkedProfileEdit`). A profile that cannot be read cannot be edited. The profile stays declared, not measured,
+  and its limits are still not enforced. Verified by `tests/bulk-run.test.ts` (4), new cases in
+  `tests/enterprise-draft.test.ts` and `tests/admin-actions.test.ts`, the new `e2e/admin-enterprise-controls.spec.ts`
+  (6: search and filters, bulk deactivate and reactivate, bulk revoke, add and edit with validation, the stale-save
+  refusal, no page scroll at 1440 x 900, and an accessibility scan with the bulk bar and the editor open), the
+  specs updated for the tabs, and the full Playwright suite (306 of 306; the one `✘` is the declared F04
+  `test.fail()`). The scan also found "optional" tags at contrast 4.45; they now use the muted ink. Unit tests
+  914 of 914. Not verified: a bulk batch that partly fails (unit-tested only; the scripted worker cannot fail one
+  user of several), dark mode and phone width of the page by eye, and the editor against a real worker with two
+  admins.
+- [x] The local demo has an enterprise sign-in bypass like the admin one (2026-12-06): `e2e/demo.sh start` also
+  serves 127.0.0.1:3398, signed in as `demo.member@acme.test`, a member of Acme Research with a fixed synthetic
+  session in the scripted worker (`FIXTURE_DEV_SESSION=1` only; the tests never set it), and seeds 28 synthetic runs
+  and a declared profile (`e2e/demo-seed.ts`; made-up data, gone when the demo's worker restarts). 3198 is still the
+  admin. Checked by signing in on both ports (member lands on Home with the member sidebar, admin on Overview; the
+  member gets a 404 on `/admin/overview`) and by `e2e/auth.spec.ts` and the new controls spec passing unchanged.
+- [x] The enterprise pages follow the admin rules (2026-12-06). Every page title and subtitle is 20.8 px and 12.5 px
+  (one rule in `app/globals.css` with fixed sizes, so it holds with and without the admin scale; measured on Home,
+  Runs, Analysis, Compare, Live, a run and Settings). The summary and its chart(s) share one row on Runs and on a run's
+  Summary tab (`StatStrip stacked` with `ListTopRow`), and the Analysis summary cards are shorter. The dataset Home
+  (the admin's "All enterprises" Home, which I had not restyled) now has the live Home's layout: the 3D campus beside
+  a rail of six figures (runs, measured steps, passed, failed, largest slowdown, host telemetry as a share of steps) and
+  the run-outcome ring, call-type and excess-wait bars, replacing the callouts over the scene and the evidence panel
+  (`lib/model-overview-rail.ts`, `components/pages/home/model-overview-rail.tsx`); a figure that cannot be computed is
+  "not measured", never zero. Verified by `tests/model-overview-rail.test.ts` (5), unit tests 919 of 919, the full
+  Playwright suite (306 of 306, F04 `test.fail()` aside) and screenshots of the dataset Home in light and dark at 1440 x 900
+  (page does not scroll). Observed once and not reproduced in nine reruns: `keyboard.spec.ts` "the skip link is the first
+  stop" failed on a cold start. Not checked by eye: the new rows at phone width, and the dataset Home with the assistant
+  collapsed.
+- [x] The Runs page summary is one row of tiles the size of the filter tiles above it (48 px tall): the four counts
+  and a runs-per-day strip of stacked bars (done, needs attention, in progress), replacing the strip over a chart
+  (`components/pages/runs/runs-summary-row.tsx`; the counts and the chart's numbers are also text). Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/large-runs.spec.ts` and `e2e/a11y.spec.ts` (30 of 30; only these were run for this
+  change) and by screenshots in light and dark at 1440 x 900. Not checked by eye at phone width.
+- [x] A tab bar with a single tab is not drawn (2026-12-06): the Runs page showed an "All runs 28" bar that only repeated
+  the count above it; `TabbedView` now renders a lone tab's content without the bar or a tab panel. Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/compare-runs.spec.ts`, `e2e/large-runs.spec.ts`, `e2e/a11y.spec.ts`,
+  `e2e/keyboard.spec.ts` and `e2e/responsive.spec.ts` (50 of 50, F04 `test.fail()` aside).
+- [ ] Known limit, found 2026-12-06: the one-screen layout (`fit:`, pages do not scroll, only tables do) needs a window of at
+  least 1280 x 760 px (`app/design-system.css`). In a smaller window every page stacks and the page scrolls. Lowering the
+  threshold to 1024 x 640 was tried and reverted: the layouts that use `xl:` columns (the run detail, the enterprise page,
+  Health, Runs) overlap or squeeze below 1280 px, so a smaller window needs those pages reworked first.
+- [x] The enterprise Home has the research Overview's campus layout, and every enterprise page has the Investigation
+  Assistant (2026-12-06). Home: the title block, then the 3D campus with three callouts over it (run outcomes, failure
+  share, queue share; the lower two give way on a window shorter than 800 / 896 px) and a "Run evidence" panel
+  overlapping its foot (runs per model or steps by type, how runs ended, where step time goes), with the detail panels
+  below inside the page's own column. The assistant sits in the shared frame (`components/shell/member-assistant.tsx`),
+  so every member page has it and it keeps its state between pages: open on Home from 1440 px, a slim tab on other
+  pages and in a narrower window, and an opened or closed choice holds. The admin's dataset Home is as it was (I
+  restyled it by mistake first, then restored it). **Access change:** `/api/assistant` was admin-only because its tools
+  read the research dataset and saved history; it is now open to any signed-in session, and the server (never the
+  request) picks the scope from the session role. A member's scope has two tools only (`search_runs`, `get_run`),
+  reads only the live runs the worker returns for their own enterprise (`enterpriseSources`), never the dataset, import
+  map or saved history, and uses an enterprise system prompt; a member's chat is told to ask their administrator rather
+  than which server settings to change. Verified by new unit tests in `tests/assistant.test.ts` (sources that throw if
+  the dataset or saved history is read, platform arguments and tools refused for a member, a short run id resolves
+  only against their own runs, the endpoint receives the enterprise prompt and two tools) and an updated
+  `tests/guard-coverage.test.ts` (the route must stay session-guarded and take its scope from the role), the new
+  `e2e/member-assistant.spec.ts` (present on every page, open on Home and a tab elsewhere, choice persists, no operator
+  text for a member, route answers a member and 401s a signed-out visitor, admin pages unchanged), `e2e/home-live.spec.ts`
+  and the enterprise Home layout checks at 1280 and 390 px; unit tests 920 of 920. **Not verified:** the member assistant
+  against a real model endpoint (only a fake one; the demo has none configured, so the chat box is off), the pages with
+  the assistant open at widths below 1440 px, and the full Playwright suite after this change (only the specs above were
+  run).
+- [x] The local demo seeds its data again whenever its worker restarts (`e2e/demo-api.sh`, run under the restart loop;
+  the restart loop now logs each exit status), so the demo no longer shows an empty enterprise after a restart.
+- [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
+  (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
+  running it no longer takes over the demo's 3198 and 8198.
+- [ ] Not built yet: the Live feed page, Analysis and Compare charts, and a Members page (needs a worker route
+  that lists the caller's own enterprise's members).
+- [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
+  fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
+- [ ] Still open: CI and review of the Overview work, now on main as #144.

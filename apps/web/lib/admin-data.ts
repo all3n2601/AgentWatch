@@ -1,4 +1,5 @@
 import type { CustomerHealth, ServerLoad } from "./admin-analysis-schema";
+import { overviewView, type OverviewView } from "./admin-overview-view";
 import type {
   AdminUser,
   AuditEvent,
@@ -8,6 +9,7 @@ import type {
   KeyOut,
   Role,
 } from "./identity-api";
+import type { EnterpriseProfile, ProfileTotals } from "./enterprise-profile";
 import type { LiveApi } from "./live-api";
 import { MAX_LIVE_CURSOR } from "./live-api-schema";
 import { toKeyRows, type KeyRow } from "./own-keys";
@@ -57,6 +59,9 @@ export type EnterpriseRow = {
   lastRunAt: string | null;
   userCount: number;
   activeKeyCount: number;
+  /** Declared in the enterprise profile, never measured; null when no cluster is declared. */
+  declaredGpuCount: number | null;
+  declaredNodeCount: number | null;
 };
 
 function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
@@ -70,6 +75,8 @@ function toEnterpriseRow(summary: EnterpriseSummary): EnterpriseRow {
     lastRunAt: summary.last_run_at,
     userCount: summary.user_count,
     activeKeyCount: summary.active_key_count,
+    declaredGpuCount: summary.declared_gpu_count,
+    declaredNodeCount: summary.declared_node_count,
   };
 }
 
@@ -179,6 +186,29 @@ export async function loadEnterpriseKeysWith(
   const result = await identity.listEnterpriseKeys(enterpriseId);
   if (!result.ok) return unavailable("SDK keys", result);
   return { status: "ok", data: toKeyRows(result.data.keys) };
+}
+
+/** An enterprise's declared profile and the sums of its declared clusters; null when none. */
+export type EnterpriseProfileData = {
+  profile: EnterpriseProfile;
+  totals: ProfileTotals;
+  updatedAt: string;
+} | null;
+
+export async function loadEnterpriseProfileWith(
+  identity: Pick<IdentityApi, "getEnterpriseProfile">,
+  enterpriseId: string,
+): Promise<Loaded<EnterpriseProfileData>> {
+  const result = await identity.getEnterpriseProfile(enterpriseId);
+  if (!result.ok) return unavailable("The enterprise profile", result);
+  const { profile, totals, updated_at: updatedAt } = result.data;
+  return {
+    status: "ok",
+    data:
+      profile === null || totals === null || updatedAt === null
+        ? null
+        : { profile, totals, updatedAt },
+  };
 }
 
 export type RecentRunRow = {
@@ -359,5 +389,37 @@ export async function loadAuditPageWith(
     before,
     cursorIgnored: supplied && before === undefined,
     actorsResolved: users.ok,
+  };
+}
+
+/** The Overview lists this many of the newest audit events; the Audit log has the rest. */
+export const RECENT_AUDIT_LIMIT = 5;
+
+export type AdminOverviewData = {
+  health: Loaded<OverviewView>;
+  audit: Loaded<AuditRow[]>;
+};
+
+/**
+ * What the Overview shows: the Customer health summary and the newest audit events, read in
+ * parallel. Each section reports `unavailable` on its own, so an audit outage never hides the
+ * health figures and a health outage never reads as zero runs or an empty audit log.
+ */
+export async function loadAdminOverviewWith(
+  identity: Pick<IdentityApi, "customerHealth" | "audit" | "listUsers">,
+): Promise<AdminOverviewData> {
+  const [health, audit] = await Promise.all([
+    loadCustomerHealthWith(identity),
+    loadAuditPageWith(identity, undefined),
+  ]);
+  return {
+    health:
+      health.status === "ok"
+        ? { status: "ok", data: overviewView(health.data) }
+        : health,
+    audit:
+      audit.status === "ok"
+        ? { status: "ok", data: audit.events.slice(0, RECENT_AUDIT_LIMIT) }
+        : audit,
   };
 }

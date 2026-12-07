@@ -1,0 +1,113 @@
+{
+  "bootstrap": {
+    "level": 0.95,
+    "method": "paired_bootstrap_percentile",
+    "resamples": 10000,
+    "seed": 0
+  },
+  "budget": {
+    "max_baseline_cv": 0.15,
+    "max_median_admission_overhead": 0.05,
+    "max_median_instrumentation_overhead": 0.05,
+    "min_completed_attempts": 2,
+    "min_pairs": 30
+  },
+  "contract": {
+    "sha256": "0981612d",
+    "status": "accepted",
+    "version": "opt-contract-v2"
+  },
+  "groups": [
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "baseline_cv": 0.11721434617349194,
+          "deviation": null,
+          "interval": [
+            -0.04515056097199277,
+            0.026545941431331155
+          ],
+          "median_instrumented_seconds": 0.3532929795,
+          "median_uninstrumented_seconds": 0.35628729950000004,
+          "pairs": 30,
+          "reason": "Interval upper bound at most 0.05",
+          "relative_increase": -0.00840422884622094,
+          "source": "fix-mean-empty-20261204T231632Z-8a7b42/sampling-overhead.json",
+          "source_sha256": "fb9a291c9bc9c8171fc8de9cee0fa8d24c14d8caa33208674f3b8eab664dd18c",
+          "status": "completed",
+          "unpaired_repetitions": 0,
+          "verdict": "within_budget"
+        },
+        {
+          "attempt": 2,
+          "baseline_cv": 0.023820202626137828,
+          "deviation": null,
+          "interval": [
+            -0.01712399348515381,
+            0.018118917024488868
+          ],
+          "median_instrumented_seconds": 0.3347556105,
+          "median_uninstrumented_seconds": 0.33298758149999996,
+          "pairs": 30,
+          "reason": "Interval upper bound at most 0.05",
+          "relative_increase": 0.005309594406000651,
+          "source": "fix-mean-empty-20261204T231723Z-f7a107/sampling-overhead.json",
+          "source_sha256": "d6b5345f0a87b4b9700c4f0ba7687a641b7ca0ad4f7b76ea6f51de6c3d9f2846",
+          "status": "completed",
+          "unpaired_repetitions": 0,
+          "verdict": "within_budget"
+        }
+      ],
+      "budget": 0.05,
+      "deviated": false,
+      "settings": {
+        "host_label": "rtx5070-laptop-wsl2",
+        "host_machine": "x86_64",
+        "host_system": "Linux",
+        "model": "qwen3:1.7b",
+        "probe_metrics": [
+          "cpu.cgroup.psi.some.total_usec.v1",
+          "cpu.cgroup.throttled_usec.v1",
+          "cpu.cgroup.usage_usec.v1",
+          "cpu.psi.some.avg10.v1",
+          "cpu.psi.some.total_usec.v1",
+          "gpu.dcgm.energy.total_mj.v1",
+          "gpu.dcgm.prof.dram_active.v1",
+          "gpu.dcgm.prof.sm_active.v1",
+          "gpu.dcgm.prof.sm_occupancy.v1",
+          "gpu.dcgm.prof.tensor_active.v1",
+          "gpu.dcgm.temperature.gpu_c.v1",
+          "gpu.dcgm.utilization.gpu.v1",
+          "gpu.dcgm.utilization.mem_copy.v1",
+          "gpu.gpm.dram_bw_util.v1",
+          "gpu.gpm.fp16_util.v1",
+          "gpu.gpm.fp32_util.v1",
+          "gpu.gpm.graphics_active.v1",
+          "gpu.gpm.pcie_rx.v1",
+          "gpu.gpm.pcie_tx.v1",
+          "gpu.gpm.sm_occupancy.v1",
+          "gpu.gpm.sm_util.v1",
+          "gpu.gpm.tensor_active.v1",
+          "gpu.nvml.clock.sm_mhz.v1",
+          "gpu.nvml.memory.used_bytes.v1",
+          "gpu.nvml.power.usage_watts.v1",
+          "gpu.nvml.utilization.gpu.v1",
+          "gpu.nvml.utilization.memory.v1"
+        ],
+        "protocol": "resource-sampling-overhead-v2",
+        "request_sha256": "a1ad58805f70ef363db10b22609b96a43413722e12d2139604d9073cb4934c03",
+        "sampling_interval_seconds": 0.25,
+        "task_id": "fix-mean-empty-r1"
+      },
+      "verdict": "within_budget"
+    }
+  ],
+  "limitations": [
+    "Judges saved measurements only; describes the measured hosts, not other hardware",
+    "A failed `overhead` command saves no file, so its failure is not in this report",
+    "Runner wall time only; server durations and sampler cost are reported by the measurement commands without a gate"
+  ],
+  "method": "overhead-verdict-v1",
+  "protocol": "instrumentation-overhead-acceptance-v2"
+}

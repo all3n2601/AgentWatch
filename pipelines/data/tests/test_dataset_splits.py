@@ -15,7 +15,7 @@ from agentwatch_data import splits as splits_module
 from agentwatch_data.build import DATASET_FILE, MANIFEST_FILE, SCHEMA_FILE, Source, build
 from agentwatch_data.evidence import add
 from agentwatch_data.extract import canonical_sha256
-from agentwatch_data.schema import SCHEMA_VERSION
+from agentwatch_data.schema import SCHEMA_VERSION, STEPS_V1_7, feature_columns
 from agentwatch_data.splits import (
     BLOCKED,
     FEATURES,
@@ -59,6 +59,12 @@ V6_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v6.toml"
 # steps-v1.4; the live contract (eval-contract-v7, split-v7) splits the step-features-v3 rows of
 # steps-v1.5, which the releases built here hold.
 LIVE_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract.toml"
+# The proposed eval-contract-v9 (split-v9, ADR 0025) splits the step-features-v5 rows of the
+# opt-in steps-v1.7, which the releases built with `schema=STEPS_V1_7` hold.
+V9_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v9.toml"
+# The proposed eval-contract-v10 (split-v10, ADR 0026) is eval-contract-v9 with five fresh test
+# tasks and split-v9's test task groups retired to no split.
+V10_CONTRACT = REPOSITORY / "pipelines" / "model" / "evaluation-contract-v10.toml"
 STEP_FEATURES_V2_CONTRACTS = [V5_CONTRACT, V6_CONTRACT]
 SPLIT_FEATURE_VERSIONS = [
     (V5_CONTRACT, "step-features-v2"),
@@ -766,7 +772,7 @@ def test_split_v1_contract_with_an_assignment_is_refused(tmp_path):
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ('method = "split-v2"', 'method = "split-v9"', "method 'split-v9' is not one of"),
+        ('method = "split-v2"', 'method = "split-v99"', "method 'split-v99' is not one of"),
         ('method = "split-v2"', "method = 2", "must be str"),
         ('assignment = "../data/src/agentwatch_data/split-assignment.toml"', "", "needs an"),
         (
@@ -1367,12 +1373,12 @@ def test_split_twice_reuses_the_same_file_and_rows_sha256(v1_3_release, tmp_path
 
 def test_a_split_file_with_an_unknown_method_is_refused(v1_3_release):
     result = split_v2(v1_3_release)
-    split = json.loads(result.path.read_text()) | {"split_method": "split-v9"}
+    split = json.loads(result.path.read_text()) | {"split_method": "split-v99"}
     content = {key: value for key, value in split.items() if key != "split_id"}
-    split["split_id"] = f"split-v9+{canonical_sha256(content)[:12]}"
+    split["split_id"] = f"split-v99+{canonical_sha256(content)[:12]}"
     forged = result.path.parent / f"{split['split_id']}.json"
     forged.write_text(json.dumps(split))
-    with pytest.raises(SplitError, match="unknown split method 'split-v9'"):
+    with pytest.raises(SplitError, match="unknown split method 'split-v99'"):
         read_split_file(forged)
 
 
@@ -1654,3 +1660,183 @@ def test_the_cli_prints_the_split_v7_checks(v3_release, capsys):
     assert f"held-out methods ({method}): not_met" in output
     assert "left out (other feature definitions): steps-v1.2" in output
     assert "held-out evaluation set: 0 rows" in output
+
+
+# split-v9 (eval-contract-v9, proposed): split-v7 for the opt-in steps-v1.7 (ADR 0025)
+
+
+@pytest.fixture
+def v5_release(tmp_path):
+    """v3_release's evidence built as the opt-in steps-v1.7, whose replay rows are v5 rows."""
+    tmp_path = tmp_path / "v1.7"
+    store = write_store(tmp_path)
+    experiment = write_experiment(
+        tmp_path / "in",
+        name="mean-exp-6",
+        task_id="fix-mean-empty-r1",
+        live=True,
+        run_namespace=3,
+        plan_sha256=VALIDATION_PLAN,
+        baseline=REPLAY_BASELINES,
+        contended=REPLAY_CONTENDED,
+    )
+    add(experiment, store)
+    release = build(
+        [Source("local", str(store))], tmp_path / "datasets", now=NOW, schema=STEPS_V1_7
+    ).release
+    write_verdict(release, frozen=FROZEN_V1_3)
+    return release
+
+
+def test_a_steps_v1_7_release_is_checked_on_its_57_feature_columns(v5_release):
+    assert v5_release.name.startswith("steps-v1.7+")
+    features = splits_module.release_features(v5_release)
+    assert features == tuple(feature_columns(STEPS_V1_7.columns))
+    assert features[:20] == FEATURES and len(features) == 57
+
+
+def test_only_a_steps_v1_7_manifest_labels_the_step_timing_backfill(v3_release, v5_release):
+    timings = json.loads((v5_release / "manifest.json").read_text())["step_timings"]
+    assert "configuration.runner_version" in timings["backfilled_journals"]
+    assert timings["backfill"].startswith("agentwatch_sdk.evidence_timings")
+    assert "step_timings" not in json.loads((v3_release / "manifest.json").read_text())
+
+
+def test_split_v9_fills_validation_and_leaves_out_other_features(v5_release):
+    """split-v3's rules, as split-v9 applies them to steps-v1.7's v5 rows: the same placement
+    split-v7 gives the same evidence's v3 rows."""
+    method = load_contract(V9_CONTRACT).method
+    result = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    split = result.split
+    checks = split[checks_key(method)]
+    assert checks["excluded_feature_versions"]["steps-v1.2"]["rows"] > 0
+    assert checks["held_out_evaluation"]["rows"] == 0
+    assert checks["held_out"]["status"] == "not_met"
+    assert split["assignment"]["version"] == method
+    rows = {
+        name: load_split(result.path, name, V9_CONTRACT, FROZEN_V1_3)
+        for name in ("train", "validation", "test")
+    }
+    assert {row["plan_sha256"] for row in rows["train"]} == {TRAIN_PLAN}
+    assert {row["task_group"] for row in rows["validation"]} == {"fix-mean-empty"}
+    assert {row["task_group"] for row in rows["test"]} == {"fix-window-count"}
+    assert {row["feature_version"] for name in rows for row in rows[name]} == {"step-features-v5"}
+    # The leakage check covers the release's 57 feature columns, the timings included.
+    assert {item["feature"] for item in split["leakage"]["features"]} == set(
+        feature_columns(STEPS_V1_7.columns)
+    )
+
+
+def test_split_v9_places_steps_v1_7_rows_as_split_v7_places_steps_v1_5_rows(v3_release, v5_release):
+    v7 = make_split(v3_release, LIVE_CONTRACT, FROZEN_V1_3)
+    v9 = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    for name in ("train", "validation", "test"):
+        before = load_split(v7.path, name, LIVE_CONTRACT, FROZEN_V1_3)
+        after = load_split(v9.path, name, V9_CONTRACT, FROZEN_V1_3)
+        keys = sorted((row["run_id"], row["step_id"]) for row in before)
+        assert keys == sorted((row["run_id"], row["step_id"]) for row in after), name
+
+
+@pytest.mark.parametrize(("contract", "feature_version"), SPLIT_FEATURE_VERSIONS)
+def test_split_v5_to_v7_refuse_a_steps_v1_7_release(v5_release, contract, feature_version):
+    method = load_contract(contract).method
+    with pytest.raises(SplitError, match=f"{method} splits only {feature_version} rows"):
+        make_split(v5_release, contract, FROZEN_V1_3)
+    assert not (v5_release.parent / "splits").exists()
+
+
+def test_split_v9_refuses_a_steps_v1_5_release(v3_release):
+    version = load_contract(V9_CONTRACT).version
+    with pytest.raises(SplitError, match=f"Schema steps-v1.5 is not accepted by {version}"):
+        make_split(v3_release, V9_CONTRACT, FROZEN_V1_3)
+    assert not (v3_release.parent / "splits").exists()
+
+
+def test_split_v9_refuses_a_steps_v1_3_release(tmp_path):
+    version = load_contract(V9_CONTRACT).version
+    release = stored_release(tmp_path, V1_3_GOLDEN)
+    with pytest.raises(SplitError, match=f"Schema steps-v1.3 is not accepted by {version}"):
+        make_split(release, V9_CONTRACT, FROZEN)
+
+
+def test_a_release_without_step_features_v5_rows_is_refused_by_split_v9():
+    rows = [{"feature_version": "steps-v1.2", "task_group": "t", "run_id": "r"}]
+    with pytest.raises(SplitError, match="split-v9 splits only step-features-v5 rows"):
+        members_for(rows, load_contract(V9_CONTRACT))
+
+
+@pytest.mark.parametrize("contract", [*STEP_FEATURES_V2_CONTRACTS, LIVE_CONTRACT, CONTRACT])
+def test_a_split_v9_file_is_read_only_with_eval_contract_v9(v5_release, contract):
+    result = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(SplitError, match="made with eval-contract-v9 .*pass the eval-contract-v9"):
+        load_split(result.path, "train", contract, FROZEN_V1_3, allow_unchecked_leakage=True)
+
+
+def test_split_v9_is_reused_and_verified_by_load_split(v5_release):
+    first = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    again = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    assert again.reused and again.path == first.path
+    assert read_split_file(first.path)["split_id"] == first.split["split_id"]
+
+
+def test_the_cli_reports_split_v7_refusing_a_steps_v1_7_release(v5_release, capsys):
+    arguments = ["--release", str(v5_release), "--contract", str(LIVE_CONTRACT)]
+    assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Split failed: split-v7 splits only step-features-v3 rows" in captured.err
+
+
+def test_the_cli_prints_the_split_v9_checks(v5_release, capsys):
+    arguments = ["--release", str(v5_release), "--contract", str(V9_CONTRACT)]
+    assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0
+    output = capsys.readouterr().out
+    assert "held-out methods (split-v9): not_met" in output
+    assert "left out (other feature definitions): steps-v1.2" in output
+
+
+# split-v10 (eval-contract-v10, proposed): split-v9 with fresh test tasks (ADR 0026)
+
+
+def test_split_v10_trains_and_validates_on_split_v9s_rows_and_retires_its_test(v5_release):
+    """v5_release holds no row of the five new tasks, as no recorded release does yet."""
+    v9 = make_split(v5_release, V9_CONTRACT, FROZEN_V1_3)
+    v10 = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    for name in ("train", "validation"):
+        before = load_split(v9.path, name, V9_CONTRACT, FROZEN_V1_3)
+        after = load_split(v10.path, name, V10_CONTRACT, FROZEN_V1_3)
+        assert after, name
+        assert sorted((r["run_id"], r["step_id"]) for r in after) == sorted(
+            (r["run_id"], r["step_id"]) for r in before
+        ), name
+        assert v10.split["splits"][name]["rows"] == v9.split["splits"][name]["rows"]
+    retired = load_split(v9.path, "test", V9_CONTRACT, FROZEN_V1_3)
+    assert {row["task_group"] for row in retired} == {"fix-window-count"}
+    assert load_split(v10.path, "test", V10_CONTRACT, FROZEN_V1_3) == []
+    checks = v10.split[checks_key("split-v10")]
+    assert checks["retired_task_groups"]["fix-window-count"] == {
+        "rows": len(retired),
+        "runs": len({row["run_id"] for row in retired}),
+    }
+    assert "fix-window-count" not in v10.split["groups"]
+    assert "retired_task_groups" not in v9.split[checks_key("split-v9")]
+    assert v10.split["assignment"]["version"] == "split-v10"
+
+
+def test_a_split_v10_file_is_read_only_with_eval_contract_v10(v5_release):
+    result = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    with pytest.raises(
+        SplitError, match="made with eval-contract-v10 .*pass the eval-contract-v10"
+    ):
+        load_split(result.path, "train", V9_CONTRACT, FROZEN_V1_3, allow_unchecked_leakage=True)
+    again = make_split(v5_release, V10_CONTRACT, FROZEN_V1_3)
+    assert again.reused and again.path == result.path
+
+
+def test_the_cli_prints_the_split_v10_retired_groups(v5_release, capsys):
+    arguments = ["--release", str(v5_release), "--contract", str(V10_CONTRACT)]
+    assert main([*arguments, "--frozen-schema", str(FROZEN_V1_3)]) == 0
+    output = capsys.readouterr().out
+    assert "held-out methods (split-v10): not_met" in output
+    assert "left out (retired test task groups): fix-config-precedence 0 rows" in output
+    assert "fix-window-count " in output.split("left out (retired test task groups): ")[1]

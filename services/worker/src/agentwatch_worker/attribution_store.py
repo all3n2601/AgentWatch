@@ -10,10 +10,11 @@ written before its run closed is audited once after the close (`evidence_audited
 pass that follows the close or, if that pass failed, by the next read.
 
 The feature version is the served pair's (step-features-v2 for an 18-input pair, step-features-v3
-for a 20-input one, ADR 0022), or step-features-v2 when no pair is served. The rules read no v3
-input, and the rules-only serving key does not name a feature version: v2 keeps the rows stored
-before v3 current, so they are not recomputed and duplicated, and a step whose only fault is
-invalid model server evidence still gets its rules verdict. A pair change that changes the
+for a 20-input one, ADR 0022, step-features-v5 for a 57-input one, ADR 0025), or step-features-v2
+when no pair is served. The rules read no v3 or v5 input, and the rules-only serving key does not
+name a feature version: v2 keeps the rows stored before v3 current, so they are not recomputed
+and duplicated, and a step whose only fault is invalid model server or step timing evidence
+still gets its rules verdict. A pair change that changes the
 feature version appends rows under the new version; rows of the old one stay.
 
 Both stored timestamps come from the database clock: `step_terminal_received_at` is when the
@@ -76,15 +77,23 @@ class StoredRow:
     evidence_audited: bool
     # The step-features-v3 model server readings (empty in a v2 row or a row without them).
     model_server_sample_ids: frozenset[str] = frozenset()
+    # The step-features-v5 GPU and host PSI readings and the digest of the earlier steps its
+    # history read (empty and None in a v2 or v3 row).
+    context_sample_ids: frozenset[str] = frozenset()
+    history_sha256: str | None = None
 
     def same_evidence(self, row: FeatureRowV2) -> bool:
-        """Whether the row was computed from the same window samples, counter brackets and
-        model server readings."""
+        """Whether the row was computed from the same window samples, counter brackets, model
+        server readings, context readings and earlier steps."""
         model_server = getattr(row, "model_server_sample_ids", [])
+        context = getattr(row, "context_sample_ids", [])
+        history = getattr(row, "history_sha256", None)
         return (
             {str(sample) for sample in row.source_sample_ids} == self.sample_ids
             and {str(sample) for sample in row.counter_sample_ids} == self.counter_sample_ids
             and {str(sample) for sample in model_server} == self.model_server_sample_ids
+            and {str(sample) for sample in context} == self.context_sample_ids
+            and history == self.history_sha256
         )
 
 
@@ -143,7 +152,10 @@ class AttributionStore:
         source has a reading `CLOSING_READING_WAIT_INTERVALS` declared sampling intervals past
         the finish (`open_bracket_step_ids`). A clock without usable counter streams never
         waits; a run without a declared interval, or a source that stops entirely, waits until
-        the run closes. A step stored after the wait keeps whatever brackets closed. The feature read takes no lock on the run row
+        the run closes. A step stored after the wait keeps whatever brackets closed. Under
+        step-features-v3 and -v5 the feature package also holds back a model call whose end
+        model server reading, or a step whose context window or earlier history, may still
+        change (`FeatureRowsV3`, `FeatureRowsV5`). The feature read takes no lock on the run row
         (`live_feature_rows(lock=False)`), so neither a long pass nor a poll delays ingest.
 
         All pending rows are scored in one model call, outside any transaction. They are then
@@ -367,7 +379,9 @@ class AttributionStore:
             "SELECT step_id,evidence_audited,"
             "record->'feature_row'->'source_sample_ids' AS samples,"
             "COALESCE(record->'feature_row'->'counter_sample_ids','[]'::jsonb) AS counters,"
-            "COALESCE(record->'feature_row'->'model_server_sample_ids','[]'::jsonb) AS servers "
+            "COALESCE(record->'feature_row'->'model_server_sample_ids','[]'::jsonb) AS servers,"
+            "COALESCE(record->'feature_row'->'context_sample_ids','[]'::jsonb) AS context,"
+            "record->'feature_row'->>'history_sha256' AS history "
             "FROM live_step_attributions WHERE run_id=%s AND serving_key=%s AND feature_version=%s",
             (run_id, self.serving_key, self.feature_version),
         ).fetchall()
@@ -377,6 +391,8 @@ class AttributionStore:
                 frozenset(row["counters"]),
                 row["evidence_audited"],
                 frozenset(row["servers"]),
+                frozenset(row["context"]),
+                row["history"],
             )
             for row in rows
         }

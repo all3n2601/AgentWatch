@@ -5,7 +5,11 @@ import {
   citedRecords,
   groundAnswer,
 } from "../lib/assistant-chat";
-import { runTool, type AssistantSources } from "../lib/assistant-tools";
+import {
+  runTool,
+  toolDefinitionsFor,
+  type AssistantSources,
+} from "../lib/assistant-tools";
 import type { DatasetRun } from "../lib/dataset-runs";
 import type { InsightConfig } from "../lib/insights";
 import type { Ready } from "../lib/overview-model";
@@ -307,4 +311,134 @@ test("askAssistant stops a model that only calls tools, and reports endpoint fai
   );
   assert.equal(failure.ok, false);
   if (!failure.ok) assert.doesNotMatch(failure.message, /secret detail/);
+});
+
+// ---------------------------------------------------------------- enterprise scope
+
+const OWN = "dddddddd-4444-4444-8444-444444444444";
+const OTHER_OWN = "eeeeeeee-5555-4555-8555-555555555555";
+const liveRun = (id: string, title: string, state = "completed") => ({
+  id,
+  source: "live" as const,
+  title,
+  kind: "agent",
+  state: state as "completed",
+  at: "2026-12-01T10:00:00.000Z",
+  steps: 4,
+  waitingShare: null,
+  topResource: null,
+});
+
+/** Sources that fail the test if the dataset, its import map or saved history is read. */
+function memberSources(seen: string[] = []): AssistantSources {
+  const refuse = (what: string) => async () => {
+    seen.push(what);
+    throw new Error(`a member's assistant read ${what}`);
+  };
+  return {
+    dataset: refuse("the dataset"),
+    importMap: refuse("the import map"),
+    savedRuns: refuse("saved history"),
+    liveRuns: async () => ({
+      ok: true,
+      value: [
+        liveRun(OWN, "nightly-eval"),
+        liveRun(OTHER_OWN, "batch", "failed"),
+      ],
+    }),
+    runView: async () => null,
+  };
+}
+
+test("an enterprise member can search their live runs and nothing else is read", async () => {
+  const seen: string[] = [];
+  const output = await runTool(
+    "search_runs",
+    JSON.stringify({ outcome: "failed" }),
+    memberSources(seen),
+    "enterprise",
+  );
+  const parsed = JSON.parse(output.content);
+  assert.equal(parsed.total_matches, 1);
+  assert.equal(parsed.runs[0].short_id, OTHER_OWN.slice(0, 8));
+  assert.deepEqual(seen, []);
+});
+
+test("a member's search refuses the platform arguments instead of reading the dataset", async () => {
+  for (const args of [
+    { source: "dataset" },
+    { source: "saved" },
+    { condition: "mixed" },
+    { model: "qwen3:1.7b" },
+    { sort: "slowdown" },
+  ]) {
+    const seen: string[] = [];
+    const output = await runTool(
+      "search_runs",
+      JSON.stringify(args),
+      memberSources(seen),
+      "enterprise",
+    );
+    assert.match(output.content, /^\{"error":"Invalid arguments/);
+    assert.deepEqual(seen, [], JSON.stringify(args));
+  }
+});
+
+test("the platform tools are unknown to a member, even if the model asks for them", async () => {
+  for (const name of ["get_overview", "compare_conditions", "get_secrets"]) {
+    const seen: string[] = [];
+    const output = await runTool(name, "{}", memberSources(seen), "enterprise");
+    assert.match(output.content, /Unknown tool/);
+    assert.deepEqual(seen, []);
+  }
+});
+
+test("a member opens one of their own runs by its short id, and the platform tools are not offered", async () => {
+  const opened: string[] = [];
+  const sources: AssistantSources = {
+    ...memberSources(),
+    // Opening a run reads the dataset only to look for a matching dataset run; for a member that
+    // source reports "not available" instead of throwing, as `enterpriseSources` does.
+    dataset: async () => ({
+      ok: false,
+      message: "Not available to enterprise accounts.",
+    }),
+    importMap: async () => ({}),
+    runView: async (id) => {
+      opened.push(id);
+      return null;
+    },
+  };
+  await runTool(
+    "get_run",
+    JSON.stringify({ run_id: OWN.slice(0, 8) }),
+    sources,
+    "enterprise",
+  );
+  assert.deepEqual(opened, [OWN]);
+  const names = toolDefinitionsFor("enterprise").map((d) => d.function.name);
+  assert.deepEqual(names, ["search_runs", "get_run"]);
+  assert.equal(toolDefinitionsFor("platform").length, 4);
+});
+
+test("a member's chat sends the enterprise prompt and only the two tools to the endpoint", async () => {
+  const endpoint = fakeEndpoint([answer("You have 2 runs.")]);
+  const result = await askAssistant(
+    config,
+    [{ role: "user", content: "How many runs do I have?" }],
+    memberSources(),
+    endpoint.fetchImpl,
+    "enterprise",
+  );
+  assert.ok(result.ok);
+  const sent = endpoint.requests[0] as {
+    messages: { role: string; content: string }[];
+    tools: { function: { name: string } }[];
+  };
+  assert.match(sent.messages[0].content, /for one enterprise/);
+  assert.ok(!/platform engineer/.test(sent.messages[0].content));
+  assert.deepEqual(
+    sent.tools.map((t) => t.function.name),
+    ["search_runs", "get_run"],
+  );
 });

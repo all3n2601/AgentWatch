@@ -57,6 +57,7 @@ const grant = {
 type Identity = Pick<
   IdentityApi,
   | "createEnterprise"
+  | "putEnterpriseProfile"
   | "setEnterpriseStatus"
   | "setUserStatus"
   | "revokeUserSessions"
@@ -89,6 +90,10 @@ function harness({
     createEnterprise: record("createEnterprise", {
       ok: true,
       data: enterprise("active"),
+    }),
+    putEnterpriseProfile: record("putEnterpriseProfile", {
+      ok: true,
+      data: { profile: EMPTY_PROFILE },
     }),
     setEnterpriseStatus: record("setEnterpriseStatus", {
       ok: true,
@@ -136,11 +141,36 @@ const form = (fields: Record<string, string>) => {
 };
 const IDLE = { status: "idle" } as const;
 
+/** What the new-enterprise flow sends: a name, a slug, the profile object and who to invite. */
+const EMPTY_PROFILE = {
+  company: {},
+  people: {},
+  infrastructure: { providers: [], regions: [], clusters: [] },
+  workloads: { frameworks: [], kinds: [], models_served: [] },
+  limits: {},
+};
+const newEnterprise = (
+  overrides: Partial<{
+    name: string;
+    slug: string;
+    profile: unknown;
+    invitees: string[];
+  }> = {},
+) => ({
+  name: "Acme",
+  slug: "acme",
+  profile: EMPTY_PROFILE,
+  invitees: [] as string[],
+  ...overrides,
+});
+
 /** Every action, called with valid arguments. */
 function everyAction(actions: ReturnType<typeof harness>["actions"]) {
   return {
-    createEnterprise: () =>
-      actions.createEnterprise(IDLE, form({ name: "Acme", slug: "acme" })),
+    createEnterpriseWithProfile: () =>
+      actions.createEnterpriseWithProfile(newEnterprise()),
+    saveEnterpriseProfile: () =>
+      actions.saveEnterpriseProfile(ENTERPRISE_ID, EMPTY_PROFILE, null),
     setEnterpriseStatus: () =>
       actions.setEnterpriseStatus(ENTERPRISE_ID, "suspended"),
     setUserStatus: () => actions.setUserStatus(USER_ID, "deactivated"),
@@ -205,59 +235,125 @@ test("a worker outage while checking the session is reported, with no worker cal
   assert.deepEqual(calls, []);
 });
 
-test("create enterprise validates name and slug before calling the worker", async () => {
+test("create enterprise validates name, slug, profile and invitees before calling the worker", async () => {
   const { actions, calls } = harness();
-  const attempt = (name: string, slug: string) =>
-    actions.createEnterprise(IDLE, form({ name, slug }));
-  for (const [name, slug, field] of [
-    ["", "acme", "name"],
-    ["   ", "acme", "name"],
-    ["x".repeat(81), "acme", "name"],
-    ["Acme", "", "slug"],
-    ["Acme", "a", "slug"],
-    ["Acme", "-acme", "slug"],
-    ["Acme", "Acme Corp", "slug"],
-    ["Acme", "acme_corp", "slug"],
-    ["Acme", `a${"b".repeat(39)}`, "slug"],
+  for (const [overrides, field] of [
+    [{ name: "" }, "name"],
+    [{ name: "   " }, "name"],
+    [{ name: "x".repeat(81) }, "name"],
+    [{ slug: "" }, "slug"],
+    [{ slug: "a" }, "slug"],
+    [{ slug: "-acme" }, "slug"],
+    [{ slug: "Acme Corp" }, "slug"],
+    [{ slug: "acme_corp" }, "slug"],
+    [{ slug: `a${"b".repeat(39)}` }, "slug"],
+    [{ profile: { company: { surprise: 1 } } }, "profile"],
+    [{ profile: null }, "profile"],
+    [{ invitees: ["not-an-email"] }, "invitees"],
+    [
+      {
+        invitees: Array.from({ length: 26 }, (_, i) => `p${i}@example.test`),
+      },
+      "invitees",
+    ],
   ] as const) {
-    const result = await attempt(name, slug);
-    assert.equal(result.status, "error", `${name}/${slug}`);
+    const result = await actions.createEnterpriseWithProfile(
+      newEnterprise(overrides as Parameters<typeof newEnterprise>[0]),
+    );
+    assert.equal(result.status, "error", JSON.stringify(overrides));
     if (result.status === "error") assert.equal(result.field, field);
   }
   assert.deepEqual(calls, []);
-  const missing = await actions.createEnterprise(IDLE, new FormData());
-  assert.equal(missing.status, "error");
 });
 
-test("create enterprise trims, lowercases the slug, sends it and refreshes", async () => {
+test("create enterprise trims, lowercases the slug, sends the profile and refreshes", async () => {
   const { actions, calls, refreshes } = harness();
-  const result = await actions.createEnterprise(
-    IDLE,
-    form({ name: "  Acme  ", slug: " Acme-1 " }),
+  const profile = {
+    ...EMPTY_PROFILE,
+    infrastructure: {
+      providers: [],
+      regions: [],
+      clusters: [{ name: "train-a", node_count: 4, gpus_per_node: 8 }],
+    },
+  };
+  const result = await actions.createEnterpriseWithProfile(
+    newEnterprise({ name: "  Acme  ", slug: " Acme-1 ", profile }),
   );
   assert.equal(result.status, "ok");
-  if (result.status === "ok") assert.equal(result.enterpriseId, ENTERPRISE_ID);
+  if (result.status === "ok") {
+    assert.equal(result.enterpriseId, ENTERPRISE_ID);
+    assert.deepEqual(result.invites, []);
+  }
   assert.deepEqual(calls, [
     {
       method: "createEnterprise",
-      args: [{ name: "Acme", slug: "acme-1" }],
+      args: [{ name: "Acme", slug: "acme-1", profile }],
     },
   ]);
   assert.equal(refreshes.length, 1);
+});
+
+test("each invitee is invited after the enterprise exists, and one failure does not undo the rest", async () => {
+  let attempt = 0;
+  const { actions, calls } = harness({
+    identity: {
+      createInvite: async (body: { email: string }) => {
+        attempt += 1;
+        return attempt === 2
+          ? failure("conflict", "A user with this email already exists")
+          : { ok: true, data: { ...grant, email: body.email } };
+      },
+    },
+  });
+  const result = await actions.createEnterpriseWithProfile(
+    newEnterprise({
+      invitees: ["a@example.test", "b@example.test", " a@example.test "],
+    }),
+  );
+  assert.equal(result.status, "ok");
+  if (result.status !== "ok") return;
+  // The repeated address is invited once.
+  assert.deepEqual(
+    result.invites.map((invite) => [invite.email, invite.status]),
+    [
+      ["a@example.test", "ok"],
+      ["b@example.test", "error"],
+    ],
+  );
+  const ok = result.invites[0];
+  assert.ok(ok.status === "ok" && ok.link.startsWith(ORIGIN));
+  assert.match(
+    result.invites[1].status === "error" ? result.invites[1].message : "",
+    /already exists/,
+  );
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["createEnterprise"],
+  );
+});
+
+test("when the link origin cannot be trusted nothing is created", async () => {
+  const { actions, calls, refreshes } = harness({
+    origin: { ok: false, message: "Set the public address first." },
+  });
+  const result = await actions.createEnterpriseWithProfile(
+    newEnterprise({ invitees: ["a@example.test"] }),
+  );
+  assert.equal(result.status, "error");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(refreshes, []);
 });
 
 test("enterprise name and invite email limits count code points, as the worker does", async () => {
   // Each emoji is one code point but two UTF-16 code units.
   const emoji = (count: number) => "\u{1F3E2}".repeat(count);
   const { actions, calls } = harness();
-  const fits = await actions.createEnterprise(
-    IDLE,
-    form({ name: emoji(80), slug: "acme" }),
+  const fits = await actions.createEnterpriseWithProfile(
+    newEnterprise({ name: emoji(80) }),
   );
   assert.equal(fits.status, "ok");
-  const over = await actions.createEnterprise(
-    IDLE,
-    form({ name: emoji(81), slug: "acme" }),
+  const over = await actions.createEnterpriseWithProfile(
+    newEnterprise({ name: emoji(81) }),
   );
   assert.equal(over.status === "error" && over.field, "name");
 
@@ -282,22 +378,25 @@ test("enterprise name and invite email limits count code points, as the worker d
   );
 });
 
-test("create enterprise keeps what was typed on a conflict", async () => {
-  const { actions, refreshes } = harness({
+test("create enterprise reports a taken slug against the slug and creates no invitations", async () => {
+  const { actions, calls, refreshes } = harness({
     identity: {
       createEnterprise: failure("conflict", "slug already exists"),
     },
   });
-  const result = await actions.createEnterprise(
-    IDLE,
-    form({ name: "Acme", slug: "acme" }),
+  const result = await actions.createEnterpriseWithProfile(
+    newEnterprise({ invitees: ["a@example.test"] }),
   );
   assert.equal(result.status, "error");
   if (result.status === "error") {
     assert.equal(result.message, "slug already exists");
-    assert.equal(result.name, "Acme");
-    assert.equal(result.slug, "acme");
+    assert.equal(result.field, "slug");
   }
+  // Only the failed creation was tried: no invitation followed it.
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["createEnterprise"],
+  );
   assert.deepEqual(refreshes, []);
 });
 
@@ -579,4 +678,71 @@ test("signing a user out everywhere reports the sessions ended and keeps the pag
   const missing = await failed.actions.revokeUserSessions(USER_ID);
   assert.equal(missing.status, "error");
   assert.match(missing.message, /no longer exists/);
+});
+
+test("saving a profile sends the validated profile with the time it was read, then refreshes", async () => {
+  const { actions, calls, refreshes } = harness();
+  const result = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "2026-12-05T08:00:00Z",
+  );
+  assert.equal(result.status, "ok");
+  assert.deepEqual(calls[0], {
+    method: "putEnterpriseProfile",
+    args: [ENTERPRISE_ID, EMPTY_PROFILE, "2026-12-05T08:00:00Z"],
+  });
+  assert.equal(refreshes.length, 1);
+});
+
+test("a profile that fails validation, a bad id or a bad timestamp never reaches the worker", async () => {
+  const { actions, calls, refreshes } = harness();
+  const invalid = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    { ...EMPTY_PROFILE, limits: { max_active_keys: 0 } },
+    null,
+  );
+  assert.equal(invalid.status, "error");
+  const badId = await actions.saveEnterpriseProfile(
+    "nope",
+    EMPTY_PROFILE,
+    null,
+  );
+  assert.equal(badId.status, "error");
+  const badStamp = await actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "yesterday",
+  );
+  assert.equal(badStamp.status, "error");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(refreshes, []);
+});
+
+test("saving over a newer profile says so and does not refresh, and other failures use the usual wording", async () => {
+  const stale = harness({
+    identity: {
+      putEnterpriseProfile: failure("conflict", "profile was changed"),
+    },
+  });
+  const conflict = await stale.actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    "2026-12-05T08:00:00Z",
+  );
+  assert.equal(conflict.status, "error");
+  assert.match(
+    conflict.message,
+    /Someone saved this profile after you opened it/,
+  );
+  assert.deepEqual(stale.refreshes, []);
+  const down = harness({
+    identity: { putEnterpriseProfile: failure("unavailable", "x") },
+  });
+  const outage = await down.actions.saveEnterpriseProfile(
+    ENTERPRISE_ID,
+    EMPTY_PROFILE,
+    null,
+  );
+  assert.match(outage.message, /unavailable right now/);
 });

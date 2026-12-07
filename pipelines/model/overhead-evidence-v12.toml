@@ -1,0 +1,61 @@
+# Which A07 instrumentation-overhead verdicts the instrumentation_overhead promotion gate counts
+# for eval-contract-v10 (split-v10, ADR 0026). Kept beside the live overhead-evidence.toml
+# (overhead-evidence-v10, for eval-contract-v7) and overhead-evidence-v11.toml (for
+# eval-contract-v9), which it does not replace; pass it with `--overhead-evidence`
+# (`OVERHEAD_EVIDENCE` for `make calibrate`) when calibrating under
+# evaluation-contract-v10.toml. Meaning and change policy are in
+# docs/evaluation-contract.md#instrumentation-overhead-evidence; the rule is the strict one of
+# 2026-12-04: only a verdict measured within its protocol, with no deviation, counts.
+# Proposed by Benoy Joseph (benoyj20) on 2026-12-06, before any model was scored on a test split
+# under eval-contract-v10. Like every version, it and each verdict it lists are accepted only
+# through approval of the pull request that adds it by the repository owner and sole CODEOWNER,
+# Allen (all3n2601), and by the promotion-check owner, Rohit (r7bb); until both approve, it is a
+# proposal.
+# eval-contract-v10 changes only the split of eval-contract-v9: its models take the same
+# step-features-v5 inputs from the same agent-runner-v8 instrumentation (ADR 0024, ADR 0025). So
+# v12 is v11 for the new contract: the same three measurements of protocol v8
+# (docs/instrumentation-overhead-protocol-v8.md) and the same three verdicts measured on
+# 2026-12-06 (docs/instrumentation-overhead/2026-12-06-protocol-v8/README.md), unchanged.
+# Bump `version` with every change to this file, and record why each verdict counts.
+version = "overhead-evidence-v12"
+# The evaluation contract these verdicts are accepted for; another contract version needs its
+# own declaration.
+evaluation_contract = "eval-contract-v10"
+# The acceptance protocol every accepted verdict must record (overhead-verdict.json `protocol`).
+acceptance_protocol = "instrumentation-overhead-acceptance-v8"
+# The gate passes only when each of these has an accepted verdict, given to `make calibrate`,
+# that is within_budget with no deviated attempt; any over_budget one fails it, and a missing
+# one keeps it not_evaluated. Each accepted verdict must be for one of these, at most one each.
+# A verdict holds only the attempts it was given, so each accepted entry's `reason` says that the
+# verdict holds every attempt measured for its protocol and host under the acceptance protocol.
+required = [
+  # 1. Per-step instrumentation with the test-run timing (agent-runner-v8), in WSL Ubuntu.
+  { protocol = "agent-overhead-v3", host_label = "rtx5070-laptop-wsl2" },
+  # 2. Sustained sampling, edge readings and model-call timing against the pinned GPU Ollama.
+  { protocol = "resource-sampling-overhead-v7", host_label = "rtx5070-laptop-wsl2" },
+  # 3. The same against vLLM at its cfg-default settings, with DCGM and GPM probes.
+  { protocol = "resource-sampling-overhead-v8", host_label = "rtx5070-laptop-wsl2" },
+]
+[[accepted]]
+sha256 = "bb4216f904bfceb1fdf7f1f2f8b3d64ffbd02fd57704880be3d1aa413e57692c"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "agent-overhead-v3"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v8 measurement 1, per-step instrumentation with the test-run timing: measured 2026-12-06 under instrumentation-overhead-acceptance-v8 on the RTX 5070 Laptop (WSL2), from a clean clone at ca385d1 (agent-runner-v8), against an ingestion API of the same clone on a dedicated database; the two planned attempts, both within_budget (+1.27%, +1.17%), are the only attempts measured for this protocol and host, and each shows 30 steps with test_run_timing and complete delivery with 0 refused; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-06-protocol-v8/README.md)."
+
+[[accepted]]
+sha256 = "6ab902680d15672dd2421c37c199275bdbbaed0199790738f570766486435dbb"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v7"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v8 measurement 2, GPU Ollama with the model server cgroup reader, the model-call timing and no DCGM URL or GPM file: measured 2026-12-06 under instrumentation-overhead-acceptance-v8 on the RTX 5070 Laptop (WSL2), from a clean clone at ca385d1 (agent-runner-v8); the two planned attempts, both within_budget (-0.75%, +1.71%), are the only attempts measured for this protocol and host, and each shows 30 steps with model_call_timing, a resolved model server identity and 60 reads; the first host check before attempt 1 failed (0.18% GPU use by explorer) and was retried, and a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-06-protocol-v8/README.md)."
+
+[[accepted]]
+sha256 = "77743b7cc6774bc6e2810d611c38aa40c5ecd8b84087550ed32d50c71c37bd2b"
+host_label = "rtx5070-laptop-wsl2"
+protocol = "resource-sampling-overhead-v8"
+contract_version = "opt-contract-v2"
+contract_sha256 = "0981612d"
+reason = "Protocol v8 measurement 3, GPU vLLM at cfg-default with DCGM and GPM probes, the model server cgroup reader and the model-call timing: measured 2026-12-06 under instrumentation-overhead-acceptance-v8 on the RTX 5070 Laptop (WSL2), from a clean clone at ca385d1 (agent-runner-v8); the two planned attempts, both within_budget (+0.78%, +1.65%), are the only attempts measured for this protocol and host, and each shows 30 steps with model_call_timing, a resolved model server identity and 60 reads; a host check passed immediately before every attempt, so no attempt is deviated (docs/instrumentation-overhead/2026-12-06-protocol-v8/README.md)."

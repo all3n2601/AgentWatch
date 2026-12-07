@@ -76,8 +76,13 @@ async function seedTwoEnterprises(
   return { globex, foreign };
 }
 
-const switcher = (page: Page) =>
-  page.getByRole("navigation", { name: "Model" });
+const modelSelect = (page: Page) =>
+  page.getByRole("combobox", { name: "Model" });
+/** Opens the model dropdown and chooses the group whose option text matches. */
+async function chooseModel(page: Page, name: RegExp) {
+  await modelSelect(page).click();
+  await page.getByRole("option", { name }).click();
+}
 const scopeLine = (page: Page) => page.getByTestId("live-home-scope");
 /** One row of the scope lines under the title: "Run figures", "All time" or "Step figures". */
 const scopeRow = (page: Page, term: string) =>
@@ -102,15 +107,15 @@ test.describe("a member's Home", () => {
     await expect(homeHeading(page)).toBeVisible();
 
     // Labels are shown exactly as the SDK recorded them, never prettified.
-    await expect(switcher(page).getByRole("link")).toHaveText([
+    await expect(modelSelect(page)).toHaveText("qwen3:1.7b · 2 runs");
+    await modelSelect(page).click();
+    await expect(page.getByRole("option")).toHaveText([
       "qwen3:1.7b · 2 runs",
       // Equal run counts: the group with the newest run first.
       "No model recorded · 1 run",
       "llama3:8b · 1 run",
     ]);
-    await expect(
-      switcher(page).getByRole("link", { name: /qwen3:1\.7b/ }),
-    ).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("Escape");
     // Under the title: the listed window with its dates, the worker's all-time count of the
     // enterprise's runs only, and the runs the step figures come from.
     await expect(
@@ -160,9 +165,7 @@ test.describe("a member's Home", () => {
     await page.goto("/");
     await expect(page.getByText("3 steps across 2 runs")).toBeVisible();
 
-    await switcher(page)
-      .getByRole("link", { name: /llama3:8b/ })
-      .click();
+    await chooseModel(page, /llama3:8b/);
     await expect(page).toHaveURL(/\/\?model=llama3%3A8b$/);
     await expect(scopeRow(page, "Step figures")).toHaveText(
       "the newest run of llama3:8b",
@@ -173,13 +176,9 @@ test.describe("a member's Home", () => {
     );
     await expect(page.getByText("1 step across 1 run")).toBeVisible();
     await expect(runStates(page)).toHaveText(/Completed\s*1\s*Failed\s*0/);
-    await expect(
-      switcher(page).getByRole("link", { name: /llama3:8b/ }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(modelSelect(page)).toHaveText("llama3:8b · 1 run");
 
-    await switcher(page)
-      .getByRole("link", { name: /No model recorded/ })
-      .click();
+    await chooseModel(page, /No model recorded/);
     await expect(page).toHaveURL(/\/\?unlabelled=1$/);
     await expect(scopeRow(page, "Step figures")).toHaveText(
       "the newest run with no model recorded",
@@ -318,7 +317,7 @@ test.describe("a member's Home", () => {
       page.getByRole("link", { name: "Open the SDK" }),
     ).toBeVisible();
     await expect(page.locator("body")).not.toContainText(FOREIGN_MODEL);
-    await expect(switcher(page)).toHaveCount(0);
+    await expect(modelSelect(page)).toHaveCount(0);
   });
 
   test("all-time totals that cannot be read say so and are never shown as zero", async ({
@@ -354,7 +353,7 @@ test.describe("a member's Home", () => {
       page.getByText("Your recorded runs could not be read"),
     ).toBeVisible();
     await expect(page.getByText("No runs recorded yet")).toHaveCount(0);
-    await expect(switcher(page)).toHaveCount(0);
+    await expect(modelSelect(page)).toHaveCount(0);
   });
 });
 
@@ -476,7 +475,7 @@ test.describe("an admin's Home", () => {
     ).toBeVisible();
     await expect(homeHeading(page)).toHaveCount(0);
     await expect(page.getByTestId("live-home-scope")).toHaveCount(0);
-    await expect(switcher(page)).toHaveCount(0);
+    await expect(modelSelect(page)).toHaveCount(0);
 
     // The selector on Home scopes it to one enterprise.
     await page.getByLabel("Enterprise").click();
@@ -499,15 +498,13 @@ test.describe("an admin's Home", () => {
       page.getByText(/excess wait not measured for live runs/),
     ).toBeVisible();
     // Switching models keeps the admin's scope.
-    await switcher(page)
-      .getByRole("link", { name: /llama3:8b/ })
-      .click();
+    await chooseModel(page, /llama3:8b/);
     await expect(page).toHaveURL(
       new RegExp(`/\\?model=llama3%3A8b&enterprise=${ACME}$`),
     );
     await expect(page.getByText("1 step across 1 run")).toBeVisible();
     await expect(
-      mainNavigation(page).getByRole("link", { name: "Admin" }),
+      mainNavigation(page).getByRole("link", { name: "Enterprises" }),
     ).toBeVisible();
   });
 

@@ -1,0 +1,17 @@
+kind: ollama-v1 attempt: 1
+commit: 88faaa5b1377078a8f5ff1597f5293d0a37334e7 dirty: 0
+start_utc: 2026-12-04T23:24:40Z
+wsl_kernel: 6.18.58.1-microsoft-standard-WSL2 cpus: 16
+NVIDIA GeForce RTX 5070 Laptop GPU, 617.42, 2567 MiB, 8151 MiB
+wsl processes (top 8 by cpu):
+    PID %CPU COMMAND
+    359 18.5 systemd
+      1 16.4 systemd
+     44  7.9 systemd-journal
+    160  7.3 networkd-dispat
+     90  6.7 systemd-udevd
+    387  6.6 bash
+    256  5.0 unattended-upgr
+    163  4.5 snapd
+model: qwen3:1.7b on Docker GPU Ollama 127.0.0.1:11435; no DCGM, no GPM file
+end_utc: 2026-12-04T23:25:03Z exit: 0

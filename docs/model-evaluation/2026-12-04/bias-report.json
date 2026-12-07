@@ -1,0 +1,280 @@
+{
+  "bias": {
+    "max_disparity": 0.1,
+    "max_log_loss_increase": 0.05,
+    "min_disparity_reduction": 0.02,
+    "min_slice_steps": 30,
+    "version": "bias-v1+e34e795d",
+    "weight_by": "condition"
+  },
+  "decision": {
+    "adopted": false,
+    "decided_on": "validation",
+    "reason": "no slice is flagged on validation; no mitigation needed",
+    "selected": "unweighted",
+    "settings_file": null
+  },
+  "evaluation": false,
+  "figures": {
+    "bias-test.png": "060b2c4a275d03bf2b3ee2947172e6ed43f89f5d26aab712b13dbd06d768bf9a",
+    "bias-validation.png": "aaf1397ee7087c9383d42653d05e4296f2c090a18c22a19bd7d9dd5aa38fdec2"
+  },
+  "limitations": [
+    "Validation, which decides the mitigation, has 273 steps from 3 experiments of one task; its contended, mixed and complete-telemetry slices are small.",
+    "Test is one unseen task. Slice rates are descriptive, with no interval, and a disparity is a difference in observed rates, not a cause.",
+    "Condition slices differ in difficulty by design: contended steps carry the resource labels, clean and baseline steps are almost all `none`."
+  ],
+  "models": {
+    "unweighted": {
+      "test": {
+        "attributes": {
+          "condition": {
+            "baseline": {
+              "correct_rate": 0.9990583804143126,
+              "disparity": -0.02876447134489335,
+              "outcome": "pass",
+              "steps": 5310
+            },
+            "clean": {
+              "correct_rate": 0.998415632426723,
+              "disparity": -0.028121723357303785,
+              "outcome": "pass",
+              "steps": 3787
+            },
+            "contended": {
+              "correct_rate": 0.8981636060100167,
+              "disparity": 0.0721303030594026,
+              "outcome": "pass",
+              "steps": 3594
+            }
+          },
+          "contention": {
+            "mixed": {
+              "correct_rate": 0.9776119402985075,
+              "disparity": -0.007318031229088251,
+              "outcome": "pass",
+              "steps": 268
+            },
+            "single_class": {
+              "correct_rate": 0.9125070106561974,
+              "disparity": 0.05778689841322182,
+              "outcome": "pass",
+              "steps": 1783
+            }
+          },
+          "telemetry_readings": {
+            "complete": {
+              "correct_rate": 0.8888888888888888,
+              "disparity": 0.08140502018053042,
+              "outcome": "pass",
+              "steps": 36
+            },
+            "missing_any": {
+              "correct_rate": 0.9705254839984196,
+              "disparity": -0.00023157492900038879,
+              "outcome": "pass",
+              "steps": 12655
+            }
+          }
+        },
+        "flags": [],
+        "outcome": "pass",
+        "overall": {
+          "correct_rate": 0.9702939090694193,
+          "steps": 12691
+        },
+        "worst_disparity": 0.08140502018053042
+      },
+      "training_version": "training-v2+fd027e8a",
+      "validation": {
+        "attributes": {
+          "condition": {
+            "baseline": {
+              "correct_rate": 0.9981308411214953,
+              "disparity": -0.0332101299249552,
+              "outcome": "pass",
+              "steps": 1605
+            },
+            "clean": {
+              "correct_rate": 0.9976635514018691,
+              "disparity": -0.03274284020532903,
+              "outcome": "pass",
+              "steps": 1284
+            },
+            "contended": {
+              "correct_rate": 0.8900235663786331,
+              "disparity": 0.07489714481790699,
+              "outcome": "pass",
+              "steps": 1273
+            }
+          },
+          "contention": {
+            "mixed": {
+              "correct_rate": 0.9459459459459459,
+              "disparity": 0.01897476525059416,
+              "outcome": "pass",
+              "steps": 111
+            },
+            "single_class": {
+              "correct_rate": 0.9230769230769231,
+              "disparity": 0.041843788119616976,
+              "outcome": "pass",
+              "steps": 663
+            }
+          },
+          "telemetry_readings": {
+            "complete": {
+              "correct_rate": 0.75,
+              "disparity": 0.2149207111965401,
+              "outcome": "insufficient",
+              "steps": 20
+            },
+            "missing_any": {
+              "correct_rate": 0.965958474167069,
+              "disparity": -0.0010377629705289326,
+              "outcome": "pass",
+              "steps": 4142
+            }
+          }
+        },
+        "flags": [],
+        "outcome": "pass",
+        "overall": {
+          "correct_rate": 0.9649207111965401,
+          "steps": 4162
+        },
+        "worst_disparity": 0.07489714481790699
+      },
+      "validation_log_loss": 0.0811430067042341,
+      "weight_by": null
+    },
+    "weighted": {
+      "test": {
+        "attributes": {
+          "condition": {
+            "baseline": {
+              "correct_rate": 0.9992467043314501,
+              "disparity": -0.02958316323933763,
+              "outcome": "pass",
+              "steps": 5310
+            },
+            "clean": {
+              "correct_rate": 0.998415632426723,
+              "disparity": -0.02875209133461054,
+              "outcome": "pass",
+              "steps": 3787
+            },
+            "contended": {
+              "correct_rate": 0.8956594323873122,
+              "disparity": 0.07400410870480034,
+              "outcome": "pass",
+              "steps": 3594
+            }
+          },
+          "contention": {
+            "mixed": {
+              "correct_rate": 0.9738805970149254,
+              "disparity": -0.004217055922812851,
+              "outcome": "pass",
+              "steps": 268
+            },
+            "single_class": {
+              "correct_rate": 0.9108244531688166,
+              "disparity": 0.05883908792329595,
+              "outcome": "pass",
+              "steps": 1783
+            }
+          },
+          "telemetry_readings": {
+            "complete": {
+              "correct_rate": 0.9166666666666666,
+              "disparity": 0.05299687442544587,
+              "outcome": "pass",
+              "steps": 36
+            },
+            "missing_any": {
+              "correct_rate": 0.969814302647175,
+              "disparity": -0.00015076155506255073,
+              "outcome": "pass",
+              "steps": 12655
+            }
+          }
+        },
+        "flags": [],
+        "outcome": "pass",
+        "overall": {
+          "correct_rate": 0.9696635410921125,
+          "steps": 12691
+        },
+        "worst_disparity": 0.07400410870480034
+      },
+      "training_version": "training-v3+71c4dd58",
+      "validation": {
+        "attributes": {
+          "condition": {
+            "baseline": {
+              "correct_rate": 0.9981308411214953,
+              "disparity": -0.03152824621520023,
+              "outcome": "pass",
+              "steps": 1605
+            },
+            "clean": {
+              "correct_rate": 0.9976635514018691,
+              "disparity": -0.031060956495574055,
+              "outcome": "pass",
+              "steps": 1284
+            },
+            "contended": {
+              "correct_rate": 0.8955223880597015,
+              "disparity": 0.07108020684659355,
+              "outcome": "pass",
+              "steps": 1273
+            }
+          },
+          "contention": {
+            "mixed": {
+              "correct_rate": 0.9459459459459459,
+              "disparity": 0.020656648960349133,
+              "outcome": "pass",
+              "steps": 111
+            },
+            "single_class": {
+              "correct_rate": 0.9260935143288085,
+              "disparity": 0.04050908057748659,
+              "outcome": "pass",
+              "steps": 663
+            }
+          },
+          "telemetry_readings": {
+            "complete": {
+              "correct_rate": 0.75,
+              "disparity": 0.21660259490629508,
+              "outcome": "insufficient",
+              "steps": 20
+            },
+            "missing_any": {
+              "correct_rate": 0.9676484789956543,
+              "disparity": -0.0010458840893592392,
+              "outcome": "pass",
+              "steps": 4142
+            }
+          }
+        },
+        "flags": [],
+        "outcome": "pass",
+        "overall": {
+          "correct_rate": 0.9666025949062951,
+          "steps": 4162
+        },
+        "worst_disparity": 0.07108020684659355
+      },
+      "validation_log_loss": 0.08139355559900291,
+      "weight_by": "condition"
+    }
+  },
+  "split": {
+    "file": "split-v5+c98bdd1fd1b1.json",
+    "sha256": "5d8287dce28c66b183e37edfa4b27f43a2eff14c6de9ca195e2a8c82fc04a5e2"
+  },
+  "status": "checked"
+}

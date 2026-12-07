@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from agentwatch_sdk.evidence_timings import model_call_timing, project_test_run_timing
+
 ROOT_STEP = "agent-run"
 # Real injector methods and the resource classes they contend (services/injectors/README.md).
 INJECTOR_BY_KIND = {
@@ -40,6 +42,7 @@ LIVE_RESOURCES = {
     "tool": ("tool-host-1", "agentwatch-agent-runner", "cpu_sandbox"),
 }
 LIVE_CONFIGURATION = {"sampling_interval_seconds": 0.25}
+TIMING_RUNNER = "agent-runner-v8"  # the first runner that sends step timings (ADR 0024)
 SAMPLING_INTERVAL_NS = 250_000_000
 QUEUE_NS = 1_000_000  # every live step waits 1 ms between submission and start
 CLOCK_ID = "synthetic-clock"
@@ -50,6 +53,25 @@ COUNTER_RATES = {
     "cpu.cgroup.psi.some.total_usec.v1": 0.05,
     "cpu.cgroup.usage_usec.v1": 0.5,
 }
+# Invented evidence for timings journals (step-features-v5, ADR 0025), as shares of each step's
+# execution: a model call's Ollama request and a run_tests tool call's test subprocess. The
+# runner writes them to agent-evidence.json; agent-runner-v8 also sends the timing objects
+# agentwatch_sdk.evidence_timings builds from them on the terminal events.
+TIMINGS = ("evidence", "carried")
+REQUEST_OFFSET_NS = 2_000_000  # the model request is sent 2 ms after the step starts
+MODEL_CALL_SHARES = {
+    "request_wall_seconds": 0.8,
+    "prompt_eval_duration": 0.1,
+    "eval_duration": 0.5,
+    "load_duration": 0.01,
+    "total_duration": 0.7,
+    "server_unattributed_seconds": 0.09,
+    "client_outside_server_seconds": 0.1,
+    "time_to_first_output_seconds": 0.2,
+    "time_to_last_chunk_seconds": 0.75,
+}
+PROMPT_TOKENS, OUTPUT_TOKENS = 120, 30
+TEST_WALL_SHARE, REPORTED_TEST_SHARE = 0.6, 0.25
 OBSERVED_AT = "2026-11-05T00:00:00Z"
 LIVE_IDS = uuid.UUID("6d1c4b52-3f0e-4c47-9a39-0d4f6a0c2b7e")  # uuid5 namespace for record IDs
 
@@ -72,6 +94,7 @@ def write_experiment(
     run_namespace: int = 0,
     plan_sha256: str = "0" * 64,
     counters: bool = False,
+    timings: str | None = None,
 ) -> Path:
     """Write one synthetic experiment under root/name and return its directory.
 
@@ -82,8 +105,13 @@ def write_experiment(
     Experiments stored together need distinct run_namespace values (and, to be independent
     for split-v2, distinct plan_sha256 values), because replay run IDs repeat per index.
     With `counters=True` (live only) the journals also hold the cumulative CPU counters that
-    step-features-v2 brackets (COUNTER_RATES).
+    step-features-v2 brackets (COUNTER_RATES). With `timings` (live only) each replay's evidence
+    holds a model_calls record per model call and a run_tests tool_calls record per tool call
+    (MODEL_CALL_SHARES, TEST_WALL_SHARE); "evidence" leaves the journal without timings, as
+    before agent-runner-v8, and "carried" also puts each timing on its terminal event, as
+    agent-runner-v8 sends it.
     """
+    assert timings in (None, *TIMINGS)
     baseline = baseline if baseline is not None else [dict(DEFAULT_STEPS) for _ in range(3)]
     contended = contended if contended is not None else {"cpu": DEFAULT_STEPS}
     controls = controls or {}
@@ -124,9 +152,22 @@ def write_experiment(
         }
         step_parents = {s: ROOT_STEP for s in step_ids if s != ROOT_STEP} | dict(parents or {})
         if live:
-            evidence["configuration"] = LIVE_CONFIGURATION
-            evidence["configuration_digest"] = configuration_digest()
-            lines = live_journal(run_id, task_id, seconds, step_parents, counters=counters)
+            # A journal that carries timings was recorded by agent-runner-v8, which says so.
+            configuration = LIVE_CONFIGURATION | (
+                {"runner_version": TIMING_RUNNER} if timings == "carried" else {}
+            )
+            evidence["configuration"] = configuration
+            evidence["configuration_digest"] = configuration_digest(configuration)
+            if timings:
+                evidence |= timing_evidence(seconds)
+            lines = live_journal(
+                run_id,
+                task_id,
+                seconds,
+                step_parents,
+                counters=counters,
+                carried=carried_timings(evidence) if timings == "carried" else {},
+            )
         else:
             lines = [
                 {
@@ -219,14 +260,92 @@ def live_durations_ns(total_seconds: float) -> tuple[int, int]:
     return queue_ns, total_ns - queue_ns
 
 
-def configuration_digest() -> str:
-    canonical = json.dumps(LIVE_CONFIGURATION, sort_keys=True, separators=(",", ":"))
+def configuration_digest(configuration: Mapping = LIVE_CONFIGURATION) -> str:
+    canonical = json.dumps(configuration, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def live_id(*parts: object) -> str:
     """A deterministic UUID, so the same fixture always writes the same journal bytes."""
     return str(uuid.uuid5(LIVE_IDS, "/".join(map(str, parts))))
+
+
+def live_starts_ns(seconds: Mapping[str, float]) -> dict[str, int]:
+    """Each step's start tick: one after another, each on a sampling tick at least one interval
+    after the previous step ends."""
+    starts, started_ns = {}, SAMPLING_INTERVAL_NS
+    for step_id, total in seconds.items():
+        starts[step_id] = started_ns
+        finished_ns = started_ns + live_durations_ns(total)[1]
+        started_ns = (finished_ns // SAMPLING_INTERVAL_NS + 2) * SAMPLING_INTERVAL_NS
+    return starts
+
+
+def timing_evidence(seconds: Mapping[str, float]) -> dict[str, list[dict]]:
+    """The model_calls and tool_calls evidence records of one replay's model and tool calls."""
+    starts = live_starts_ns(seconds)
+    model_calls, tool_calls = [], []
+    for step_id, total in seconds.items():
+        execution = live_durations_ns(total)[1] / 1e9
+        share = {name: value * execution for name, value in MODEL_CALL_SHARES.items()}
+        if LIVE_STEP_TYPES.get(step_id) == "model_call":
+            model_calls.append(
+                {
+                    "step_id": step_id,
+                    "request_wall_seconds": share["request_wall_seconds"],
+                    "metrics": {
+                        "prompt_eval_count": PROMPT_TOKENS,
+                        "eval_count": OUTPUT_TOKENS,
+                        **{
+                            key: round(share[key] * 1e9)
+                            for key in (
+                                "prompt_eval_duration",
+                                "eval_duration",
+                                "load_duration",
+                                "total_duration",
+                            )
+                        },
+                    },
+                    "timing": {
+                        "method": "ollama-request-timing-v1",
+                        "server_unattributed_seconds": share["server_unattributed_seconds"],
+                        "client_outside_server_seconds": share["client_outside_server_seconds"],
+                    },
+                    "stream_timing": {
+                        # As the runner writes it: the clock its ticks are on.
+                        "clock_id": CLOCK_ID,
+                        "request_tick_ns": starts[step_id] + REQUEST_OFFSET_NS,
+                        "time_to_first_output_seconds": share["time_to_first_output_seconds"],
+                        "time_to_last_chunk_seconds": share["time_to_last_chunk_seconds"],
+                    },
+                }
+            )
+        elif LIVE_STEP_TYPES.get(step_id) == "tool":
+            reported = REPORTED_TEST_SHARE * execution
+            tool_calls.append(
+                {
+                    "step_id": step_id,
+                    "name": "run_tests",
+                    "evidence": {
+                        "subprocess_wall_seconds": TEST_WALL_SHARE * execution,
+                        "output_tail": f"...\nRan 3 tests in {reported:.3f}s\n\nOK\n",
+                    },
+                }
+            )
+    return {"model_calls": model_calls, "tool_calls": tool_calls}
+
+
+def carried_timings(evidence: Mapping) -> dict[str, dict]:
+    """The timing fields agent-runner-v8 puts on each step's terminal event, built from the
+    evidence with agentwatch_sdk.evidence_timings as the runner builds them."""
+    carried: dict[str, dict] = {}
+    for call in evidence["model_calls"]:
+        timing = model_call_timing(call)
+        carried[call["step_id"]] = {"model_call_timing": timing.model_dump(mode="json")}
+    for call in evidence["tool_calls"]:
+        timing = project_test_run_timing(call["evidence"])
+        carried[call["step_id"]] = {"test_run_timing": timing.model_dump(mode="json")}
+    return carried
 
 
 def live_journal(
@@ -236,6 +355,7 @@ def live_journal(
     parents: Mapping[str, str],
     *,
     counters: bool = False,
+    carried: Mapping[str, dict] | None = None,
 ) -> list[dict]:
     """Registration, run lifecycle, queued/running/completed events per step, then samples.
 
@@ -243,8 +363,11 @@ def live_journal(
     shorter than the interval holds a sample. Pressure is sampled every interval on the tool
     host from tick 0 until the last step finishes; the value is invented and constant. With
     `counters`, each COUNTER_RATES counter is sampled on the same ticks plus one more after the
-    last finish, growing at its invented constant rate, so every step has a bracket.
+    last finish, growing at its invented constant rate, so every step has a bracket. `carried`
+    adds each step's timing fields to its terminal event.
     """
+    carried = carried or {}
+    starts = live_starts_ns(seconds)
     record = {
         "contract_version": "live-contracts-v1",
         "run_id": run_id,
@@ -271,9 +394,9 @@ def live_journal(
         {"kind": "run_created", "payload": {"run_id": run_id, "created": True}},
         run_change(run_id, 0, "running"),
     ]
-    started_ns = SAMPLING_INTERVAL_NS
-    finished_ns = started_ns
+    finished_ns = SAMPLING_INTERVAL_NS
     for number, (step_id, total) in enumerate(seconds.items(), start=1):
+        started_ns = starts[step_id]
         queue_ns, execution_ns = live_durations_ns(total)
         finished_ns = started_ns + execution_ns
         step_type = LIVE_STEP_TYPES.get(step_id, "other")
@@ -300,9 +423,9 @@ def live_journal(
                 "started_tick_ns": started_ns if sequence else None,
                 "finished_tick_ns": finished_ns if state == "completed" else None,
             }
+            if state == "completed":
+                event |= carried.get(step_id, {})
             lines.append({"kind": "record", "payload": event})
-        # The next step starts on a later tick, at least one interval after this one ends.
-        started_ns = (finished_ns // SAMPLING_INTERVAL_NS + 2) * SAMPLING_INTERVAL_NS
     for tick_ns in range(0, finished_ns + 1, SAMPLING_INTERVAL_NS):
         sample = record | {
             "record_type": "resource_sample",

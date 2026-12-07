@@ -1,0 +1,44 @@
+# Frozen split-v10 assignment (eval-contract-v10). A change to this file requires a new split
+# version and a new test split. It is split-v9 with a fresh test split (ADR 0026): its test task
+# groups are five tasks added on 2026-12-06 and declared test before any of them was recorded,
+# and split-v9's five test task groups are retired, so their rows go to no split. Every other
+# rule is split-v9's, so the train and validation rows of a release without rows of the five new
+# tasks are exactly split-v9's.
+# Decided on 2026-12-06, before any run of the five new tasks was recorded.
+version = "split-v10"
+
+# Only rows of these feature definitions are split. Unchanged from split-v9.
+feature_versions = ["step-features-v5"]
+
+# A row using one of these methods must be on a declared test task or a retired task group; on
+# any other task the split is refused. Unchanged from split-v9.
+held_out_injection_methods = ["worker_queue_blocker", "prefill-flood-openai-chat-v1"]
+
+# The five tasks added on 2026-12-06 (commit 89cdf04), none recorded when this was decided.
+test_task_groups = [
+  "fix-festival-days",
+  "fix-title-sort",
+  "fix-basket-default",
+  "fix-phone-digits",
+  "fix-timeout-units",
+]
+
+# split-v9's test task groups. Every earlier evaluation scored them, so they can never again be
+# held-out evidence, and training on them would move split-v9's train split. Their rows go to no
+# split; the split file counts them under retired_task_groups.
+retired_task_groups = [
+  "fix-window-count",
+  "fix-median-even",
+  "fix-config-precedence",
+  "fix-duration-hours",
+  "fix-page-offset",
+]
+
+# The A06 natural-overload sweeps stay held out of every split, unchanged from split-v9.
+[held_out_protocol]
+version = "natural-overload-sweep-v1"
+sha256 = [
+  "22e26dc7536fe5e88e3d9ea9f01445a754788ce587b1626d6a4eb055ec4524b9",
+  "1608deee2a3bcb5245b07d73e13e73dcd1e82702ef14aa683ecd94144e0f18cd",
+  "a16b2a1469fbccb94b715ab9718b482b3539776d994efa7e1c4fb4964ddad25e",
+]

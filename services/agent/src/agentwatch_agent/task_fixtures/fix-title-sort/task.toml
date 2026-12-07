@@ -1,0 +1,41 @@
+name = "fix-title-sort"
+revision = 1
+title = "Make sort_titles() list book titles in the documented order"
+instructions = """
+The test suite of this small reading-club project fails. Find out in which order book titles
+are listed, fix it by applying exactly one of the listed patches, and confirm that the tests
+pass.
+"""
+
+[[patches]]
+id = "lowercase-every-title"
+description = "Return the titles in lowercase, sorted from A to Z"
+file = "shelf.py"
+find = """
+    return sorted(titles)
+"""
+replace = """
+    return sorted(title.lower() for title in titles)
+"""
+
+[[patches]]
+id = "ignore-case-keep-titles"
+description = "Sort from A to Z ignoring case, keeping each title as given"
+file = "shelf.py"
+find = """
+    return sorted(titles)
+"""
+replace = """
+    return sorted(titles, key=str.lower)
+"""
+
+[[patches]]
+id = "shortest-title-first"
+description = "Sort the titles from shortest to longest"
+file = "shelf.py"
+find = """
+    return sorted(titles)
+"""
+replace = """
+    return sorted(titles, key=len)
+"""

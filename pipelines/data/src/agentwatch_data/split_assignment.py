@@ -1,9 +1,11 @@
-"""Frozen `split-v2` to `split-v7` assignments and the independence checks.
+"""Frozen `split-v2` to `split-v7`, `split-v9` and `split-v10` assignments and the independence
+checks.
 
 splits.make_split and splits.load_split partition with partition_v2 when the evaluation
 contract selects `split-v2` (eval-contract-v2) and with partition_v3 for `split-v3`
 (eval-contract-v3), `split-v4` (eval-contract-v4), `split-v5` (eval-contract-v5), `split-v6`
-(eval-contract-v6) and `split-v7` (eval-contract-v7); eval-contract-v1 names no method, so its
+(eval-contract-v6), `split-v7` (eval-contract-v7), `split-v9` (eval-contract-v9) and
+`split-v10` (eval-contract-v10); eval-contract-v1 names no method, so its
 `split-v1` splits are unchanged.
 In both, the assignment file's declared test task groups and held-out injection methods go to
 test, and every other group keeps its `split-v1` hash position (split_positions), so new tasks
@@ -38,6 +40,19 @@ split-v7 (split-assignment-v7.toml) is split-v6 with `feature_versions` naming
 `step-features-v3` instead of `step-features-v2` (ADR 0022): the same tasks, methods and sweeps
 are placed by the same rules, so a step-features-v3 row lands where its step-features-v2 row did
 under split-v6.
+
+split-v9 (split-assignment-v9.toml) is split-v7 with `feature_versions` naming
+`step-features-v5` instead of `step-features-v3` (ADR 0025): the same tasks, methods and sweeps
+are placed by the same rules, so a step-features-v5 row lands where its step-features-v3 row did
+under split-v7. split-v8 is the name of an unmerged change and is not used here.
+
+split-v10 (split-assignment-v10.toml) is split-v9 with a fresh test split (ADR 0026): five tasks
+declared test before any of them was recorded, and a new key, `retired_task_groups`, naming
+split-v9's five test task groups. A row of a retired group goes to no split, whatever its
+injection method, so a held-out method on a retired group is not refused; the split's checks
+count those rows per group. Every other rule is split-v9's, so split-v10's train and validation
+rows are split-v9's less the rows of the five new tasks, which no release recorded before
+split-v10 holds. Earlier versions do not accept the key and retire nothing.
 """
 
 import hashlib
@@ -58,9 +73,15 @@ VERSION_V4 = "split-v4"
 VERSION_V5 = "split-v5"
 VERSION_V6 = "split-v6"
 VERSION_V7 = "split-v7"
+VERSION_V9 = "split-v9"
+VERSION_V10 = "split-v10"
 # Assignment versions partitioned by partition_v3's rules.
-V3_RULES = (VERSION_V3, VERSION_V4, VERSION_V5, VERSION_V6, VERSION_V7)
+V3_RULES = (VERSION_V3, VERSION_V4, VERSION_V5, VERSION_V6, VERSION_V7, VERSION_V9, VERSION_V10)
+# Assignment versions that name retired task groups, whose rows go to no split.
+RETIRING_RULES = (VERSION_V10,)
 ASSIGNMENT_KEYS_V3 = ASSIGNMENT_KEYS | {"feature_versions", "held_out_protocol"}
+RETIRED_KEY = "retired_task_groups"
+ASSIGNMENT_KEYS_V10 = ASSIGNMENT_KEYS_V3 | {RETIRED_KEY}
 PROTOCOL_KEYS = {"version", "sha256"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 MIXED = "mixed"
@@ -84,6 +105,8 @@ class Assignment:
     feature_versions: tuple[str, ...] = ()
     held_out_protocol_version: str | None = None
     held_out_protocol_sha256: tuple[str, ...] = ()
+    # split-v10 and later only: groups whose rows go to no split (earlier tests, never reused).
+    retired_task_groups: tuple[str, ...] = ()
 
 
 def names(parsed: dict, key: str, forbidden: set[str]) -> tuple[str, ...]:
@@ -111,7 +134,10 @@ def load_assignment(path: Path | None = None) -> Assignment:
     except tomllib.TOMLDecodeError as error:
         raise AssignmentError(f"Split assignment is not valid TOML: {error}") from error
     version = parsed.get("version")
-    keys = ASSIGNMENT_KEYS_V3 if version in V3_RULES else ASSIGNMENT_KEYS
+    if version in RETIRING_RULES:
+        keys = ASSIGNMENT_KEYS_V10
+    else:
+        keys = ASSIGNMENT_KEYS_V3 if version in V3_RULES else ASSIGNMENT_KEYS
     if set(parsed) != keys:
         raise AssignmentError(f"Split assignment keys must be {sorted(keys)}, got {sorted(parsed)}")
     if version not in (VERSION, *V3_RULES):
@@ -128,11 +154,16 @@ def load_assignment(path: Path | None = None) -> Assignment:
     if not feature_versions:
         raise AssignmentError("feature_versions must name at least one feature definition")
     protocol_version, protocol_hashes = held_out_protocol_table(parsed["held_out_protocol"])
+    retired = names(parsed, RETIRED_KEY, set()) if version in RETIRING_RULES else ()
+    tested = sorted(set(retired) & set(common["test_task_groups"]))
+    if tested:
+        raise AssignmentError(f"{RETIRED_KEY} {tested} are also test_task_groups")
     return Assignment(
         **common,
         feature_versions=feature_versions,
         held_out_protocol_version=protocol_version,
         held_out_protocol_sha256=protocol_hashes,
+        retired_task_groups=retired,
     )
 
 
@@ -299,8 +330,8 @@ def validation_share(fractions: dict[str, float]) -> float:
 
 
 def experiment_position(experiment: str) -> float:
-    # Salted with split-v3 under split-v4 to split-v7 too, so all five place an experiment
-    # alike.
+    # Salted with split-v3 under split-v4 to split-v7, split-v9 and split-v10 too, so all of them
+    # place an experiment alike.
     digest = hashlib.sha256(f"{VERSION_V3}:{experiment}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
 
@@ -337,6 +368,17 @@ def excluded_counts(rows: list[dict]) -> dict[str, dict[str, int]]:
     return {
         version: {"rows": len(members), "runs": len({row["run_id"] for row in members})}
         for version, members in sorted(by_version.items())
+    }
+
+
+def retired_counts(rows: list[dict], assignment: Assignment) -> dict[str, dict[str, int]]:
+    """Rows and runs of each retired task group, left out of every split; zero when absent."""
+    by_group: dict[str, list[dict]] = {group: [] for group in assignment.retired_task_groups}
+    for row in rows:
+        by_group[group_of(row)].append(row)
+    return {
+        group: {"rows": len(members), "runs": len({row["run_id"] for row in members})}
+        for group, members in sorted(by_group.items())
     }
 
 
@@ -394,11 +436,12 @@ def require_held_out_methods_in_test(rows: list[dict], assignment: Assignment) -
 def partition_v3(
     rows: list[dict], assignment: Assignment, fractions: dict[str, float]
 ) -> tuple[dict[str, str], dict[str, list[dict]], dict]:
-    """Assign rows under split-v3 to split-v7; returns (groups, split -> rows, checks).
+    """Assign rows under split-v3 to split-v10; returns (groups, split -> rows, checks).
 
     `groups` is task-level: a training task maps to train even though some of its experiments
-    are in validation, which the checks list as `validation_experiments`. Natural-overload rows
-    and rows of other feature definitions are in no split; the checks record them. Raises
+    are in validation, which the checks list as `validation_experiments`. Natural-overload rows,
+    rows of other feature definitions and, from split-v10, rows of retired task groups are in no
+    split; the checks record them, and `groups` does not name a retired group. Raises
     AssignmentError when a run or plan is shared between splits or with the held-out set, a
     task group between test and the training splits, a split row names no experiment, or a
     held-out method appears on a task that is not a declared test task.
@@ -407,12 +450,14 @@ def partition_v3(
         raise AssignmentError(
             f"partition_v3 needs a {' or '.join(V3_RULES)} assignment, not {assignment.version}"
         )
-    held_out, other_features, kept = [], [], []
+    held_out, other_features, retired, kept = [], [], [], []
     for row in rows:
         if held_out_protocol(row, assignment):
             held_out.append(row)
         elif row.get("feature_version") not in assignment.feature_versions:
             other_features.append(row)
+        elif group_of(row) in assignment.retired_task_groups:
+            retired.append(row)
         else:
             kept.append(row)
     require_experiments(kept, assignment)
@@ -427,13 +472,12 @@ def partition_v3(
         members[split].append(row)
     checks = independent(split_checks(members, assignment))
     require_held_out_apart(held_out, members)
-    return (
-        groups,
-        members,
-        checks
-        | {
-            "validation_experiments": sorted({row["experiment"] for row in members["validation"]}),
-            "excluded_feature_versions": excluded_counts(other_features),
-            "held_out_evaluation": held_out_summary(held_out),
-        },
-    )
+    placement = {
+        "validation_experiments": sorted({row["experiment"] for row in members["validation"]}),
+        "excluded_feature_versions": excluded_counts(other_features),
+        "held_out_evaluation": held_out_summary(held_out),
+    }
+    # Recorded only by versions that retire groups, so earlier split files are unchanged.
+    if assignment.version in RETIRING_RULES:
+        placement[RETIRED_KEY] = retired_counts(retired, assignment)
+    return groups, members, checks | placement

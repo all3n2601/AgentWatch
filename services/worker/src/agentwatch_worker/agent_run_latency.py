@@ -136,12 +136,33 @@ class SessionInterrupted(Exception):
     """A stop signal reached the measurement; the session stops and is reported failed."""
 
 
+class StopSignals:
+    """The stop signals `stop_signals_raise` handles, and a way to ignore any further ones."""
+
+    def __init__(self) -> None:
+        self.numbers: list[int] = []
+        self.held = False
+
+    def hold(self) -> None:
+        """Ignore further stop signals until the context exits. A stop often arrives twice (the
+        terminal's SIGHUP to the process group and the wrapper's forwarded signal); a second one
+        must not cut short stopping the agent or writing the report."""
+        self.held = True
+        for number in self.numbers:
+            signal.signal(number, signal.SIG_IGN)
+
+
 @contextmanager
-def stop_signals_raise() -> Iterator[None]:
-    """While inside, SIGTERM and SIGHUP raise SessionInterrupted in the main thread, so the
-    current agent is stopped by `Session.run_agent` and the failed report is written."""
+def stop_signals_raise() -> Iterator[StopSignals]:
+    """While inside, the first SIGTERM or SIGHUP raises SessionInterrupted in the main thread,
+    so the current agent is stopped by `Session.run_agent` and the failed report is written;
+    later ones are ignored until the context exits."""
+    controls = StopSignals()
 
     def interrupt(signum: int, _frame: object) -> None:
+        if controls.held:
+            return
+        controls.hold()
         raise SessionInterrupted(f"Stopped by {signal.Signals(signum).name}")
 
     previous = {}
@@ -149,8 +170,9 @@ def stop_signals_raise() -> Iterator[None]:
         number = getattr(signal, name, None)
         if number is not None:
             previous[number] = signal.signal(number, interrupt)
+    controls.numbers = list(previous)
     try:
-        yield
+        yield controls
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
@@ -771,11 +793,14 @@ def measure_agent_runs(
     revision: Callable[[], dict[str, object]] = code_revision,
     serve: Callable[[RecordingProxy], AbstractContextManager[str]] = serve_proxy,
     limit: LatencyLimit | None = None,
+    hold_stop_signals: Callable[[], None] = lambda: None,
 ) -> dict[str, object]:
     """Run the declared agent runs and report each terminal step's visible latency.
 
-    `limit` is the contract the report names; None reads the live contract. Raises NotStarted
-    before any agent runs, or MeasurementAborted carrying a failed report.
+    `limit` is the contract the report names; None reads the live contract. `hold_stop_signals`
+    is called as soon as the runs end or fail, before the report is built (which runs git), so a
+    stop signal then cannot lose the report. Raises NotStarted before any agent runs, or
+    MeasurementAborted carrying a failed report.
     """
     settings.validate()
     limit = load_latency_limit() if limit is None else limit
@@ -822,6 +847,7 @@ def measure_agent_runs(
                 session.run_agent(
                     index, task, lambda index=index, task=task: launch(index, task, proxy_url)
                 )
+        hold_stop_signals()
     except (
         OSError,
         HTTPException,
@@ -830,6 +856,7 @@ def measure_agent_runs(
         SessionInterrupted,
         KeyboardInterrupt,
     ) as error:
+        hold_stop_signals()
         steps = session.step_results()
         raise MeasurementAborted(
             header("failed", steps)
@@ -853,6 +880,12 @@ def measure_agent_runs(
         [step.server_side_seconds for step in steps if step.server_side_seconds is not None]
     )
     sent = proxy.terminal_sends()
+    rows_without_terminal_sent = sorted(
+        f"{run_id}/{step_id}" for run_id, step_id in session.seen if (run_id, step_id) not in sent
+    )
+    # A row whose terminal event the proxy never saw forwarded, or a body it could not parse,
+    # means a step may be missing from the statistic: inconclusive, like a never-visible step.
+    unmeasured = len(never_visible) + len(rows_without_terminal_sent) + proxy.unparsed_bodies
     return header("completed", steps) | {
         "serving_key_changed": session.serving_keys_seen - {status.serving_key} != set(),
         "finished_at": finished_at.isoformat(),
@@ -862,9 +895,7 @@ def measure_agent_runs(
             "holding its attribution"
         ),
         "statistic": "nearest-rank p95 of client_latency_seconds",
-        "p95_within_limit": p95_within_limit(
-            client, len(never_visible), limit_seconds=limit.p95_seconds
-        ),
+        "p95_within_limit": p95_within_limit(client, unmeasured, limit_seconds=limit.p95_seconds),
         "client_latency_seconds": client,
         "server_side_seconds": server,
         "server_side_clock": (
@@ -876,11 +907,7 @@ def measure_agent_runs(
         "steps_visible_after_timeout": [
             step.name for step in steps if not step.visible and step.row_seen
         ],
-        "rows_without_terminal_sent": sorted(
-            f"{run_id}/{step_id}"
-            for run_id, step_id in session.seen
-            if (run_id, step_id) not in sent
-        ),
+        "rows_without_terminal_sent": rows_without_terminal_sent,
         "terminal_states": dict(sorted(Counter(step.terminal_state for step in steps).items())),
         "model_outcomes": dict(
             sorted(Counter(str(step.model_outcome) for step in steps if step.visible).items())
@@ -962,26 +989,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_served_pair(status, expected)
             print(json.dumps(pair | {"identity": expected, "served_state": status.state}, indent=2))
             return 0
-        with stop_signals_raise():
-            report = measure_agent_runs(
-                settings,
-                pair,
-                expected,
-                api=api,
-                forward=HttpForwarder(settings.base_url),
-                launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
-                limit=limit,
-            )
-    except MeasurementAborted as aborted:
-        print(f"Latency measurement failed: {aborted}", file=sys.stderr)
-        if write_report(arguments.output, aborted.report):
-            print(f"{arguments.output}: failed session recorded", file=sys.stderr)
-        return 1
+        with stop_signals_raise() as stop_signals:
+            try:
+                report = measure_agent_runs(
+                    settings,
+                    pair,
+                    expected,
+                    api=api,
+                    forward=HttpForwarder(settings.base_url),
+                    launch=SubprocessAgents(settings.agent_command, arguments.agent_log_dir),
+                    limit=limit,
+                    hold_stop_signals=stop_signals.hold,
+                )
+            except MeasurementAborted as aborted:
+                print(f"Latency measurement failed: {aborted}", file=sys.stderr)
+                if write_report(arguments.output, aborted.report):
+                    print(f"{arguments.output}: failed session recorded", file=sys.stderr)
+                return 1
+            if not write_report(arguments.output, report):
+                return 1
     except ValueError as error:
         print(f"Latency measurement not started: {error}", file=sys.stderr)
         return 2
-    if not write_report(arguments.output, report):
-        return 1
     print(
         f"{arguments.output}: client latency {report['client_latency_seconds']}, server-side "
         f"{report['server_side_seconds']}, never visible {report['steps_never_visible']}, "

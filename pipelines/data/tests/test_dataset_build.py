@@ -173,7 +173,7 @@ def test_a_tampered_contract_is_refused_on_reuse(evidence, tmp_path):
 def test_a_changed_contract_produces_a_new_version(evidence, tmp_path, monkeypatch):
     first = build_from(evidence, tmp_path / "out")
     changed = contract() | {"columns": contract()["columns"][::-1]}
-    monkeypatch.setattr(build_module, "contract", lambda: changed)
+    monkeypatch.setattr(build_module, "contract", lambda schema=None: changed)
     second = build_from(evidence, tmp_path / "out")
     assert second != first
     assert json.loads((second / SCHEMA_FILE).read_text()) == changed
@@ -336,10 +336,10 @@ def test_psi_above_100_is_rejected_alone(evidence, tmp_path):
 def test_a_builder_defect_still_fails_the_whole_build(evidence, tmp_path, monkeypatch):
     real = build_module.validate_rows
 
-    def fail_release_check(rows, expected=None):
+    def fail_release_check(rows, expected=None, columns=build_module.COLUMNS):
         if expected == build_module.ALL_COLUMNS:
             raise build_module.SchemaError("dataset_version malformed")
-        return real(rows, expected)
+        return real(rows, expected, columns)
 
     monkeypatch.setattr(build_module, "validate_rows", fail_release_check)
     with pytest.raises(BuildError, match="Release rows violate the dataset schema"):

@@ -207,3 +207,34 @@ test("records from another run are counted and never applied", () => {
   assert.equal(view.otherRunRecords, 1);
   assert.equal(view.steps[0].startedObservedAt, ours.observed_at);
 });
+
+test("terminal events keep the optional step timings of agent-runner-v8 and older events parse without them", () => {
+  const completed = stepEvent("run-tests", 2, "completed", {
+    started: 1,
+    finished: 3,
+  });
+  const timing = { subprocess_wall_seconds: 0.9, reported_test_seconds: null };
+  const timed = { ...completed, test_run_timing: timing };
+  const parsed = snapshotOf({
+    steps: [stepView(timed)],
+    records: [savedRecord(timed, 1)],
+  });
+  assert.deepEqual(parsed.steps[0].event.test_run_timing, timing);
+  assert.equal(parsed.steps[0].event.model_call_timing, undefined);
+  const older = snapshotOf({
+    steps: [stepView(completed)],
+    records: [savedRecord(completed, 1)],
+  });
+  assert.equal("test_run_timing" in older.steps[0].event, false);
+  // A negative or non-finite reading is malformed evidence, not a value to show.
+  const negative = {
+    ...completed,
+    test_run_timing: { ...timing, subprocess_wall_seconds: -1 },
+  };
+  assert.throws(() =>
+    snapshotOf({
+      steps: [stepView(negative)],
+      records: [savedRecord(negative, 1)],
+    }),
+  );
+});
