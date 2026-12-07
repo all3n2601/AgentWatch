@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -65,6 +66,13 @@ CHECK_TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
 COMMAND_TIMEOUT_SECONDS = 300.0
 BUILD_TIMEOUT_SECONDS = 1800.0
 CHECK_TIMEOUT_SECONDS = 60.0  # the first request may wait for a cold start and the migration
+# A new public Cloud Run service answers 401 from its front door to every request that carries an
+# Authorization header until its public-access policy takes effect: a probe on 2026-12-07 saw 401
+# from t+0 to t+71 s and 200 from t+81 s, and the candidate run
+# https://github.com/all3n2601/AgentWatch/actions/runs/47779895705 failed its first check about
+# 25 s after the policy was applied. 12 attempts 15 s apart wait up to 165 s, well past 80 s.
+CREATED_SERVICE_CHECK_ATTEMPTS = 12
+CREATED_SERVICE_CHECK_DELAY_SECONDS = 15.0
 ERROR_TEXT_LIMIT = 500
 ALL_TRAFFIC_PERCENT = 100
 # Cloud Run rejects a tag when the service name plus the tag exceeds this, which also keeps the
@@ -710,6 +718,28 @@ def shift_to_checked_revision(
     return None, notes
 
 
+def check_created_service(
+    fetch: Fetch,
+    url: str,
+    token: str,
+    expected: ExpectedModel,
+    sleep: Callable[[float], None],
+) -> tuple[list[str], int]:
+    """First model check of a service this run created, retried while public access settles.
+
+    Any problem retries, because the front door's 401 page is not worth parsing; the last
+    attempt's problems are returned with the number of attempts made.
+    """
+    problems: list[str] = []
+    for attempt in range(1, CREATED_SERVICE_CHECK_ATTEMPTS + 1):
+        problems = check_model_status(fetch, url, token, expected, CHECK_TIMEOUT_SECONDS)
+        if not problems:
+            return problems, attempt
+        if attempt < CREATED_SERVICE_CHECK_ATTEMPTS:
+            sleep(CREATED_SERVICE_CHECK_DELAY_SECONDS)
+    return problems, CREATED_SERVICE_CHECK_ATTEMPTS
+
+
 def verify_and_shift(
     gcp: Gcp,
     lane: Lane,
@@ -721,6 +751,7 @@ def verify_and_shift(
     notes: tuple[str, ...],
     *,
     creating_service: bool,
+    sleep: Callable[[float], None],
 ) -> Result:
     """Check the tagged revision, move traffic to it, check the service, roll back on failure."""
     service_name = LANE_DEPLOYMENTS[lane].service
@@ -730,14 +761,30 @@ def verify_and_shift(
         raise DeployError(f"{service_name} does not exist after its deploy")
     deployed = read_deployed(service, prepared.tag)
 
-    problems = check_model_status(
-        fetch, deployed.tagged_url, token, prepared.expected, CHECK_TIMEOUT_SECONDS
-    )
-    if problems:
-        failure = f"the tagged revision failed its model check: {'; '.join(problems)}"
-        if creating_service:
+    if creating_service:
+        problems, attempts = check_created_service(
+            fetch, deployed.tagged_url, token, prepared.expected, sleep
+        )
+        waited_minutes = round((attempts - 1) * CREATED_SERVICE_CHECK_DELAY_SECONDS / 60)
+        if problems:
+            failure = (
+                f"the tagged revision failed its model check after {attempts} attempts over "
+                f"about {waited_minutes} minutes: {'; '.join(problems)}"
+            )
             return discard_created_service(gcp, service_name, lane, version, failure, notes)
-        return Result("failed", lane, version, f"{failure}; traffic was not moved", notes)
+        if attempts > 1:
+            retry_note = (
+                f"the first model check passed on attempt {attempts}: a newly created public "
+                "service answers 401 to bearer requests while its access policy takes effect."
+            )
+            notes = (*notes, retry_note)
+    else:
+        problems = check_model_status(
+            fetch, deployed.tagged_url, token, prepared.expected, CHECK_TIMEOUT_SECONDS
+        )
+        if problems:
+            failure = f"the tagged revision failed its model check: {'; '.join(problems)}"
+            return Result("failed", lane, version, f"{failure}; traffic was not moved", notes)
 
     if not creating_service:  # a new service's first revision already takes all traffic
         failed, notes = shift_to_checked_revision(
@@ -774,6 +821,7 @@ def deploy(
     previous: str | None,
     *,
     creating_service: bool,
+    sleep: Callable[[float], None],
 ) -> Result:
     service_name = LANE_DEPLOYMENTS[lane].service
     version = str(decision.version)
@@ -800,6 +848,7 @@ def deploy(
             previous,
             notes,
             creating_service=creating_service,
+            sleep=sleep,
         )
     except BaseException as error:
         # Not only expected failures: an unexpected exception, a cancel or a timeout between the
@@ -826,6 +875,7 @@ def _run(
     unpin: bool,
     manual: bool,
     dry_run: bool,
+    sleep: Callable[[float], None],
 ) -> Result:
     deployment = LANE_DEPLOYMENTS[lane]
     versions = list_registry_versions(gcp, lane)
@@ -866,6 +916,7 @@ def _run(
             prepared,
             live_revision,
             creating_service=service is None,
+            sleep=sleep,
         )
     except EXPECTED_FAILURES as error:
         return Result("failed", lane, decision.version, str(error))
@@ -881,6 +932,7 @@ def run(
     unpin: bool,
     manual: bool,
     dry_run: bool,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Result:
     """Run one lane's deploy and return what happened; expected failures become `failed`."""
     missing = [name for name in ("GCP_PROJECT_ID", "GCP_LOCATION") if not env.get(name)]
@@ -888,7 +940,7 @@ def run(
         return Result("failed", lane, requested, f"{', '.join(missing)} is not set")
     gcp = Gcp(runner, env["GCP_PROJECT_ID"], env["GCP_LOCATION"])
     try:
-        result = _run(lane, gcp, fetch, env, requested, unpin, manual, dry_run)
+        result = _run(lane, gcp, fetch, env, requested, unpin, manual, dry_run, sleep)
     except EXPECTED_FAILURES as error:
         result = Result("failed", lane, requested, str(error))
     token = env.get(CHECK_TOKEN_ENV)
