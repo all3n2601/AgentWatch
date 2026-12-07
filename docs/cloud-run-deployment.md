@@ -31,7 +31,8 @@ gcloud builds submit --project=$P --config deploy/cloudbuild/worker.yaml \
 The worker build downloads the model pair named by `_MODEL_VERSION` from the model registry and
 refuses to build unless `candidates/classifier.txt`, `regressor.txt` and `preprocessing.json` match
 the SHA-256 values the pair's own report records, and `calibration/calibration.json` matches
-`_CALIBRATION_SHA256` and records `blocks_promotion: true` (`deploy/cloudbuild/verify_model.py`). The
+`_CALIBRATION_SHA256` and records `blocks_promotion: true`, and unless the version's `registration.json` agrees
+with it, for the default `_LANE=candidate` (`deploy/cloudbuild/verify_model.py --lane`). The
 worker labels predictions from that file, so the pin is what keeps the demo from presenting the
 pair as promoted. To build
 locally, put the pair under `./model/candidates` and `./model/calibration` (git-ignored) and run
