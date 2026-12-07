@@ -486,6 +486,27 @@ These can be completed before adding an agent.
   plus `replay-batch-20261205b`, 934 entries, and `steps-v1.5+6e19097f890b` with `split-v7`) is
   versioned with DVC: rebuilt byte-identical from the store at `9b3a1d0`, and the integrity
   check passed (884 experiments, 8 releases, 9 splits).
+  2026-12-05 (`feature/model-regression-comparison`, local): the contract's regression check
+  ran with the new `make compare-models` on `split-v7+8f30a508bba3`. The `split-v7` pair passes
+  against the `split-v6` pair (macro F1 0.9126 against 0.9086, clean `none` rate 0.99935 against
+  0.99914, MAE 0.0700 against 0.0736) and against the 2026-12-04 pair (0.8215, 0.99935, 0.0894;
+  clean `none` drop exactly 0: 6 of 9,287 clean steps not `none` for both). Each pair reproduced
+  its recorded report and test predictions on its own split first
+  ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md),
+  `pipelines/model/tests/test_compare_models.py`). Nothing is accepted or promoted. The latency
+  session record (report `c1f23133e2d1…`, 20:18:12 to 20:19:43 UTC) is committed as a redacted
+  copy in `docs/attribution-latency/2026-12-05-split-v7-pair/`. The pair had no declaration of
+  its own with its identity committed before the session, so under the
+  [evaluation contract](evaluation-contract.md) its report is not counted.
+  2026-12-05 (same branch): the final calibration was found on the operator's machine and is
+  committed byte for byte: `calibration.json`
+  `4199519f7c62dd3220f7a5c1dbe36a11ee49abde16c4433219061c4c5a7a1d13`, `blocks_promotion: false`,
+  all 11 gates `pass`, written 20:34:13Z at `9b3a1d0` with `overhead-evidence-v10` and latency
+  report `c1f23133e2d1…`. The pre-latency calibration
+  `4e3a81a5582447d2022e914bcf87272ede791ef75a201856d29502709295405b` (`blocks_promotion: true`)
+  is committed beside it. Its latency gate rests on a report that is not counted, so the pair
+  is not eligible for promotion on this file; a declared session and a new calibration are
+  needed ([calibrations](model-evaluation/2026-12-05-split-v7-calibration/README.md)).
 - [ ] Compare a genuinely CPU-starved task with a busy worker queue and a naturally long clean task.
 - [ ] Verify boundaries under clock changes and specify monotonic timing for duration calculations.
 - [ ] Measure profiler and sampler overhead against uninstrumented execution.
@@ -1505,6 +1526,23 @@ frozen evaluation sets without tuning against them.
   - **DVC.** The store and datasets are versioned after `agentwatch_data.integrity` passed: 778
     entries; 7 releases, 8 splits; the new release rebuilt from evidence. Pointers:
     `data/evidence.dvc` `03f4e306…` and `data/datasets.dvc` `aa93aebe…`.
+  - **Regression comparison, 2026-12-05** (`feature/model-regression-comparison`, local). The
+    contract's regression check ran with the new `make compare-models` on
+    `split-v6+ae8fa086c3b4`. The `split-v6` pair **fails** against the 2026-12-04 pair on the
+    clean `none` rate alone: 0.99891 against 0.99918 (8 against 6 of 7,347 clean steps not
+    `none`), where the limit allows no drop. Its macro F1 is 0.0836 higher (0.9112 against
+    0.8276) and its MAE 0.0121 lower (0.0716 against 0.0837). On the two new test tasks the
+    2026-12-04 pair scores macro F1 0.705 (`fix-duration-hours`) and 0.741 (`fix-page-offset`),
+    against 0.911 and 0.930. Both pairs reproduced their recorded reports and test predictions
+    on their own splits first
+    ([comparison](model-evaluation/2026-12-05-regression-comparison/README.md)).
+  - **Evidence committed, 2026-12-05** (same branch). The latency session record (report
+    `75cd77af5d84…`, 10:04:34 to 10:06:00 UTC) is a redacted copy in
+    `docs/attribution-latency/2026-12-05-split-v6-pair/`. The pair had no declaration of its own
+    with its identity committed before the session, so under the
+    [evaluation contract](evaluation-contract.md) its report is not counted. The protocol v3
+    overhead verdicts, attempt notes and host checks are redacted copies in
+    `docs/instrumentation-overhead/2026-12-05/protocol-v3/`.
   2026-12-05 (#133, review fixes for Rohit): evaluation 1 on `split-v5` is development
   evidence, not held-out evidence. `split-v5` keeps `split-v4`'s test tasks on the same
   evidence, and the design followed the `cpu_sandbox` weakness first seen on `split-v4`'s test
