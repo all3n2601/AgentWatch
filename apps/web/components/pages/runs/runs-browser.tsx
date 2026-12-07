@@ -17,9 +17,7 @@ import { FilterSelect } from "@/components/ui/filter-select";
 import { TabbedView, type TabbedViewTab } from "@/components/shell/tabbed-view";
 import { GlassPanel } from "@/components/ui/glass-panel";
 import { AlertBanner } from "@/components/widgets/alert-banner";
-import { StatStrip } from "@/components/widgets/stat";
-import { ListTopRow } from "@/components/pages/admin/list/summary-parts";
-import { RunsTrendPanel } from "./runs-trend-panel";
+import { RunsSummaryRow } from "./runs-summary-row";
 import {
   EmptyState,
   ErrorState,
@@ -632,46 +630,38 @@ export function RunsBrowser({
             />
           )}
           {filterBar}
-          <ListTopRow
-            chartCount={1}
-            summary={
-              <StatStrip
-                stacked
-                label="Loaded runs matching the filters"
-                items={[
-                  {
-                    id: "total",
-                    icon: Layers,
-                    value: count(summary.total),
-                    label: `of ${count(rows.length)} loaded match`,
-                  },
-                  {
-                    id: "done",
-                    icon: CircleCheck,
-                    tone: "success",
-                    value: count(summary.done),
-                    label: "done",
-                  },
-                  {
-                    id: "attention",
-                    icon: TriangleAlert,
-                    tone: summary.needsAttention > 0 ? "warning" : undefined,
-                    value: count(summary.needsAttention),
-                    label: "need attention",
-                  },
-                  {
-                    id: "progress",
-                    icon: Loader,
-                    tone: "info",
-                    value: count(summary.inProgress),
-                    label: "in progress",
-                  },
-                ]}
-              />
-            }
-          >
-            <RunsTrendPanel rows={filtered} />
-          </ListTopRow>
+          <RunsSummaryRow
+            rows={filtered}
+            items={[
+              {
+                id: "total",
+                icon: Layers,
+                value: count(summary.total),
+                label: `of ${count(rows.length)} loaded match`,
+              },
+              {
+                id: "done",
+                icon: CircleCheck,
+                tone: "success",
+                value: count(summary.done),
+                label: "done",
+              },
+              {
+                id: "attention",
+                icon: TriangleAlert,
+                tone: summary.needsAttention > 0 ? "warning" : undefined,
+                value: count(summary.needsAttention),
+                label: "need attention",
+              },
+              {
+                id: "progress",
+                icon: Loader,
+                tone: "info",
+                value: count(summary.inProgress),
+                label: "in progress",
+              },
+            ]}
+          />
           {matchLines.length > 0 && (
             <div
               id={matchLinesId}

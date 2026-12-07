@@ -3945,6 +3945,11 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   (page does not scroll). Observed once and not reproduced in nine reruns: `keyboard.spec.ts` "the skip link is the first
   stop" failed on a cold start. Not checked by eye: the new rows at phone width, and the dataset Home with the assistant
   collapsed.
+- [x] The Runs page summary is one row of tiles the size of the filter tiles above it (48 px tall): the four counts
+  and a runs-per-day strip of stacked bars (done, needs attention, in progress), replacing the strip over a chart
+  (`components/pages/runs/runs-summary-row.tsx`; the counts and the chart's numbers are also text). Verified by
+  `e2e/runs-filters.spec.ts`, `e2e/large-runs.spec.ts` and `e2e/a11y.spec.ts` (30 of 30; only these were run for this
+  change) and by screenshots in light and dark at 1440 x 900. Not checked by eye at phone width.
 - [x] `e2e/demo.sh` keeps each server running (restart loop), serves `next dev` with hot reload by default
   (`DEMO_MODE=prod` for the production build), and the auth Playwright suite moved to ports 3197 and 8197 so
   running it no longer takes over the demo's 3198 and 8198.
