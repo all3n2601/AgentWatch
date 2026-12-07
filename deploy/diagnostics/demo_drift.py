@@ -55,14 +55,22 @@ of the first and last edge), and its missing share is posted as steps without th
 
 Shifted posts the same samples (the same seeded draws and the same steps attached, counted and
 bracketed) with the timings pushed above their top edges: queue, execution and CPU time between
-2 and 3 times the span cm - c1 above cm, so duration too. A bracket must still cover its step, so
-`cpu_window_seconds` grows with the execution, and `telemetry_coverage` appears on every attached
-step once all executions exceed one interval: those follow from the timings and are not hidden.
+2 and 3 times the span cm - c1 above cm, so duration too. Side effects follow from the timings and
+are not hidden: `queue_fraction` moves with the new queue and execution times, a bracket must
+still cover its step so `cpu_window_seconds` grows with the execution, and `telemetry_coverage`
+appears on every attached step once all executions exceed one interval.
 
-Before posting, the planned runs' feature rows are computed with `agentwatch_features` (v2) and
-scored offline against the reference exactly as the monitor scores live rows
-(`agentwatch_worker.drift.bin_counts`, then `deploy/model-monitor/decide.py` under
-drift-v1.toml); the per-feature PSI of these runs alone and that verdict are printed.
+Before any request, the planned runs' feature rows are computed with `agentwatch_features` (v2).
+The baseline those runs come from (the shifted phase's too) must follow the reference: every drawn
+input's bin counts, missing count included, may differ from the reference's allocation
+(`allocate(shares, n)`) by at most ALLOCATION_TOLERANCE readings per bin, or the script refuses
+and names the inputs, with how many brackets were lengthened to cover their step and how many
+attached steps had to fall back to a long execution. The planned runs are then scored offline
+exactly as the monitor scores live rows (`deploy/model-monitor/run.py`'s `drift_request` specs,
+`agentwatch_worker.drift.bin_counts`, then `deploy/model-monitor/decide.py` under drift-v1.toml),
+and the per-feature PSI of these runs alone and that verdict are printed. Finally the worker's
+`GET /v1/live/attribution/model` must report a loaded pair serving the reference's feature
+version, or nothing is posted.
 
 ACCEPTANCE CRITERION, declared on 2026-12-07 before the result was evaluated and not to be changed
 afterwards: with the candidate lane's reference (`attribution-reference` m-008af1ca3879,
@@ -74,13 +82,14 @@ criterion on a small v2 fixture reference, and on the real file when AGENTWATCH_
 names it.
 
 For the monitor (drift-v1): it needs at least 500 completed steps from at least 10 closed runs in
-its 24 h window and reads the newest 200 runs; at STEPS_PER_RUN steps a run, `--runs 25` meets
-that minimum. It counts every closed run in the window, baseline runs included.
+its 24 h window and reads the newest 200 runs. At STEPS_PER_RUN steps a run, `--runs 25` is
+exactly 500 steps, so one lost run would leave the check `insufficient_data`: use `--runs 30` or
+more. It counts every closed run in the window, baseline runs included.
 
 Usage: AGENTWATCH_CANDIDATE_TOKEN=... uv run python deploy/diagnostics/demo_drift.py \\
            --worker-url https://agentwatch-worker-candidate-abc.a.run.app \\
            --token-env AGENTWATCH_CANDIDATE_TOKEN --reference reference-stats.json \\
-           --phase baseline --runs 25
+           --phase baseline --runs 30
 """
 
 import argparse
@@ -111,6 +120,7 @@ from agentwatch_attribution.inputs import INPUTS_BY_FEATURE_VERSION
 from agentwatch_features import FEATURE_VERSION_V2, FeatureRowV2, compute_feature_rows_v2
 from agentwatch_features.live import PSI_METRIC, THROTTLED_METRIC
 from agentwatch_features.live_v2 import COUNTER_FEATURES, COUNTER_METRICS
+from agentwatch_sdk.attribution import ModelStatusView
 from agentwatch_sdk.client import API_KEY_PATTERN
 from agentwatch_sdk.live import (
     METRICS,
@@ -133,6 +143,8 @@ Phase = Literal["baseline", "shifted"]
 Record = StepEvent | ResourceSample
 # (url, body, headers, timeout seconds) -> (HTTP status, body text)
 Post = Callable[[str, bytes, Mapping[str, str], float], tuple[int, str]]
+# (url, headers, timeout seconds) -> (HTTP status, body text), as deploy/model-deploy/smoke.py
+Fetch = Callable[[str, Mapping[str, str], float], tuple[int, str]]
 
 CONTRACT_VERSION = "live-contracts-v1"
 TASK_ID = "agentwatch-demo-synthetic"
@@ -152,7 +164,8 @@ STEP_ID_PREFIX = "demo"
 MAX_RUNS = 50
 STEPS_PER_RUN = 20
 EVENTS_PER_STEP = 3  # queued, running, completed
-MAX_BATCH_RECORDS = 256  # live-contracts-v1's LiveBatch bound; a run's records are split to fit
+# live-contracts-v1's LiveBatch bound. A run's records are split between steps, never inside one.
+MAX_BATCH_RECORDS = 256
 REQUEST_TIMEOUT_SECONDS = 10.0
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_REFERENCE_BYTES = 4_000_000
@@ -181,8 +194,14 @@ PAIRING_SWAPS_PER_STEP = 200
 
 REFERENCE_VERSION = "reference-stats-v1"
 SUPPORTED_FEATURE_VERSION = FEATURE_VERSION_V2
-DRIFT_THRESHOLDS = Path(__file__).resolve().parents[1] / "model-monitor" / "drift-v1.toml"
-MONITOR_DECIDE = Path(__file__).resolve().parents[1] / "model-monitor" / "decide.py"
+MONITOR = Path(__file__).resolve().parents[1] / "model-monitor"
+DRIFT_THRESHOLDS = MONITOR / "drift-v1.toml"
+MODEL_STATUS_PATH = "/v1/live/attribution/model"
+# Readings per bin (the missing count included) by which a planned baseline input may differ from
+# the reference's allocation. Rounding the measured share and the queue/execution pairing leave
+# the candidate lane's reference (m-008af1ca3879) at most one reading off at 10 to 30 runs and
+# queue_fraction two off at 50; more than this and the baseline no longer follows the reference.
+ALLOCATION_TOLERANCE = 2
 # The numeric inputs whose bins this script draws from; each must be in the reference.
 DRAWN_INPUTS = (
     "queue_seconds",
@@ -196,7 +215,9 @@ DRAWN_INPUTS = (
     "cpu_window_seconds",
     *COUNTER_FEATURES,
 )
-# A value for a drawn input whose reference has fewer than two edges (no range to draw from).
+# A value for a drawn input whose reference has no edges: one bin, which every value falls in.
+# load_reference refuses a single edge for the inputs drawn from bins (BIN_DRAWN_INPUTS), where a
+# fixed value could fall on the wrong side of it.
 FIXED_VALUES = {
     "queue_seconds": 0.0005,
     "execution_seconds": 0.1,
@@ -209,6 +230,15 @@ FIXED_VALUES = {
     "cgroup_cpu_usage_rate": 0.2,
 }
 TIMING_INPUTS = ("queue_seconds", "execution_seconds", "duration_seconds")
+# Inputs drawn value by value from their bins; a single edge leaves an open bin with no width.
+BIN_DRAWN_INPUTS = (
+    "queue_seconds",
+    "execution_seconds",
+    "cpu_seconds",
+    "cpu_pressure_max_avg10",
+    "cpu_window_seconds",
+    *COUNTER_FEATURES,
+)
 
 CANDIDATE_SERVICE = "agentwatch-worker-candidate"
 PRODUCTION_SERVICE = "agentwatch-worker"
@@ -369,6 +399,11 @@ def load_reference(path: Path) -> Reference:
     absent = [name for name in DRAWN_INPUTS if name not in numeric]
     if absent:
         raise DemoError(f"the reference lacks numeric entries for {', '.join(absent)}")
+    single = [name for name in BIN_DRAWN_INPUTS if len(numeric[name].edges) == 1]
+    if single:
+        raise DemoError(
+            f"reference inputs with exactly one edge cannot be drawn from: {', '.join(single)}"
+        )
     return Reference(
         feature_version, identity if isinstance(identity, str) else None, numeric, document
     )
@@ -495,9 +530,22 @@ class StepPlan:
 
 
 @dataclass(frozen=True)
+class BaselineDraw:
+    steps: list[StepPlan]
+    # Brackets lengthened past their drawn window to cover the step's execution.
+    window_overrides: int
+    # Attached steps given a long execution because too few short ones were left.
+    attachment_fallbacks: int
+
+
+@dataclass(frozen=True)
 class Plan:
     phase: Phase
     runs: tuple[tuple[StepPlan, ...], ...]
+    # The baseline these runs come from (the runs themselves in the baseline phase).
+    baseline: tuple[tuple[StepPlan, ...], ...]
+    window_overrides: int
+    attachment_fallbacks: int
 
 
 def allocate(shares: Sequence[float], count: int) -> list[int]:
@@ -640,7 +688,7 @@ def pair_timings(
     return paired
 
 
-def baseline_steps(reference: Reference, count: int) -> list[StepPlan]:
+def baseline_steps(reference: Reference, count: int) -> BaselineDraw:
     """`count` steps whose v2 inputs follow the reference's bins and missing shares."""
     rng = random.Random(f"{RANDOM_SEED}:baseline")
     queue = draw("queue_seconds", reference.bins("queue_seconds"), count, rng)
@@ -667,9 +715,10 @@ def baseline_steps(reference: Reference, count: int) -> list[StepPlan]:
     short = [i for i in range(count) if seconds_to_ns(execution[i]) < SAMPLING_INTERVAL_NS]
     attached = rng.sample(long, min(covered, len(long)))
     attached += rng.sample(short, min(len(sampled) - len(attached), len(short)))
-    if len(attached) < len(sampled):
-        remaining = [i for i in long if i not in set(attached)]
-        attached += rng.sample(remaining, len(sampled) - len(attached))
+    fallbacks = len(sampled) - len(attached)
+    if fallbacks:
+        chosen = set(attached)
+        attached += rng.sample([i for i in long if i not in chosen], fallbacks)
     pressure_bins = reference.bins("cpu_pressure_max_avg10")
     pressures = [
         min(value, MAX_PRESSURE_PERCENT)
@@ -686,18 +735,20 @@ def baseline_steps(reference: Reference, count: int) -> list[StepPlan]:
     windows = sorted(draw("cpu_window_seconds", window_bins, len(bracketed), rng))
     rates = [draw(name, reference.bins(name), len(bracketed), rng) for name in COUNTER_FEATURES]
     counters: list[Counters | None] = [None] * count
+    overrides = 0
     # Windows are paired by rank with executions, so a bracket covers its step.
     for position, step in enumerate(bracketed):
-        window = max(
-            windows[position], execution[step] + MIN_BRACKET_SLACK_NS / NANOSECONDS_PER_SECOND
-        )
+        floor = execution[step] + MIN_BRACKET_SLACK_NS / NANOSECONDS_PER_SECOND
+        overrides += windows[position] < floor
+        window = max(windows[position], floor)
         counters[step] = Counters(window, tuple(values[position] for values in rates))
-    return [
+    steps = [
         StepPlan(
             queue[i], execution[i], cpu[i], per_step_count[i], per_step_pressure[i], counters[i]
         )
         for i in range(count)
     ]
+    return BaselineDraw(steps, overrides, fallbacks)
 
 
 def shifted_value(bins: NumericBins, rng: random.Random) -> float:
@@ -749,12 +800,20 @@ def shifted_steps(reference: Reference, steps: list[StepPlan]) -> list[StepPlan]
 
 def build_plan(reference: Reference, phase: Phase, runs: int) -> Plan:
     """Every run's steps for this phase. Deterministic for a reference, phase and run count."""
-    steps = baseline_steps(reference, runs * STEPS_PER_RUN)
-    if phase == "shifted":
-        steps = shifted_steps(reference, steps)
+    drawn = baseline_steps(reference, runs * STEPS_PER_RUN)
+    steps = shifted_steps(reference, drawn.steps) if phase == "shifted" else drawn.steps
+
+    def by_run(planned: list[StepPlan]) -> tuple[tuple[StepPlan, ...], ...]:
+        return tuple(
+            tuple(planned[run * STEPS_PER_RUN : (run + 1) * STEPS_PER_RUN]) for run in range(runs)
+        )
+
     return Plan(
         phase,
-        tuple(tuple(steps[run * STEPS_PER_RUN : (run + 1) * STEPS_PER_RUN]) for run in range(runs)),
+        by_run(steps),
+        by_run(drawn.steps),
+        drawn.window_overrides,
+        drawn.attachment_fallbacks,
     )
 
 
@@ -822,17 +881,18 @@ def step_events(
     return events
 
 
-def run_records(run_id: UUID, steps: Sequence[StepPlan]) -> list[Record]:
-    """A run's step events, then its resource samples, laid out on one clock.
+def run_records(run_id: UUID, steps: Sequence[StepPlan]) -> list[list[Record]]:
+    """A run's records on one clock, one group per step: its resource samples, then its events.
 
-    Steps are STEP_GAP_NS apart. Each step's counters are read once just before its start and
-    once just after its finish, the bracket's slack split evenly; its avg10 and throttling
-    readings are evenly spaced from its start inside the window.
+    A step's readings come before its completion, so a step is never complete without the
+    readings its features need, however the run is split into batches. Steps are STEP_GAP_NS
+    apart. Each step's counters are read once just before its start and once just after its
+    finish, the bracket's slack split evenly; its avg10 and throttling readings are evenly spaced
+    from its start inside the window.
     """
     trace_id = uuid4().hex
     observed_at = datetime.now(UTC)
-    events: list[Record] = []
-    samples: list[Record] = []
+    groups: list[list[Record]] = []
     counters = dict.fromkeys(COUNTER_METRICS, COUNTER_ORIGIN_USEC)
     cursor, previous_finish = TICK_ORIGIN_NS, 0
     for position, step in enumerate(steps):
@@ -851,13 +911,7 @@ def run_records(run_id: UUID, steps: Sequence[StepPlan]) -> list[Record]:
         started = opening + before
         finished = started + execution_ns
         closing = opening + window_ns
-        events += step_events(
-            run_id,
-            f"{STEP_ID_PREFIX}-step-{position + 1:02d}",
-            step,
-            (started - queue_ns, started, finished),
-            trace_id,
-        )
+        samples: list[Record] = []
         for index, metric in enumerate(COUNTER_METRICS):
             opened = None if step.counters is None else counters[metric]
             samples.append(sample(run_id, opening, metric, opened, observed_at))
@@ -869,12 +923,33 @@ def run_records(run_id: UUID, steps: Sequence[StepPlan]) -> list[Record]:
             tick = started + reading * execution_ns // step.sample_count
             samples.append(sample(run_id, tick, PSI_METRIC, step.pressure_avg10, observed_at))
             samples.append(sample(run_id, tick, THROTTLED_METRIC, THROTTLED_USEC, observed_at))
+        events = step_events(
+            run_id,
+            f"{STEP_ID_PREFIX}-step-{position + 1:02d}",
+            step,
+            (started - queue_ns, started, finished),
+            trace_id,
+        )
+        groups.append([*samples, *events])
         cursor, previous_finish = closing + STEP_GAP_NS, finished
-    return events + samples
+    return groups
 
 
-def feature_rows(run_id: UUID, records: Sequence[Record]) -> list[FeatureRowV2]:
+def batches(groups: Sequence[Sequence[Record]]) -> list[list[Record]]:
+    """Step groups packed into batches of at most MAX_BATCH_RECORDS, never splitting a group."""
+    packed: list[list[Record]] = []
+    for group in groups:
+        if len(group) > MAX_BATCH_RECORDS:
+            raise DemoError(f"one step needs {len(group)} records, more than a batch holds")
+        if not packed or len(packed[-1]) + len(group) > MAX_BATCH_RECORDS:
+            packed.append([])
+        packed[-1].extend(group)
+    return packed
+
+
+def feature_rows(run_id: UUID, groups: Sequence[Sequence[Record]]) -> list[FeatureRowV2]:
     """The run's step-features-v2 rows, as the worker computes them from these records."""
+    records = [record for group in groups for record in group]
     events = [record for record in records if isinstance(record, StepEvent)]
     samples = [record for record in records if isinstance(record, ResourceSample)]
     computed = compute_feature_rows_v2(events, samples, SAMPLING_INTERVAL_SECONDS)
@@ -887,49 +962,100 @@ def feature_rows(run_id: UUID, records: Sequence[Record]) -> list[FeatureRowV2]:
     return computed.rows
 
 
-def load_monitor_decide() -> ModuleType:
-    """deploy/model-monitor/decide.py, by path: the monitor folder is not a package."""
-    spec = importlib.util.spec_from_file_location("model_monitor_decide", MONITOR_DECIDE)
+def load_by_path(name: str, path: Path) -> ModuleType:
+    """A monitor script by path: the deploy folders are not packages."""
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise DemoError(f"cannot load {MONITOR_DECIDE}")
+        raise DemoError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("model_monitor_decide", module)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-def offline_verdict(reference: Reference, rows_by_run: Sequence[Sequence[FeatureRowV2]]) -> Any:
-    """The monitor's verdict on these rows alone: the worker's binning, then decide.py."""
-    decide = load_monitor_decide()
-    inputs = [model_input_row(row) for rows in rows_by_run for row in rows]
-    features = {}
-    for name, entry in reference.document["features"].items():
-        bins_key = "edges" if entry["kind"] == "numeric" else "categories"
-        spec = FeatureSpec(name=name, kind=entry["kind"], **{bins_key: entry[bins_key]})
-        counts, missing = bin_counts([row[name] for row in inputs], spec)
-        features[name] = {"counts": counts, "missing": missing}
-    counts = {"steps": len(inputs), "runs": len(rows_by_run), "features": features}
-    return decide.decide(reference.document, counts, decide.load_thresholds(DRIFT_THRESHOLDS))
+@dataclass(frozen=True)
+class Monitor:
+    """The monitor's own code (deploy/model-monitor/run.py, which loads its decide.py): the drift
+    request it sends the worker and the decision it takes on the counts."""
+
+    run: ModuleType
+
+    @classmethod
+    def load(cls) -> "Monitor":
+        return cls(load_by_path("demo_drift_monitor_run", MONITOR / "run.py"))
+
+    def specs(self, reference: Reference) -> dict[str, FeatureSpec]:
+        """Each reference feature's bins as the monitor sends them to the worker."""
+        request = self.run.drift_request(reference.document, self.thresholds())
+        return {entry["name"]: FeatureSpec(**entry) for entry in request["features"]}
+
+    def thresholds(self) -> Any:
+        return self.run.load_thresholds(DRIFT_THRESHOLDS)
+
+    def verdict(
+        self, reference: Reference, inputs: Sequence[Mapping[str, object]], runs: int
+    ) -> Any:
+        """The monitor's verdict on these model input rows: the worker's binning, then decide."""
+        features = {}
+        for name, spec in self.specs(reference).items():
+            counts, missing = bin_counts([row[name] for row in inputs], spec)
+            features[name] = {"counts": counts, "missing": missing}
+        counts = {"steps": len(inputs), "runs": runs, "features": features}
+        return self.run.decide(reference.document, counts, self.thresholds())
 
 
-def preflight(reference: Reference, plan: Plan) -> Any:
-    """Check the planned runs are valid live evidence, that shifted timings are above their top
-    edges, and return the monitor's offline verdict on these runs alone."""
+def planned_inputs(plan_runs: Sequence[Sequence[StepPlan]]) -> list[dict[str, object]]:
+    """The model input rows the worker computes from these runs' records."""
     preflight_run_id = UUID(int=1)
     try:
-        rows_by_run = [
-            feature_rows(preflight_run_id, run_records(preflight_run_id, steps))
-            for steps in plan.runs
+        return [
+            model_input_row(row)
+            for steps in plan_runs
+            for row in feature_rows(preflight_run_id, run_records(preflight_run_id, steps))
         ]
     except ValueError as error:  # pydantic's ValidationError included
         raise DemoError(f"the planned steps are not valid live evidence: {error}") from None
+
+
+def allocation_misses(
+    reference: Reference, specs: Mapping[str, FeatureSpec], inputs: Sequence[Mapping[str, object]]
+) -> dict[str, int]:
+    """Each drawn input whose bin or missing counts differ from the reference's allocation by
+    more than ALLOCATION_TOLERANCE, with its largest difference. No threshold is read."""
+    misses = {}
+    for name in DRAWN_INPUTS:
+        bins = reference.bins(name)
+        counts, missing = bin_counts([row[name] for row in inputs], specs[name])
+        expected = allocate([*bins.shares, bins.missing_share], len(inputs))
+        worst = max(
+            abs(live - want) for live, want in zip([*counts, missing], expected, strict=True)
+        )
+        if worst > ALLOCATION_TOLERANCE:
+            misses[name] = worst
+    return misses
+
+
+def preflight(reference: Reference, plan: Plan, monitor: Monitor) -> Any:
+    """Refuse a plan that is not valid live evidence, whose baseline does not follow the
+    reference, or whose shifted timings are not above their top edges; return the monitor's
+    offline verdict on these runs alone."""
+    specs = monitor.specs(reference)
+    baseline = planned_inputs(plan.baseline)
+    misses = allocation_misses(reference, specs, baseline)
+    if misses:
+        listed = ", ".join(f"{name} (off by {worst})" for name, worst in misses.items())
+        raise DemoError(
+            f"the baseline cannot follow this reference within {ALLOCATION_TOLERANCE} readings "
+            f"per bin: {listed}; {plan.window_overrides} brackets were lengthened to cover their "
+            f"step and {plan.attachment_fallbacks} attached steps fell back to a long execution"
+        )
+    inputs = baseline if plan.phase == "baseline" else planned_inputs(plan.runs)
     if plan.phase == "shifted":
         for name in TIMING_INPUTS:
             bins = reference.bins(name)
-            values = [getattr(row.features, name) for rows in rows_by_run for row in rows]
-            if bins.has_range and any(bins.bin_of(value) != bins.top_bin for value in values):
+            if bins.has_range and any(bins.bin_of(row[name]) != bins.top_bin for row in inputs):
                 raise DemoError(f"planned {name} values are not all above the top edge")
-    return offline_verdict(reference, rows_by_run)
+    return monitor.verdict(reference, inputs, len(plan.runs))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -960,13 +1086,25 @@ def default_post(
             return error.code, error.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
 
 
-class LiveWorker:
-    """POSTs live API requests with the token; the token stays out of repr and every message."""
+def default_fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, str]:
+    opener = urllib.request.build_opener(NoRedirect)
+    request = urllib.request.Request(url, headers=dict(headers), method="GET")
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.status, response.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.code, error.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
 
-    def __init__(self, base_url: str, token: str, post: Post):
+
+class LiveWorker:
+    """Sends live API requests with the token; the token stays out of repr and every message."""
+
+    def __init__(self, base_url: str, token: str, post: Post, fetch: Fetch):
         self.base_url = base_url
         self._token = token
         self._post = post
+        self._fetch = fetch
 
     def __repr__(self) -> str:
         return f"LiveWorker(base_url={self.base_url!r}, token=<set>)"
@@ -996,6 +1134,41 @@ class LiveWorker:
             # The body is not quoted: it is the worker's, and the error would repeat it.
             raise DemoError(f"POST {path} returned an unexpected response body") from None
 
+    def model_status(self) -> ModelStatusView:
+        """GET the serving model's status (a platform route) through the no-redirect client."""
+        path = MODEL_STATUS_PATH
+        try:
+            status, body = self._fetch(
+                self.base_url + path,
+                {"Authorization": f"Bearer {self._token}", "Accept": "application/json"},
+                REQUEST_TIMEOUT_SECONDS,
+            )
+        except Exception as error:  # noqa: BLE001 - every transport failure stops the demo
+            raise TransportError(f"GET {path} failed: {type(error).__name__}") from None
+        if status != 200:
+            hint = HTTP_HINTS.get(status)
+            if 300 <= status < 400:
+                hint = "redirects are refused; point --worker-url at the service itself"
+            raise DemoError(f"GET {path} returned HTTP {status}" + (f": {hint}" if hint else ""))
+        try:
+            return ModelStatusView.model_validate_json(body)
+        except ValidationError:
+            raise DemoError(f"GET {path} returned an unexpected response body") from None
+
+
+def check_served_version(status: ModelStatusView, reference: Reference) -> str:
+    """The worker's feature version, or DemoError when it is not the reference's: rows computed
+    under another definition would not be the inputs this demo plans. A worker serving no pair
+    still computes step-features-v2 rows, so its state alone does not refuse it."""
+    # A worker from before step-features-v3 omits the field; absent means step-features-v2.
+    served = status.feature_version or FEATURE_VERSION_V2
+    if served != reference.feature_version:
+        raise DemoError(
+            f"the worker computes {served} rows (model state {status.state}), not the "
+            f"reference's {reference.feature_version}; nothing was posted"
+        )
+    return served
+
 
 def registration() -> RunCreate:
     return RunCreate(
@@ -1015,7 +1188,7 @@ def registration() -> RunCreate:
 
 
 def post_run(worker: LiveWorker, steps: Sequence[StepPlan]) -> UUID:
-    """Register one run, start it, send its records in batches and complete it."""
+    """Register one run, start it, send its records in batches of whole steps and complete it."""
     run_id = worker.send("/v1/live/runs", registration(), CreateResult).run_id
     try:
         running = worker.send(
@@ -1023,12 +1196,9 @@ def post_run(worker: LiveWorker, steps: Sequence[StepPlan]) -> UUID:
             RunChange(change_id=uuid4(), expected_revision=0, state="running", reason=None),
             ChangeResult,
         )
-        records = run_records(run_id, steps)
-        for first in range(0, len(records), MAX_BATCH_RECORDS):
+        for records in batches(run_records(run_id, steps)):
             result = worker.send(
-                f"/v1/live/runs/{run_id}/records",
-                LiveBatch(records=records[first : first + MAX_BATCH_RECORDS]),
-                BatchResult,
+                f"/v1/live/runs/{run_id}/records", LiveBatch(records=records), BatchResult
             )
             if result.gaps or any(ack.disposition != "applied" for ack in result.acknowledgements):
                 raise DemoError(f"run {run_id}: the worker did not apply every record")
@@ -1109,7 +1279,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--reference", type=Path, required=True, help="reference-stats.json")
     parser.add_argument("--phase", required=True, metavar="{baseline,shifted}")
-    parser.add_argument("--runs", required=True, help=f"runs to post, 1 to {MAX_RUNS}")
+    parser.add_argument(
+        "--runs",
+        required=True,
+        help=f"runs to post, 1 to {MAX_RUNS}; use 30 or more for a baseline, since the monitor "
+        f"needs 500 steps and a run has {STEPS_PER_RUN}",
+    )
     return parser.parse_args(argv)
 
 
@@ -1135,7 +1310,9 @@ def print_plan(plan: Plan, reference: Reference, base_url: str, verdict: Any) ->
     )
 
 
-def main(argv: Sequence[str] | None = None, post: Post = default_post) -> int:
+def main(
+    argv: Sequence[str] | None = None, post: Post = default_post, fetch: Fetch = default_fetch
+) -> int:
     args = parse_args(argv)
     posted = 0
     try:
@@ -1144,12 +1321,18 @@ def main(argv: Sequence[str] | None = None, post: Post = default_post) -> int:
         token = read_token(args.token_env)
         reference = load_reference(args.reference)
         plan = build_plan(reference, phase, runs)
-        verdict = preflight(reference, plan)
+        verdict = preflight(reference, plan, Monitor.load())
     except DemoError as error:
         print(f"demo_drift: {error}", file=sys.stderr)
         return EXIT_USAGE
     print_plan(plan, reference, base_url, verdict)
-    worker = LiveWorker(base_url, token, post)
+    worker = LiveWorker(base_url, token, post, fetch)
+    try:
+        served = check_served_version(worker.model_status(), reference)
+    except DemoError as error:
+        print(f"demo_drift: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    print(f"The worker computes {served} rows.")
     try:
         for steps in plan.runs:
             run_id = post_run(worker, steps)

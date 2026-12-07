@@ -1,7 +1,8 @@
 """demo_drift.py: synthetic runs whose step-features-v2 inputs follow, or have timings shifted
-above, a training reference. The HTTP call is injected, so no test touches a network; posted
-payloads are turned into feature rows with agentwatch_features and scored with the monitor's own
-code (agentwatch_worker.drift binning, then deploy/model-monitor/decide.py under drift-v1.toml).
+above, a training reference. The HTTP calls are injected, so no test touches a network beyond a
+127.0.0.1 server; posted payloads are turned into feature rows with agentwatch_features and scored
+with the monitor's own code (deploy/model-monitor/run.py's drift request specs,
+agentwatch_worker.drift binning, then deploy/model-monitor/decide.py under drift-v1.toml).
 
 ACCEPTANCE CRITERION (declared 2026-12-07 before evaluation; see the script's docstring): 25
 baseline runs score `ok`, and those 25 baseline runs plus 25 shifted runs in one window score
@@ -37,11 +38,8 @@ demo_drift = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(demo_drift)
 
 MONITOR = DIAGNOSTICS.parent / "model-monitor"
-decide_spec = importlib.util.spec_from_file_location(
-    "monitor_decide_for_tests", MONITOR / "decide.py"
-)
-monitor_decide = importlib.util.module_from_spec(decide_spec)
-decide_spec.loader.exec_module(monitor_decide)
+# run.py loads its own decide.py; the tests score with the module the monitor job runs.
+monitor_run = demo_drift.load_by_path("monitor_run_for_tests", MONITOR / "run.py")
 DRIFT_V1 = MONITOR / "drift-v1.toml"
 ACCEPTANCE_RUNS = 25
 
@@ -119,12 +117,34 @@ def token(monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, TOKEN)
 
 
-class FakeWorker:
-    """The live API's answers to the demo's requests, with an optional failure."""
+def model_status(feature_version="step-features-v2", **overrides):
+    status = {
+        "state": "ready_not_promoted",
+        "reason": None,
+        "identity": None,
+        "not_promoted": True,
+        "serving_key": "rules-v1+model-fixture",
+        "feature_version": feature_version,
+    }
+    return status | overrides
 
-    def __init__(self, fail=None):
+
+class FakeWorker:
+    """The live API's answers to the demo's POSTs, with an optional failure, and to its model
+    status GET (`fetch`), which is recorded apart so POSTs keep their call numbers."""
+
+    def __init__(self, fail=None, status=None):
         self.fail = fail  # (call number, status) or (call number, exception)
         self.calls = []
+        # (HTTP status, body) or an exception for the model status GET.
+        self.status = (200, json.dumps(model_status())) if status is None else status
+        self.fetches = []
+
+    def fetch(self, url, headers, timeout):
+        self.fetches.append({"url": url, "headers": dict(headers), "timeout": timeout})
+        if isinstance(self.status, Exception):
+            raise self.status
+        return self.status
 
     def __call__(self, url, body, headers, timeout):
         self.calls.append(
@@ -186,7 +206,7 @@ def run_demo(reference, phase="baseline", runs=3, url=CANDIDATE_URL, worker=None
         str(runs),
         *extra,
     ]
-    return demo_drift.main(argv, post=worker), worker
+    return demo_drift.main(argv, post=worker, fetch=worker.fetch), worker
 
 
 def posted_rows(worker):
@@ -219,16 +239,17 @@ def posted_values(worker):
 
 
 def monitor_verdict(document, rows_by_run):
-    """The monitor's verdict on these rows: the worker's drift binning, then decide.py."""
+    """The monitor's verdict on these rows: run.py's drift request specs, the worker's binning,
+    then decide.py."""
     inputs = [model_input_row(row) for rows in rows_by_run for row in rows]
+    thresholds = monitor_run.load_thresholds(DRIFT_V1)
     features = {}
-    for name, entry in document["features"].items():
-        key = "edges" if entry["kind"] == "numeric" else "categories"
-        spec = FeatureSpec(name=name, kind=entry["kind"], **{key: entry[key]})
-        counts, missing = bin_counts([row[name] for row in inputs], spec)
-        features[name] = {"counts": counts, "missing": missing}
+    for entry in monitor_run.drift_request(document, thresholds)["features"]:
+        spec = FeatureSpec(**entry)
+        counts, missing = bin_counts([row[spec.name] for row in inputs], spec)
+        features[spec.name] = {"counts": counts, "missing": missing}
     counts = {"steps": len(inputs), "runs": len(rows_by_run), "features": features}
-    return monitor_decide.decide(document, counts, monitor_decide.load_thresholds(DRIFT_V1))
+    return monitor_run.decide(document, counts, thresholds)
 
 
 def bins_of(name, values):
@@ -282,7 +303,7 @@ def test_acceptance_on_the_real_candidate_reference():
 def test_the_production_service_is_refused_before_any_request(reference, capsys, url):
     code, worker = run_demo(reference, url=url)
     assert code == demo_drift.EXIT_USAGE
-    assert worker.calls == []
+    assert worker.calls == [] and worker.fetches == []
     assert "refusing the production service agentwatch-worker" in capsys.readouterr().err
 
 
@@ -300,7 +321,7 @@ def test_the_production_service_is_refused_before_any_request(reference, capsys,
 def test_an_unknown_host_is_refused_before_any_request(reference, capsys, url):
     code, worker = run_demo(reference, url=url)
     assert code == demo_drift.EXIT_USAGE
-    assert worker.calls == []
+    assert worker.calls == [] and worker.fetches == []
     assert "refusing host" in capsys.readouterr().err
 
 
@@ -314,7 +335,7 @@ def test_an_unknown_host_is_refused_before_any_request(reference, capsys, url):
 def test_plain_http_to_the_candidate_is_refused_before_any_request(reference, capsys, url):
     code, worker = run_demo(reference, url=url)
     assert code == demo_drift.EXIT_USAGE
-    assert worker.calls == []
+    assert worker.calls == [] and worker.fetches == []
     assert "must use https for any host other than loopback" in capsys.readouterr().err
 
 
@@ -405,6 +426,38 @@ def test_exactly_n_runs_are_posted_each_marked_synthetic(reference):
     assert all(call["timeout"] == demo_drift.REQUEST_TIMEOUT_SECONDS for call in worker.calls)
 
 
+def test_records_split_into_batches_of_whole_steps(reference, monkeypatch):
+    monkeypatch.setattr(demo_drift, "MAX_BATCH_RECORDS", 40)
+    code, worker = run_demo(reference, runs=2)
+    assert code == 0
+    batches = [call["body"]["records"] for call in worker.paths("/records")]
+    assert len(batches) > 2
+    for records in batches:
+        assert len(records) <= 40
+        # Each batch ends with a completion, and every step it completes started in it: a step
+        # never reaches the worker complete before its readings do.
+        assert records[-1]["record_type"] == "step_event"
+        assert records[-1]["state"] == "completed"
+        events = [r for r in records if r["record_type"] == "step_event"]
+        assert Counter(r["step_id"] for r in events) == dict.fromkeys(
+            {r["step_id"] for r in events}, demo_drift.EVENTS_PER_STEP
+        )
+    # Within a step, its readings come before its events.
+    for records in batches:
+        first_event = next(i for i, r in enumerate(records) if r["record_type"] == "step_event")
+        step = records[first_event]["step_id"]
+        last_event = max(i for i, r in enumerate(records) if r.get("step_id") == step)
+        assert all(r["record_type"] == "step_event" for r in records[first_event : last_event + 1])
+    rows = posted_rows(worker)
+    assert len(rows) == 2
+
+
+def test_a_step_larger_than_a_batch_is_refused(monkeypatch):
+    monkeypatch.setattr(demo_drift, "MAX_BATCH_RECORDS", 2)
+    with pytest.raises(demo_drift.DemoError, match="more than a batch holds"):
+        demo_drift.batches([[object(), object(), object()]])
+
+
 def test_the_digest_is_the_sha256_of_the_documented_constant():
     expected = hashlib.sha256(demo_drift.SYNTHETIC_CONFIGURATION.encode()).hexdigest()
     assert demo_drift.SYNTHETIC_CONFIGURATION_DIGEST == expected
@@ -433,6 +486,65 @@ def test_baseline_draws_follow_the_training_bins_and_missing_shares(reference):
     assert Counter(values["telemetry_sample_count"]) == {0: 177, 1: 22, 2: 1}
     for name in ("workload_iterations", "tests_per_step", "worker_capacity"):
         assert set(values[name]) == {None}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "duration_seconds",
+        "queue_fraction",
+        "cpu_window_seconds",
+        "cpu_psi_stall_fraction",
+        "cgroup_psi_stall_fraction",
+        "cgroup_cpu_usage_rate",
+    ],
+)
+def test_derived_and_counter_inputs_follow_their_bins(reference, name):
+    runs = 10
+    code, worker = run_demo(reference, runs=runs)
+    assert code == 0
+    values = posted_values(worker)[name]
+    entry = REFERENCE_FEATURES[name]
+    counts = Counter(bins_of(name, [value for value in values if value is not None]))
+    live = [counts[index] for index in range(len(entry["shares"]))] + [values.count(None)]
+    expected = demo_drift.allocate([*entry["shares"], entry["missing_share"]], len(values))
+    misses = [abs(got - want) for got, want in zip(live, expected, strict=True)]
+    assert max(misses) <= demo_drift.ALLOCATION_TOLERANCE, (name, live, expected)
+
+
+def test_a_reference_the_baseline_cannot_follow_is_refused_before_any_request(tmp_path, capsys):
+    # Durations ten times queue + execution cannot be paired from those marginals.
+    features = dict(REFERENCE_FEATURES)
+    duration = REFERENCE_FEATURES["duration_seconds"]
+    features["duration_seconds"] = duration | {"edges": [edge * 10 for edge in duration["edges"]]}
+    path = tmp_path / "reference-stats.json"
+    path.write_text(json.dumps(reference_document(features=features)))
+    code, worker = run_demo(path, runs=ACCEPTANCE_RUNS)
+    assert code == demo_drift.EXIT_USAGE
+    assert worker.calls == [] and worker.fetches == []
+    err = capsys.readouterr().err
+    assert "the baseline cannot follow this reference within 2 readings per bin" in err
+    assert re.search(r"duration_seconds \(off by \d+\)", err)
+    assert re.search(r"\d+ brackets were lengthened .* \d+ attached steps fell back", err)
+    # The shifted phase is drawn from the same baseline and refused the same way.
+    code, worker = run_demo(path, phase="shifted", runs=ACCEPTANCE_RUNS)
+    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+
+
+def test_brackets_lengthened_past_the_tolerance_are_counted_and_refused(tmp_path, capsys):
+    # Counter windows far shorter than the executions: each bracket must be lengthened to cover
+    # its step, which moves cpu_window_seconds out of its bins.
+    features = dict(REFERENCE_FEATURES)
+    features["cpu_window_seconds"] = quintiles([0.001, 0.002, 0.003, 0.004], missing_share=0.14)
+    path = tmp_path / "reference-stats.json"
+    path.write_text(json.dumps(reference_document(features=features)))
+    plan = demo_drift.build_plan(demo_drift.load_reference(path), "baseline", ACCEPTANCE_RUNS)
+    assert plan.window_overrides > demo_drift.ALLOCATION_TOLERANCE
+    code, worker = run_demo(path, runs=ACCEPTANCE_RUNS)
+    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    err = capsys.readouterr().err
+    assert "cpu_window_seconds (off by" in err
+    assert f"{plan.window_overrides} brackets were lengthened to cover their step" in err
 
 
 def test_a_withheld_counter_reading_leaves_all_four_counter_inputs_missing(reference):
@@ -546,6 +658,15 @@ def test_the_plan_prints_the_offline_score(reference, capsys):
         (reference_document(features={"cpu_seconds": {"kind": "histogram"}}), "unknown kind"),
         (
             reference_document(
+                features={
+                    **REFERENCE_FEATURES,
+                    "cpu_window_seconds": numeric([0.25], [0.5, 0.5]),
+                }
+            ),
+            "exactly one edge cannot be drawn from: cpu_window_seconds",
+        ),
+        (
+            reference_document(
                 features={**REFERENCE_FEATURES, "cpu_seconds": category([0.5, 0.5])}
             ),
             "lacks numeric entries for cpu_seconds",
@@ -577,13 +698,13 @@ def test_an_unusable_reference_is_refused_before_any_request(reference, capsys, 
     reference.write_text(json.dumps(document))
     code, worker = run_demo(reference)
     assert code == demo_drift.EXIT_USAGE
-    assert worker.calls == []
+    assert worker.calls == [] and worker.fetches == []
     assert re.search(message, capsys.readouterr().err)
 
 
 def test_a_missing_reference_file_is_refused(tmp_path, capsys):
     code, worker = run_demo(tmp_path / "absent.json")
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
     assert "cannot read the reference" in capsys.readouterr().err
 
 
@@ -593,11 +714,11 @@ def test_a_missing_reference_file_is_refused(tmp_path, capsys):
 def test_a_missing_or_empty_token_variable_fails_clearly(reference, monkeypatch, capsys):
     monkeypatch.delenv(TOKEN_ENV)
     code, worker = run_demo(reference)
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
     assert f"environment variable {TOKEN_ENV} is unset or empty" in capsys.readouterr().err
     monkeypatch.setenv(TOKEN_ENV, "")
     code, worker = run_demo(reference)
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
 
 
 def test_a_token_passed_as_the_variable_name_is_not_echoed(reference, capsys):
@@ -614,9 +735,9 @@ def test_a_token_passed_as_the_variable_name_is_not_echoed(reference, capsys):
         "1",
     ]
     worker = FakeWorker()
-    assert demo_drift.main(argv, post=worker) == demo_drift.EXIT_USAGE
+    assert demo_drift.main(argv, post=worker, fetch=worker.fetch) == demo_drift.EXIT_USAGE
     captured = capsys.readouterr()
-    assert worker.calls == []
+    assert worker.calls == [] and worker.fetches == []
     assert TOKEN not in captured.out + captured.err
     assert "NAME of an environment variable" in captured.err
 
@@ -625,7 +746,7 @@ def test_a_token_with_whitespace_is_refused_without_echoing_it(reference, monkey
     monkeypatch.setenv(TOKEN_ENV, TOKEN + "\n")
     code, worker = run_demo(reference)
     captured = capsys.readouterr()
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
     assert TOKEN not in captured.out + captured.err
 
 
@@ -650,7 +771,10 @@ def test_the_token_is_sent_only_as_the_bearer_header(reference):
     for call in worker.calls:
         assert call["headers"]["Authorization"] == f"Bearer {TOKEN}"
         assert TOKEN not in json.dumps(call["body"]) and TOKEN not in call["url"]
-    assert TOKEN not in repr(demo_drift.LiveWorker(CANDIDATE_URL, TOKEN, worker))
+    assert TOKEN not in repr(demo_drift.LiveWorker(CANDIDATE_URL, TOKEN, worker, worker.fetch))
+    (fetch,) = worker.fetches
+    assert fetch["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert TOKEN not in fetch["url"]
 
 
 # Run count bounds
@@ -659,7 +783,7 @@ def test_the_token_is_sent_only_as_the_bearer_header(reference):
 @pytest.mark.parametrize("runs", ["0", "-1", str(demo_drift.MAX_RUNS + 1), "two", "1.5"])
 def test_runs_out_of_bounds_are_refused(reference, runs, capsys):
     code, worker = run_demo(reference, runs=runs)
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
     assert f"--runs must be an integer from 1 to {demo_drift.MAX_RUNS}" in capsys.readouterr().err
 
 
@@ -682,7 +806,7 @@ def test_a_stray_argument_is_refused_without_echoing_it(reference, capsys, extra
 
 def test_a_bad_phase_value_is_refused_without_echoing_it(reference, capsys):
     code, worker = run_demo(reference, phase=TOKEN)
-    assert code == demo_drift.EXIT_USAGE and worker.calls == []
+    assert code == demo_drift.EXIT_USAGE and worker.calls == [] and worker.fetches == []
     captured = capsys.readouterr()
     assert TOKEN not in captured.out + captured.err
     assert "--phase must be one of baseline, shifted" in captured.err
@@ -690,7 +814,8 @@ def test_a_bad_phase_value_is_refused_without_echoing_it(reference, capsys):
 
 def test_a_missing_required_option_is_named(capsys):
     with pytest.raises(SystemExit):
-        demo_drift.main(["--worker-url", CANDIDATE_URL], post=FakeWorker())
+        worker = FakeWorker()
+        demo_drift.main(["--worker-url", CANDIDATE_URL], post=worker, fetch=worker.fetch)
     assert "the following arguments are required: --token-env" in capsys.readouterr().err
 
 
@@ -746,7 +871,63 @@ def test_a_refused_completion_leaves_the_run_open(reference, capsys):
     assert "left open" in capsys.readouterr().err
 
 
-# default_post against a local server (127.0.0.1 only)
+# The served feature version
+
+
+def test_the_model_status_is_read_once_before_any_post(reference):
+    code, worker = run_demo(reference, runs=1)
+    assert code == 0
+    (fetch,) = worker.fetches
+    assert fetch["url"] == CANDIDATE_URL + "/v1/live/attribution/model"
+    assert fetch["timeout"] == demo_drift.REQUEST_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        model_status(feature_version=None),  # a worker from before step-features-v3
+        {key: value for key, value in model_status().items() if key != "feature_version"},
+        model_status(state="not_configured", not_promoted=None),  # no pair: still v2 rows
+    ],
+)
+def test_a_worker_computing_v2_rows_receives_the_runs(reference, status):
+    code, worker = run_demo(reference, runs=1, worker=FakeWorker(status=(200, json.dumps(status))))
+    assert code == 0
+    assert len(worker.registrations()) == 1
+
+
+@pytest.mark.parametrize("version", ["step-features-v3", "step-features-v5"])
+def test_a_worker_computing_other_rows_is_refused_before_any_post(reference, capsys, version):
+    status = (200, json.dumps(model_status(feature_version=version)))
+    code, worker = run_demo(reference, runs=1, worker=FakeWorker(status=status))
+    assert code == demo_drift.EXIT_FAILED
+    assert worker.calls == []
+    err = capsys.readouterr().err
+    assert f"the worker computes {version} rows" in err
+    assert "not the reference's step-features-v2; nothing was posted" in err
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        ((401, "{}"), "GET /v1/live/attribution/model returned HTTP 401: the worker rejected"),
+        ((403, "{}"), "returned HTTP 403"),
+        ((302, ""), "redirects are refused"),
+        ((200, json.dumps({"state": "ready"})), "an unexpected response body"),
+        ((200, "not json"), "an unexpected response body"),
+        (OSError(f"reset while sending Bearer {TOKEN}"), "failed: OSError"),
+    ],
+)
+def test_an_unreadable_model_status_is_refused_before_any_post(reference, capsys, status, message):
+    code, worker = run_demo(reference, runs=1, worker=FakeWorker(status=status))
+    assert code == demo_drift.EXIT_FAILED
+    assert worker.calls == []
+    captured = capsys.readouterr()
+    assert message in captured.err
+    assert TOKEN not in captured.out + captured.err
+
+
+# default_post and default_fetch against a local server (127.0.0.1 only)
 
 
 class LocalHandler(http.server.BaseHTTPRequestHandler):
@@ -766,6 +947,13 @@ class LocalHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        LocalHandler.hits.append(self.path)
+        self.send_response(302)
+        self.send_header("Location", "/elsewhere")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -791,6 +979,14 @@ def test_default_post_refuses_a_redirect(local_server):
     )
     assert status == 302
     assert LocalHandler.hits == ["/redirect"]  # /elsewhere never received the token
+
+
+def test_default_fetch_refuses_a_redirect(local_server):
+    status, _ = demo_drift.default_fetch(
+        local_server + "/v1/live/attribution/model", {"Authorization": f"Bearer {TOKEN}"}, 5
+    )
+    assert status == 302
+    assert LocalHandler.hits == ["/v1/live/attribution/model"]
 
 
 def test_default_post_reads_at_most_the_response_bound(local_server):
@@ -819,4 +1015,4 @@ def test_the_plan_is_deterministic(reference):
     loaded = demo_drift.load_reference(reference)
     for phase in ("baseline", "shifted"):
         first = demo_drift.build_plan(loaded, phase, 2)
-        assert first.runs == demo_drift.build_plan(loaded, phase, 2).runs
+        assert first == demo_drift.build_plan(loaded, phase, 2)
