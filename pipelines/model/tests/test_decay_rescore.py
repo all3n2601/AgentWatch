@@ -17,9 +17,12 @@ require_lightgbm()
 import pyarrow as pa
 import pyarrow.parquet as pq
 from agentwatch_attribution.inputs import MODEL_INPUTS_V5
+from agentwatch_attribution.rules import load_rules
+from agentwatch_attribution.served_model import load_served_model
 from agentwatch_data.files import file_sha256
 from agentwatch_data.splits import text_sha256
 from agentwatch_model import decay_rescore
+from agentwatch_model.candidates import load_training_config
 from agentwatch_model.contract import load_contract
 from agentwatch_model.decay_rescore import (
     BREACH,
@@ -30,14 +33,17 @@ from agentwatch_model.decay_rescore import (
     decay_verdict,
     load_thresholds,
     partition_evidence,
+    rescore,
     select_new_evidence,
 )
+from agentwatch_model.train_candidates import attempt
 from pair_fixtures import synthetic_label, synthetic_rows, write_synthetic_pair
+from training_fixtures import dataset
 
 CONTRACT = Path(__file__).resolve().parents[1] / "evaluation-contract-v10.toml"
 RELEASED_ON = date(2026, 12, 6)
 REGISTERED = 0.9189
-THRESHOLDS = DecayThresholds("decay-v1+test", 0.05, 1000, 3)
+THRESHOLDS = DecayThresholds("decay-v1+test", 0.05, 1000, 3, 1e-9)
 TRAINING_RELEASE = "steps-v1.7+000000000001"
 EVIDENCE_RELEASE = "steps-v1.7+000000000002"
 BUILT_AT = "2026-12-06T22:29:16.281495+00:00"
@@ -62,7 +68,18 @@ def test_declared_thresholds_are_the_teammate_values():
         thresholds.max_macro_f1_drop,
         thresholds.min_labelled_steps,
         thresholds.min_experiments,
-    ) == (0.05, 1000, 3)
+        thresholds.drop_tolerance,
+        thresholds.per_class_minimum,
+        thresholds.population,
+    ) == (0.05, 1000, 3, 1e-9, "contract", "all_new_experiments")
+
+
+def test_an_undeclared_population_is_refused(tmp_path):
+    text = decay_rescore.DEFAULT_THRESHOLDS.read_text(encoding="utf-8")
+    changed = tmp_path / "decay.toml"
+    changed.write_text(text.replace('"all_new_experiments"', '"unseen_only"'), encoding="utf-8")
+    with pytest.raises(DecayError, match="population"):
+        load_thresholds(changed)
 
 
 def test_a_drop_over_the_limit_breaches():
@@ -95,6 +112,25 @@ def test_too_few_experiments_is_no_new_evidence():
     assert decay_verdict(REGISTERED, 0.2, 50_000, 2, THRESHOLDS).status == NO_NEW_EVIDENCE
 
 
+def test_exactly_the_minimum_steps_and_experiments_are_judged():
+    assert decay_verdict(REGISTERED, 0.9, 1000, 3, THRESHOLDS).status == OK
+    assert decay_verdict(REGISTERED, 0.5, 1000, 3, THRESHOLDS).status == BREACH
+
+
+def test_a_class_below_the_contract_minimum_is_no_new_evidence():
+    # The macro F1 is defined, but one class has 2 labelled steps.
+    verdict = decay_verdict(
+        REGISTERED, 0.5, 5000, 4, THRESHOLDS, classes_below_minimum=["retrieval"]
+    )
+    assert (verdict.status, verdict.macro_f1_drop) == (NO_NEW_EVIDENCE, None)
+    assert "retrieval" in verdict.text
+
+
+def test_the_verdict_text_counts_steps_from_trained_or_validated_task_groups():
+    verdict = decay_verdict(REGISTERED, 0.9, 1200, 3, THRESHOLDS, seen_task_group_steps=300)
+    assert "300 of them from task groups the pair trained or validated on" in verdict.text
+
+
 def test_an_undefined_macro_f1_is_no_new_evidence_not_zero():
     verdict = decay_verdict(REGISTERED, None, 5000, 4, THRESHOLDS)
     assert (verdict.status, verdict.macro_f1_drop) == (NO_NEW_EVIDENCE, None)
@@ -105,8 +141,17 @@ def test_an_undefined_macro_f1_is_no_new_evidence_not_zero():
     ("rescored", "steps", "experiments"),
     [(0.86, 5000, 4), (0.9, 5000, 4), (0.2, 10, 1), (None, 5000, 4)],
 )
-def test_the_verdict_text_names_the_method_and_never_live(rescored, steps, experiments):
-    text = decay_verdict(REGISTERED, rescored, steps, experiments, THRESHOLDS).text
+@pytest.mark.parametrize("below", [(), ("retrieval",)])
+def test_the_verdict_text_names_the_method_and_never_live(rescored, steps, experiments, below):
+    text = decay_verdict(
+        REGISTERED,
+        rescored,
+        steps,
+        experiments,
+        THRESHOLDS,
+        classes_below_minimum=below,
+        seen_task_group_steps=7,
+    ).text
     assert "re-score on recorded evidence" in text
     assert "live" not in text.lower()
 
@@ -142,9 +187,10 @@ def test_the_date_is_taken_in_utc():
     assert select_new_evidence([step("east", local)], set(), RELEASED_ON) == []
 
 
-def test_null_experiment_and_recorded_at_rows_are_excluded_and_counted():
+def test_missing_experiment_and_null_recorded_at_rows_are_excluded_and_counted():
     rows = [
         step(None, at(9)),
+        step("", at(9)),
         step("new", None),
         step("new", at(9)),
         step("other", at(9)),
@@ -152,9 +198,10 @@ def test_null_experiment_and_recorded_at_rows_are_excluded_and_counted():
         step("old", at(2)),
     ]
     selection = partition_evidence(rows, {"seen"}, RELEASED_ON)
-    assert selection.selected == [rows[3]]
+    assert selection.selected == [rows[4]]
     assert selection.excluded == {
-        "null_experiment": 1,
+        # Null and empty both: split_assignment treats an empty experiment as none.
+        "missing_experiment": 2,
         "null_recorded_at": 1,
         "training_experiment": 1,
         # The rest of an experiment with an undated step: its earliest time is unknown.
@@ -162,13 +209,57 @@ def test_null_experiment_and_recorded_at_rows_are_excluded_and_counted():
         "recorded_on_or_before_release": 1,
     }
     # Nothing is filled in on the excluded rows.
-    assert rows[0]["experiment"] is None and rows[1]["recorded_at"] is None
+    assert rows[0]["experiment"] is None and rows[2]["recorded_at"] is None
 
 
 def test_a_time_without_a_timezone_is_refused_not_guessed():
     with pytest.raises(DecayError, match="timezone-aware"):
         naive = at(9).replace(tzinfo=None)
         select_new_evidence([step("new", naive)], set(), RELEASED_ON)
+
+
+# Scoring reuse: the re-score reproduces the report train-candidates writes.
+
+
+def test_rescoring_a_pair_on_its_own_test_rows_reproduces_its_report_macro_f1(tmp_path):
+    contract, rules = load_contract(), load_rules()
+    splits = {
+        name: [row | {"experiment": f"{name}-experiment"} for row in dataset(count, name)]
+        for name, count in (("train", 30), ("validation", 8), ("test", 8))
+    }
+    candidates = tmp_path / "candidates"
+    report = attempt(
+        contract,
+        rules,
+        load_training_config(),
+        splits,
+        "test",
+        candidates,
+        evaluation=True,
+        resamples=0,
+        seed=0,
+    )
+    preprocessing = json.loads((candidates / "preprocessing.json").read_text(encoding="utf-8"))
+    calibrated = tmp_path / "calibration"
+    calibrated.mkdir()
+    calibration = {
+        "version": "calibration-v1+synthetic",
+        "status": "evaluated",
+        "fitted": True,
+        "training_version": preprocessing["training_version"],
+        "probability_columns": preprocessing["probability_columns"],
+        "temperature": 1.0,
+        "abstention_threshold": 0.5,
+        "blocks_promotion": True,
+        "model_files": preprocessing["model_files"],
+    }
+    (calibrated / "calibration.json").write_text(json.dumps(calibration), encoding="utf-8")
+    model = load_served_model(candidates, calibrated)
+    rescored = rescore(model, rules, contract, splits["test"], frozenset(), resamples=0, seed=0)
+    registered = report["comparison"]["macro_f1_all_classes"]["model"]
+    assert registered is not None
+    assert rescored["macro_f1"] == pytest.approx(registered, abs=1e-12)
+    assert rescored["labelled_steps"] == report["comparison"]["rows"]
 
 
 # The CLI on a synthetic pair and synthetic releases.
@@ -202,6 +293,7 @@ def evidence_rows(experiments: dict[str, datetime], per_experiment: int, *, wron
                     "label_excess_fraction": 0.0 if label == "none" else 0.5,
                     "dataset_version": "steps-v1.7+synthetic",
                     "label_version": "labels-v2+synthetic",
+                    "source": "measured",
                 }
             )
     return rows
@@ -255,7 +347,11 @@ def setup(tmp_path):
     write_release(datasets, TRAINING_RELEASE, training, frozen_schema)
     write_build_report(datasets, TRAINING_RELEASE, BUILT_AT, "20261206T222916281495Z-00000001")
 
-    def register(macro_f1: float) -> None:
+    model_files = {
+        key: file_sha256(candidates / f"{key}.txt") for key in ("classifier", "regressor")
+    }
+
+    def register(macro_f1: float, **changes: object) -> None:
         report = {
             "status": "evaluated",
             "scored_split": "test",
@@ -266,7 +362,8 @@ def setup(tmp_path):
             "gates": {
                 "unseen_tasks": {"train_task_groups": ["group-0"], "validation_task_groups": []}
             },
-        }
+            "model_files": model_files,
+        } | changes
         (candidates / "report.json").write_text(json.dumps(report), encoding="utf-8")
 
     def run(evidence: list[dict] | None, output: Path, *extra: str) -> int:
@@ -326,10 +423,18 @@ def test_cli_writes_an_ok_decay_verdict_v1(setup, tmp_path):
     assert verdict["rescored"]["experiments"] == 3
     assert 0 <= verdict["rescored"]["macro_f1"] <= 1
     assert verdict["macro_f1_drop"] == -verdict["rescored"]["macro_f1"]
-    assert verdict["rescored"]["task_groups"] == {
+    groups = verdict["rescored"]["task_groups"]
+    assert groups == {
         "trained_or_validated": ["group-0"],
         "unseen": ["group-1", "group-2", "group-3"],
+        "trained_or_validated_steps": 300,
     }
+    assert "300 of them from task groups the pair trained or validated on" in verdict["verdict"]
+    unseen = verdict["rescored"]["unseen_task_groups"]
+    assert (unseen["labelled_steps"], unseen["experiments"], unseen["judged"]) == (900, 3, False)
+    assert 0 <= unseen["macro_f1"] <= 1
+    assert verdict["rescored"]["interval_of"] == "defined_classes"
+    assert verdict["thresholds"]["population"] == "all_new_experiments"
 
 
 def test_cli_reports_a_breach_and_exits_one(setup, tmp_path):
@@ -364,16 +469,150 @@ def test_cli_refuses_a_pair_whose_release_has_no_build_report(setup, tmp_path, c
     assert not (tmp_path / "out").exists()
 
 
-def test_cli_refuses_a_registration_that_disagrees_with_the_report(setup, tmp_path, capsys):
+def write_registration(path: Path, candidates: Path, **changes: object) -> Path:
+    """A registration record naming the synthetic pair, as register-model writes one."""
+    model = {
+        "macro_f1": REGISTERED,
+        "dataset_version": TRAINING_RELEASE,
+        "split_sha256": "0" * 64,
+        "training_version": "training-v1+synthetic",
+        "calibration_version": "calibration-v1+synthetic",
+        "classifier_sha256": file_sha256(candidates / "classifier.txt"),
+        "identity_sha256": "1" * 64,
+    } | changes
+    path.write_text(json.dumps({"model": model, "version": 1}), encoding="utf-8")
+    return path
+
+
+def test_cli_accepts_a_registration_that_names_the_pair(setup, tmp_path):
+    register, run, candidates = setup
+    register(REGISTERED)
+    registration = write_registration(tmp_path / "registration.json", candidates)
+    assert run(None, tmp_path / "out", "--registration", str(registration)) == 0
+    recorded = read_verdict(tmp_path / "out")["registered"]["registration"]
+    assert recorded["identity_sha256"] == "1" * 64
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"macro_f1": 0.5},
+        {"split_sha256": "2" * 64},
+        {"training_version": "training-v3+other"},
+        {"calibration_version": "calibration-v1+other"},
+        {"classifier_sha256": "3" * 64},
+        {"classifier_sha256": None},
+    ],
+)
+def test_cli_refuses_a_registration_that_disagrees_with_the_pair(setup, tmp_path, capsys, changes):
+    register, run, candidates = setup
+    register(REGISTERED)
+    registration = write_registration(tmp_path / "registration.json", candidates, **changes)
+    assert run(None, tmp_path / "out", "--registration", str(registration)) == 2
+    assert "registration" in capsys.readouterr().err.lower()
+    assert not (tmp_path / "out").exists()
+
+
+def test_cli_refuses_a_report_whose_model_hashes_are_not_the_loaded_files(setup, tmp_path, capsys):
+    register, run, _ = setup
+    register(REGISTERED, model_files={"classifier": "4" * 64, "regressor": "5" * 64})
+    assert run(None, tmp_path / "out") == 2
+    assert "records model files" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("gates", [[], {"unseen_tasks": []}, {"unseen_tasks": {}}])
+def test_cli_refuses_malformed_gates_with_exit_two(setup, tmp_path, capsys, gates):
+    register, run, _ = setup
+    register(REGISTERED, gates=gates)
+    assert run(None, tmp_path / "out") == 2
+    assert "task groups" in capsys.readouterr().err
+
+
+def test_an_unexpected_failure_exits_two_never_the_breach_code(
+    setup, tmp_path, monkeypatch, capsys
+):
     register, run, _ = setup
     register(REGISTERED)
-    registration = tmp_path / "registration.json"
-    registration.write_text(
-        json.dumps({"model": {"macro_f1": 0.5, "dataset_version": TRAINING_RELEASE}}),
-        encoding="utf-8",
-    )
-    assert run(None, tmp_path / "out", "--registration", str(registration)) == 2
-    assert "registration" in capsys.readouterr().err
+
+    def fail(*args: object, **kwargs: object) -> dict:
+        raise KeyError("unforeseen")
+
+    monkeypatch.setattr(decay_rescore, "run", fail)
+    assert run(None, tmp_path / "out") == 2
+    assert "not a breach" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_fewer_than_one_resample_is_refused(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    with pytest.raises(SystemExit) as raised:
+        run(None, tmp_path / "out", "--resamples", "0")
+    assert raised.value.code == 2
+
+
+def test_cli_counts_a_training_experiment_recorded_after_the_release(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    # seen-1 is in the training release; its later replays are still not new evidence.
+    later = evidence_rows({"seen-1": at(9)}, 25)
+    for row in later:
+        row["run_id"] = "run-seen-1-later"
+    assert run(evidence_rows(NEW_EXPERIMENTS, 10) + later, tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    assert verdict["selection"]["excluded"]["training_experiment"] == 25
+    assert "seen-1" not in verdict["selection"]["experiments"]
+
+
+def test_cli_scores_only_test_sources_and_the_pairs_feature_version(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    rows = evidence_rows(NEW_EXPERIMENTS, 10)
+    for row in rows[:4]:
+        row["source"] = "simulated"
+    for row in rows[4:7]:
+        row["feature_version"] = "step-features-v3"
+    assert run(rows, tmp_path / "out") == 0
+    selection = read_verdict(tmp_path / "out")["selection"]
+    assert (selection["selected_rows"], selection["test_sources"]) == (30, ["measured"])
+    assert (selection["other_source"], selection["other_feature_version"]) == (4, 3)
+    assert sum(selection["experiments"].values()) == 23
+
+
+def without_retrieval(rows: list[dict], keep: int) -> list[dict]:
+    """The rows with all but the first `keep` retrieval steps left out."""
+    kept, retrieval = [], 0
+    for row in rows:
+        if row["label_resource"] == "retrieval":
+            retrieval += 1
+            if retrieval > keep:
+                continue
+        kept.append(row)
+    return kept
+
+
+def test_cli_an_undefined_macro_f1_is_no_new_evidence(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 500), 0), tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    assert verdict["rescored"]["labelled_steps"] >= 1000
+    assert (verdict["status"], verdict["rescored"]["macro_f1"]) == (NO_NEW_EVIDENCE, None)
+    assert "undefined" in verdict["verdict"]
+
+
+def test_cli_a_class_with_two_steps_is_no_new_evidence(setup, tmp_path):
+    register, run, _ = setup
+    register(REGISTERED)
+    assert run(without_retrieval(evidence_rows(NEW_EXPERIMENTS, 500), 2), tmp_path / "out") == 0
+    verdict = read_verdict(tmp_path / "out")
+    rescored = verdict["rescored"]
+    assert rescored["labelled_steps"] >= 1000
+    assert rescored["class_scores"]["retrieval"]["support"] == 2
+    assert rescored["macro_f1"] is not None
+    assert rescored["classes_below_minimum"] == ["retrieval"]
+    assert (verdict["status"], verdict["macro_f1_drop"]) == (NO_NEW_EVIDENCE, None)
+    assert "retrieval" in verdict["verdict"]
 
 
 def test_cli_never_overwrites_an_existing_verdict(setup, tmp_path, capsys):

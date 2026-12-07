@@ -8,7 +8,7 @@ Live runs carry no labels, so the pair's F1 on live traffic cannot be measured. 
 re-score on recorded evidence instead: the pair (an M03 candidates folder and its final M04
 calibration folder, as the registry ships them) is scored on labelled replay steps it never saw,
 and the re-scored four-class macro F1 is compared with the test macro F1 the pair registered.
-Thresholds are declared in decay-v1.toml before any real run.
+The rules are declared in decay-v1.toml before any real run.
 
 What counts as new evidence (`select_new_evidence`):
 
@@ -22,9 +22,15 @@ What counts as new evidence (`select_new_evidence`):
   seen; this is the conservative reading.
 - An experiment qualifies only when it is not a training experiment and its earliest
   `recorded_at` UTC date is strictly after `released_on`; same-day evidence is left out.
-- A row with a null `experiment` or `recorded_at` is never selected and never given a value; it
-  is counted as excluded. An experiment with any undated row has no known earliest time, so
-  none of its rows are selected either.
+- A row with a missing `experiment` (null or empty, as split_assignment treats it) or a null
+  `recorded_at` is never selected and never given a value; it is counted as excluded. An
+  experiment with any undated row has no known earliest time, so none of its rows are selected.
+- Of the selected rows, only those of a source the pair's contract allows in a test split
+  (`test_sources`) and of the pair's own feature version are scored; the others are counted.
+
+The pair's records are cross-checked before scoring: the classifier and regressor hashes its
+report records must be the loaded files', and a registration record, when given, must name the
+same macro F1, release, split, training and calibration versions and classifier.
 
 Scoring reuses the existing code rather than reimplementing it. The pair is loaded through the
 serving contract's checked loader (`agentwatch_attribution.served_model`): the held-out scorer's
@@ -33,19 +39,27 @@ eval-contract-v3 and needs prediction records the registry does not ship. Each s
 the classifier's top class, with no abstention, as in the registered test macro F1; abstentions
 are counted beside it. The four-class metrics are `comparison.classification`, the function the
 registered report was built with, under the pair's own contract; rules-v1 is scored on the same
-rows with `held_out_scorers.rule_scores`. Only steps of the pair's own feature version are
-scored, and the labelled steps counted against the threshold are the single-class steps that
-macro F1 covers. A macro F1 that is undefined (a class has no labelled step) is not a measured
-zero: it leaves the status `no_new_evidence`.
+rows with `held_out_scorers.rule_scores`. The labelled steps counted against the threshold are
+the single-class steps macro F1 covers.
+
+The verdict (decay-v1) is judged on all qualifying new experiments (`population`). It is
+no_new_evidence when there are too few labelled steps or experiments, when the macro F1 is
+undefined (a class has no labelled step; never read as a measured zero), or when a class has
+fewer steps than the pair's contract requires of a test split (`per_class_minimum`). Beside it,
+the macro F1 on task groups (`split_assignment.group_of`) the pair never trained or validated on
+is reported, not judged, and the verdict says how many steps came from groups it did.
 
 The result is `<output>/decay-verdict.json` (`decay-verdict-v1`); an existing one is never
 overwritten. A difference it reports is observed on newer evidence, not a measured cause. Exit
-status: 0 for ok or no_new_evidence, 1 for breach, 2 for an input that cannot be re-scored.
+status: 0 for ok or no_new_evidence, 1 for breach only, 2 for anything that could not be
+re-scored, including an unexpected failure.
 """
 
 import argparse
 import json
+import logging
 import math
+import re
 import sys
 import tomllib
 from collections import Counter
@@ -66,10 +80,12 @@ from agentwatch_attribution.served_model import (
 from agentwatch_data.build import BUILDS_DIR, RELEASE_NAME, published_releases
 from agentwatch_data.extract import canonical_sha256
 from agentwatch_data.files import file_sha256, json_text, write_atomic
+from agentwatch_data.split_assignment import group_of
 from agentwatch_data.splits import SplitError, load_release, require_passing_verdict
+from agentwatch_data.splits import load_contract as load_split_contract
 
 from agentwatch_model.candidates import HASH_DIGITS
-from agentwatch_model.compare_models import PairError, trained_groups
+from agentwatch_model.compare_models import PairError, recorded_hash, trained_groups
 from agentwatch_model.comparison import classification
 from agentwatch_model.contract import Contract, ContractError, load_contract
 from agentwatch_model.held_out_scorers import rule_scores
@@ -84,6 +100,7 @@ from agentwatch_model.rule_baseline import (
     validate_rows,
 )
 
+LOGGER = logging.getLogger(__name__)
 PACKAGE = Path(__file__).parent
 DEFAULT_THRESHOLDS = PACKAGE / "decay-v1.toml"
 DEFAULT_OUTPUT = Path(".data/decay-rescore")
@@ -94,17 +111,18 @@ VERDICT_FILE = "decay-verdict.json"
 CANDIDATES_REPORT = "report.json"
 REGISTERED_SOURCE = "candidates/report.json comparison.macro_f1_all_classes.model"
 OK, BREACH, NO_NEW_EVIDENCE = "ok", "breach", "no_new_evidence"
-# A drop exactly at the limit is not a breach; the tolerance absorbs binary rounding, so that
-# 0.9189 against 0.8689 (a drop that computes as 0.05000000000000004) is judged at the limit.
-DROP_TOLERANCE = 1e-9
+# The only rule values decay-v1 declares for these two settings.
+PER_CLASS_MINIMUM = "contract"
+POPULATION = "all_new_experiments"
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Exclusion reasons, in the order a row is tested: each excluded row is counted once.
-NULL_EXPERIMENT = "null_experiment"
+MISSING_EXPERIMENT = "missing_experiment"
 NULL_RECORDED_AT = "null_recorded_at"
 TRAINING_EXPERIMENT = "training_experiment"
 UNDATED_EXPERIMENT = "undated_experiment"
 RECORDED_BY_RELEASE = "recorded_on_or_before_release"
 EXCLUSIONS = (
-    NULL_EXPERIMENT,
+    MISSING_EXPERIMENT,
     NULL_RECORDED_AT,
     TRAINING_EXPERIMENT,
     UNDATED_EXPERIMENT,
@@ -113,8 +131,10 @@ EXCLUSIONS = (
 SELECTION_DEFINITION = (
     "Rows of experiments that appear nowhere in the pair's training release and whose earliest "
     "recorded_at UTC date is strictly after the release's released_on (the UTC date of its "
-    "earliest build report's built_at). Rows with a null experiment or recorded_at, and every "
-    "row of an experiment with an undated row, are excluded, never given a value."
+    "earliest build report's built_at). Rows with a missing experiment or a null recorded_at, "
+    "and every row of an experiment with an undated row, are excluded, never given a value. Of "
+    "those selected, rows of a source outside the contract's test_sources or of another feature "
+    "version than the pair's are not scored."
 )
 LABEL_DEFINITION = (
     "The classifier's top class on every step, with no abstention, as in the registered test "
@@ -132,6 +152,9 @@ class DecayThresholds:
     max_macro_f1_drop: float
     min_labelled_steps: int
     min_experiments: int
+    drop_tolerance: float
+    per_class_minimum: str = PER_CLASS_MINIMUM
+    population: str = POPULATION
 
 
 @dataclass(frozen=True)
@@ -150,13 +173,15 @@ class EvidenceSelection:
 
 @dataclass(frozen=True)
 class PairRecord:
-    """What the pair's own records say: its registered score, release, split and contract."""
+    """What the pair's own records say: its registered score, release, split, contract and the
+    model file hashes its report recorded."""
 
     registered_macro_f1: float
     training_release: str
     split: dict
     contract: dict
     trained_task_groups: frozenset[str]
+    model_files: dict[str, str]
     registration: dict | None
 
 
@@ -174,21 +199,36 @@ def positive_int(table: dict, key: str) -> int:
     return value
 
 
+def fraction(table: dict, key: str) -> float:
+    value = table.get(key)
+    if not is_number(value) or not 0 <= value <= 1:
+        raise DecayError(f"{key} must be a number in [0, 1], got {value!r}")
+    return float(value)
+
+
+def declared(table: dict, key: str, accepted: str) -> str:
+    value = table.get(key)
+    if value != accepted:
+        raise DecayError(f"{key} must be {accepted!r}, got {value!r}")
+    return value
+
+
 def load_thresholds(path: Path = DEFAULT_THRESHOLDS) -> DecayThresholds:
     parsed = tomllib.loads(path.read_text(encoding="utf-8"))
     if parsed.get("version") != VERSION:
         raise DecayError(f"{path.name}: version must be {VERSION!r}")
-    table = parsed.get("thresholds")
-    if not isinstance(table, dict):
-        raise DecayError(f"{path.name} has no [thresholds] table")
-    drop = table.get("max_macro_f1_drop")
-    if not is_number(drop) or not 0 <= drop <= 1:
-        raise DecayError(f"max_macro_f1_drop must be a number in [0, 1], got {drop!r}")
+    tables = [parsed.get(name) for name in ("thresholds", "evidence")]
+    if not all(isinstance(table, dict) for table in tables):
+        raise DecayError(f"{path.name} needs a [thresholds] and an [evidence] table")
+    thresholds, evidence = tables
     return DecayThresholds(
         version=f"{VERSION}+{canonical_sha256(parsed)[:HASH_DIGITS]}",
-        max_macro_f1_drop=float(drop),
-        min_labelled_steps=positive_int(table, "min_labelled_steps"),
-        min_experiments=positive_int(table, "min_experiments"),
+        max_macro_f1_drop=fraction(thresholds, "max_macro_f1_drop"),
+        min_labelled_steps=positive_int(thresholds, "min_labelled_steps"),
+        min_experiments=positive_int(thresholds, "min_experiments"),
+        drop_tolerance=fraction(thresholds, "drop_tolerance"),
+        per_class_minimum=declared(thresholds, "per_class_minimum", PER_CLASS_MINIMUM),
+        population=declared(evidence, "population", POPULATION),
     )
 
 
@@ -199,9 +239,17 @@ def utc_date(value: object, where: str) -> date:
     return value.astimezone(UTC).date()
 
 
+def experiment_of(row: Mapping) -> str | None:
+    """The row's experiment, or None when it has none (null or empty, as split_assignment)."""
+    experiment = row.get("experiment")
+    if experiment is not None and not isinstance(experiment, str):
+        raise DecayError(f"experiment must be a string or null, got {experiment!r}")
+    return experiment or None
+
+
 def release_experiments(rows: Sequence[Mapping]) -> frozenset[str]:
     """Every experiment named anywhere in a release; rows without one name none."""
-    return frozenset(row["experiment"] for row in rows if row.get("experiment") is not None)
+    return frozenset(name for name in map(experiment_of, rows) if name is not None)
 
 
 def partition_evidence(
@@ -211,11 +259,9 @@ def partition_evidence(
     earliest: dict[str, date] = {}
     undated: set[str] = set()
     for row in rows:
-        experiment, recorded = row.get("experiment"), row.get("recorded_at")
+        experiment, recorded = experiment_of(row), row.get("recorded_at")
         if experiment is None or experiment in training_experiments:
             continue
-        if not isinstance(experiment, str):
-            raise DecayError(f"experiment must be a string or null, got {experiment!r}")
         if recorded is None:
             undated.add(experiment)
             continue
@@ -224,9 +270,9 @@ def partition_evidence(
     selected: list[Mapping] = []
     excluded = dict.fromkeys(EXCLUSIONS, 0)
     for row in rows:
-        experiment = row.get("experiment")
+        experiment = experiment_of(row)
         if experiment is None:
-            reason = NULL_EXPERIMENT
+            reason = MISSING_EXPERIMENT
         elif row.get("recorded_at") is None:
             reason = NULL_RECORDED_AT
         elif experiment in training_experiments:
@@ -255,10 +301,23 @@ def decay_verdict(
     labelled_steps: int,
     experiments: int,
     thresholds: DecayThresholds,
+    *,
+    classes_below_minimum: Sequence[str] = (),
+    seen_task_group_steps: int | None = None,
 ) -> DecayVerdict:
-    """ok, breach or no_new_evidence, with a sentence saying why."""
+    """ok, breach or no_new_evidence, with a sentence saying why.
+
+    `classes_below_minimum` are the classes with fewer labelled steps than the contract's
+    per-class minimum; `seen_task_group_steps`, when known, how many labelled steps came from
+    task groups the pair trained or validated on.
+    """
     registered = f"the registered test macro F1 {registered_macro_f1:.4f}"
     evidence = f"{labelled_steps:,} labelled steps from {experiments} new experiments"
+    if seen_task_group_steps is not None:
+        evidence += (
+            f" ({seen_task_group_steps:,} of them from task groups the pair trained or "
+            "validated on)"
+        )
     if labelled_steps < thresholds.min_labelled_steps or experiments < thresholds.min_experiments:
         return DecayVerdict(
             NO_NEW_EVIDENCE,
@@ -275,15 +334,25 @@ def decay_verdict(
             f"{registered}.",
             None,
         )
+    if classes_below_minimum:
+        return DecayVerdict(
+            NO_NEW_EVIDENCE,
+            f"{NO_NEW_EVIDENCE}: the {METHOD} has {evidence}, but "
+            f"{', '.join(classes_below_minimum)} have fewer labelled steps than the contract "
+            f"requires of a test split, so its macro F1 {rescored_macro_f1:.4f} is not judged "
+            f"against {registered}.",
+            None,
+        )
     drop = registered_macro_f1 - rescored_macro_f1
-    status = BREACH if drop > thresholds.max_macro_f1_drop + DROP_TOLERANCE else OK
+    limit = thresholds.max_macro_f1_drop
+    status = BREACH if drop > limit + thresholds.drop_tolerance else OK
     judgement = "more than" if status == BREACH else "within"
     return DecayVerdict(
         status,
         f"{status}: the {METHOD} gives macro F1 {rescored_macro_f1:.4f} on {evidence}, "
         f"{rescored_macro_f1 - registered_macro_f1:+.4f} against {registered}; that is "
-        f"{judgement} the declared drop limit of {thresholds.max_macro_f1_drop}. The difference "
-        "is observed on newer evidence, not a measured cause.",
+        f"{judgement} the declared drop limit of {limit}. The difference is observed on newer "
+        "evidence, not a measured cause.",
         drop,
     )
 
@@ -307,9 +376,72 @@ def field(document: dict, *keys: str, where: str) -> object:
     return value
 
 
+def text(document: dict, *keys: str, where: str) -> str:
+    value = field(document, *keys, where=where)
+    if not isinstance(value, str) or not value:
+        raise DecayError(f"{where} {'.'.join(keys)} must be a non-empty string, got {value!r}")
+    return value
+
+
+def sha256_text(document: dict, *keys: str, where: str) -> str:
+    value = text(document, *keys, where=where)
+    if not SHA256_HEX.fullmatch(value):
+        raise DecayError(f"{where} {'.'.join(keys)} must be 64 lowercase hex digits")
+    return value
+
+
+def report_groups(report: dict, where: str) -> frozenset[str]:
+    """The task groups the pair trained or validated on, as its report's gate recorded them."""
+    try:
+        groups = trained_groups(report)
+    except (PairError, AttributeError, TypeError) as error:
+        # AttributeError/TypeError: a `gates` or `unseen_tasks` that is not an object.
+        raise DecayError(f"{where} records no training and validation task groups") from error
+    if not all(isinstance(group, str) and group for group in groups):
+        raise DecayError(f"{where} task groups must be non-empty strings")
+    return frozenset(groups)
+
+
+def report_model_files(report: dict, where: str) -> dict[str, str]:
+    files = {}
+    for key in ("classifier", "regressor"):
+        try:
+            files[key] = recorded_hash(report, key, where)
+        except (PairError, AttributeError) as error:
+            raise DecayError(f"{where} records no {key} SHA-256") from error
+    return files
+
+
+def read_registration(path: Path, macro: float, release: str, split_sha256: str) -> dict:
+    """The registration record's identity, refused unless it agrees with the pair's report."""
+    where = str(path)
+    record = read_object(path, "registration record")
+    model = field(record, "model", where=where)
+    if not isinstance(model, dict):
+        raise DecayError(f"{where} model must be an object")
+    recorded = {
+        "macro_f1": field(model, "macro_f1", where=where),
+        "dataset_version": field(model, "dataset_version", where=where),
+        "split_sha256": field(model, "split_sha256", where=where),
+    }
+    expected = {"macro_f1": macro, "dataset_version": release, "split_sha256": split_sha256}
+    if recorded != expected:
+        raise DecayError(f"{where} records {recorded}, but the pair's report records {expected}")
+    return {
+        "file_sha256": file_sha256(path),
+        "identity_sha256": model.get("identity_sha256"),
+        "training_version": text(model, "training_version", where=where),
+        "calibration_version": text(model, "calibration_version", where=where),
+        "classifier_sha256": sha256_text(model, "classifier_sha256", where=where),
+        "split_sha256": split_sha256,
+        "version": record.get("version"),
+        "registry": record.get("registry"),
+    }
+
+
 def read_pair_record(candidates_dir: Path, registration_path: Path | None) -> PairRecord:
-    """The registered test macro F1 and training release, from the pair's own report; a
-    registration record, when given, must agree with it."""
+    """The registered test macro F1, training release and model hashes, from the pair's own
+    report; a registration record, when given, must agree with it."""
     where = str(candidates_dir / CANDIDATES_REPORT)
     report = read_object(candidates_dir / CANDIDATES_REPORT, "candidates report")
     if report.get("status") != "evaluated" or report.get("scored_split") != "test":
@@ -321,38 +453,49 @@ def read_pair_record(candidates_dir: Path, registration_path: Path | None) -> Pa
     # The name becomes a folder under --datasets, so only a release name is accepted.
     if not isinstance(release, str) or not RELEASE_NAME.fullmatch(release):
         raise DecayError(f"{where} names no training release (dataset_version), got {release!r}")
-    try:
-        groups = frozenset(trained_groups(report))
-    except PairError as error:
-        raise DecayError(f"{where}: {error}") from error
+    split, contract = field(report, "split", where=where), field(report, "contract", where=where)
+    if not isinstance(split, dict) or not isinstance(contract, dict):
+        raise DecayError(f"{where} split and contract must be objects")
+    split_sha256 = sha256_text(split, "sha256", where=where)
     registration = None
     if registration_path is not None:
-        record = read_object(registration_path, "registration record")
-        model = field(record, "model", where=str(registration_path))
-        recorded = {
-            "macro_f1": field(model, "macro_f1", where=str(registration_path)),
-            "dataset_version": field(model, "dataset_version", where=str(registration_path)),
-        }
-        if recorded != {"macro_f1": macro, "dataset_version": release}:
-            raise DecayError(
-                f"{registration_path} records {recorded}, but {where} records macro F1 {macro} "
-                f"on {release}"
-            )
-        registration = {
-            "file_sha256": file_sha256(registration_path),
-            "identity_sha256": model.get("identity_sha256"),
-            "classifier_sha256": model.get("classifier_sha256"),
-            "version": record.get("version"),
-            "registry": record.get("registry"),
-        }
+        registration = read_registration(registration_path, macro, release, split_sha256)
     return PairRecord(
         registered_macro_f1=float(macro),
         training_release=release,
-        split=field(report, "split", where=where),
-        contract=field(report, "contract", where=where),
-        trained_task_groups=groups,
+        split=split,
+        contract=contract,
+        trained_task_groups=report_groups(report, where),
+        model_files=report_model_files(report, where),
         registration=registration,
     )
+
+
+def require_same_pair(pair: PairRecord, model: ServedModel) -> None:
+    """The loaded files must be the ones the report, and the registration, name."""
+    identity = model.identity
+    loaded = {
+        "classifier": identity.classifier_sha256,
+        "regressor": identity.regressor_sha256,
+    }
+    if pair.model_files != loaded:
+        raise DecayError(
+            f"The candidates report records model files {pair.model_files}, but the loaded pair "
+            f"is {loaded}"
+        )
+    if pair.registration is None:
+        return
+    registered = {
+        key: pair.registration[key]
+        for key in ("training_version", "calibration_version", "classifier_sha256")
+    }
+    actual = {
+        "training_version": identity.training_version,
+        "calibration_version": identity.calibration_version,
+        "classifier_sha256": identity.classifier_sha256,
+    }
+    if registered != actual:
+        raise DecayError(f"The registration records {registered}, but the loaded pair is {actual}")
 
 
 def release_date(datasets_dir: Path, release: str) -> ReleaseDate:
@@ -398,6 +541,33 @@ def top_classes(model: ServedModel, predictions: list[ModelPrediction]) -> list[
     return [max(classes, key=p.raw_probabilities.__getitem__) for p in predictions]
 
 
+def unseen_group_scores(
+    contract: Contract,
+    rows: list[dict],
+    labels: list[str],
+    trained_task_groups: frozenset[str],
+    seed: int,
+) -> dict:
+    """Point estimates on the steps of task groups the pair never trained or validated on."""
+    pairs = [
+        (row, label)
+        for row, label in zip(rows, labels, strict=True)
+        if group_of(row) not in trained_task_groups
+    ]
+    subset = [row for row, _ in pairs]
+    metrics = classification(contract, subset, [label for _, label in pairs], 0, seed)
+    view, _ = single_class(*scored_rows(subset, [label for _, label in pairs]))
+    macro = metrics["macro_f1"]
+    return {
+        "labelled_steps": len(view),
+        "experiments": len({row["experiment"] for row in view}),
+        "macro_f1": macro["all_classes"],
+        "macro_f1_defined_classes": macro["defined_classes"],
+        "classes_below_minimum": macro["classes_below_minimum"],
+        "judged": False,
+    }
+
+
 def rescore(
     model: ServedModel,
     rules: Rules,
@@ -416,7 +586,7 @@ def rescore(
     # Only the rules' point estimates are reported, so their interval is not resampled.
     rules_macro = classification(contract, rows, rule_labels, 0, seed)["macro_f1"]
     view, _ = single_class(*scored_rows(rows, labels))
-    task_groups = {row["task_group"] for row in view}
+    groups = [group_of(row) for row in view]
     macro = model_metrics["macro_f1"]
     return {
         "labelled_steps": len(view),
@@ -425,7 +595,9 @@ def rescore(
         "macro_f1": macro["all_classes"],
         "macro_f1_defined_classes": macro["defined_classes"],
         "classes_below_minimum": macro["classes_below_minimum"],
+        "min_steps_per_class": contract.min_test_steps_per_class,
         "interval": macro["interval"],
+        "interval_of": macro["interval_of"],
         "confusion_matrix": model_metrics["confusion_matrix"],
         "class_scores": model_metrics["class_scores"],
         "label_definition": LABEL_DEFINITION,
@@ -436,9 +608,13 @@ def rescore(
             "defined_classes": rules_macro["defined_classes"],
         },
         "task_groups": {
-            "trained_or_validated": sorted(task_groups & trained_task_groups),
-            "unseen": sorted(task_groups - trained_task_groups),
+            "trained_or_validated": sorted(set(groups) & trained_task_groups),
+            "unseen": sorted(set(groups) - trained_task_groups),
+            "trained_or_validated_steps": sum(group in trained_task_groups for group in groups),
         },
+        "unseen_task_groups": unseen_group_scores(
+            contract, rows, labels, trained_task_groups, seed
+        ),
     }
 
 
@@ -460,12 +636,11 @@ def run(
     """The decay-verdict-v1 document; nothing is written."""
     thresholds = load_thresholds(thresholds_path)
     contract, rules = load_contract(contract_path), load_rules(rules_path)
+    test_sources = load_split_contract(contract_path).test_sources
     pair = read_pair_record(candidates_dir, registration_path)
     require_contract(contract, pair.contract)
     model = load_served_model(candidates_dir, calibrated_dir)
-    registered_classifier = (pair.registration or {}).get("classifier_sha256")
-    if registered_classifier not in (None, model.identity.classifier_sha256):
-        raise DecayError("The registration record names another classifier than the pair's")
+    require_same_pair(pair, model)
     dated = release_date(datasets_dir, pair.training_release)
     training_dir = datasets_dir / pair.training_release
     training_manifest, training_rows = load_release(training_dir)
@@ -483,8 +658,9 @@ def run(
     require_passing_verdict(release_dir, manifest, frozen_schema)
 
     selection = partition_evidence(evidence_rows, training_experiments, dated.released_on)
-    scored = [dict(row) for row in selection.selected]
-    in_version = [row for row in scored if row.get("feature_version") == model.feature_version]
+    selected = [dict(row) for row in selection.selected]
+    tested = [row for row in selected if row.get("source") in test_sources]
+    in_version = [row for row in tested if row.get("feature_version") == model.feature_version]
     validate_rows(in_version, "evidence")
     rescored = rescore(
         model,
@@ -501,6 +677,8 @@ def run(
         rescored["labelled_steps"],
         rescored["experiments"],
         thresholds,
+        classes_below_minimum=rescored["classes_below_minimum"],
+        seen_task_group_steps=rescored["task_groups"]["trained_or_validated_steps"],
     )
     identity = model.identity
     return {
@@ -513,8 +691,11 @@ def run(
         "thresholds": {
             "version": thresholds.version,
             "max_macro_f1_drop": thresholds.max_macro_f1_drop,
+            "drop_tolerance": thresholds.drop_tolerance,
             "min_labelled_steps": thresholds.min_labelled_steps,
             "min_experiments": thresholds.min_experiments,
+            "per_class_minimum": thresholds.per_class_minimum,
+            "population": thresholds.population,
         },
         "registered": {
             "macro_f1": pair.registered_macro_f1,
@@ -522,6 +703,7 @@ def run(
             "dataset_version": pair.training_release,
             "split": pair.split,
             "contract": pair.contract,
+            "model_files": pair.model_files,
             "registration": pair.registration,
         },
         "pair": {
@@ -546,9 +728,11 @@ def run(
         },
         "selection": {
             "definition": SELECTION_DEFINITION,
-            "selected_rows": len(scored),
+            "selected_rows": len(selected),
             "excluded": selection.excluded,
-            "other_feature_version": len(scored) - len(in_version),
+            "test_sources": list(test_sources),
+            "other_source": len(selected) - len(tested),
+            "other_feature_version": len(tested) - len(in_version),
             "experiments": dict(sorted(Counter(row["experiment"] for row in in_version).items())),
         },
         "rescored": rescored,
@@ -567,6 +751,13 @@ def write_verdict(output: Path, document: dict) -> Path:
     path = refuse_existing(output)
     write_atomic(path, json_text(document))
     return path
+
+
+def resample_count(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {count}")
+    return count
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -589,9 +780,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
         "--resamples",
-        type=int,
+        type=resample_count,
         default=BOOTSTRAP_RESAMPLES,
-        help="Bootstrap resamples for the re-scored macro F1 interval",
+        help="Bootstrap resamples for the re-scored macro F1 interval (at least 1)",
     )
     return parser.parse_args(argv)
 
@@ -627,6 +818,16 @@ def main(argv: list[str] | None = None) -> int:
         path = write_verdict(args.output, document)
     except errors as error:
         print(f"Decay re-score error: {error}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as error:
+        # Exit 1 means breach, so a failure must never reach it: anything unforeseen is logged
+        # with its traceback and exits 2, and no verdict is written.
+        LOGGER.exception("Decay re-score failed unexpectedly")
+        print(
+            f"Decay re-score failed unexpectedly ({type(error).__name__}: {error}); no verdict "
+            "was written. This is a defect or an input outside the expected format, not a breach.",
+            file=sys.stderr,
+        )
         return EXIT_ERROR
     print(document["verdict"])
     print(f"Wrote {path}")
