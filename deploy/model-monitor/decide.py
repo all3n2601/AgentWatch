@@ -82,6 +82,8 @@ def load_thresholds(path: Path) -> Thresholds:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{path}: {key} must be positive and finite, got {value!r}")
         values[key] = float(value)
+    if values["psi_floor"] >= 1:
+        raise ValueError(f"{path}: psi_floor must be below 1, got {values['psi_floor']!r}")
     for key in _INT_KEYS:
         value = raw[key]
         if isinstance(value, bool) or not isinstance(value, int):
@@ -97,17 +99,32 @@ def load_thresholds(path: Path) -> Thresholds:
     return Thresholds(**values)
 
 
+def _is_number(value: object) -> bool:
+    """A finite int or float; bool is an int subclass but never a reading."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def psi(reference_shares: Sequence[float], live_counts: Sequence[int], floor: float) -> float:
     """Population stability index: the sum over bins of (l - r) * ln(l / r).
 
     `l` is the live share (count over all live rows, missing bin included) and `r` the reference
     share, each floored at `floor` so an empty bin keeps the logarithm finite. Shares are not
-    renormalised after flooring.
+    renormalised after flooring. A reading that is not a finite number (a NaN, an infinity, a
+    bool, a negative count, a reference share outside [0, 1]) raises rather than being floored,
+    since a malformed reading must never come out as a passing PSI.
     """
     if len(reference_shares) != len(live_counts):
         raise ValueError(
             f"reference has {len(reference_shares)} bins but live counts have {len(live_counts)}"
         )
+    for reference_share in reference_shares:
+        if not _is_number(reference_share) or not 0.0 <= reference_share <= 1.0:
+            raise ValueError(
+                f"reference share must be finite and in [0, 1], got {reference_share!r}"
+            )
+    for live_count in live_counts:
+        if not _is_number(live_count) or live_count < 0:
+            raise ValueError(f"live count must be a finite number >= 0, got {live_count!r}")
     total = sum(live_counts)
     if total <= 0:
         raise ValueError("no live rows to compare against the reference")
@@ -120,7 +137,9 @@ def psi(reference_shares: Sequence[float], live_counts: Sequence[int], floor: fl
 
 
 def classify_psi(value: float, thresholds: Thresholds) -> FeatureStatus:
-    """A PSI exactly at a limit is already at that limit's status."""
+    """A PSI exactly at a limit is already at that limit's status; a non-finite PSI is refused."""
+    if not math.isfinite(value):
+        raise ValueError(f"PSI must be finite, got {value!r}")
     if value >= thresholds.psi_breach:
         return "breach"
     if value >= thresholds.psi_warn:
@@ -156,8 +175,11 @@ def _feature_verdict(
             f"feature {name!r}: reference has {len(reference_bins)} bins but live counts have "
             f"{len(live_bins)}"
         )
-    value = psi(reference_bins, live_bins, thresholds.psi_floor)
-    return FeatureVerdict(psi=value, status=classify_psi(value, thresholds))
+    try:
+        value = psi(reference_bins, live_bins, thresholds.psi_floor)
+        return FeatureVerdict(psi=value, status=classify_psi(value, thresholds))
+    except ValueError as error:
+        raise ValueError(f"feature {name!r}: {error}") from error
 
 
 def decide(
@@ -170,7 +192,8 @@ def decide(
     `no_reference` when there is no reference to compare with; `insufficient_data` when there are
     no counts or too few steps or runs; otherwise `breach` when `breach_feature_count` or more
     features breach, `warn` when any feature warns or breaches, else `ok`. A truncated read still
-    gives a verdict from what was read.
+    gives a verdict from what was read. `counts` must carry `steps` and `runs`; a malformed payload
+    (missing keys, non-finite or negative counts, mismatched bins) raises instead of passing.
     """
     if not reference or not reference.get("features"):
         return Verdict("no_reference", 0, 0, {}, "no reference statistics for this model")

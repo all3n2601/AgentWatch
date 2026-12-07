@@ -153,6 +153,62 @@ def test_psi_refuses_zero_live_rows_and_mismatched_bins():
         psi([0.5, 0.5], [1, 2, 3], FLOOR)
 
 
+def test_thresholds_refuse_a_floor_of_one_or_more(tmp_path):
+    path = tmp_path / "drift.toml"
+    path.write_text(
+        (MONITOR / "drift-v1.toml").read_text().replace("psi_floor = 0.0001", "psi_floor = 1.0")
+    )
+    with pytest.raises(ValueError, match="psi_floor"):
+        load_thresholds(path)
+
+
+MALFORMED_PSI_INPUTS = [
+    pytest.param([0.5, 0.5], [math.nan, 100], "live count", id="nan-live-count"),
+    pytest.param([0.5, 0.5], [math.inf, 100], "live count", id="inf-live-count"),
+    pytest.param([0.5, 0.5], [1200, -200], "live count", id="negative-live-count"),
+    pytest.param([0.5, 0.5], [True, 100], "live count", id="bool-live-count"),
+    pytest.param([0.5, 0.5], ["5", 100], "live count", id="string-live-count"),
+    pytest.param([math.nan, 0.5], [100, 100], "reference share", id="nan-reference-share"),
+    pytest.param([1.5, 0.5], [100, 100], "reference share", id="reference-share-above-one"),
+    pytest.param([-0.1, 0.5], [100, 100], "reference share", id="negative-reference-share"),
+]
+
+
+@pytest.mark.parametrize(("shares", "counts", "match"), MALFORMED_PSI_INPUTS)
+def test_psi_refuses_malformed_readings(shares, counts, match):
+    with pytest.raises(ValueError, match=match):
+        psi(shares, counts, FLOOR)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_classify_psi_refuses_a_non_finite_value(value):
+    with pytest.raises(ValueError, match="finite"):
+        classify_psi(value, THRESHOLDS)
+
+
+@pytest.mark.parametrize(
+    "live",
+    [
+        {"counts": [math.nan] + [100] * 9, "missing": 0},
+        {"counts": [math.inf] + [100] * 9, "missing": 0},
+        {"counts": [1200, -200] + [0] * 8, "missing": 0},
+        {"counts": [100] * 10, "missing": math.nan},
+        {"counts": [0] * 10, "missing": 0},
+    ],
+    ids=["nan", "inf", "negative", "nan-missing", "all-zero"],
+)
+def test_decide_refuses_malformed_live_counts_naming_the_feature(live):
+    with pytest.raises(ValueError, match="'drifting'"):
+        decide(reference_of(drifting=uniform_ten()), counts_of(drifting=live), THRESHOLDS)
+
+
+@pytest.mark.parametrize("bad_share", [math.nan, 1.5])
+def test_decide_refuses_a_malformed_reference_share_naming_the_feature(bad_share):
+    reference = reference_of(drifting=numeric_reference([bad_share] + [0.1] * 9))
+    with pytest.raises(ValueError, match="'drifting'"):
+        decide(reference, counts_of(drifting=matching_counts()), THRESHOLDS)
+
+
 def test_shifted_distribution_breaches():
     reference = reference_of(feature=uniform_ten())
     verdict = decide(reference, counts_of(feature=shifted_counts()), THRESHOLDS)
