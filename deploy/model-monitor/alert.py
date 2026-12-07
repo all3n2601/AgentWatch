@@ -1,0 +1,128 @@
+"""When a drift verdict alerts, and what the alert and the metrics say.
+
+Pure functions over the `drift-verdict-v1` document (no I/O, no gcloud, no worker): the previous
+verdict decides whether this one alerts, and the current one becomes metric points, a Slack
+payload and a job summary.
+"""
+
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+VERDICT_VERSION = "drift-verdict-v1"
+REMINDER_INTERVAL = timedelta(hours=24)
+TOP_FEATURES = 3
+ALERTING = ("warn", "breach")
+QUIET = ("insufficient_data", "no_reference")
+STATUSES = ("ok", *ALERTING, *QUIET)
+SLACK_ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
+
+
+def isoformat(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()
+
+
+def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None:
+    """The previous verdict when it is a well-formed one for the same lane and model."""
+    if not isinstance(previous, dict) or previous.get("version") != VERDICT_VERSION:
+        return None
+    if previous.get("status") not in STATUSES:
+        return None
+    same = all(previous.get(key) == current.get(key) for key in ("lane", "model_version"))
+    return previous if same else None
+
+
+def _alerted_at(previous: Mapping[str, Any]) -> datetime | None:
+    raw = previous.get("alerted_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def should_alert(
+    previous: Mapping[str, Any] | None, current: Mapping[str, Any], *, now: datetime
+) -> str | None:
+    """ "changed", "reminder" or None.
+
+    `insufficient_data` and `no_reference` are not an alert state: they never alert, and a
+    previous one counts as no previous. A first run alerts only on warn or breach; afterwards a
+    different status alerts (return to ok included) and an unchanged warn or breach reminds once
+    24 hours have passed since the last alert (`alerted_at`; an unreadable one counts as due).
+    """
+    status = current.get("status")
+    if status in QUIET:
+        return None
+    usable = usable_previous(previous, current)
+    if usable is not None and usable["status"] in QUIET:
+        usable = None
+    if usable is None:
+        return "changed" if status in ALERTING else None
+    if usable["status"] != status:
+        return "changed"
+    if status not in ALERTING:
+        return None
+    alerted = _alerted_at(usable)
+    return "reminder" if alerted is None or now - alerted >= REMINDER_INTERVAL else None
+
+
+def metric_points(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Custom metric points (the workflow adds the `custom.googleapis.com/` prefix)."""
+    labels = {"lane": document["lane"], "model_version": str(document["model_version"])}
+    features = document["features"]
+    points: list[dict[str, Any]] = []
+    if features:
+        value = max(feature["psi"] for feature in features.values())
+        points.append({"metric": "agentwatch/drift/psi_max", "value": value, "labels": labels})
+    breached = sum(1 for feature in features.values() if feature["status"] == "breach")
+    points.append(
+        {"metric": "agentwatch/drift/breached_features", "value": breached, "labels": labels}
+    )
+    points.append({"metric": "agentwatch/drift/rows", "value": document["steps"], "labels": labels})
+    return points
+
+
+def _escape(value: object) -> str:
+    return str(value).translate(SLACK_ESCAPES)
+
+
+def _top_features(document: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    return sorted(document["features"].items(), key=lambda item: -item[1]["psi"])[:TOP_FEATURES]
+
+
+def slack_payload(document: Mapping[str, Any], reason: str, run_url: str) -> dict[str, str]:
+    """The Slack message for an alert, in the shape of the deploy driver's slack.json."""
+    breached = sum(1 for f in document["features"].values() if f["status"] == "breach")
+    lines = [
+        f"AgentWatch model drift, {document['lane']} lane ({reason}): {document['status']}.",
+        f"Model {document['model_version']}, {breached} features breaching.",
+        *(
+            f"{name} PSI {feature['psi']:.3f} ({feature['status']})"
+            for name, feature in _top_features(document)
+        ),
+        f"Run: {run_url or 'not available'}",
+    ]
+    return {"text": "\n".join(_escape(line) for line in lines)}
+
+
+def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
+    lines = [
+        f"## Model drift: {document['lane']}",
+        "",
+        f"- Verdict: {document['status']}",
+        f"- Model: {document['model_version']} ({document['model_package']})",
+        f"- Live rows: {document['steps']} steps from {document['runs']} runs"
+        f" in the last {document['window_hours']} h"
+        + (f", read stopped early ({document['truncated_by']})" if document["truncated"] else ""),
+        *([f"- Reason: {document['reason']}"] if document["reason"] else []),
+        f"- Alert: {alert or 'none'}",
+        f"- Run: {document['run_url'] or 'not available'}",
+        *(
+            f"- {name}: PSI {feature['psi']:.3f} ({feature['status']})"
+            for name, feature in _top_features(document)
+        ),
+    ]
+    return "\n".join(lines) + "\n"

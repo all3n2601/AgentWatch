@@ -24,18 +24,16 @@ import argparse
 import importlib.util
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 
@@ -57,93 +55,49 @@ def _load_by_path(name: str, path: Path) -> ModuleType:
 
 _decide = _load_by_path("model_monitor_decide", HERE / "decide.py")
 _smoke = _load_by_path("model_monitor_smoke", HERE.parent / "model-deploy" / "smoke.py")
+_alert = _load_by_path("model_monitor_alert", HERE / "alert.py")
+_registry = _load_by_path("model_monitor_registry", HERE / "registry.py")
 load_thresholds = _decide.load_thresholds
 decide = _decide.decide
 Thresholds = _decide.Thresholds
 Verdict = _decide.Verdict
 NoRedirect = _smoke.NoRedirect
 MAX_BODY_BYTES: int = _smoke.MAX_BODY_BYTES
+# Re-exported: the names the tests and the workflow use.
+should_alert = _alert.should_alert
+metric_points = _alert.metric_points
+slack_payload = _alert.slack_payload
+summary_markdown = _alert.summary_markdown
+usable_previous = _alert.usable_previous
+isoformat = _alert.isoformat
+VERDICT_VERSION = _alert.VERDICT_VERSION
+GcloudError = _registry.GcloudError
+MonitorError = _registry.MonitorError
+Serving = _registry.Serving
+Lane = _registry.Lane
+Runner = _registry.Runner
+SERVICES = _registry.SERVICES
+VERSION_LABEL = _registry.VERSION_LABEL
+DEFAULT_REPOSITORY = _registry.DEFAULT_REPOSITORY
+gcloud_runner = _registry.gcloud_runner
+read_serving = _registry.read_serving
+fetch_reference = _registry.fetch_reference
+mapping_field = _registry.mapping_field
 
-Lane = Literal["candidate", "production"]
-Runner = Callable[[Sequence[str]], str]
 # (url, headers, JSON body, timeout seconds) -> (HTTP status, body text)
 Post = Callable[[str, Mapping[str, str], Mapping[str, Any], float], tuple[int, str]]
 
-# Cloud Run service per lane and the labels its revisions carry: both are written by
-# deploy/model-deploy/run.py (LANE_DEPLOYMENTS and revision_labels), which is their source.
-SERVICES: Mapping[Lane, str] = {
-    "candidate": "agentwatch-worker-candidate",
-    "production": "agentwatch-worker",
-}
-PACKAGE_LABEL = "model-package"
-VERSION_LABEL = "model-version"
-
-DEFAULT_REPOSITORY = "agentwatch-models"  # the model deploy driver's MODEL_REPOSITORY
-REFERENCE_PACKAGE = "attribution-reference"  # must match ci_report.REFERENCE_PACKAGE
-REFERENCE_FILE = "reference-stats.json"
-REFERENCE_VERSION = "reference-stats-v1"
-VERDICT_VERSION = "drift-verdict-v1"
 DRIFT_PATH = "/v1/live/drift"
 THRESHOLDS_FILE = HERE / "drift-v1.toml"
 TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
-COMMAND_TIMEOUT_SECONDS = 300.0
 WORKER_TIMEOUT_SECONDS = 30.0
-ERROR_TEXT_LIMIT = 500
 REASON_LIMIT = 300
-REMINDER_INTERVAL = timedelta(hours=24)
-TOP_FEATURES = 3
-ALERTING = ("warn", "breach")
-QUIET = ("insufficient_data", "no_reference")
-STATUSES = ("ok", *ALERTING, *QUIET)
-VERSION_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")  # a Cloud Run label value
-SLACK_ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
-# gcloud prints `<status>: <message>` for an API error: matching that form, not any "not found"
-# text, keeps an unrelated error from reading as a missing package (same rule as the deploy driver).
-MISSING_STATUS = re.compile(r"\b(NOT_FOUND|Not Found):")
-
-
-class MonitorError(RuntimeError):
-    """The check cannot produce a verdict (setup, gcloud, transport or malformed data)."""
-
-
-class GcloudError(RuntimeError):
-    """A gcloud command exited non-zero, timed out or could not start."""
-
-
-@dataclass(frozen=True)
-class Serving:
-    """What a lane's service serves: the traffic revision's model labels and the service URL."""
-
-    package: str | None
-    version: str | None
-    url: str
 
 
 @dataclass(frozen=True)
 class Outcome:
     document: dict[str, Any]
     alert: str | None  # "changed", "reminder" or None
-
-
-def gcloud_runner(command: Sequence[str]) -> str:
-    """Run one command without a shell and bounded in time; return stdout."""
-    label = " ".join(command[1:3])
-    try:
-        completed = subprocess.run(
-            list(command),
-            capture_output=True,
-            text=True,
-            timeout=COMMAND_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise GcloudError(f"{label} timed out after {COMMAND_TIMEOUT_SECONDS:g} seconds") from error
-    except OSError as error:
-        raise GcloudError(f"could not start {command[0]}: {type(error).__name__}") from error
-    if completed.returncode != 0:
-        detail = completed.stderr.strip()[-ERROR_TEXT_LIMIT:]
-        raise GcloudError(f"{label} failed (exit {completed.returncode}): {detail}")
-    return completed.stdout
 
 
 def post_json(
@@ -167,154 +121,6 @@ def post_json(
 
 def scrub(text: str, token: str) -> str:
     return text.replace(token, "[redacted]") if token else text
-
-
-def _mapping(parent: object, key: str) -> dict:
-    value = parent.get(key) if isinstance(parent, dict) else None
-    return value if isinstance(value, dict) else {}
-
-
-def _json_object(text: str, what: str) -> dict:
-    try:
-        value = json.loads(text)
-    except ValueError as error:
-        raise MonitorError(f"{what} is not valid JSON") from error
-    if not isinstance(value, dict):
-        raise MonitorError(f"{what} is not a JSON object")
-    return value
-
-
-def _gcloud_json(runner: Runner, command: Sequence[str], what: str) -> dict:
-    try:
-        return _json_object(runner(command), what)
-    except GcloudError as error:
-        raise MonitorError(str(error)) from error
-
-
-def read_serving(lane: Lane, *, project: str, region: str, runner: Runner) -> Serving:
-    """The model labels of the revision taking the most traffic, and the service URL.
-
-    A no-traffic deploy changes the service's own labels at once, so the service is only read for
-    its traffic split and URL; the labels come from the revision that is actually serving.
-    """
-    where = [f"--project={project}", f"--region={region}", "--format=json"]
-    service = _gcloud_json(
-        runner, ["gcloud", "run", "services", "describe", SERVICES[lane], *where], "the service"
-    )
-    url = _mapping(service, "status").get("url")
-    if not isinstance(url, str) or not url.startswith("https://"):
-        raise MonitorError(f"{SERVICES[lane]} reports no https URL")
-    traffic = _mapping(service, "status").get("traffic")
-    live = [
-        entry
-        for entry in (traffic if isinstance(traffic, list) else [])
-        if isinstance(entry, dict)
-        and isinstance(entry.get("revisionName"), str)
-        and isinstance(entry.get("percent"), int)
-        and entry["percent"] > 0
-    ]
-    if not live:
-        return Serving(None, None, url)
-    revision_name = max(live, key=lambda entry: entry["percent"])["revisionName"]
-    revision = _gcloud_json(
-        runner,
-        ["gcloud", "run", "revisions", "describe", revision_name, *where],
-        "the revision",
-    )
-    labels = _mapping(_mapping(revision, "metadata"), "labels")
-    version, package = labels.get(VERSION_LABEL), labels.get(PACKAGE_LABEL)
-    if version is not None and not (
-        isinstance(version, str) and VERSION_PATTERN.fullmatch(version)
-    ):
-        raise MonitorError(f"the serving revision's {VERSION_LABEL} label is not a usable version")
-    return Serving(package if isinstance(package, str) else None, version or None, url)
-
-
-def _validated_reference(document: object) -> dict:
-    """The reference with the fields this driver reads checked; the decision checks the shares."""
-    if not isinstance(document, dict) or document.get("version") != REFERENCE_VERSION:
-        raise MonitorError(f"the reference is not a {REFERENCE_VERSION} object")
-    for key in ("feature_version", "classifier_sha256"):
-        if not isinstance(document.get(key), str) or not document[key]:
-            raise MonitorError(f"the reference has no {key}")
-    features = document.get("features")
-    if not isinstance(features, dict) or not features:
-        raise MonitorError("the reference has no features")
-    for name, feature in features.items():
-        kind = feature.get("kind") if isinstance(feature, dict) else None
-        bins_key = {"numeric": "edges", "category": "categories"}.get(kind)
-        if bins_key is None or not isinstance(feature.get(bins_key), list):
-            raise MonitorError(f"reference feature {name!r} has no usable {kind} bins")
-    return document
-
-
-def fetch_reference(
-    version: str,
-    *,
-    repository: str,
-    location: str,
-    project: str,
-    run: Runner,
-    workdir: Path,
-) -> dict | None:
-    """The training reference registered under the model version; None when there is none.
-
-    A missing package or version is an expected state (a model from before references existed), so
-    it is not an error, but only once the repository itself is confirmed to exist: a wrong
-    repository name must not read as "no reference".
-    """
-    where = [f"--repository={repository}", f"--location={location}", f"--project={project}"]
-    with tempfile.TemporaryDirectory(dir=workdir) as directory:
-        try:
-            run(
-                [
-                    "gcloud",
-                    "artifacts",
-                    "generic",
-                    "download",
-                    f"--package={REFERENCE_PACKAGE}",
-                    f"--version={version}",
-                    f"--name={REFERENCE_FILE}",
-                    f"--destination={directory}",
-                    *where,
-                ]
-            )
-        except GcloudError as error:
-            if not MISSING_STATUS.search(str(error)):
-                raise MonitorError(str(error)) from error
-            _confirm_repository(run, repository, location, project, version)
-            return None
-        path = Path(directory) / REFERENCE_FILE
-        if not path.is_file():
-            raise MonitorError(f"registry version {version} has no {REFERENCE_FILE}")
-        try:
-            return _validated_reference(json.loads(path.read_text(encoding="utf-8")))
-        except ValueError as error:  # includes the JSON and Unicode decode errors
-            raise MonitorError(f"the reference for {version} is not valid JSON") from error
-
-
-def _confirm_repository(
-    run: Runner, repository: str, location: str, project: str, version: str
-) -> None:
-    try:
-        run(
-            [
-                "gcloud",
-                "artifacts",
-                "repositories",
-                "describe",
-                repository,
-                f"--location={location}",
-                f"--project={project}",
-                "--format=json",
-            ]
-        )
-    except GcloudError as error:
-        raise MonitorError(
-            f"no {REFERENCE_PACKAGE} {version} was found and the {repository} repository could "
-            f"not be confirmed in {project}/{location}; check GCP_PROJECT_ID, GCP_LOCATION and "
-            f"GCP_ARTIFACT_REPOSITORY: {error}"
-        ) from error
 
 
 def drift_request(reference: Mapping[str, Any], thresholds: Thresholds) -> dict[str, Any]:
@@ -356,10 +162,6 @@ def _conflict_reason(body: Mapping[str, Any], token: str) -> str:
     return scrub(text, token)[:REASON_LIMIT]
 
 
-def _isoformat(moment: datetime) -> str:
-    return moment.astimezone(UTC).isoformat()
-
-
 def verdict_document(
     *,
     lane: Lane,
@@ -392,116 +194,10 @@ def verdict_document(
             name: {"psi": feature.psi, "status": feature.status}
             for name, feature in verdict.features.items()
         },
-        "generated_at": _isoformat(generated_at),
+        "generated_at": isoformat(generated_at),
         "run_url": run_url,
         "alerted_at": alerted_at,
     }
-
-
-def _usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None:
-    """The previous verdict when it is a well-formed one for the same lane and model."""
-    if not isinstance(previous, dict) or previous.get("version") != VERDICT_VERSION:
-        return None
-    if previous.get("status") not in STATUSES:
-        return None
-    same = all(previous.get(key) == current.get(key) for key in ("lane", "model_version"))
-    return previous if same else None
-
-
-def _alerted_at(previous: Mapping[str, Any]) -> datetime | None:
-    raw = previous.get("alerted_at")
-    if not isinstance(raw, str):
-        return None
-    try:
-        moment = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    return moment if moment.tzinfo is not None else None
-
-
-def should_alert(
-    previous: Mapping[str, Any] | None, current: Mapping[str, Any], *, now: datetime
-) -> str | None:
-    """ "changed", "reminder" or None.
-
-    `insufficient_data` and `no_reference` are not an alert state: they never alert, and a
-    previous one counts as no previous. A first run alerts only on warn or breach; afterwards a
-    different status alerts (return to ok included) and an unchanged warn or breach reminds once
-    24 hours have passed since the last alert (`alerted_at`; an unreadable one counts as due).
-    """
-    status = current.get("status")
-    if status in QUIET:
-        return None
-    usable = _usable_previous(previous, current)
-    if usable is not None and usable["status"] in QUIET:
-        usable = None
-    if usable is None:
-        return "changed" if status in ALERTING else None
-    if usable["status"] != status:
-        return "changed"
-    if status not in ALERTING:
-        return None
-    alerted = _alerted_at(usable)
-    return "reminder" if alerted is None or now - alerted >= REMINDER_INTERVAL else None
-
-
-def metric_points(document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Custom metric points (the workflow adds the `custom.googleapis.com/` prefix)."""
-    labels = {"lane": document["lane"], "model_version": str(document["model_version"])}
-    features = document["features"]
-    points: list[dict[str, Any]] = []
-    if features:
-        value = max(feature["psi"] for feature in features.values())
-        points.append({"metric": "agentwatch/drift/psi_max", "value": value, "labels": labels})
-    breached = sum(1 for feature in features.values() if feature["status"] == "breach")
-    points.append(
-        {"metric": "agentwatch/drift/breached_features", "value": breached, "labels": labels}
-    )
-    points.append({"metric": "agentwatch/drift/rows", "value": document["steps"], "labels": labels})
-    return points
-
-
-def _escape(value: object) -> str:
-    return str(value).translate(SLACK_ESCAPES)
-
-
-def _top_features(document: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
-    return sorted(document["features"].items(), key=lambda item: -item[1]["psi"])[:TOP_FEATURES]
-
-
-def slack_payload(document: Mapping[str, Any], reason: str, run_url: str) -> dict[str, str]:
-    """The Slack message for an alert, in the shape of the deploy driver's slack.json."""
-    breached = sum(1 for f in document["features"].values() if f["status"] == "breach")
-    lines = [
-        f"AgentWatch model drift, {document['lane']} lane ({reason}): {document['status']}.",
-        f"Model {document['model_version']}, {breached} features breaching.",
-        *(
-            f"{name} PSI {feature['psi']:.3f} ({feature['status']})"
-            for name, feature in _top_features(document)
-        ),
-        f"Run: {run_url or 'not available'}",
-    ]
-    return {"text": "\n".join(_escape(line) for line in lines)}
-
-
-def summary_markdown(document: Mapping[str, Any], alert: str | None) -> str:
-    lines = [
-        f"## Model drift: {document['lane']}",
-        "",
-        f"- Verdict: {document['status']}",
-        f"- Model: {document['model_version']} ({document['model_package']})",
-        f"- Live rows: {document['steps']} steps from {document['runs']} runs"
-        f" in the last {document['window_hours']} h"
-        + (f", read stopped early ({document['truncated_by']})" if document["truncated"] else ""),
-        *([f"- Reason: {document['reason']}"] if document["reason"] else []),
-        f"- Alert: {alert or 'none'}",
-        f"- Run: {document['run_url'] or 'not available'}",
-        *(
-            f"- {name}: PSI {feature['psi']:.3f} ({feature['status']})"
-            for name, feature in _top_features(document)
-        ),
-    ]
-    return "\n".join(lines) + "\n"
 
 
 def run_monitor(
@@ -566,9 +262,9 @@ def _check(
         run_url=env.get("RUN_URL", ""),
     )
     alert = should_alert(previous, document, now=now)
-    usable = _usable_previous(previous, document)
+    usable = usable_previous(previous, document)
     if alert is not None:
-        document["alerted_at"] = _isoformat(now)
+        document["alerted_at"] = isoformat(now)
     elif usable is not None:
         document["alerted_at"] = usable.get("alerted_at")
     return Outcome(document, alert)
@@ -582,7 +278,7 @@ def _drift_verdict(
         return Verdict("no_reference", 0, 0, {}, _conflict_reason(counts, token))
     if status != 200:
         raise MonitorError(f"the worker's drift route returned HTTP {status}, expected 200")
-    served = _mapping(counts, "identity").get("classifier_sha256")
+    served = mapping_field(counts, "identity").get("classifier_sha256")
     if served != reference["classifier_sha256"]:
         return Verdict("no_reference", 0, 0, {}, "reference does not belong to the serving model")
     try:
