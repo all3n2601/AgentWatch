@@ -429,6 +429,35 @@ def test_candidate_happy_path_builds_deploys_no_traffic_checks_then_shifts() -> 
     assert "--to-latest" not in shift
 
 
+@pytest.mark.parametrize("lane", ["candidate", "production"])
+def test_build_stages_source_in_the_projects_cloud_build_bucket_without_streaming_logs(
+    lane: str,
+) -> None:
+    gcloud = FakeGcloud(lane, service=serving(f"agentwatch-worker-{lane}", OLD["name"]))
+    drive(lane, gcloud)
+
+    build = next(c for c in gcloud.commands if c[1:3] == ["builds", "submit"])
+    assert gcloud.flag(build, "--gcs-source-staging-dir") == f"gs://{PROJECT}_cloudbuild/source"
+    # The build logs only to Cloud Logging, which the deploy account cannot read, and the driver
+    # needs nothing but the build id.
+    assert "--suppress-logs" in build
+
+
+def test_build_never_relies_on_gcloud_default_staging_bucket() -> None:
+    # Found by the first live run (Actions run 47772165157): without --gcs-source-staging-dir,
+    # `gcloud builds submit` verifies the default bucket belongs to the project with a
+    # project-wide storage.buckets.list, which the deploy account (bucket-level grants only) does
+    # not hold, and fails with "forbidden from accessing the bucket". An explicit directory skips
+    # that ownership check.
+    gcloud = FakeGcloud("candidate", service=serving("agentwatch-worker-candidate", OLD["name"]))
+    drive("candidate", gcloud)
+
+    builds = [c for c in gcloud.commands if c[1:3] == ["builds", "submit"]]
+    assert builds
+    for build in builds:
+        assert any(arg.startswith("--gcs-source-staging-dir=gs://") for arg in build), build
+
+
 def test_production_deploy_removes_the_unpromoted_flag_and_uses_production_names() -> None:
     gcloud = FakeGcloud("production", service=serving("agentwatch-worker", OLD["name"]))
     result, _ = drive("production", gcloud)

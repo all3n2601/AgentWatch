@@ -55,6 +55,11 @@ MODEL_REPOSITORY = "agentwatch-models"
 IMAGE_REPOSITORY = "agentwatch-images"
 CLOUD_SQL_INSTANCE = "agentwatch-db"
 BUILD_CONFIG = "deploy/cloudbuild/worker.yaml"
+# The project's existing Cloud Build bucket is `<project>_cloudbuild`. The driver always names the
+# staging directory itself: without --gcs-source-staging-dir, gcloud also lists the project's
+# buckets to prove it owns the default one, a project-level permission the deploy account lacks.
+BUILD_SOURCE_BUCKET_SUFFIX = "_cloudbuild"
+BUILD_SOURCE_PREFIX = "source"
 UNPROMOTED_FLAG = "AGENTWATCH_ALLOW_UNPROMOTED_MODEL"
 CHECK_TOKEN_ENV = "AGENTWATCH_DEPLOY_CHECK_TOKEN"
 COMMAND_TIMEOUT_SECONDS = 300.0
@@ -367,6 +372,10 @@ def _image_repository(gcp: Gcp, deployment: LaneDeployment) -> str:
     return f"{gcp.region}-docker.pkg.dev/{gcp.project}/{IMAGE_REPOSITORY}/{deployment.image}"
 
 
+def build_source_staging_dir(project: str) -> str:
+    return f"gs://{project}{BUILD_SOURCE_BUCKET_SUFFIX}/{BUILD_SOURCE_PREFIX}"
+
+
 def build_image(gcp: Gcp, lane: Lane, version: str, sha256: str) -> str:
     """Build the worker image for the version and return its tagged name."""
     image = _image_repository(gcp, LANE_DEPLOYMENTS[lane])
@@ -386,6 +395,10 @@ def build_image(gcp: Gcp, lane: Lane, version: str, sha256: str) -> str:
             "submit",
             f"--config={BUILD_CONFIG}",
             f"--project={gcp.project}",
+            f"--gcs-source-staging-dir={build_source_staging_dir(gcp.project)}",
+            # The build logs to Cloud Logging only, which the deploy account cannot read, and the
+            # driver needs just the build id. gcloud still waits for the build to finish.
+            "--suppress-logs",
             "--substitutions=" + ",".join(f"{key}={value}" for key, value in substitutions.items()),
             "--format=value(id)",
             ".",
