@@ -32,7 +32,7 @@ window, live steps and runs, the verdict, and per feature its PSI and verdict.
 
 - No F1, precision or recall on live traffic. Live runs carry no ground-truth labels; such figures
   would be fabricated telemetry (AGENTS.md). The decay check says "re-score" and names its data.
-- No retraining, no promotion and no deploy. A breach reports; task 3 decides what a breach starts.
+- No promotion and no deploy. The monitor itself only reports. Amended 2026-12-07: a retraining trigger (task 3) was added to this change: a `breach` on the production lane (the candidate lane only with the manual `retrain_on_candidate` input, because it sees demo traffic) dispatches the Model pipeline workflow on `main`, at most once per 24 hours. The pipeline's gates and the deploy workflow still decide whether any model is promoted or deployed.
 - A verdict is never invented. Too little live data gives `insufficient_data`, a missing reference
   gives `no_reference`; neither is "no drift".
 - A missing feature reading is its own category, never counted as zero.
@@ -135,7 +135,7 @@ labelled evidence is recorded the check reports `no_new_evidence`, and that is i
 ### 6. Service status
 
 Cloud Monitoring alert policies for the two worker services (5xx rate, p95 latency) and an uptime
-check on `/healthz`, documented as owner-run `gcloud` commands in the runbook with the dashboard
+check on `/healthz`, documented as owner-run `gcloud` commands in the runbook. The dashboard is NOT built (open)
 (these are configuration, not code).
 
 ### 7. Demo
