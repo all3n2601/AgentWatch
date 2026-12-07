@@ -6,7 +6,8 @@ The two-lane deploy ([ADR 0028](0028-two-lane-model-deploy.md)) puts a model on 
 nothing says whether the data it now scores still looks like the data it was trained on. The course
 asks for monitoring of the deployed model for decay and data shift, with thresholds declared in
 advance and a notification. Live runs carry no ground-truth labels, so **this change measures input
-drift only**. Whether the model has decayed is a separate check that is not part of this change.
+drift only**. Whether the model has decayed is a separate check that this change does not build; it
+is covered by the weekly decay paragraph under Decision.
 
 **Decision.**
 
@@ -56,8 +57,18 @@ drift only**. Whether the model has decayed is a separate check that is not part
   (see Consequences). The three inputs the worker cannot measure live come back all missing.
 - **No F1, precision or recall on live traffic.** Live runs have no labels, so such figures would be
   fabricated telemetry. The decay check, a re-score of the serving model on newer labelled recorded
-  evidence, is designed in the [spec](../superpowers/specs/2026-12-07-model-drift-monitoring-design.md)
-  and was handed to a teammate as a separate PR.
+  evidence, is designed in the [spec](../superpowers/specs/2026-12-07-model-drift-monitoring-design.md),
+  was merged as a module in #158 and is scheduled by the weekly decay workflow below.
+- **The decay re-score runs weekly in its own workflow, `monitor-decay.yaml`.** A separate file
+  keeps the working 6-hourly drift path untouched and gives the weekly job its own state artifact
+  and inputs (the serving model package and the public DVC dataset). It re-scores the production
+  model on labelled replay experiments recorded after its training release, in task groups it never
+  trained on, and compares macro F1 with the registered test macro F1 (decay-v1, thresholds declared
+  before any real run). `no_new_evidence` is a quiet, honest state: no metric (an unmeasured drop
+  is not a zero), no Slack message, no retrain. Only `ok` and `breach` publish
+  `agentwatch/decay/macro_f1_drop`; a `breach` alerts Slack and may start retraining through the
+  same `retrain.py`, production lane only, under the same 24 hour cooldown and concurrency group as
+  drift. The job trusts the verdict file's `status`, never the exit code alone.
 - **A production breach can start retraining, at most once a day.** `deploy/model-monitor/retrain.py`
   decides, in a separate `retrain` job of the monitor workflow that alone holds `actions: write`
   (no Google Cloud identity; it reads only the run's verdict artifacts). A `breach` of a real run on
@@ -119,9 +130,10 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   report `insufficient_data` until traffic exists.
 - Whether the training reference's step population matches the completed-steps rule is not
   confirmed.
-- The decay check and a synthetic-traffic demo of the verdicts are not built here; they are separate
-  PRs from a teammate, not merged and not verified here. With them open, the "model performance"
-  half of monitoring is not covered yet; input drift is.
+- The decay check is scheduled weekly (see the decay paragraph under Decision) but has never
+  produced a verdict other than a local `no_new_evidence`, because no labelled evidence newer than
+  the training release exists; the "model performance" half of monitoring is therefore wired and
+  unexercised, not measured. A synthetic-traffic demo of the drift verdicts is a separate change.
 - A run with one red lane gives the other lane no previous state, so its next run may repeat an
   alert. Both lanes breaching in the same minute can dispatch the pipeline twice, which the
   pipeline's concurrency group runs once and queues once.

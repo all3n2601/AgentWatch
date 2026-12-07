@@ -475,7 +475,9 @@ or `insufficient_data`; **no real drift measurement and no `breach` has been obs
 traffic has reached either worker. The schedule has not fired on its own yet. The code is also
 covered by unit tests with a stubbed `gcloud`, worker call and Monitoring call, and `actionlint`.
 Not observed: the schedule, a `breach` and its Slack alert, the retrain dispatch and what it
-triggers, and the three alert policies (not created).
+triggers, and the three alert policies (not created). The weekly
+[decay re-score](#weekly-decay-re-score) below is a separate workflow that has never run and is
+not part of this status.
 
 **Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** One of the metrics
 (`rows`) exists with a point per lane, and nothing displays it; the alert policies below are still
@@ -618,7 +620,8 @@ either worker real traffic; real checks stay `insufficient_data` until traffic e
 
 A `production` `breach` can start the [Model pipeline](../.github/workflows/model.yaml) workflow;
 the decision is [`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retrain.py), run by the
-`retrain` job of the monitor workflow after the lane checks.
+`retrain` job of the monitor workflow after the lane checks. A decay `breach` takes the same path
+through its own job in the [weekly decay workflow](#weekly-decay-re-score), under the same cooldown.
 
 - **What triggers it:** a `breach` of a real run on the `production` lane, nothing else. `warn`,
   `ok`, `insufficient_data` and `no_reference` never retrain, and neither does a dry run. A
@@ -660,6 +663,92 @@ the decision is [`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retr
   Model pipeline run it starts then triggers the deploy workflow (`workflow_run` after a run started
   with the job's token), `download-artifact` with a pattern when no lane produced an artifact, and
   any real breach.
+
+### Weekly decay re-score
+
+[`.github/workflows/monitor-decay.yaml`](../.github/workflows/monitor-decay.yaml) is the model
+performance half of monitoring. Live traffic has no labels, so F1 cannot be measured on it; instead
+the production model is re-scored on newer **labelled recorded evidence** and its macro F1 is
+compared with the one it registered. The rules are declared in
+[`decay-v1.toml`](../pipelines/model/src/agentwatch_model/decay-v1.toml) and the re-score is
+[`decay_rescore.py`](../pipelines/model/src/agentwatch_model/decay_rescore.py) (added in #158).
+It is a separate workflow so the working 6-hourly drift path is untouched: it needs its own
+schedule, its own state artifact and different inputs (the model package and the DVC dataset), and a
+failure there cannot hold back a drift check. The glue it needs is
+[`deploy/model-monitor/decay.py`](../deploy/model-monitor/decay.py), and the retrain decision is the
+drift monitor's `retrain.py`.
+
+**Status: scheduled, never run, never exercised.** It cannot run before it is merged to `main`.
+The re-score has run only on a developer machine, on the champion `m-a44672268ac2` with the public
+DVC dataset, and read `no_new_evidence`: **no newer labelled evidence exists**. No `ok` and no
+`breach` has ever been produced, so the metric, the Slack message, the previous-verdict lookup, the
+breach artifact and the retrain dispatch of this workflow are unit-tested only (stubbed `gcloud`,
+`gh` and Monitoring), plus `actionlint`. Not observed on GitHub or in GCP: the schedule, the
+workload-identity login of this workflow, the package download, the `make pull-dataset` step in CI,
+the metric write, and every path below that needs a measured verdict.
+
+What it does, weekly (`23 5 * * 1`, UTC; GitHub may delay a scheduled run) and by hand (**Actions >
+Monitor model decay > Run workflow**, `main` only; input `dry_run`):
+
+1. Read which version the **production** service serves (the `model-version` label of its traffic
+   revision, the same read the drift monitor makes; the candidate lane is never evaluated).
+2. Download that version from the `attribution-champion` package: the seven files the worker image
+   build uses (`candidates/`, `calibration/`, `registration.json`). It uses the monitor service
+   account (`artifactregistry.reader`, `run.viewer`, `monitoring.metricWriter`); no role was added.
+3. Pull the versioned datasets from the public DVC remote with no login (`make pull-dataset
+   TARGET=data/datasets`). They are the datasets as versioned at the commit of `main` that runs.
+4. Re-score: `python -m agentwatch_model.decay_rescore` on the pair, with the contract file whose
+   version the pair's own report names and the newest `steps-v<major>.<minor>.pbtxt` schema
+   (`decay.py resolve`). The re-score refuses a contract of the same version with different
+   content, and an evidence release validated against another schema, which fails the job.
+5. Judge only the verdict file: `decay.py report` reads `status` from `decay-verdict.json` and fails
+   the job on exit code 2, any unexpected code, a missing or unreadable file, a file that is not a
+   `decay-verdict-v1` document, or an exit code that contradicts the status (the re-score exits 1
+   both for a breach and for a failed import at startup, so the code alone is never trusted).
+6. Publish the metric, keep the artifact, write the job summary, tell Slack and decide a retrain.
+
+**What counts as new evidence** (decay-v1; see the module for the full rules): experiments not in
+the training release, whose earliest `recorded_at` UTC date is after the date the training release
+was built, and which have labelled steps in task groups the pair never trained or validated on. A
+verdict is only judged with at least 1,000 such labelled steps from at least 3 experiments and the
+contract's minimum steps in every class. **What would produce a real verdict:** at least 3 new
+replay experiments recorded after the training release date (for the champion, release
+`steps-v1.7+53429e1e159d`), in task groups it never saw, enough to reach those minimums, then built
+into a new dataset release, validated, and versioned in DVC on `main`. Until then every run is
+`no_new_evidence`.
+
+| Verdict | Meaning | Metric | Slack | Retrain |
+|---|---|---|---|---|
+| `no_new_evidence` | not enough newer labelled evidence in unseen task groups to judge (or a class below the contract's minimum, or an undefined macro F1) | none (an unmeasured drop is never published as a zero) | quiet: job summary only | never |
+| `ok` | re-scored macro F1 is within 0.05 of the registered test macro F1 | `custom.googleapis.com/agentwatch/decay/macro_f1_drop` (labels `lane=production`, `model_version`), may be negative | once, as a note, on the first `ok` after a `breach` | never |
+| `breach` | re-scored macro F1 is more than 0.05 below the registered one | the same metric | every week it persists | production only, under the 24 hour cooldown |
+| (job fails) | exit 2, no or unreadable verdict, an inconsistent exit code, or a failed setup step | none | "failed before a verdict" message | none |
+
+A difference is observed on newer evidence, not a measured cause; a macro F1 over all new experiments
+(including task groups the pair trained on) is reported beside the judged one and never decides.
+The thresholds are declared in `decay-v1.toml` and are not tuned after a result.
+
+**Retrain on a decay breach.** The `retrain` job of this workflow (the only job with `actions:
+write`, no Google Cloud identity, `contents: read` otherwise) runs
+`deploy/model-monitor/retrain.py` on `retrain-input.json` (`kind` `decay`, `lane` `production`,
+`status`). Only a `breach` of a real run on the production lane dispatches `model.yaml` on `main`;
+`ok`, `no_new_evidence`, a dry run and a failed check never do. It shares the drift monitor's 24
+hour cooldown (the same `gh run list --workflow model.yaml --event workflow_dispatch` list, so a
+dispatch by either blocks the other) and its concurrency group `monitor-model-retrain`, so the two
+never decide at once. A decay breach means newer evidence exists, but **the Model pipeline retrains
+from the dataset pinned at that commit**, so what is automated is the trigger path; whether a
+retrain helps depends on the new evidence having been versioned into the training data and the
+pipeline's own gates admit a model. A run whose retrain job is replaced while waiting in the
+concurrency group is not decided; a persisting breach is decided again the next week.
+
+**State and artifacts.** `decay-verdict` (30 days: `decay-verdict.json`, `retrain-input.json`,
+`metrics.json`, `summary.md`) is found by name for the previous verdict, like the drift monitor's;
+a dry run uploads `decay-verdict-dry-run` instead, which is never read as state and never decides a
+retrain. `decay-retrain-decision` keeps the retrain decision. `slack.json` is never uploaded.
+
+**Dry run.** `gh workflow run monitor-decay.yaml --ref main -f dry_run=true` does everything
+except the metric write, Slack and the retrain, and records no state. Run it once after merging to
+see the first real `no_new_evidence` in CI.
 
 ### One-time setup for the monitor (the owner ran these on 2026-12-07)
 
@@ -842,8 +931,8 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
   verdict existed), `download-artifact` when no lane produced an artifact, the three alert policies
   (not created; their flags unverified), a dashboard (not built), the drift endpoint under real
   traffic volume, and whether the training reference's step population matches the endpoint's
-  completed-steps rule. The decay re-score and the synthetic demo script are separate PRs, not
-  merged.
+  completed-steps rule. The decay re-score is scheduled by its own workflow, which has never run
+  (see [Weekly decay re-score](#weekly-decay-re-score)); the synthetic demo script is separate.
 - The scheduled check reads at most 200 runs of the last 24 hours; a read that hit that limit or the
   worker's deadline is marked truncated in the verdict.
 - A check wakes both workers every 6 hours (a cold start of several seconds each) and reads the
@@ -855,7 +944,8 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
   has values for makes a baseline read as drift; see the local rehearsal above (not a recorded run).
 - Small rough edges: the worker's 401 message does not say that the monitor's bearer must equal its
   `AGENTWATCH_SERVICE_TOKEN`, and `summary.md` lists only 3 features.
-- Weekly decay re-scoring (the design's section 5) is not part of this workflow.
+- Weekly decay re-scoring (the design's section 5) is not part of this workflow; it is the separate
+  [`monitor-decay.yaml`](#weekly-decay-re-score), scheduled and unexercised.
 
 ## Verified on 2026-12-06
 
