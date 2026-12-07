@@ -477,3 +477,97 @@ def test_the_redeploy_message_command_rejects_an_empty_outcome(tmp_path: Path, c
     assert status == 1
     assert not target.exists()
     assert "outcome" in capsys.readouterr().err
+
+
+# --- decay: the weekly re-score on newer labelled evidence (decay.py writes the document) --------
+
+
+def decay(status: object = "breach", **extra: object) -> dict:
+    return {
+        "kind": "decay",
+        "status": status,
+        "lane": "production",
+        "model_version": "m-aaaaaaaaaaaa",
+        **extra,
+    }
+
+
+def test_a_decay_breach_on_production_triggers() -> None:
+    decision = decide(decay("breach"))
+    assert decision.trigger is True
+    assert "decay" in decision.reason
+
+
+@pytest.mark.parametrize("status", ["ok", "no_new_evidence", "error", "warn", "bogus", None])
+def test_only_a_decay_breach_triggers(status: object) -> None:
+    decision = decide(decay(status))
+    assert decision.trigger is False
+    assert "only a breach retrains" in decision.reason
+
+
+def test_a_decay_breach_never_triggers_on_the_candidate_lane_even_when_allowed() -> None:
+    decision = decide(decay("breach", lane="candidate"), allow_candidate=True)
+    assert decision.trigger is False
+    assert decision.reason == retrain.DECAY_LANE_REFUSAL
+
+
+@pytest.mark.parametrize("lane", ["staging", "", None, 3])
+def test_a_decay_breach_on_an_unknown_lane_never_triggers(lane: object) -> None:
+    assert decide(decay("breach", lane=lane), allow_candidate=True).trigger is False
+
+
+@pytest.mark.parametrize("kind", ["forecast", "", None, 3, ["decay"]])
+def test_an_unknown_kind_never_triggers(kind: object) -> None:
+    decision = decide(decay("breach", kind=kind))
+    assert decision.trigger is False
+    assert "not known" in decision.reason
+
+
+def test_a_decay_dry_run_breach_never_triggers() -> None:
+    decision = decide(decay("breach", dry_run=True))
+    assert decision.trigger is False
+    assert "dry run" in decision.reason
+
+
+def test_a_document_without_kind_is_still_a_drift_verdict() -> None:
+    assert decide(verdict("breach")).trigger is True
+    assert decide(verdict("breach", kind="drift")).trigger is True
+
+
+def test_a_recent_dispatch_blocks_a_decay_breach() -> None:
+    runs = [run_entry(timedelta(hours=1))]
+    decision = decide(decay("breach"), runs)
+    assert decision.trigger is False
+    assert "24" in decision.reason
+
+
+def test_the_cooldown_is_shared_between_drift_and_decay() -> None:
+    # Both kinds read the same list of Model pipeline dispatches, whoever made them.
+    recent = [run_entry(timedelta(hours=2))]
+    assert decide(decay("breach"), recent).trigger is False
+    assert decide(verdict("breach"), recent).trigger is False
+    old = [run_entry(timedelta(hours=25))]
+    assert decide(decay("breach"), old).trigger is True
+    assert decide(verdict("breach"), old).trigger is True
+
+
+def test_a_decay_breach_after_a_dispatch_in_the_same_run_does_not_trigger_again() -> None:
+    decision = decide(decay("breach"), already_dispatched=True)
+    assert decision.trigger is False
+    assert decision.reason == retrain.ALREADY_DISPATCHED
+
+
+def test_the_decay_slack_message_says_decay(tmp_path: Path, capsys) -> None:
+    assert cli(tmp_path, decay("breach"), [], capsys) == 0
+    assert capsys.readouterr().out == "trigger=true\n"
+    text = json.loads((tmp_path / "out" / "retrain-slack.json").read_text(encoding="utf-8"))["text"]
+    assert "model decay breach" in text
+    assert "production lane" in text
+    assert "drift" not in text
+    assert RUN_URL in text
+
+
+def test_a_decay_no_new_evidence_writes_only_the_result(tmp_path: Path, capsys) -> None:
+    assert cli(tmp_path, decay("no_new_evidence"), [], capsys) == 0
+    assert capsys.readouterr().out == "trigger=false\n"
+    assert not (tmp_path / "out" / "retrain-slack.json").exists()

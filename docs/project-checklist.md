@@ -1860,8 +1860,11 @@ attribution. If ML does not outperform rules, report that result rather than wea
 - [ ] Monitor feature drift and known-label quality without presenting drift alone as accuracy loss.
   2026-12-07 (branch `feature/model-drift-monitoring`, not merged; see the Milestone 7 item
   "Monitor the serving model for input drift" for what was built and verified): input drift is
-  monitored by a scheduled workflow; **the known-label quality half is not covered**: the decay
-  re-score is a separate PR (below) and live traffic has no labels, so no F1 is reported on it.
+  monitored by a scheduled workflow; live traffic has no labels, so no F1 is reported on it.
+  **The known-label quality half is wired but unexercised:** the decay re-score (#158) is scheduled
+  weekly by `monitor-decay.yaml` (branch `feature/schedule-decay-rescore`, not merged, never run) and
+  has produced only a local `no_new_evidence`, because no labelled evidence newer than the training
+  release exists (see the 2026-12-07 entry "decay re-score scheduled" below).
 - [ ] Build Airflow retraining with versioned inputs and tracked output models.
 - [ ] Add CI promotion gates and rollback to a previous model.
   2026-11-15 (branch `feature/model-ci-cd`, not merged): `.github/workflows/model.yaml` runs the
@@ -2095,6 +2098,28 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   reference's step population matches the completed-steps rule the endpoint counts. Open: a real
   `breach` through the retraining dispatch, the wait and the explicit redeploy dispatches, alert
   policies and a dashboard, backfill, the decay check and the demo.
+  2026-12-07 **decay re-score scheduled, not exercised** (branch `feature/schedule-decay-rescore`,
+  not merged; the re-score module itself merged as #158). New: `.github/workflows/monitor-decay.yaml`
+  (weekly `23 5 * * 1` plus `workflow_dispatch` with `dry_run`, main only, the monitor service
+  account with no added role), `deploy/model-monitor/decay.py` (serving version, contract and schema
+  choice, verdict and exit-code check, metric, Slack text, retrain input), `retrain.py` extended
+  with a `kind` marker so a decay `breach` on the production lane dispatches the Model pipeline under
+  the same 24 hour cooldown (the candidate lane never, `ok`, `no_new_evidence` and `error` never),
+  and `publish_metrics.py` accepting `agentwatch/decay/<name>`. Verified locally: `pytest
+  deploy/model-monitor/tests deploy/model-deploy/tests pipelines/model/tests/test_decay_rescore.py`,
+  ruff, `actionlint`; and the re-score CLI run as the workflow will run it, on the champion pair
+  `m-a44672268ac2` with the public DVC dataset pulled into the worktree, read `no_new_evidence` (0
+  selected steps from 0 new experiments), and `decay.py report` turned it into an empty
+  `metrics.json`, no `slack.json` and a `retrain-input.json` that `retrain.py` does not dispatch on.
+  **Still open and unverified:** the workflow has not run on GitHub (it cannot before merge); the
+  `gcloud run` read of the serving label and the package download under the monitor identity (the
+  live read could not be repeated here: `gcloud` needs re-authentication); `make pull-dataset` and
+  the re-score in CI; the metric write of `agentwatch/decay/macro_f1_drop`; the previous-verdict
+  artifact lookup; any real `ok` or `breach`, its Slack message and the decay-triggered retrain
+  dispatch. **Decay has never produced a real verdict**: it needs at least 3 new replay experiments
+  recorded after the training release date (`steps-v1.7+53429e1e159d`), in task groups the champion
+  never saw, with at least 1,000 labelled steps and the contract's per-class minimum, versioned in
+  DVC. This item stays open.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.

@@ -1,0 +1,410 @@
+name: Monitor model decay
+
+# Once a week, re-scores the model the production service serves on NEWER LABELLED recorded
+# evidence (replay experiments recorded after the training release was built, none of them in its
+# training data) and compares the four-class macro F1 on task groups it never trained on with the
+# test macro F1 it registered. Live traffic has no labels, so this is the only place a quality
+# figure such as F1 can be measured over time; the 6-hourly monitor-model.yaml watches the live
+# inputs (drift) instead. The rules are declared in pipelines/model/src/agentwatch_model/decay-v1.toml
+# and decay_rescore.py holds the re-score; deploy/model-monitor/decay.py holds everything this file
+# decides (the serving version, which contract and schema, the exit-code check, metric, messages
+# and the retrain input), deploy/model-monitor/retrain.py the retrain decision and
+# deploy/model-monitor/publish_metrics.py the metric write. This file only supplies identity, data,
+# the previous verdict, the dispatch and reporting.
+#
+# A separate workflow, not another job of monitor-model.yaml: that file's 6-hourly drift path works
+# and is left untouched, a weekly job needs its own schedule, state artifact and input data (the
+# model package and the DVC dataset), and a failure here cannot hold back a drift check.
+#
+# This workflow has never run: it cannot run until it is merged to main (a schedule and a manual
+# run both use the file on the default branch). Even then the expected verdict is `no_new_evidence`
+# until new replay experiments are recorded after the training release and versioned in DVC; no
+# real `ok` or `breach` has ever been produced. docs/cloud-run-deployment.md ("Monitoring") says
+# what each verdict means.
+#
+# Runs:
+# - weekly on a schedule and by hand (workflow_dispatch), from main only. `dry_run` decides and
+#   reports but posts nothing, publishes no metric, records no state and never retrains.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Decide and report only; publish no metric and do not post to Slack
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-decay:
+    # The GCP identity provider admits only refs/heads/main, so another ref is refused here first.
+    if: github.ref == 'refs/heads/main'
+    name: Monitor decay
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # bash with pipefail; no step echoes a secret, and none turns on command tracing
+        shell: bash
+    permissions:
+      contents: read
+      id-token: write # lets this job exchange its GitHub OIDC token for GCP access (no key file)
+      actions: read # looks up and downloads the previous verdict artifact; nothing here dispatches
+    # One check at a time; a second run waits instead of cancelling one half way.
+    concurrency:
+      group: monitor-decay
+      cancel-in-progress: false
+    env:
+      DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' && inputs.dry_run != true }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_LOCATION: ${{ vars.GCP_LOCATION }}
+      # The same default the drift monitor uses (run.py's DEFAULT_REPOSITORY).
+      GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY || 'agentwatch-models' }}
+      # Fresh for every run: a stale verdict or slack.json must never be mistaken for this run's.
+      # decay_rescore.py also refuses to overwrite an existing decay-verdict.json.
+      OUTPUT_DIR: .data/model-decay
+      PREVIOUS_DIR: .data/model-decay-previous
+      PAIR_DIR: .data/model-decay-pair
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_MONITOR_SERVICE_ACCOUNT }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      - name: Start from empty working directories
+        run: |
+          rm -rf -- "$OUTPUT_DIR" "$PREVIOUS_DIR" "$PAIR_DIR"
+          mkdir -p -- "$OUTPUT_DIR" "$PREVIOUS_DIR" "$PAIR_DIR"
+
+      # The previous verdict is only what decides the "back to ok" note (a breach alerts every
+      # week it persists), so a failed lookup costs at most that note. It is kept as an artifact and
+      # found by name, as monitor-model.yaml finds its own: of the newest 30 unexpired
+      # `decay-verdict` artifacts of this repository, the newest one from a schedule or
+      # workflow_dispatch run of THIS workflow on main (the run is checked through the runs API).
+      # A dry run uploads `decay-verdict-dry-run`, which this name never matches. Only the one
+      # member `decay-verdict.json` is read from the zip, with a size limit. Retention is 30 days,
+      # shorter than a skipped month, so a lookup that finds nothing is normal, not an error.
+      - name: Find the previous verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LOOKUP_DEPTH: "30"
+        run: |
+          warn() { echo "::warning::$1; continuing without a previous verdict."; }
+          if ! listing=$(gh api "repos/${GH_REPO}/actions/artifacts?name=decay-verdict&per_page=${LOOKUP_DEPTH}"); then
+            warn "Could not list the earlier verdict artifacts"; exit 0
+          fi
+          if ! candidates=$(jq -r '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")]
+            | sort_by(.created_at) | reverse | .[] | "\(.id) \(.workflow_run.id)"' <<< "$listing"); then
+            warn "The artifact listing was not the expected JSON"; exit 0
+          fi
+          scratch=$(mktemp -d)
+          while read -r artifact_id run_id; do
+            # Ids are used in a URL only after they are known to be digits.
+            [[ "$artifact_id" =~ ^[0-9]+$ && "$run_id" =~ ^[0-9]+$ ]] || continue
+            if ! origin=$(gh api "repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.event, .path] | @tsv'); then
+              continue
+            fi
+            IFS=$'\t' read -r run_event run_path <<< "$origin"
+            case "$run_event" in schedule | workflow_dispatch) ;; *) continue ;; esac
+            [[ "$run_path" == .github/workflows/monitor-decay.yaml* ]] || continue
+            gh api "repos/${GH_REPO}/actions/artifacts/${artifact_id}/zip" > "$scratch/previous.zip" 2> /dev/null || continue
+            if python3 - "$scratch/previous.zip" "$PREVIOUS_DIR/decay-verdict.json" 2> /dev/null << 'PY'
+          import sys, zipfile
+          LIMIT = 1 << 25
+          source, target = sys.argv[1:]
+          with zipfile.ZipFile(source) as archive:
+              info = archive.getinfo("decay-verdict.json")
+              if info.file_size > LIMIT:
+                  raise SystemExit(1)
+              with archive.open(info) as member:
+                  data = member.read(LIMIT + 1)
+          if len(data) > LIMIT:
+              raise SystemExit(1)
+          with open(target, "wb") as stream:
+              stream.write(data)
+          PY
+            then
+              echo "Previous verdict comes from run ${run_id} (artifact ${artifact_id})."
+              exit 0
+            fi
+            rm -f -- "$PREVIOUS_DIR/decay-verdict.json"
+          done <<< "$candidates"
+          echo "No previous verdict (a first run, none within the newest ${LOOKUP_DEPTH} artifacts, or all expired)."
+
+      # Which model the PRODUCTION service serves right now: the model-version label of its traffic
+      # revision, as the drift monitor reads it. It stops here, with no model to re-score, when
+      # the service serves no version or a package other than attribution-champion.
+      - name: Read the production model version
+        id: serving
+        run: uv run --no-project --python 3.13 python deploy/model-monitor/decay.py serving --project "$GCP_PROJECT_ID" --region "$GCP_LOCATION" >> "$GITHUB_OUTPUT"
+
+      # The same seven files the worker image build downloads (deploy/cloudbuild/worker.yaml): the
+      # M03 candidates folder, the final M04 calibration folder and the registration record.
+      - name: Download the serving model pair
+        env:
+          MODEL_PACKAGE: ${{ steps.serving.outputs.model_package }}
+          MODEL_VERSION: ${{ steps.serving.outputs.model_version }}
+        run: |
+          for file in candidates/classifier.txt candidates/regressor.txt candidates/preprocessing.json \
+              candidates/report.json calibration/calibration.json calibration/report.json \
+              registration.json; do
+            mkdir -p -- "$PAIR_DIR/$(dirname "$file")"
+            gcloud artifacts generic download --package="$MODEL_PACKAGE" --version="$MODEL_VERSION" \
+              --repository="$GCP_ARTIFACT_REPOSITORY" --location="$GCP_LOCATION" \
+              --project="$GCP_PROJECT_ID" --name="$file" --destination="$PAIR_DIR/$(dirname "$file")"
+            [ -f "$PAIR_DIR/$file" ] || { echo "::error::registry version $MODEL_VERSION has no $file"; exit 1; }
+          done
+
+      # The labelled evidence is the versioned dataset at this commit, from the public DVC remote
+      # with no login (as the Model pipeline does). It holds only what was versioned: new replay
+      # experiments count only after they are recorded and versioned there.
+      - name: Pull the versioned datasets
+        run: make pull-dataset TARGET=data/datasets
+
+      - name: Choose the contract and schema
+        id: inputs
+        run: >-
+          uv run --no-project --python 3.13 python deploy/model-monitor/decay.py resolve
+          --candidates "$PAIR_DIR/candidates" --contracts-dir pipelines/model
+          --schemas-dir pipelines/validation/schema >> "$GITHUB_OUTPUT"
+
+      # decay_rescore.py exits 0 for ok and no_new_evidence, 1 for a breach and 2 for an error (and
+      # 1 for a failed import at startup, which is why the exit code alone is never trusted). Every
+      # code is recorded here and judged against the verdict file by the next step; this step does
+      # not fail on any of them.
+      - name: Re-score the serving model on newer labelled evidence
+        id: rescore
+        env:
+          CONTRACT: ${{ steps.inputs.outputs.contract }}
+          SCHEMA: ${{ steps.inputs.outputs.schema }}
+        run: |
+          code=0
+          uv run --frozen --package agentwatch-model python -m agentwatch_model.decay_rescore \
+            --candidates "$PAIR_DIR/candidates" --calibrated "$PAIR_DIR/calibration" \
+            --registration "$PAIR_DIR/registration.json" --datasets data/datasets \
+            --frozen-schema "$SCHEMA" --contract "$CONTRACT" --output "$OUTPUT_DIR" || code=$?
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+
+      # The verdict is read from decay-verdict.json, never from the exit code alone: this step fails
+      # the job on exit 2 or any other unexpected code, a missing or unreadable file, a file that
+      # is not a decay-verdict-v1 document, or an exit code that contradicts its status. A
+      # `breach` and `no_new_evidence` are results and leave the job green.
+      - name: Check the verdict and write the job's files
+        id: report
+        env:
+          EXIT_CODE: ${{ steps.rescore.outputs.exit_code }}
+          MODEL_VERSION: ${{ steps.serving.outputs.model_version }}
+        run: |
+          args=(--verdict "$OUTPUT_DIR/decay-verdict.json" --exit-code "$EXIT_CODE"
+            --model-version="$MODEL_VERSION" --output-dir "$OUTPUT_DIR" --run-url "$RUN_URL")
+          if [ -f "$PREVIOUS_DIR/decay-verdict.json" ]; then
+            args+=(--previous "$PREVIOUS_DIR/decay-verdict.json")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          uv run --no-project --python 3.13 python deploy/model-monitor/decay.py report "${args[@]}" >> "$GITHUB_OUTPUT"
+
+      # `no_new_evidence` writes an empty metrics.json, which publishes nothing: an unmeasured drop
+      # is never published as a zero. A dry run publishes nothing either.
+      - name: Publish the decay metric to Cloud Monitoring
+        if: steps.report.outcome == 'success' && env.DRY_RUN != 'true'
+        run: >-
+          uv run --no-project --python 3.13 python deploy/model-monitor/publish_metrics.py
+          --metrics "$OUTPUT_DIR/metrics.json" --project "$GCP_PROJECT_ID"
+
+      - name: Add the result to the job summary
+        if: always() && hashFiles('.data/model-decay/summary.md') != ''
+        run: cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The state for the next run's lookup and the files the `retrain` job reads. Only a verdict
+      # the report step accepted is kept, and slack.json is never uploaded.
+      - name: Keep the verdict as the next run's previous verdict
+        if: always() && steps.report.outcome == 'success' && env.DRY_RUN != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: decay-verdict
+          overwrite: true # a re-run of the job uploads the same name again
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            .data/model-decay/decay-verdict.json
+            .data/model-decay/retrain-input.json
+            .data/model-decay/metrics.json
+            .data/model-decay/summary.md
+      # A dry run's record carries a different name, which the previous-verdict lookup never reads
+      # and the `retrain` job never downloads.
+      - name: Keep the dry run's record
+        if: always() && steps.report.outcome == 'success' && env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: decay-verdict-dry-run
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            .data/model-decay/decay-verdict.json
+            .data/model-decay/retrain-input.json
+            .data/model-decay/metrics.json
+            .data/model-decay/summary.md
+
+      # Only a `breach` (and one note on the first `ok` after it) writes slack.json: a
+      # `no_new_evidence` week is quiet. A failed metric write does not hold the alert back.
+      - name: Alert Slack with the decay verdict
+        if: ${{ !cancelled() && steps.report.outcome == 'success' && env.SEND_SLACK == 'true' && hashFiles('.data/model-decay/slack.json') != '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/model-decay/slack.json
+
+      # Two fallbacks, split by whether the report step accepted a verdict (it removes
+      # retrain-input.json first and writes it only for an accepted one). Neither names command
+      # output.
+      - name: Alert Slack that the check broke before a verdict
+        if: ${{ (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles('.data/model-decay/retrain-input.json') == '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch weekly model decay check failed or was cancelled before it reported a verdict (authentication, the model download, the dataset pull, the re-score, an unusable verdict file or a job timeout). Run: ${{ env.RUN_URL }}"
+      - name: Alert Slack that a decay step failed after the verdict
+        if: ${{ (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles('.data/model-decay/retrain-input.json') != '' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":warning: AgentWatch weekly model decay check: a step failed after the verdict was written (the metric write, an upload or a Slack post), so a metric or an alert may be missing. Run: ${{ env.RUN_URL }}"
+
+  # The only job with `actions: write`, so a compromised decay step cannot dispatch anything. It
+  # reads the verdict artifact the job above uploaded (no GCP identity, no secret but the Slack
+  # webhook) and, when the retrain decision says so, dispatches the Model pipeline workflow on
+  # main, which retrains from the pinned dataset and pushes the model only if its gates admit it;
+  # deploy-model.yaml then deploys what was pushed, so nothing here promotes a model. A decay job
+  # that went red after the report step (a failed metric write or Slack post) still leaves its
+  # verdict, and a breach is still decided; one that failed before has no verdict and is skipped.
+  #
+  # The decision is deploy/model-monitor/retrain.py, the same one the drift monitor uses, so the
+  # same safeguards hold: only a `breach` of a real run on the production lane (retrain-input.json
+  # says `kind` decay and `lane` production) retrains, never `ok`, `no_new_evidence` or a dry
+  # run, and at most once in 24 hours, counted over ALL `workflow_dispatch` runs of the Model
+  # pipeline workflow, so a retrain dispatched by the drift monitor blocks this one and the
+  # reverse. Its concurrency group is the drift monitor's too (`monitor-model-retrain`), so the two
+  # never decide at the same moment against the same run list.
+  retrain:
+    needs: monitor-decay
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.monitor-decay.result != 'skipped' }}
+    name: Retrain after a decay breach
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: write # dispatches the Model pipeline workflow; read access to its run list and the artifacts
+    # A group keeps one running and one pending run: a third waiting run replaces the pending one,
+    # so that run's verdict is not decided; the next weekly run decides again if the breach persists.
+    concurrency:
+      group: monitor-model-retrain
+      cancel-in-progress: false
+    env:
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      VERDICT_DIR: .data/model-decay-verdict
+      DECISION_DIR: .data/model-decay-retrain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The scripts use only the standard library; uv just supplies Python 3.13.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+      # A red decay job may have stopped before it had a verdict, so a missing artifact is only
+      # an error after a green job (the next step), which always uploads one.
+      - name: Download this run's verdict
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: decay-verdict
+          path: ${{ env.VERDICT_DIR }}
+      - name: Fail when a green decay job left no verdict
+        if: steps.download.outcome == 'failure' && needs.monitor-decay.result == 'success'
+        run: |
+          echo "::error::the decay job succeeded but its decay-verdict artifact could not be downloaded"
+          exit 1
+
+      # retrain-input.json is data and reaches retrain.py only as a path.
+      - name: Decide whether to retrain
+        id: retrain
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          rm -rf -- "$DECISION_DIR"
+          mkdir -p -- "$DECISION_DIR"
+          gh run list --workflow model.yaml --event workflow_dispatch --limit 30 \
+            --json createdAt,event,status > "$RUNNER_TEMP/model-runs.json"
+          result=$(uv run --no-project --python 3.13 python deploy/model-monitor/retrain.py \
+            --verdict "$VERDICT_DIR/retrain-input.json" --runs "$RUNNER_TEMP/model-runs.json" \
+            --output-dir "$DECISION_DIR")
+          echo "decay: ${result}"
+          {
+            echo "trigger=${result#trigger=}"
+            echo "slack_file=$DECISION_DIR/retrain-slack.json"
+          } >> "$GITHUB_OUTPUT"
+      # main only (the job's `if`), no inputs: the pipeline reads nothing from this run.
+      - name: Start the Model pipeline workflow
+        id: dispatch
+        if: steps.retrain.outputs.trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run model.yaml --ref main
+      # Only after the dispatch succeeded, so the message never claims a retrain that did not start.
+      - name: Tell Slack that retraining was dispatched
+        if: ${{ steps.dispatch.outcome == 'success' && env.SEND_SLACK == 'true' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ steps.retrain.outputs.slack_file }}
+      # The decision and its reason, for later inspection (the verdict artifact is separate).
+      - name: Keep the retrain decision
+        if: ${{ !cancelled() && hashFiles('.data/model-decay-retrain/retrain.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: decay-retrain-decision
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
+          path: .data/model-decay-retrain/retrain.json
+      - name: Alert Slack that the retrain check failed
+        if: ${{ failure() && env.SEND_SLACK == 'true' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch model decay: the retrain check or the Model pipeline dispatch failed, so a retrain may not have started. Run: ${{ env.RUN_URL }}"
