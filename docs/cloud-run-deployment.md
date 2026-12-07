@@ -486,6 +486,38 @@ with a reference is deployed, every verdict is `no_reference`. After that, the c
 its own empty database and nothing sends it real traffic, so its real checks report
 `insufficient_data` until traffic exists.
 
+### Retraining
+
+A `breach` can start the [Model pipeline](../.github/workflows/model.yaml) workflow; the decision is
+[`deploy/model-monitor/retrain.py`](../deploy/model-monitor/retrain.py), run by the monitor workflow
+after the drift check.
+
+- **What triggers it:** a `breach` of a real run, nothing else. `warn`, `ok`, `insufficient_data`
+  and `no_reference` never retrain, and neither does a dry run. At most one retrain starts per
+  24 hours: it is declined while a Model pipeline run created in the last 24 hours was a manual
+  dispatch (how a retrain starts) or is still queued or in progress. A run that was only a push or a
+  pull request does not count. The check reads `gh run list --workflow model.yaml` with the job's
+  token (`actions: write` on the monitor job is what lets it dispatch), and a timestamp it cannot
+  trust (no time zone, in the future, before 2020, over-long) is ignored rather than blocking.
+- **What it starts:** `gh workflow run model.yaml --ref main` (main only, no inputs). **The
+  pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
+  model; what is automated is the trigger path, not an improved model.** The pipeline's own gates
+  decide whether a model is eligible and pushed to the registry, and the existing
+  [deploy workflow](../.github/workflows/deploy-model.yaml) deploys only what it pushed after a
+  successful Model pipeline run on main. Nothing in the monitor promotes or deploys a model.
+- **Notifications:** Slack (the same webhook) at the breach, as before; again when the retrain is
+  dispatched (the message names the lane and the run and is posted only after the dispatch
+  succeeded); and the existing Model pipeline and deploy workflow messages when the pipeline and the
+  deploy finish. `retrain.json` (the decision and its reason) is kept with the verdict artifact.
+- **Known race:** both lanes can breach in the same minute and both read the run list before either
+  dispatch appears, so both dispatch. The Model pipeline workflow's concurrency group
+  (`model-pipeline-<ref>`, cancelling only pull-request runs) then runs one and queues the other,
+  which trains the same inputs and is gated the same way: a duplicate run, not a duplicate deploy.
+- **Status: never run live.** Tested are the decision (unit tests over the run list and verdict
+  files, no network) and `actionlint` on the workflow. Not observed: a real `gh workflow run` from
+  the monitor job, whether the Model pipeline run it starts then triggers the deploy workflow
+  (`workflow_run` after a run started with the job's token), and any real breach.
+
 ### One-time setup (the owner runs these; nothing here was run)
 
 Replace the placeholders. It reuses the workload-identity pool `github` and its provider from the

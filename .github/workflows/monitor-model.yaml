@@ -2,9 +2,11 @@ name: Monitor model
 
 # Checks every 6 hours whether the live inputs of the serving model (Cloud Run revision of each
 # lane) still look like the data it was trained on, publishes the result as Cloud Monitoring custom
-# metrics and alerts Slack when the verdict changes or a warning or breach persists.
-# deploy/model-monitor/run.py holds all the decisions and deploy/model-monitor/publish_metrics.py
-# the metric write; this file only supplies identity, secrets, the previous verdict and reporting.
+# metrics and alerts Slack when the verdict changes or a warning or breach persists. A breach also
+# starts the "Model pipeline" workflow on main, at most once in 24 hours (see the retrain steps).
+# deploy/model-monitor/run.py holds all the decisions, deploy/model-monitor/retrain.py the retrain
+# decision and deploy/model-monitor/publish_metrics.py the metric write; this file only supplies
+# identity, secrets, the previous verdict, the dispatch and reporting.
 # docs/superpowers/specs/2026-12-07-model-drift-monitoring-design.md describes the design and
 # docs/cloud-run-deployment.md ("Monitoring") the one-time GCP and variable setup it needs.
 #
@@ -50,7 +52,9 @@ jobs:
     permissions:
       contents: read
       id-token: write # lets this job exchange its GitHub OIDC token for GCP access (no key file)
-      actions: read # lists earlier runs and downloads their verdict artifact
+      # lists earlier runs and downloads their verdict artifact (read); dispatches the Model pipeline
+      # workflow on a breach (write, the only thing it is used for)
+      actions: write
     # One check per lane at a time; a second run waits instead of cancelling one half way.
     concurrency:
       group: monitor-model-${{ matrix.lane }}
@@ -153,6 +157,42 @@ jobs:
           uv run --no-project --python 3.13 python deploy/model-monitor/publish_metrics.py
           --metrics "$OUTPUT_DIR/metrics.json" --project "$GCP_PROJECT_ID"
 
+      # A breach of a real run starts the Model pipeline workflow on main, which retrains from the
+      # pinned dataset and pushes the model only if its gates admit it; deploy-model.yaml then
+      # deploys what was pushed, so nothing here promotes a model. retrain.py allows one dispatch
+      # per 24 hours: it declines while a manual-dispatch or queued/in-progress Model pipeline run
+      # is that recent. That check is the only guard, because step-level concurrency does not exist
+      # and the monitor-model-<lane> groups are per lane: if both lanes breach within the same
+      # minute, both read the run list before either dispatch shows up and both dispatch. The
+      # Model pipeline workflow's own group (model-pipeline-<ref>, cancel-in-progress only for
+      # pull requests) then runs one and queues one; the second, queued run trains the same pinned
+      # inputs and is gated the same way, so the cost is a duplicate run, not a duplicate deploy.
+      # A dry run decides nothing here. The run list is read with the job's token and never printed;
+      # the verdict file is data and reaches retrain.py only as a path.
+      - name: List recent Model pipeline runs
+        if: steps.drift.outcome == 'success' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh run list --workflow model.yaml --limit 20 --json createdAt,event,status
+          > "$RUNNER_TEMP/model-runs.json"
+      - name: Decide whether to retrain
+        id: retrain
+        if: steps.drift.outcome == 'success' && env.DRY_RUN != 'true'
+        run: >-
+          uv run --no-project --python 3.13 python deploy/model-monitor/retrain.py
+          --verdict "$OUTPUT_DIR/drift-verdict.json" --runs "$RUNNER_TEMP/model-runs.json"
+          --output-dir "$OUTPUT_DIR" >> "$GITHUB_OUTPUT"
+      # main only, no inputs: the pipeline reads nothing from this run.
+      - name: Start the Model pipeline workflow
+        id: dispatch
+        if: steps.retrain.outputs.trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run model.yaml --ref main
+
       - name: Add the result to the job summary
         if: always() && hashFiles(format('.data/model-monitor/{0}/summary.md', matrix.lane)) != ''
         run: cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -170,6 +210,7 @@ jobs:
             .data/model-monitor/${{ matrix.lane }}/drift-verdict.json
             .data/model-monitor/${{ matrix.lane }}/metrics.json
             .data/model-monitor/${{ matrix.lane }}/summary.md
+            .data/model-monitor/${{ matrix.lane }}/retrain.json
       # A dry run's record carries a different name, which the previous-verdict lookup never reads.
       - name: Keep the dry run's record
         if: always() && env.DRY_RUN == 'true' && hashFiles(format('.data/model-monitor/{0}/drift-verdict.json', matrix.lane)) != ''
@@ -190,6 +231,15 @@ jobs:
           webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: .data/model-monitor/${{ matrix.lane }}/slack.json
+
+      # Only after the dispatch succeeded, so the message never claims a retrain that did not start.
+      - name: Tell Slack that retraining was dispatched
+        if: steps.dispatch.outcome == 'success' && env.SEND_SLACK == 'true' && hashFiles(format('.data/model-monitor/{0}/retrain-slack.json', matrix.lane)) != ''
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/model-monitor/${{ matrix.lane }}/retrain-slack.json
 
       # No alert was written and the job is red or cancelled: authentication, setup, the driver, the
       # metric write or a timeout broke before the lane's check was reported. The message names no

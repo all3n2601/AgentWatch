@@ -38,15 +38,14 @@ def usable_previous(previous: object, current: Mapping[str, Any]) -> dict | None
     return previous if same else None
 
 
-def _alerted_at(previous: Mapping[str, Any], now: datetime) -> datetime | None:
-    """The time of the previous alert, or None when the value cannot be trusted.
+def trusted_moment(raw: object, now: datetime) -> datetime | None:
+    """The time in `raw`, or None when the value cannot be trusted.
 
     Only a timezone-aware ISO 8601 string from `MIN_ALERT_YEAR` on that is not after `now` is
     trusted: a naive one cannot be compared with `now`, one in the future would silence reminders
-    until that time, and an extreme one (year 1 or 9999 with an offset) overflows when converted
-    to UTC, which must read as unreadable rather than crash the run.
+    (or a cooldown) until that time, and an extreme one (year 1 or 9999 with an offset) overflows
+    when converted to UTC, which must read as unreadable rather than crash the run.
     """
-    raw = previous.get("alerted_at")
     if not isinstance(raw, str) or len(raw) > MAX_TIMESTAMP_CHARACTERS:
         return None
     try:
@@ -57,6 +56,11 @@ def _alerted_at(previous: Mapping[str, Any], now: datetime) -> datetime | None:
     except (ValueError, OverflowError):
         return None
     return moment
+
+
+def _alerted_at(previous: Mapping[str, Any], now: datetime) -> datetime | None:
+    """The time of the previous alert, or None when the value cannot be trusted."""
+    return trusted_moment(previous.get("alerted_at"), now)
 
 
 def carried_alerted_at(previous: Mapping[str, Any] | None, now: datetime) -> str | None:
