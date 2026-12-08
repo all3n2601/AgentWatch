@@ -4,10 +4,26 @@
 # The image is tagged with the build id and `latest`, and with _GIT_SHA, which the automatic web
 # deploy (deploy/web-deploy/run.py) sets to the 12-character commit. A build by hand leaves it as
 # `manual`, so it moves only that tag.
+#
+# The first step builds the Python SDK wheel and its manifest.json into dist/sdk, and the Dockerfile
+# copies that folder into the image, where the web app serves it (Settings > SDK and
+# GET /api/sdk/wheel). Cloud Build uploads source without .git, so the manifest records
+# `built_from_commit: unknown`; that is honest, and the image's `git-sha` tag and Cloud Run label
+# name the commit. _SDK_SOURCE_DATE_EPOCH fixes the timestamps inside the wheel (the script needs it
+# when there is no git checkout) and is left at its default, 2026-01-01T00:00:00Z, so the same
+# source gives the same wheel; it is not the commit time.
 substitutions:
   _IMAGE: ""
   _GIT_SHA: manual
+  _SDK_SOURCE_DATE_EPOCH: "1767225600"
 steps:
+  # uv 0.9.30 with Python 3.13, pinned by tag and digest of the multi-platform index. The repository
+  # CI uses uv 0.13.1, which this image repository does not publish a Python 3.13 tag for.
+  - id: sdk-wheel
+    name: ghcr.io/astral-sh/uv:0.9.30-python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+    entrypoint: python
+    env: ["SOURCE_DATE_EPOCH=$_SDK_SOURCE_DATE_EPOCH", "UV_PYTHON_DOWNLOADS=never"]
+    args: ["scripts/build_sdk_wheel.py", "--output", "dist/sdk"]
   - id: build
     name: gcr.io/cloud-builders/docker
     env: ["DOCKER_BUILDKIT=1"]

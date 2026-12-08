@@ -37,6 +37,19 @@ gcloud builds submit --project=$P --config deploy/cloudbuild/worker.yaml \
   --substitutions=_IMAGE=us-central1-docker.pkg.dev/$P/agentwatch-images/worker .
 ```
 
+The web build has two steps. The first builds the Python SDK wheel and its `manifest.json` into
+`dist/sdk` with `scripts/build_sdk_wheel.py` in the pinned `ghcr.io/astral-sh/uv` image (uv 0.9.30,
+Python 3.13), and the Dockerfile then copies that folder to `/agentwatch/dist/sdk`, the web app's
+default `AGENTWATCH_SDK_DIR`, so Settings > SDK and `GET /api/sdk/wheel` serve it. Cloud Build has
+no `.git`, so the manifest records `built_from_commit: unknown` (the image's `_GIT_SHA` tag and the
+revision's `git-sha` label name the commit), and `_SDK_SOURCE_DATE_EPOCH` (default `1767225600`,
+2026-01-01T00:00:00Z, not the commit time) fixes the timestamps inside the wheel. A build that
+cannot produce the wheel fails at the first step, and a Docker build without `dist/sdk` fails at
+the `COPY`, so an image never ships a Settings page that says the SDK is "not built". A plain
+`docker build -f deploy/docker/web.Dockerfile .` outside Cloud Build needs `make sdk-wheel` first.
+`gcloud builds submit` skips what `.gitignore` lists when there is no `.gcloudignore`, so the
+gitignored `dist/` is never uploaded and cannot go stale; the first step creates it.
+
 The worker build downloads the model pair named by `_MODEL_VERSION` from the registry package
 `_MODEL_PACKAGE` and checks it before building anything
 (`deploy/cloudbuild/verify_model.py`). It refuses to build unless:
@@ -266,8 +279,11 @@ so it lacks everything merged since, the admin console and the logo included. Th
 - Automatically, for a push to `main` that changes what goes into the web image: `apps/web/**`,
   `packages/ui/**`, `packages/sdk-typescript/**` (the two workspace packages
   `deploy/docker/web.Dockerfile` copies), `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json`,
-  `deploy/docker/web*`, `deploy/cloudbuild/web*`, `deploy/web-deploy/**` and the workflow file. A
-  test fails if a path the Dockerfile copies is missing from this list. A push whose commit is
+  `deploy/docker/web*`, `deploy/cloudbuild/web*`, `deploy/web-deploy/**` and the workflow file, and
+  the inputs of the SDK wheel the image carries: `packages/sdk-python/**`,
+  `scripts/build_sdk_wheel.py`, `pyproject.toml` and `uv.lock`. A test fails if a path the
+  Dockerfile copies is missing from this list (`dist/sdk` is generated, so the wheel's inputs are
+  checked instead). A push whose commit is
   already serving does nothing.
 - By hand (**Actions > Deploy web > Run workflow**, from `main` only): `dry_run` decides and
   reports, builds and deploys nothing, and posts nothing to Slack; `force` rebuilds and redeploys
@@ -1175,8 +1191,9 @@ unset CHECK_ID
 - The worker's `/docs` and `/openapi.json` are public (the API shape is visible; data is not).
 - The web image runs `next start` from the full workspace (about 1.9 GB), not a standalone build.
 - Scale to zero means a cold start of several seconds on the first request.
-- The SDK wheel is not in the web image (`make sdk-wheel` needs git), so Settings > SDK has no
-  download. Pages that read local files (experiments, data quality, controls) have no data here
+- Until the web deploy that includes the wheel build runs, the live web image has no SDK wheel and
+  Settings > SDK says it "has not been built on this server". Check it after that deploy: sign in
+  and open Settings > SDK, or `GET /api/sdk/wheel`. Pages that read local files (experiments, data quality, controls) have no data here
   and show their setup instructions.
 - The model pair is `m-008af1ca3879`, trained on `step-features-v2`; its test split is development
   evidence and it is not promotable ([model pipeline](model-pipeline.md)). The calibration baked in

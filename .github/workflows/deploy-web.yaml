@@ -21,7 +21,9 @@ on:
     branches: [main]
     # What changes the web image: deploy/docker/web.Dockerfile copies package.json, the lock file,
     # the workspace file, apps/web, packages/ui and packages/sdk-typescript, and the web build
-    # config is deploy/cloudbuild/web.yaml.
+    # config is deploy/cloudbuild/web.yaml. That config also builds the Python SDK wheel the image
+    # carries (dist/sdk, generated, not in the repository) from packages/sdk-python, the build
+    # script, and the root pyproject.toml and uv.lock that the uv workspace resolves.
     paths:
       - "apps/web/**"
       - "packages/ui/**"
@@ -29,6 +31,10 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "package.json"
+      - "packages/sdk-python/**"
+      - "scripts/build_sdk_wheel.py"
+      - "pyproject.toml"
+      - "uv.lock"
       - "deploy/docker/web*"
       - "deploy/cloudbuild/web*"
       - "deploy/web-deploy/**"

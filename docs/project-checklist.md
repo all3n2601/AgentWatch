@@ -2262,6 +2262,25 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   1.9 GB image, and a signed-in browser session on the redeployed app. The check covers the
   sign-in page and the auth redirect, not a signed-in page or the worker connection. Run the
   workflow with `dry_run=true`, then once for real, and record the run ids here.
+- [ ] Put the SDK wheel into the deployed web image (2026-12-08, branch `fix/web-image-sdk-wheel`,
+  not merged, not deployed): the live `agentwatch-web` says Settings > SDK "has not been built on
+  this server" because `deploy/docker/web.Dockerfile` never produced or copied `dist/sdk`.
+  `deploy/cloudbuild/web.yaml` now builds the wheel first (`scripts/build_sdk_wheel.py --output
+  dist/sdk` in `ghcr.io/astral-sh/uv:0.9.30-python3.13-bookworm-slim`, pinned by digest, with
+  `_SDK_SOURCE_DATE_EPOCH`) and the Dockerfile copies it to `/agentwatch/dist/sdk`; a missing
+  folder fails the build. The manifest records `built_from_commit: unknown` (no git checkout in
+  Cloud Build). The deploy workflow also triggers on `packages/sdk-python/**`,
+  `scripts/build_sdk_wheel.py`, `pyproject.toml` and `uv.lock`. Verified locally: `uv run pytest
+  deploy/web-deploy/tests deploy/model-deploy/tests` and `ruff`; the build script run in that uv
+  image on a `git archive` copy without `.git` produced the wheel and manifest
+  (`built_from_commit: unknown`); a local `docker build` of the web Dockerfile from that context
+  put them in `/agentwatch/dist/sdk`, and the web app's own `readSdkWheel` (run in the image as the
+  `node` user from `/agentwatch/apps/web`) returned `ok` with the manifest's SHA-256; the same
+  build without `dist/sdk` failed at the `COPY`. **Not verified, so
+  this stays open:** the Cloud Build run itself (the `ghcr.io` pull from Cloud Build, the
+  step's network access to PyPI for hatchling), and the live result. The check is the next
+  "Deploy web" run, then Settings > SDK (or `GET /api/sdk/wheel`) after sign-in showing the
+  download with a SHA-256.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
   2026-12-07 (branch `feature/gcp-project-bootstrap`, not merged): `deploy/gcp/bootstrap.sh`
