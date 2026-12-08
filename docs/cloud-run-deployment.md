@@ -146,6 +146,9 @@ dispatch on `main`).
 - By hand (**Actions > Deploy model > Run workflow**), one lane, from `main` only. Inputs: `lane`
   (`candidate` or `production`), `version` (a registry version name, `m-<12 hex>`; empty means the
   newest), `dry_run`, `unpin` and `rebuild`.
+- By dispatch with `automatic=true` (one lane), which decides like an automatic run: it respects a
+  rollback pin, never clears one, and is refused together with `version`, `unpin` or `rebuild`. The
+  monitor's `retrain` job uses it ([Retraining](#retraining)). It builds the current tip of `main`.
 
 ### Redeploying after a code-only change
 
@@ -644,13 +647,40 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
   pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
   model; what is automated is the trigger path, not an improved model.** The pipeline's own gates
   decide whether a model is eligible and pushed to the registry, and the existing
-  [deploy workflow](../.github/workflows/deploy-model.yaml) deploys only what it pushed after a
-  successful Model pipeline run on main. Nothing in the monitor promotes or deploys a model.
+  [deploy workflow](../.github/workflows/deploy-model.yaml) deploys only what it pushed. Nothing in
+  the monitor promotes a model.
+- **How the redeploy follows (the chain, and why the explicit dispatch exists):** breach, retrain,
+  redeploy. GitHub does not fire `workflow_run` for a run created with a workflow's `GITHUB_TOKEN`,
+  so the Model pipeline run the `retrain` job starts never triggers the deploy workflow's own
+  trigger. This was found on 2026-12-07: a pipeline run dispatched with a `GITHUB_TOKEN`
+  (47941812469, event `workflow_dispatch`) succeeded and no deploy run followed, while the deploy
+  workflow did run after push-triggered pipeline runs (deploy run 47941078179 after push run
+  47940367418). The weekly decay workflow's `retrain` job dispatches `model.yaml` the same way, so
+  it had the same defect. Each of the two `retrain` jobs (the drift monitor's and the decay
+  workflow's, which use the same script and differ only in the word "drift" or "decay" in the
+  end-of-chain Slack message) therefore finishes the chain itself
+  ([`redeploy-after-retrain.sh`](../deploy/model-monitor/redeploy-after-retrain.sh)): after the
+  dispatch it finds the run it created (the newest `workflow_dispatch` run of `model.yaml` on `main`
+  created at or after the dispatch time; none within 2 minutes warns and stops), polls
+  `gh run view` every 60 seconds for up to 50 minutes (a failed poll is retried), and only if the
+  conclusion is `success` dispatches the Deploy model workflow with `automatic=true`, candidate
+  lane first, then production. A failed, cancelled or timed-out pipeline run dispatches nothing. The
+  deploy decides like any automatic run, so it skips a pinned or already-serving service and the
+  candidate lane skips an ineligible model: dispatching both lanes cannot promote a model the
+  pipeline's gates refused, and a pipeline run that pushed nothing new deploys nothing. The deploy
+  builds the tip of `main` at the time it starts, which is the commit the pipeline was dispatched on
+  unless a push landed during the wait (that push's own pipeline run then deploys it as well). A
+  pipeline run started by a person still triggers the deploy through `workflow_run`, as before. The
+  job's timeout is 75 minutes, and its concurrency group (`monitor-model-retrain`, shared by the
+  drift and decay `retrain` jobs) is held for the wait, so a later `retrain` job of either workflow
+  waits (one pending at most) and then meets the 24 hour cooldown.
 - **Notifications:** Slack (the same webhook) at the breach, as before; again when the retrain is
   dispatched (the message names the lane and the run, says so when it is a candidate-lane demo
   traffic breach, and is posted only after the dispatch succeeded); a message if the retrain check
-  or dispatch fails; and the existing Model pipeline and deploy workflow messages when the pipeline
-  and the deploy finish. The decision and its reason are kept as the `retrain-decision` artifact.
+  or dispatch fails; one more message when the chain ends (the deploys were dispatched, or the
+  pipeline run failed, was cancelled, did not appear or did not finish in time, so nothing was
+  deployed); and the existing Model pipeline and deploy workflow messages when the pipeline and the
+  deploy finish. The decision and its reason are kept as the `retrain-decision` artifact.
 - **Limits:** a dispatch made by hand outside this workflow also starts the cooldown, by design. The
   Model pipeline workflow's own concurrency group (`model-pipeline-<ref>`, cancelling only
   pull-request runs) still serialises its runs.
@@ -659,10 +689,14 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
   downloaded the two lane verdicts, decided `trigger=false` for both (neither lane breached) and kept
   the decision as an artifact. Tested otherwise: the decision (unit tests over the run list and
   verdict files, no network), the previous-verdict lookup and the decide step against stubbed `gh`,
-  and `actionlint` on the workflow. Not observed: a real `gh workflow run` from the job, whether the
-  Model pipeline run it starts then triggers the deploy workflow (`workflow_run` after a run started
-  with the job's token), `download-artifact` with a pattern when no lane produced an artifact, and
-  any real breach.
+  the wait and redeploy dispatch against a fake `gh` (success dispatches candidate then production;
+  a failed or cancelled run, a run that never appears, a timeout and a failed dispatch are covered,
+  as is a transient `gh` error), and `actionlint` on the workflows. A Model pipeline run created
+  with a `GITHUB_TOKEN` (47941812469) did **not** trigger the deploy workflow, which is the defect
+  the chain above fixes. **The fix has not run on GitHub**: whether the
+  job finds its run, waits and dispatches the two deploys is unverified until the next real retrain
+  (a breach, or a manual run of the monitor), and so is `download-artifact` with a pattern when no
+  lane produced an artifact. No real breach has been observed.
 
 ### Weekly decay re-score
 
@@ -738,7 +772,12 @@ dispatch by either blocks the other) and its concurrency group `monitor-model-re
 never decide at once. A decay breach means newer evidence exists, but **the Model pipeline retrains
 from the dataset pinned at that commit**, so what is automated is the trigger path; whether a
 retrain helps depends on the new evidence having been versioned into the training data and the
-pipeline's own gates admit a model. A run whose retrain job is replaced while waiting in the
+pipeline's own gates admit a model. After the dispatch the job waits for the pipeline run and, only
+if it succeeded, dispatches `deploy-model.yaml` for the candidate lane and then production with
+`automatic=true`, exactly as the drift monitor's job does ([Retraining](#retraining), which says
+why: a run created with `GITHUB_TOKEN` does not trigger the deploy's `workflow_run`); its Slack
+message says "decay". `actions: write` stays on this job only, and the job's timeout is 75 minutes.
+**This has not run on GitHub.** A run whose retrain job is replaced while waiting in the
 concurrency group is not decided; a persisting breach is decided again the next week.
 
 **State and artifacts.** `decay-verdict` (30 days: `decay-verdict.json`, `retrain-input.json`,
@@ -926,8 +965,9 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
 - Observed on 2026-12-07 ([Live results](#live-results-on-2026-12-07)): the manual workflow, the
   monitor identity, the Monitoring write of `rows`, the previous-verdict lookup's listing step and
   the retrain job's decision when nothing breached. **Not observed:** the schedule firing by itself,
-  a real `breach` and its Slack alert, the retrain dispatch with the job's `GITHUB_TOKEN` and the
-  `workflow_run` deploy it should start, the previous-verdict artifact download (no earlier real
+  a real `breach` and its Slack alert, the retrain job's wait and its explicit deploy dispatches
+  (the job's token cannot trigger the deploy through `workflow_run`; the fix has not run on
+  GitHub), the previous-verdict artifact download (no earlier real
   verdict existed), `download-artifact` when no lane produced an artifact, the three alert policies
   (not created; their flags unverified), a dashboard (not built), the drift endpoint under real
   traffic volume, and whether the training reference's step population matches the endpoint's

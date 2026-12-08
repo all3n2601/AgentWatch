@@ -112,8 +112,16 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   created; their `gcloud` commands in the runbook are unverified) and a dashboard (not built).
 - The drift endpoint has been tested only against the isolated test database, not against Cloud
   SQL volume.
-- No real breach has been seen, so the retraining dispatch (`gh workflow run` with the job's
-  token) and the `workflow_run` deploy that should follow are unobserved.
+- No real breach has been seen. A Model pipeline run created with a `GITHUB_TOKEN` (47941812469,
+  2026-12-07) did not trigger the deploy workflow, because GitHub does not fire `workflow_run` for
+  runs a workflow's own token creates. So the `retrain` job (of the drift monitor, and of the weekly
+  decay workflow, which dispatches the pipeline the same way) does not rely on that trigger: after
+  dispatching the pipeline it finds the run, waits for it (at most 50 minutes) and, only if it
+  succeeded, dispatches the deploy workflow for each lane with `automatic=true`, which decides like
+  an automatic run (a rollback pin is respected, never cleared). The cost is a retrain job that
+  holds its concurrency group and a runner for the wait; the alternative, a token that is allowed to
+  trigger workflows, would add a long-lived secret. That wait and dispatch are tested against a fake
+  `gh` only and have not run on GitHub.
 - A reference exists only for a model pushed after this change. There is no backfill command: a
   version that already exists is skipped on a rerun. The candidate's reference `m-008af1ca3879` was
   pushed by the Model pipeline after #154 merged (run 47920813687); the champion's was built from the

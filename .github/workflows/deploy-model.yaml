@@ -13,6 +13,12 @@ name: Deploy model
 #   roll production back with an earlier champion `version`, `dry_run` to see the decision, or
 #   `rebuild` to redeploy the version that is already serving with the current worker code (a code
 #   change alone never redeploys, because an automatic run only reacts to a new model version).
+# - by dispatch with `automatic` (one lane), which decides like an automatic run: it respects a
+#   rollback pin and never clears one. The `retrain` job of monitor-model.yaml uses it, once per
+#   lane, after the Model pipeline run it started has succeeded: GitHub does not fire `workflow_run`
+#   for a run created with a workflow's GITHUB_TOKEN, so that run never triggers the first bullet.
+#   A Model pipeline run a person starts, or a push, still does. `automatic` cannot be combined with
+#   `version`, `unpin` or `rebuild`.
 on:
   workflow_run:
     workflows: ["Model pipeline"]
@@ -41,6 +47,10 @@ on:
         default: false
       rebuild:
         description: Rebuild and redeploy the target version even if it is already serving (use after a worker code change); manual runs only
+        type: boolean
+        default: false
+      automatic:
+        description: Decide like an automatic run (respect a rollback pin, never clear one); used by the retrain job after it started the Model pipeline
         type: boolean
         default: false
 
@@ -84,9 +94,25 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OUTPUT_DIR: .data/model-deploy/${{ matrix.lane }}
     steps:
+      # Refused before anything else runs: an `automatic` dispatch that also asks for a
+      # manual-only behaviour would silently ignore it. Inputs reach the shell only as variables.
+      - name: Refuse conflicting inputs
+        env:
+          AUTOMATIC: ${{ inputs.automatic == true && 'true' || 'false' }}
+          VERSION: ${{ inputs.version }}
+          UNPIN: ${{ inputs.unpin == true && 'true' || 'false' }}
+          REBUILD: ${{ inputs.rebuild == true && 'true' || 'false' }}
+        run: |
+          if [ "$AUTOMATIC" = "true" ] && { [ -n "$VERSION" ] || [ "$UNPIN" = "true" ] || [ "$REBUILD" = "true" ]; }; then
+            echo "::error::automatic cannot be combined with version, unpin or rebuild; those are for a manual run."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          # The model pipeline run's own commit for an automatic run; the dispatched ref otherwise.
+          # The model pipeline run's own commit for a workflow_run; for a dispatch, the tip of main
+          # at dispatch time. For an `automatic` dispatch that builds the current tip of main, which
+          # is the commit the monitor dispatched the Model pipeline on moments before (a push
+          # landing in between would be built too, and its own pipeline run deploys it as well).
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       # The driver uses only the standard library; uv just supplies Python 3.13.
@@ -113,6 +139,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           UNPIN: ${{ inputs.unpin }}
           REBUILD: ${{ inputs.rebuild }}
+          AUTOMATIC: ${{ inputs.automatic == true && 'true' || 'false' }}
           DRY_RUN: ${{ inputs.dry_run }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           GCP_LOCATION: ${{ vars.GCP_LOCATION }}
@@ -124,10 +151,13 @@ jobs:
         run: |
           args=(--lane "$LANE" --output-dir "$OUTPUT_DIR")
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            args+=(--manual)
-            if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
-            if [ "$UNPIN" = "true" ]; then args+=(--unpin); fi
-            if [ "$REBUILD" = "true" ]; then args+=(--rebuild); fi
+            # Without --manual the driver decides like an automatic run: a rollback pin is kept.
+            if [ "$AUTOMATIC" != "true" ]; then
+              args+=(--manual)
+              if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
+              if [ "$UNPIN" = "true" ]; then args+=(--unpin); fi
+              if [ "$REBUILD" = "true" ]; then args+=(--rebuild); fi
+            fi
             if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           fi
           uv run --no-project --python 3.13 python deploy/model-deploy/run.py "${args[@]}"

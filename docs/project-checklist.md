@@ -2030,8 +2030,9 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   `download-artifact` with the `drift-verdict-*` pattern when nothing matches and its
   per-artifact subdirectory layout; whether a service-level `roles/run.viewer` binding covers
   `gcloud run revisions describe`; Cloud Monitoring writes and the alert policies (their `gcloud`
-  commands are unverified); the drift endpoint against Cloud SQL; a real breach; the retraining dispatch with the job's
-  `GITHUB_TOKEN` and the `workflow_run` deploy that should follow; and the training reference's
+  commands are unverified); the drift endpoint against Cloud SQL; a real breach; the retraining
+  dispatch and the redeploy that follows it (the `workflow_run` deploy did not fire, see the
+  2026-12-07 entry below); and the training reference's
   step population against the completed-steps rule the endpoint counts. **No reference existed for
   any model already in the registry** (no backfill; both have one now, below): the champion
   `m-a44672268ac2` and the candidate `m-008af1ca3879` had none, so their first real verdict was to be
@@ -2044,7 +2045,7 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   was added to this PR.
   Open then: merge to `main`, then run the monitor once per lane as a dry run and read the first
   real verdicts; owner-run setup; backfill or a new model with a reference; the decay check and the
-  demo; a real breach through the retraining dispatch and the deploy that follows.
+  demo; a real breach through the retraining dispatch and the redeploy that follows it.
   2026-12-07 **monitor run live; no drift measurement yet.** #154 merged, and the owner ran the
   monitor setup: service account `agentwatch-model-monitor` with `roles/monitoring.metricWriter`
   (project), `roles/run.viewer` on each of `agentwatch-worker` and `agentwatch-worker-candidate`
@@ -2090,17 +2091,34 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   request took about 48 ms per run (3.6 s for 74 runs) against the 20 s deadline. Rough edges: the
   401 message does not say the monitor's bearer must equal the worker's `AGENTWATCH_SERVICE_TOKEN`,
   and `summary.md` lists only 3 features.
-  **Still not verified:** a real `breach` and its Slack alert; the retrain dispatch with the job's
-  `GITHUB_TOKEN`, and whether the dispatched Model pipeline run then triggers the deploy through
-  `workflow_run`; the Cloud Monitoring alert policies (not created, their flags unverified); a
+  2026-12-07 **redeploy half of the chain found not firing; fix in branch
+  `fix/retrain-redeploy-chain`, not merged, not run on GitHub.** A Model pipeline run created with a
+  `GITHUB_TOKEN` (47941812469, event `workflow_dispatch`) succeeded and `deploy-model.yaml` did not
+  run for it, whereas it ran after push-triggered pipeline runs (deploy 47941078179 after push run
+  47940367418): GitHub does not fire `workflow_run` for runs created by `GITHUB_TOKEN`. The change
+  makes the `retrain` job of the drift monitor and of the weekly decay workflow (which dispatches
+  the pipeline the same way, so had the same defect) finish the chain: after dispatching the
+  pipeline it finds the run, waits
+  for it (every 60 s, at most 50 min), and only on `success` dispatches `deploy-model.yaml` for the
+  candidate lane, then production, with the new `automatic` input (decides like an automatic run,
+  respects a rollback pin; refused together with `version`, `unpin` or `rebuild`); one Slack message
+  reports the ending. Tested: `deploy/model-monitor/tests/test_monitor_redeploy.py` (the script
+  against a fake `gh`: success, failure, cancelled, no run found, transient `gh` error, timeout,
+  failed dispatch), `test_monitor_retrain.py` (the message texts), `test_monitor_workflows.py` (both
+  retrain jobs keep the wait after the dispatch, a 75 minute timeout and `actions: write` on that job
+  only), `actionlint`. Unverified until the
+  next real retrain: the job finding its run, the wait, both deploy dispatches with the job's token
+  (`actions: write`), and the deploy run that follows.
+  **Still not verified:** a real `breach` and its Slack alert; the retrain job's wait and explicit
+  deploy dispatches (above); the Cloud Monitoring alert policies (not created, their flags unverified); a
   dashboard (not built); a reference backfill command (not built); the schedule firing by itself (it
   had not fired when this was written); `download-artifact` when no lane produced an artifact (the
   real run's `retrain` job ran after both lanes produced one); the previous-verdict artifact download
   (no earlier real verdict existed); the decay re-score and the synthetic demo script (separate PRs
   by Benoy, not merged); the drift endpoint under real traffic volume; whether the training
   reference's step population matches the completed-steps rule the endpoint counts. Open: a real
-  `breach` through the retraining dispatch and the deploy that follows, alert policies and a
-  dashboard, backfill, the decay check and the demo.
+  `breach` through the retraining dispatch, the wait and the explicit redeploy dispatches, alert
+  policies and a dashboard, backfill, the decay check and the demo.
   2026-12-07 **decay re-score scheduled, not exercised** (branch `feature/schedule-decay-rescore`,
   not merged; the re-score module itself merged as #158). New: `.github/workflows/monitor-decay.yaml`
   (weekly `23 5 * * 1` plus `workflow_dispatch` with `dry_run`, main only, the monitor service
