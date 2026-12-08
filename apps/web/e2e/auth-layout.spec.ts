@@ -38,6 +38,31 @@ async function expectFits(page: Page, name: string) {
   expect(await seriousA11yViolations(page), name).toEqual([]);
 }
 
+for (const scheme of ["dark", "light"] as const)
+  test(`the landing page fits and passes the accessibility scan in the ${scheme} theme`, async ({
+    page,
+  }) => {
+    // The theme follows the system setting until a visitor picks one.
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveClass(
+      scheme === "dark" ? /dark/ : /^((?!dark).)*$/,
+    );
+    await expect(
+      page.getByRole("heading", { level: 1, name: /See where your agent/ }),
+    ).toBeVisible();
+    // The hero's call to action must be on the first screen, even at 200% zoom.
+    await expect(
+      page.getByRole("link", { name: "Sign in" }).first(),
+    ).toBeInViewport();
+    await expectFits(page, `landing (${scheme})`);
+    // The same page far down: the scroll-driven sections are in their end state.
+    await page
+      .getByRole("heading", { name: /Record a first run/ })
+      .scrollIntoViewIfNeeded();
+    await expectFits(page, `landing, scrolled to the end (${scheme})`);
+  });
+
 test("sign-in pages fit and pass the accessibility scan", async ({ page }) => {
   await page.goto("/login");
   // At 200% zoom the form may sit below the fold; it must be one scroll away, not cut off.

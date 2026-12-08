@@ -306,14 +306,17 @@ so it lacks everything merged since, the admin console and the logo included. Th
 4. Checks the tagged URL before traffic moves, up to 6 attempts 10 s apart for a revision that is
    still starting. No credential and no worker call are needed:
    - `GET /login` answers 200 and the page contains `AgentWatch`;
-   - `GET /` answers **307 to `/login`** (or `/login?next=...`, relative or on the same host; a
+   - `GET /` answers 200 and the page carries the `data-landing` marker: the landing page, which
+     [`proxy.ts`](../apps/web/proxy.ts) serves at `/` to a visitor without a session;
+   - `GET /runs` answers **307 to `/login`** (or `/login?next=...`, relative or on the same host; a
      redirect to another host or path fails). The web app's default `AGENTWATCH_WEB_AUTH=required`
-     sends every unauthenticated visitor there ([`proxy.ts`](../apps/web/proxy.ts)); the driver
-     reads the live service's environment, and only a service that sets `AGENTWATCH_WEB_AUTH=off`
-     (local development only, never set here) is expected to answer 200 at `/`, with a note in the
-     result. Any other value is refused before the build, because the app throws at start-up on it.
-     `agentwatch-web` sets only `AGENTWATCH_API_URL` and `AGENTWATCH_WEB_PUBLIC_URL`, so 307 is
-     what is expected.
+     sends every unauthenticated visitor to a page behind sign-in there, so this is the guard
+     check; the driver reads the live service's environment, and only a service that sets
+     `AGENTWATCH_WEB_AUTH=off` (local development only, never set here) is expected to answer 200
+     at `/` with the app and skips the `/runs` check, with a note in the result. Any other value
+     is refused before the build, because the app throws at start-up on it. `agentwatch-web` sets
+     only `AGENTWATCH_API_URL` and `AGENTWATCH_WEB_PUBLIC_URL`, so the landing page and the 307
+     are what is expected.
    A failed check leaves traffic untouched and the run `failed`.
 5. Shifts 100% of traffic with `--to-revisions=<new revision>=100` (never `latest`) and checks the
    service URL the same way. If that check fails, traffic goes back with
@@ -357,8 +360,8 @@ gh run view <run id> --log                                      # then download 
   `git-sha` label appears on the revision (the check for "already serving" depends on it) is the
   same mechanism as the model deploy's labels, which is verified live, but not for this service.
 - The live probe of 2026-12-07 (01:29 UTC on 2026-12-08) against the existing revision 00003
-  confirmed `/login` answers 200 with the page text and `/` answers 307 with the relative
-  `Location: /login`. The new code's behaviour was read from `proxy.ts`, not probed; the first dry
+  confirmed `/login` answers 200 with the page text and `/` answered 307 with the relative
+  `Location: /login` (before the landing page: `/` now serves it, and `/runs` is the 307 check). The new code's behaviour was read from `proxy.ts`, not probed; the first dry
   run does not probe a new revision, so the first real run is the first check of the new code.
 - The check covers the sign-in page and the auth gate only. It does not sign in, call the worker or
   render a data page, so a broken worker connection or a page that fails after sign-in would pass
