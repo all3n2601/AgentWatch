@@ -495,8 +495,9 @@ arguments are not recorded, so no report names a file.
 from uuid import uuid4
 from agentwatch_sdk import LiveClient, RunCreate, RunChange
 
-# The key (Settings > SDK keys) is read from AGENTWATCH_API_KEY; pass api_key= to override.
-client = LiveClient("http://127.0.0.1:8090", timeout_seconds=10)
+# The address is read from AGENTWATCH_API_URL (or pass it as the first argument) and the key
+# (Settings > SDK keys) from AGENTWATCH_API_KEY; pass api_key= to override.
+client = LiveClient(timeout_seconds=10)
 registration = RunCreate(
     contract_version="live-contracts-v1",
     request_id=uuid4(),  # Retain for retries, including uncertain creation responses.

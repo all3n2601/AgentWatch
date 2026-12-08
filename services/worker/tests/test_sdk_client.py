@@ -119,6 +119,116 @@ def test_client_sends_bearer_from_argument_and_env(fake_server, monkeypatch):
     assert authorization(server) is None
 
 
+API_URL_VARIABLE = "AGENTWATCH_API_URL"
+
+
+def test_explicit_base_url_wins_over_the_environment(monkeypatch):
+    monkeypatch.setenv(API_URL_VARIABLE, "http://from-env.example")
+    assert LiveClient("http://explicit.example").base_url == "http://explicit.example"
+
+
+def test_base_url_comes_from_the_environment_when_not_passed(monkeypatch):
+    monkeypatch.setenv(API_URL_VARIABLE, "https://worker.example:8090/api")
+    assert LiveClient().base_url == "https://worker.example:8090/api"
+    client = LiveClient(timeout_seconds=3)
+    assert client.base_url == "https://worker.example:8090/api"
+    assert client.timeout_seconds == 3
+
+
+def test_environment_url_is_trimmed_of_whitespace_and_a_trailing_slash(monkeypatch):
+    # A value copied from a file usually ends in a newline.
+    monkeypatch.setenv(API_URL_VARIABLE, " http://worker.example/\n")
+    assert LiveClient().base_url == "http://worker.example"
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "\n\t "])
+def test_no_url_is_a_clear_error_naming_the_argument_and_variable(value, monkeypatch):
+    if value is None:
+        monkeypatch.delenv(API_URL_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(API_URL_VARIABLE, value)
+    with pytest.raises(ValueError, match="no worker URL: pass base_url or set AGENTWATCH_API_URL"):
+        LiveClient()
+
+
+def test_an_empty_environment_value_does_not_replace_an_explicit_url(monkeypatch):
+    monkeypatch.setenv(API_URL_VARIABLE, "")
+    assert LiveClient("http://x").base_url == "http://x"
+
+
+def test_positional_arguments_keep_their_order(monkeypatch):
+    monkeypatch.delenv(API_URL_VARIABLE, raising=False)
+    monkeypatch.delenv(API_KEY_VARIABLE, raising=False)
+    client = LiveClient("http://x/", 5, KEY)
+    assert (client.base_url, client.timeout_seconds) == ("http://x", 5)
+    assert "aw_live" not in repr(client) and "base_url='http://x'" in repr(client)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "ftp://worker.example",
+        "worker.example:8090",
+        "//worker.example",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "http://",
+        "http:///path",
+        "http://worker.example:0",
+        "http://worker.example:notaport",
+        "http://[::1",
+        "http://worker.example/a b",
+        "",
+    ],
+)
+def test_an_unusable_url_is_refused_from_the_argument_and_the_environment(bad_url, monkeypatch):
+    monkeypatch.delenv(API_URL_VARIABLE, raising=False)
+    with pytest.raises(ValueError, match=r"^base_url must be an http\(s\) URL"):
+        LiveClient(bad_url)
+    if bad_url.strip():
+        monkeypatch.setenv(API_URL_VARIABLE, bad_url)
+        with pytest.raises(ValueError, match=rf"^{API_URL_VARIABLE} must be an http\(s\) URL"):
+            LiveClient()
+
+
+@pytest.mark.parametrize(
+    "secret_url",
+    [
+        "http://admin:hunter2@worker.example",
+        "https://hunter2@worker.example/api",
+        "https://worker.example/api?token=hunter2",
+        "https://worker.example/api#hunter2",
+        "https://worker.example/api?",
+        "ftp://admin:hunter2@worker.example",
+    ],
+)
+def test_credentials_in_a_url_are_refused_without_being_echoed(secret_url, monkeypatch):
+    monkeypatch.delenv(API_URL_VARIABLE, raising=False)
+    with pytest.raises(ValueError) as from_argument:
+        LiveClient(secret_url)
+    monkeypatch.setenv(API_URL_VARIABLE, secret_url)
+    with pytest.raises(ValueError) as from_environment:
+        LiveClient()
+    for error in (from_argument, from_environment):
+        assert "hunter2" not in str(error.value)
+        assert "hunter2" not in repr(error.value)
+        assert error.value.__cause__ is None or "hunter2" not in str(error.value.__cause__)
+        assert error.value.__suppress_context__ or error.value.__context__ is None
+
+
+def test_url_from_the_environment_does_not_change_key_handling(fake_server, monkeypatch):
+    server = fake_server()
+    monkeypatch.setenv(API_URL_VARIABLE, server.url)
+    monkeypatch.setenv(API_KEY_VARIABLE, ENV_KEY)
+    LiveClient().list_runs()
+    assert authorization(server) == f"Bearer {ENV_KEY}"
+    LiveClient(api_key=KEY).list_runs()
+    assert authorization(server) == f"Bearer {KEY}"
+    monkeypatch.delenv(API_KEY_VARIABLE)
+    LiveClient().list_runs()
+    assert authorization(server) is None
+
+
 def test_key_is_read_when_the_client_is_built_not_per_request(fake_server, monkeypatch):
     server = fake_server()
     monkeypatch.setenv(API_KEY_VARIABLE, ENV_KEY)
