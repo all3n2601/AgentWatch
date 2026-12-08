@@ -21,7 +21,7 @@ the Go control plane, the agent runner and GPU model serving are not deployed.
 | Images | Artifact Registry Docker repository `agentwatch-images` |
 | Model | Until 2026-12-07, `attribution-candidate` version `m-008af1ca3879` baked into the worker image, served `ready_not_promoted`, calibration pinned to SHA-256 `4e6fe572…a3c8` (`blocks_promotion: true`); since then `agentwatch-worker` serves the `attribution-champion` version `m-a44672268ac2` (step-features-v5) built by the deploy workflow, and the candidate service serves `m-008af1ca3879` ([Automatic deploys](#automatic-deploys)) |
 | Secrets | Secret Manager: `agentwatch-db-password`, `agentwatch-database-url` (the worker's `DATABASE_URL`) |
-| Identity | Service account `agentwatch-run`, roles `cloudsql.client` and `secretmanager.secretAccessor` only |
+| Identity | Service account `agentwatch-run`, roles `cloudsql.client`, `secretmanager.secretAccessor` and, for the Our stack page's Google Cloud panel, `monitoring.viewer` (the last is to be granted, see [Google Cloud metrics](#google-cloud-metrics-on-the-our-stack-page)) |
 
 ## Build
 
@@ -1170,6 +1170,42 @@ unset CHECK_ID
   `AGENTWATCH_SERVICE_TOKEN`, and `summary.md` lists only 3 features.
 - Weekly decay re-scoring (the design's section 5) is not part of this workflow; it is the separate
   [`monitor-decay.yaml`](#weekly-decay-re-score), scheduled, dry-run once, no real verdict.
+
+## Google Cloud metrics on the Our stack page
+
+The admin Health > Our stack page reads Cloud Monitoring for the three Cloud Run services
+(`agentwatch-web`, `agentwatch-worker`, `agentwatch-worker-candidate`) and the Cloud SQL instance
+`agentwatch-db` ([ADR 0031](adr/0031-cloud-monitoring-over-rest-for-our-stack.md)). The web server
+asks the metadata server for the `agentwatch-run` access token and calls
+`projects.timeSeries.list` for the last 15 minutes with one 15-minute alignment period. Figures
+shown: requests and the 5xx count, latency, container CPU and memory utilization (all 95th
+percentile), peak active and idle instances, and for Cloud SQL the mean CPU, memory and disk
+utilization and the peak connection count. Nothing is judged; no threshold is set.
+
+The web service account needs read access. The existing project's grant, to be run by the owner
+(it has not been run; the page shows "Permission denied" until it is):
+
+```sh
+gcloud projects add-iam-policy-binding agentwatch-512815 --member="serviceAccount:agentwatch-run@agentwatch-512815.iam.gserviceaccount.com" --role=roles/monitoring.viewer --condition=None
+```
+
+`deploy/gcp/bootstrap.sh` makes this grant in stage 4 for a new project. No deploy setting is
+needed: the project id comes from the metadata server unless `AGENTWATCH_GCP_PROJECT` is set, and
+the code ships with the [automatic web deploy](#automatic-web-deploys). IAM changes can take a few
+minutes to apply.
+
+What each state on the page means:
+
+| Page says | Meaning |
+|---|---|
+| Figures, status "Reporting" | Monitoring returned points for the window. |
+| No data in the last 15 minutes | Monitoring answered with no point. A service that scaled to zero has none; this is not zero. |
+| Permission denied | Monitoring answered HTTP 403 to every read: grant `roles/monitoring.viewer` as above (or enable the Cloud Monitoring API). |
+| Unavailable | The metadata server, the project id or Monitoring did not answer within 3 seconds, answered an error, or answered something that was not the documented shape. |
+| Not connected: not running on Google Cloud | The server has no `K_SERVICE` (local development, Docker Compose); nothing was requested. |
+
+Not verified: every call has been exercised only against faked responses
+(`apps/web/tests/gcp-monitoring.test.ts`). The first live check needs the grant and a deploy.
 
 ## Verified on 2026-12-06
 

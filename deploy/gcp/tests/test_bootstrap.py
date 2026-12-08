@@ -423,6 +423,24 @@ def test_a_fresh_project_creates_everything(sandbox: Path) -> None:
     assert [call["method"] for call in users] == ["POST", "POST"]
 
 
+def test_the_web_service_account_can_read_cloud_monitoring(sandbox: Path) -> None:
+    """The Our stack page reads Cloud Monitoring as agentwatch-run (ADR 0031)."""
+    member = f"--member=serviceAccount:agentwatch-run@{PROJECT}.iam.gserviceaccount.com"
+    dry = run_bootstrap(sandbox, "dry", DRY_RUN="true", PROJECT_ID=PROJECT)
+    assert dry.code == 0, dry.output
+    assert "--role=roles/monitoring.viewer" in dry.output
+    fresh = run_bootstrap(sandbox, "missing", PROJECT_ID=PROJECT)
+    assert fresh.code == 0, fresh.output
+    viewer = [
+        call
+        for call in fresh.gcloud("projects", "add-iam-policy-binding")
+        if "--role=roles/monitoring.viewer" in call["argv"]
+    ]
+    assert len(viewer) == 1
+    assert member in viewer[0]["argv"]
+    assert viewer[0]["argv"][2] == PROJECT
+
+
 def test_an_existing_environment_is_skipped(sandbox: Path) -> None:
     """A second run over what the first created changes nothing, except the one binding the
     first run could not make: the candidate service now exists (the deploy workflow made it)."""

@@ -63,7 +63,7 @@ What it deliberately does **not** create:
 
 | Account | Role | On |
 |---|---|---|
-| `agentwatch-run` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor` | project |
+| `agentwatch-run` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/monitoring.viewer` | project |
 | `agentwatch-model-ci` | `roles/artifactregistry.writer` | `agentwatch-models` |
 | `agentwatch-model-deploy` | `roles/run.admin`, `roles/cloudbuild.builds.editor`, `roles/serviceusage.serviceUsageConsumer` | project |
 | `agentwatch-model-deploy` | `roles/iam.serviceAccountUser` | `agentwatch-run` and the build account |
@@ -153,7 +153,12 @@ the first run to take a while: the Cloud SQL instance (several minutes) and two 
 
 The script refuses `PROJECT_ID=agentwatch-512815` unless `ALLOW_EXISTING=true`; with it, it only
 adds what is missing. Note that on that project it would add the build-account roles above, which
-the existing project does not have.
+the existing project does not have. It would also add `roles/monitoring.viewer` for `agentwatch-run`
+(the Our stack page's Google Cloud panel); for the existing project the one grant alone is:
+
+```sh
+gcloud projects add-iam-policy-binding agentwatch-512815 --member="serviceAccount:agentwatch-run@agentwatch-512815.iam.gserviceaccount.com" --role=roles/monitoring.viewer --condition=None
+```
 
 ## After the run
 

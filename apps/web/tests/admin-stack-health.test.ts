@@ -17,6 +17,7 @@ const view = (overrides: Partial<Parameters<typeof stackView>[0]> = {}) =>
   stackView({
     readiness: ok(12),
     load: load("2026-12-06T11:57:00Z"),
+    cloud: { state: "not-on-google-cloud" },
     asOf: NOW.toISOString(),
     ...overrides,
   });
@@ -92,12 +93,16 @@ test("no report in the window is none yet, and an unreadable load is unknown, ne
   assert.match(unread.answer, /could not be read/);
 });
 
-test("Google Cloud metrics are listed as not connected and carry no figures", () => {
+test("off Google Cloud the two resources are listed as not connected and carry no figures", () => {
   const result = view();
+  assert.equal(result.cloud.state, "not-on-google-cloud");
   assert.deepEqual(
-    result.notConnected.map((item) => item.name),
+    result.cloud.cards.map((item) => item.name),
     ["Cloud Run services", "Cloud SQL database"],
   );
-  for (const item of result.notConnected)
+  for (const item of result.cloud.cards) {
+    assert.equal(item.status, "Not connected: not running on Google Cloud");
+    assert.deepEqual(item.figures, []);
     assert.doesNotMatch(item.detail, /\d+\s?%/);
+  }
 });

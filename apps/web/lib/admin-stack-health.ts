@@ -1,12 +1,15 @@
 import type { ServerLoad } from "./admin-analysis-schema";
 import type { Loaded } from "./admin-data";
 import { durationWords } from "./analysis-format";
+import { cloudView, type CloudView } from "./cloud-stack-view";
+import type { CloudSnapshot } from "./gcp-monitoring";
 import type { ProbeResult } from "./stack-probe";
 
 // What the "Our stack" half of the Health page shows, judged from what can be measured today:
 // one readiness probe of the ingestion worker and the time of the last report it stored. No
-// threshold is applied to the last-report time: it is shown, not judged. Google Cloud metrics are not read
-// by anything yet, so they are listed as not connected, never as healthy or zero.
+// threshold is applied to the last-report time: it is shown, not judged. Google Cloud metrics come
+// from `gcp-monitoring.ts` and are shown by `cloud-stack-view.ts`; off Google Cloud, or when they
+// cannot be read, they are said to be not connected or unavailable, never healthy or zero.
 
 export type StackTone = "ok" | "bad" | "unknown" | "info";
 
@@ -21,30 +24,13 @@ export type StackCheck = {
   detail: string;
 };
 
-export type NotConnected = { id: string; name: string; detail: string };
-
 export type StackView = {
   answer: string;
   checks: StackCheck[];
-  notConnected: NotConnected[];
+  cloud: CloudView;
   /** When the probes were read, so the page can say how fresh they are. */
   checkedAt: string;
 };
-
-const NOT_CONNECTED: NotConnected[] = [
-  {
-    id: "cloud-run",
-    name: "Cloud Run services",
-    detail:
-      "CPU, memory, request latency and 5xx rate need Google Cloud Monitoring access, which this page does not have yet.",
-  },
-  {
-    id: "cloud-sql",
-    name: "Cloud SQL database",
-    detail:
-      "CPU, connections and disk use need Google Cloud Monitoring access, which this page does not have yet.",
-  },
-];
 
 // Both checks come from the one `/readyz` request. A worker that answers it, ready or with its own
 // "database unavailable" 503, is answering; only the database check says whether it is ready.
@@ -179,10 +165,12 @@ function answerOf(checks: StackCheck[]): string {
 export function stackView({
   readiness,
   load,
+  cloud,
   asOf,
 }: {
   readiness: ProbeResult;
   load: Loaded<ServerLoad>;
+  cloud: CloudSnapshot;
   asOf: string;
 }): StackView {
   const checks = [
@@ -193,7 +181,7 @@ export function stackView({
   return {
     answer: answerOf(checks),
     checks,
-    notConnected: NOT_CONNECTED,
+    cloud: cloudView(cloud),
     checkedAt: asOf,
   };
 }

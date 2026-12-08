@@ -57,7 +57,7 @@ export default async function ServerLoadPage({
             compact
             title="Health"
             description="How our customers are doing, and how our own stack is running"
-            info="Service checks are probed from the web server when the page loads. Report counts are of stored reports by the time the server received them, in UTC: volume, not strain. Google Cloud metrics are not connected yet."
+            info="Service checks are probed from the web server when the page loads. Report counts are of stored reports by the time the server received them, in UTC: volume, not strain. Google Cloud metrics are read from Cloud Monitoring over the last 15 minutes when the server runs on Cloud Run, and are not connected anywhere else."
           />
           <HealthSections current="stack" />
         </div>
