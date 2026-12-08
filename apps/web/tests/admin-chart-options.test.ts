@@ -290,8 +290,87 @@ test("the stacked donut keeps the same slices and counts but puts the ring above
     side.series[0].data.map((d: Loose) => [d.name, d.value]),
   );
   assert.equal(stacked.legend.formatter("Healthy"), "Healthy   5");
-  assert.equal(side.series[0].center[0], "26%");
-  assert.equal(stacked.series[0].center[0], "50%");
   assert.equal(stacked.legend.left, "center");
-  assert.equal(stacked.title.text, "7");
+  assert.equal(stacked.legend.bottom, 8);
+  assert.equal(side.legend.top, "middle");
+  // Stacked, the ring's box is the top of the chart, leaving the bottom to the legend.
+  assert.equal(stacked.series[0].width, "100%");
+  assert.notEqual(stacked.series[0].height, "100%");
+});
+
+/** The keys that place a pie: its box, centre within the box. */
+const placement = (series: Loose) => ({
+  left: series.left,
+  top: series.top,
+  width: series.width,
+  height: series.height,
+  center: series.center,
+});
+
+/** Asserts that `hole`, the total's series, fills the hole of `ring` exactly. */
+function assertTotalInHole(ring: Loose, hole: Loose) {
+  assert.deepEqual(placement(hole), placement(ring));
+  assert.equal(hole.radius[1], ring.radius[0]);
+}
+
+test("the donut's total and caption are centred in the ring's hole, not placed separately", () => {
+  const slices = [
+    { label: "Completed", value: 8, tone: "success" as const },
+    { label: "Failed", value: 2, tone: "danger" as const },
+  ];
+  for (const option of [
+    donutOption(slices, theme),
+    stackedDonutOption(slices, theme),
+  ] as Loose[]) {
+    // A title is laid out against the whole chart and drifted off the ring; it must not return.
+    assert.equal(option.title, undefined);
+    const [ring, hole] = option.series;
+    assertTotalInHole(ring, hole);
+    assert.equal(hole.label.position, "center");
+    assert.equal(hole.label.formatter, "{total|10}\n{caption|in total}");
+    // The total is a picture of the text beside the chart: no tooltip, hover or legend entry.
+    assert.equal(hole.silent, true);
+    assert.deepEqual(option.legend.data, ["Completed", "Failed"]);
+  }
+});
+
+test("a short stacked donut goes side by side, and its total follows the ring there too", () => {
+  const option = stackedDonutOption(
+    [{ label: "Healthy", value: 3, tone: "success" }],
+    theme,
+  ) as Loose;
+  const [fallback, short] = option.media;
+  // The entry without a query restores the stacked layout when the box grows tall again.
+  assert.equal(fallback.query, undefined);
+  assert.deepEqual(fallback.option.legend, {
+    top: option.legend.top,
+    bottom: option.legend.bottom,
+    left: option.legend.left,
+  });
+  assert.deepEqual(
+    placement(fallback.option.series[0]),
+    placement(option.series[0]),
+  );
+  assertTotalInHole(fallback.option.series[0], fallback.option.series[1]);
+
+  assert.ok(short.query.maxHeight > 0);
+  assert.equal(short.option.legend.top, "middle");
+  // `null` removes the stacked legend's bottom edge, or both edges would place it.
+  assert.equal(short.option.legend.bottom, null);
+  assertTotalInHole(short.option.series[0], short.option.series[1]);
+});
+
+test("a longer total is set no larger than a shorter one, so four digits stay inside the hole", () => {
+  const sizeFor = (value: number) =>
+    (
+      donutOption(
+        [{ label: "Completed", value, tone: "success" }],
+        theme,
+      ) as Loose
+    ).series[1].label.rich.total.fontSize as number;
+  const sizes = [7, 42, 420, 4200].map(sizeFor);
+  for (let i = 1; i < sizes.length; i += 1) {
+    assert.ok(sizes[i] <= sizes[i - 1], `sizes ${sizes.join(", ")}`);
+  }
+  assert.ok(sizes[3] < sizes[0]);
 });

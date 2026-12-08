@@ -1,5 +1,11 @@
 # Cloud Run demo deployment
 
+[![AgentWatch deployment video: from a fresh machine to a live inference check on Google Cloud Run](assets/deployment-video-thumbnail.png)](https://youtu.be/uJSz93bnL6Y)
+
+**[Watch the deployment video on YouTube](https://youtu.be/uJSz93bnL6Y)** (about 9 minutes): set up
+from an empty Ubuntu container, deploy the model to Google Cloud Run with the automated workflow,
+verify it with a live inference call, and watch the drift monitor catch shifted data.
+
 For the course submission (requirement map, replication from a fresh machine, inference check),
 start at the [deployment submission guide](deployment-submission.md); this page is its runbook.
 To create the whole environment in a **new** project, use the

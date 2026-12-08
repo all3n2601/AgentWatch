@@ -6,6 +6,25 @@ sandboxes, or retrieval, and displays confidence and model-quality measurements.
 
 An eight-week DADS 7305 MLOps final project.
 
+## Project status
+
+The project is complete for the course: the attribution model is trained, served live on Google
+Cloud Run, deployed by CI/CD, and monitored for drift and decay. The
+[project checklist](docs/project-checklist.md) keeps the item-by-item record, with dates and run
+ids.
+
+| Area | What is built |
+|---|---|
+| Measurement | OpenTelemetry spans for every agent step; Linux CPU pressure and cgroup counters every 250 ms; vLLM request timing and NVML/DCGM GPU readings where available ([GPU measurement record](docs/gpu-measurement-access.md)); retrieval timing for the in-process BM25 index |
+| Agent and workloads | A Qwen3 tool-calling coding agent, and bounded CPU, inference, retrieval and mixed-contention injectors ([injectors](services/injectors/README.md)) |
+| Ingestion and history | A FastAPI worker with PostgreSQL: live runs, step events and resource samples ([live ingestion](docs/live-ingestion.md)), saved run history, enterprise accounts and sign-in ([enterprise accounts](docs/enterprise-accounts.md)) |
+| Data pipeline | Airflow DAG with TFDV validation, DVC versioning, leakage-safe splits, bias slices and Slack alerts ([pipelines](pipelines/README.md)) |
+| Learned attribution | LightGBM classifier and excess-latency regressor tracked in MLflow, temperature-scaled confidence with abstention, compared with the rule baseline. The production champion `m-a44672268ac2` (step-features-v5) scored test macro F1 0.919 on task groups it never trained on ([model pipeline](docs/model-pipeline.md)) |
+| Live scoring | Every completed live step gets the rules verdict and the model's prediction or abstention, served by `GET /v1/live/runs/{run_id}/attributions` ([attribution serving](docs/attribution-serving.md)) |
+| Dashboard | Next.js workspace pages (overview, runs, live, analysis, compare, experiments, quality, settings) and platform-admin pages ([dashboard guide](docs/dashboard.md)) |
+| Cloud deployment | Two Cloud Run model lanes (production champion, candidate) deployed from the Artifact Registry model registry by GitHub Actions and Cloud Build, with a check before traffic moves and a rollback; the web app also deploys automatically ([Cloud Run runbook](docs/cloud-run-deployment.md)) |
+| Monitoring and retraining | Drift check every 6 hours (PSI against the training data), a weekly decay re-score on newer labelled evidence, a retrain triggered by a breach, a champion rule that keeps the current model unless the new one is at least as good, Cloud Monitoring metrics, alert policies and a dashboard, and Slack notifications |
+
 ## At a glance
 
 When an AI agent step is slow, AgentWatch tells you whether it was doing real work or
@@ -26,30 +45,46 @@ mindmap
       Platform engineers
       AI engineers
       Head of platform, who pays
-    Built today
+    Built
       Measure
         OpenTelemetry spans per step
         CPU samples every 250 ms
+        vLLM and GPU readings
         Qwen3 tool-calling agent
       Store and show
-        FastAPI + PostgreSQL run history
-        Next.js dashboard with 7 pages
+        FastAPI + PostgreSQL live runs
+        Next.js dashboard and admin pages
       Learn
         Rule baseline
-        Airflow + DVC dataset pipeline
-        LightGBM + MLflow candidates
-    Planned
-      GPU and retrieval telemetry
-      Live scoring within about 15 s
-      Drift checks and retraining
+        Airflow + DVC + TFDV dataset pipeline
+        LightGBM + MLflow, calibrated
+      Serve and operate
+        Live scoring of every step
+        Cloud Run, two model lanes
+        Drift and decay monitoring
+        Retraining on a breach
 ```
+
+## Live deployment on Google Cloud
+
+- **Serving:** the worker runs on Cloud Run as `agentwatch-worker` (the production champion) and
+  `agentwatch-worker-candidate` (the candidate lane). The model files come from the
+  `agentwatch-models` Artifact Registry repository and are hash-checked before each build.
+- **CI/CD:** a merge to `main` that changes the model pipeline runs the Model pipeline workflow;
+  when it succeeds, the Deploy model workflow deploys each lane's newest version
+  ([model CI](docs/model-ci.md)).
+- **Verify it yourself:** section 4 of the [submission guide](docs/deployment-submission.md) calls
+  the deployed endpoint and reads back the model's predictions with
+  [`deploy/diagnostics/verify_inference.py`](deploy/diagnostics/verify_inference.py).
+- **New project:** [GCP project bootstrap](docs/gcp-bootstrap.md) creates the environment in a new
+  Google Cloud project with `deploy/gcp/bootstrap.sh`.
 
 ## Contributing
 
 See [the contributor guide](CONTRIBUTING.md) for setup, branch naming, verification,
 and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md).
 
-## Current project plans
+## Project documents
 
 - [Project completion and testing checklist](docs/project-checklist.md)
 - [Problem statement and project plan](docs/problem-statement-and-plan.md)
@@ -58,21 +93,20 @@ and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md
 - [Deployment submission guide](docs/deployment-submission.md): the Cloud Run model deployment,
   replication steps, inference check, monitoring and retraining
 - [GCP project bootstrap](docs/gcp-bootstrap.md): one script that creates the deployment in a new
-  Google Cloud project (written, never run against a fresh project)
+  Google Cloud project
+- [Data pipeline](pipelines/README.md), [model pipeline](docs/model-pipeline.md) and
+  [model CI](docs/model-ci.md)
 
-Planned stack: an OpenTelemetry-instrumented Python agent, resource sampling, Prometheus,
-LightGBM, MLflow, FastAPI, Postgres, Grafana, Airflow, and GKE. Evaluation compares learned
-attribution against threshold rules using reproducible contention experiments.
+Stack: an OpenTelemetry-instrumented Python agent, resource sampling, LightGBM, MLflow, FastAPI,
+PostgreSQL, Airflow, DVC, TFDV, Next.js, Google Cloud Run, Artifact Registry, Cloud Build and
+Cloud Monitoring. Evaluation compares learned attribution against threshold rules using
+reproducible contention experiments.
 
-## Implementation status
+## Local development
 
-The repository contains a runnable CPU worker queue experiment, a dashboard, and a PostgreSQL-backed
-ingestion API. Experiments export OpenTelemetry spans, apply a rule baseline, and produce a local report.
-Hardware saturation sampling, learned attribution, and production dashboards remain planned work.
-
-The dashboard has seven functional pages for workspace activity, recorded runs, trace inspection,
-agents, resource evidence, comparisons, and settings. See [the dashboard guide](docs/dashboard.md)
-for its filters, saved preferences, and measurement definitions.
+The repository also runs locally: the CPU and coding experiments, the dashboard, the worker with
+PostgreSQL, and a local LLM. The dashboard's pages, filters and measurement definitions are in
+[the dashboard guide](docs/dashboard.md).
 
 ### Local LLM with tool support
 
@@ -109,7 +143,7 @@ classified `cpu_sandbox`. A noisy run exits unsuccessfully and keeps its evidenc
 This first proof measures CPU **worker capacity contention**, not host CPU saturation. Execution
 wall time is not pure working time, and the rule does not provide learned or calibrated confidence.
 No Docker, cloud account, GPU, or model download is required. See
-[the CPU demo guide](docs/cpu-demo.md) for details and the next milestone.
+[the CPU demo guide](docs/cpu-demo.md) for details.
 
 ### Coding test-tool experiment
 
@@ -120,7 +154,7 @@ make demo-coding
 Open `.data/coding-demo/report.html`. This replaces the hash-only step with an actual test-tool
 invocation: a separate Python interpreter executes three checks in a fixed small project.
 It uses the same clean/busy-worker replay and exports `sandbox.run_tests` spans.
-This is a deterministic tool fixture, not yet a model-driven coding agent.
+This is a deterministic tool fixture; the model-driven coding agent is `make agent-run` above.
 
 Both experiments sample Linux host CPU pressure and cgroup v2 CPU counters every 250 ms into
 `samples.jsonl` and attach summaries for each evaluation step's time window. On macOS or systems
@@ -160,22 +194,30 @@ The dashboard reads history through the FastAPI service at `http://127.0.0.1:809
 `AGENTWATCH_API_URL` overrides this address on the Next.js server and publishing client.
 If the API is unavailable, the dashboard explicitly falls back to the latest local artifacts;
 `AGENTWATCH_DATA_DIR` overrides their directory. Without recorded experiments, setup instructions
-appear instead of synthetic charts. Historical run storage is implemented; live agent ingestion
-and running-step updates remain future work. See [the ingestion guide](docs/ingestion-api.md).
+appear instead of synthetic charts. See [the ingestion guide](docs/ingestion-api.md) for saved
+history and [live ingestion](docs/live-ingestion.md) for live runs, which are scored as each step
+completes.
 
 ## Repository layout
 
 - `apps/web` — Next.js product UI and presentation BFF
 - `apps/control-plane` — Go health API scaffold
 - `apps/cli` — Go command-line client
-- `services/worker` — FastAPI ingestion service, profiling, and experiment tooling
+- `services/worker` — FastAPI ingestion, live scoring and drift service, profiling, and
+  experiment tooling
+- `services/agent` — the instrumented Qwen3 tool-calling agent
+- `services/injectors` — bounded CPU, inference and retrieval contention injectors
 - `services/sandbox` — Python sandbox runtime scaffold
 - `api` — OpenAPI and Protobuf contracts
-- `packages` — shared UI and generated SDK packages
+- `packages` — shared UI, the Python and TypeScript SDKs, step features (`features`), and the
+  serving model loader and rules (`attribution`)
 - `db` — database documentation; packaged migrations live with the ingestion service
-- `deploy` — local Compose, Helm, and Terraform assets
 - `pipelines` — dataset pipeline: stages (`data`), TFDV gate (`validation`), DVC (`versioning`),
-  and the Airflow DAG (`orchestration`)
+  and the Airflow DAG (`orchestration`); the model pipeline (`model`)
+- `deploy` — local Compose and Dockerfiles; Cloud Build configs (`cloudbuild`); the model and
+  web deploy drivers (`model-deploy`, `web-deploy`); drift and decay monitoring and retraining
+  (`model-monitor`); Cloud Monitoring policies and dashboard (`monitoring`); the GCP bootstrap
+  (`gcp`); and diagnostics, including the inference check (`diagnostics`)
 
 Each language uses its native toolchain. The root `Makefile` only coordinates common tasks.
 
@@ -278,5 +320,4 @@ set; see [enterprise accounts](docs/enterprise-accounts.md#local-development-wit
 The web app runs at `http://localhost:3000`, the control plane at `http://localhost:8080`,
 and the worker administration API at `http://localhost:8090`.
 
-Run all available checks with `make check`. See [the AgentWatch implementation plan](docs/implementation-plan.md)
-for the replacement architecture and delivery sequence.
+Run all available checks with `make check`.

@@ -2224,6 +2224,17 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   can delay or drop scheduled runs, so this is one missed window, not a conclusion. Check:
   `gh run list --workflow monitor-model.yaml --event schedule`, and the same for
   `monitor-decay.yaml` (Mondays 05:23 UTC).
+  2026-12-08 **course video recorded and the inference check committed.** The
+  [deployment video](https://youtu.be/uJSz93bnL6Y) (9 min) follows path A of
+  `docs/deployment-submission.md` from a fresh `ubuntu:24.04` container, with live runs 47989573167
+  (deploy dry run), 47989711042 (candidate rebuild, revision `agentwatch-worker-candidate-00006-toh`)
+  and 47990746460 (candidate drift check: `breach`, retrain declined by the 24 hour cooldown), the
+  inference check against the candidate, and a read-only model-status call to production. Sign-in
+  was passed as environment variables, not shown as a browser login. The inference check is now
+  `deploy/diagnostics/verify_inference.py` (same logic as the guide's former code block; 10 tests in
+  `deploy/diagnostics/tests/test_verify_inference.py` with a fake client), run once against a local
+  worker with the champion pair and a throwaway database: three `model=predicted` rows and `OK`;
+  without `AGENTWATCH_API_URL` it exits 2.
   **Merged 2026-12-07/08:** #155 manual rebuild, #157 docs, #158 decay module and synthetic demo
   (Benoy), #159 logo, #160 champion rule, #161 submission guide, #162 weekly decay workflow, #163
   redeploy chain.
@@ -2235,7 +2246,7 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   needs a new dataset version recorded first); the shell registry read in `model.yaml` duplicates
   the deploy driver's Python logic (move it into a tested `ci_report read-champion`); no bootstrap
   commands for a brand-new GCP project (the Cloud SQL instance, `agentwatch-images`,
-  `agentwatch-run`, API enablement); the course video.
+  `agentwatch-run`, API enablement).
 - [ ] Automate the web app's deploy to Cloud Run with a check before traffic moves and a rollback.
   2026-12-07 (branch `feature/deploy-web-workflow`, not merged, not run): the web service
   `agentwatch-web` had only ever been deployed by hand (revision `agentwatch-web-00003-t5t`,
