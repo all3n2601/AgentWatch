@@ -4371,6 +4371,13 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   also active on `/admin/load` (a path in `alsoActiveUnder` was ignored for non-exact items). Verified
   by `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` (850 of 850 unit tests) and new
   steps in `e2e/admin-analysis.spec.ts`; the scripted worker now answers `/healthz` and `/readyz`.
+- [x] Our stack probes only the worker's `/readyz` (2026-12-08): Cloud Run reserves `/healthz` and answers
+  404 from its front end, so the earlier `/healthz` probe would always have shown a deployed worker as
+  down. One request now feeds both rows (the API "Answering" on a 200 or the worker's own 503, with
+  "reports itself not ready"; the database "Reachable" or "Not reachable"); a platform 404 or a 503
+  without the worker's body is "Answering with an error" and the database "Unknown". Verified by
+  `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` and `e2e/admin-analysis.spec.ts`;
+  not yet checked against a deployed `run.app` worker.
 - [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
   no figures. They need a read-only Cloud Monitoring service account, a server route, declared
   thresholds and an ADR. The Go control plane is not probed.

@@ -15,8 +15,7 @@ const load = (last: string | null) => {
 };
 const view = (overrides: Partial<Parameters<typeof stackView>[0]> = {}) =>
   stackView({
-    liveness: ok(12),
-    readiness: ok(30),
+    readiness: ok(12),
     load: load("2026-12-06T11:57:00Z"),
     asOf: NOW.toISOString(),
     ...overrides,
@@ -30,7 +29,8 @@ test("everything answering says so and gives the last report's age", () => {
   assert.equal(byId(result, "api").status, "Answering");
   assert.match(byId(result, "api").detail, /12 ms/);
   assert.equal(byId(result, "api").metric, "12 ms");
-  assert.equal(byId(result, "database").metric, "30 ms");
+  assert.equal(byId(result, "database").metric, "12 ms");
+  assert.match(byId(result, "api").detail, /\/readyz/);
   assert.equal(byId(result, "reports").metric, "2026-12-06 11:57 UTC");
   assert.equal(byId(result, "database").status, "Reachable");
   assert.equal(byId(result, "reports").status, "3 minutes ago");
@@ -41,10 +41,7 @@ test("everything answering says so and gives the last report's age", () => {
 });
 
 test("an unreachable API is bad and leaves the database unknown rather than healthy", () => {
-  const result = view({
-    liveness: { state: "unreachable" },
-    readiness: { state: "unreachable" },
-  });
+  const result = view({ readiness: { state: "unreachable" } });
   assert.equal(byId(result, "api").tone, "bad");
   assert.equal(byId(result, "database").tone, "unknown");
   assert.equal(byId(result, "database").metric, null);
@@ -55,6 +52,7 @@ test("an unreachable API is bad and leaves the database unknown rather than heal
 test("a 503 from readyz is the database being not reachable while the API still answers", () => {
   const result = view({ readiness: { state: "unavailable", elapsedMs: 8 } });
   assert.equal(byId(result, "api").tone, "ok");
+  assert.match(byId(result, "api").detail, /not ready/);
   assert.equal(byId(result, "database").tone, "bad");
   assert.equal(byId(result, "database").status, "Not reachable");
   assert.equal(
@@ -69,6 +67,17 @@ test("an unexpected readyz answer is unknown, with the status named", () => {
   });
   assert.equal(byId(result, "database").tone, "unknown");
   assert.match(byId(result, "database").detail, /HTTP 500/);
+});
+
+test("a 404 from the platform is an API answering with an error and leaves the database unknown", () => {
+  const result = view({
+    readiness: { state: "unexpected", elapsedMs: 5, httpStatus: 404 },
+  });
+  assert.equal(byId(result, "api").tone, "bad");
+  assert.equal(byId(result, "api").status, "Answering with an error");
+  assert.match(byId(result, "api").detail, /HTTP 404/);
+  assert.equal(byId(result, "database").tone, "unknown");
+  assert.match(result.answer, /not answering normally/);
 });
 
 test("no report in the window is none yet, and an unreadable load is unknown, never none", () => {

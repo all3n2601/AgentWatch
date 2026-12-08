@@ -7,23 +7,21 @@ import { probeWorker } from "./stack-probe";
 import { apiUrl } from "./worker-fetch-core";
 
 /**
- * The "Our stack" page's data: both health probes of the ingestion worker and the server-load
- * read, all started together so the slowest of them, not their sum, sets the wait. The probes
- * are bounded by `PROBE_TIMEOUT_MS`. The load is returned too, so the page reads it once.
+ * The "Our stack" page's data: the readiness probe of the ingestion worker and the server-load
+ * read, started together so the slower of them, not their sum, sets the wait. The probe is
+ * bounded by `PROBE_TIMEOUT_MS`. The load is returned too, so the page reads it once.
  */
 export async function loadStackHealth(): Promise<{
   view: StackView;
   load: Loaded<ServerLoad>;
 }> {
   const base = apiUrl();
-  const [liveness, readiness, load] = await Promise.all([
-    probeWorker(base, "/healthz"),
-    probeWorker(base, "/readyz"),
+  const [readiness, load] = await Promise.all([
+    probeWorker(base),
     loadServerLoad(),
   ]);
   return {
     view: stackView({
-      liveness,
       readiness,
       load,
       asOf: new Date().toISOString(),

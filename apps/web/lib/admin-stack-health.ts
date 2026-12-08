@@ -4,8 +4,8 @@ import { durationWords } from "./analysis-format";
 import type { ProbeResult } from "./stack-probe";
 
 // What the "Our stack" half of the Health page shows, judged from what can be measured today:
-// two probes of the ingestion worker and the time of the last report it stored. No threshold is
-// applied to the last-report time: it is shown, not judged. Google Cloud metrics are not read
+// one readiness probe of the ingestion worker and the time of the last report it stored. No
+// threshold is applied to the last-report time: it is shown, not judged. Google Cloud metrics are not read
 // by anything yet, so they are listed as not connected, never as healthy or zero.
 
 export type StackTone = "ok" | "bad" | "unknown" | "info";
@@ -46,16 +46,26 @@ const NOT_CONNECTED: NotConnected[] = [
   },
 ];
 
-function apiCheck(liveness: ProbeResult): StackCheck {
+// Both checks come from the one `/readyz` request. A worker that answers it, ready or with its own
+// "database unavailable" 503, is answering; only the database check says whether it is ready.
+function apiCheck(readiness: ProbeResult): StackCheck {
   const base = { id: "api", name: "Ingestion API" } as const;
-  switch (liveness.state) {
+  switch (readiness.state) {
     case "ok":
       return {
         ...base,
         tone: "ok",
         status: "Answering",
-        metric: `${liveness.elapsedMs} ms`,
-        detail: `/healthz answered in ${liveness.elapsedMs} ms, measured from the web server.`,
+        metric: `${readiness.elapsedMs} ms`,
+        detail: `/readyz answered in ${readiness.elapsedMs} ms, measured from the web server.`,
+      };
+    case "unavailable":
+      return {
+        ...base,
+        tone: "ok",
+        status: "Answering",
+        metric: `${readiness.elapsedMs} ms`,
+        detail: `/readyz answered 503 in ${readiness.elapsedMs} ms: the worker is reachable but reports itself not ready.`,
       };
     case "unreachable":
       return {
@@ -63,37 +73,21 @@ function apiCheck(liveness: ProbeResult): StackCheck {
         tone: "bad",
         status: "Not answering",
         metric: null,
-        detail: "/healthz gave no answer within 3 seconds.",
+        detail: "/readyz gave no answer within 3 seconds.",
       };
-    case "unavailable":
     case "unexpected":
       return {
         ...base,
         tone: "bad",
         status: "Answering with an error",
         metric: null,
-        detail:
-          liveness.state === "unavailable"
-            ? "/healthz answered 503."
-            : `/healthz answered HTTP ${liveness.httpStatus}, or with a body that is not the worker's.`,
+        detail: `/readyz answered HTTP ${readiness.httpStatus}, or with a body that is not the worker's.`,
       };
   }
 }
 
-function databaseCheck(
-  liveness: ProbeResult,
-  readiness: ProbeResult,
-): StackCheck {
+function databaseCheck(readiness: ProbeResult): StackCheck {
   const base = { id: "database", name: "Database" } as const;
-  if (liveness.state === "unreachable")
-    return {
-      ...base,
-      tone: "unknown",
-      status: "Unknown",
-      metric: null,
-      detail:
-        "The ingestion API did not answer, so its database could not be checked.",
-    };
   switch (readiness.state) {
     case "ok":
       return {
@@ -118,7 +112,8 @@ function databaseCheck(
         tone: "unknown",
         status: "Unknown",
         metric: null,
-        detail: "/readyz gave no answer within 3 seconds.",
+        detail:
+          "The ingestion API did not answer /readyz within 3 seconds, so its database could not be checked.",
       };
     case "unexpected":
       return {
@@ -126,7 +121,7 @@ function databaseCheck(
         tone: "unknown",
         status: "Unknown",
         metric: null,
-        detail: `/readyz answered HTTP ${readiness.httpStatus}, or with a body that is not the worker's.`,
+        detail: `/readyz answered HTTP ${readiness.httpStatus}, or with a body that is not the worker's, so its database could not be confirmed.`,
       };
   }
 }
@@ -182,19 +177,17 @@ function answerOf(checks: StackCheck[]): string {
 }
 
 export function stackView({
-  liveness,
   readiness,
   load,
   asOf,
 }: {
-  liveness: ProbeResult;
   readiness: ProbeResult;
   load: Loaded<ServerLoad>;
   asOf: string;
 }): StackView {
   const checks = [
-    apiCheck(liveness),
-    databaseCheck(liveness, readiness),
+    apiCheck(readiness),
+    databaseCheck(readiness),
     reportsCheck(load, Date.parse(asOf)),
   ];
   return {
