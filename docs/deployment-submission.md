@@ -764,7 +764,7 @@ URL=$(gcloud run services describe agentwatch-worker-candidate --project=$P --re
 export AGENTWATCH_CANDIDATE_TOKEN=$(gcloud secrets versions access latest --secret=agentwatch-candidate-worker-service-token --project=$P)
 gcloud artifacts generic download --package=attribution-reference --version=m-008af1ca3879 \
   --repository=agentwatch-models --location=$R --project=$P --name=reference-stats.json --destination=.
-curl -s -o /dev/null "$URL/healthz"           # warm the cold service first; a cold start times out the first post
+curl -s -o /dev/null "$URL/readyz"            # warm the cold service first; a cold start times out the first post
 
 # 1. baseline: 30 runs drawn from the training reference
 uv run --package agentwatch-model python deploy/diagnostics/demo_drift.py \
@@ -783,7 +783,8 @@ What the 2026-12-07 runs read: 47941131784 `ok` (620 steps, 31 runs, thresholds 
 input above `ok`), then 47941597268 `breach` (1220 steps, 61 runs, 5 of 18 inputs at PSI 0.25 or
 more and 1 at warn, read from that run's verdict artifact), whose `retrain` job ran "Start the
 Model pipeline workflow" and "Tell Slack that retraining was dispatched" successfully and started
-Model pipeline run 47941812469. The `/healthz` warm-up and the exact download command are my
+Model pipeline run 47941812469. The `/readyz` warm-up (an earlier draft used `/healthz`, which Cloud Run answers with 404 before the request
+reaches the service) and the exact download command are my
 reconstruction of what the script's docstring asks for; the commands in this block were not run by
 me.
 

@@ -849,8 +849,16 @@ Role choices, and what is not verified:
 
 #### Service alert policies
 
+Cloud Run reserves `/healthz`: a request to it returns 404 from the platform front end and never
+reaches the service. Use `/readyz`. Verified on 2026-12-08 on `agentwatch-worker`,
+`agentwatch-worker-candidate` and `agentwatch-web` (`/healthz` answered 404 on all three; `/readyz`
+answered 200 on both workers). The worker app defines both routes, so `/healthz` is still correct
+locally and in Docker Compose. The web service redirects an unauthenticated `/readyz` and `/` to
+`/login` (307) and serves `/login` with 200, so a check on the web service should request `/login`
+and expect 200.
+
 Three policies for each worker service (5xx rate, p95 request latency, and an optional uptime check
-on `/healthz`). They are configuration, not code, and **not run and not verified**: the `gcloud`
+on `/readyz`, since Cloud Run reserves `/healthz`; see the note below). They are configuration, not code, and **not run and not verified**: the `gcloud`
 command groups and flags below are written from memory of the Cloud Monitoring CLI and the
 AlertPolicy JSON, and the thresholds are **placeholders chosen without measurement**, not tuned
 values (the services scale to zero and a cold start takes several seconds, so the latency threshold
@@ -915,26 +923,27 @@ JSON
   gcloud alpha monitoring policies create --project="${PROJECT_ID}" \
     --notification-channels="${CHANNEL}" --policy="${POLICY}"
 
-  # 6. OPTIONAL: an uptime check on /healthz (public on the worker, no bearer needed) and a policy
+  # 6. OPTIONAL: an uptime check on /readyz (public on the worker, no bearer needed; not /healthz,
+  #    which Cloud Run reserves and answers with 404 itself) and a policy
   #    on it. Uptime checks poll from several regions, so a 5 minute period means a request every
   #    1 to 2 minutes; that may keep the service from scaling to zero, which costs money and keeps
   #    instances warm, and it removes the cold start the latency policy would otherwise see. Skip
   #    this step if that is not wanted. (unverified flags)
   URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
     --format='value(status.url)')
-  gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
+  gcloud monitoring uptime create "${SERVICE} readyz" --project="${PROJECT_ID}" \
     --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
-    --protocol=https --path=/healthz --period=5
+    --protocol=https --path=/readyz --period=5
   gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
     --format='table(name,displayName)'
   # Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
   : "${CHECK_ID:?set CHECK_ID first}"
   POLICY=$(cat <<JSON
 {
-  "displayName": "${SERVICE} healthz uptime",
+  "displayName": "${SERVICE} readyz uptime",
   "combiner": "OR",
   "conditions": [{
-    "displayName": "healthz check failing",
+    "displayName": "readyz check failing",
     "conditionThreshold": {
       "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.labels.check_id=\"${CHECK_ID}\" AND resource.type=\"uptime_url\"",
       "aggregations": [{
@@ -1000,6 +1009,10 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
 
 ## Known limits
 
+- Cloud Run reserves `/healthz`: a request to it returns 404 from the platform front end and never
+  reaches the service. Use `/readyz` for checks of the workers, and `/login` (expect 200) for the web
+  service, whose `/readyz` and `/` redirect to `/login` (307). Verified on 2026-12-08 on
+  `agentwatch-worker`, `agentwatch-worker-candidate` and `agentwatch-web`.
 - The worker's `/docs` and `/openapi.json` are public (the API shape is visible; data is not).
 - The web image runs `next start` from the full workspace (about 1.9 GB), not a standalone build.
 - Scale to zero means a cold start of several seconds on the first request.
