@@ -2,11 +2,9 @@ import type { Metadata } from "next";
 import { ComparePageView } from "@/components/pages/compare/compare-page";
 import { buildComparePage, compareTab } from "@/lib/compare-page";
 import { loadRequestedRuns } from "@/lib/experiments";
+import { loadLiveComparePage } from "@/lib/live-compare-load";
 import { requirePageSession } from "@/lib/page-guards";
-import {
-  canReadSavedHistory,
-  noSavedHistory,
-} from "@/lib/saved-history-access";
+import { canReadSavedHistory } from "@/lib/saved-history-access";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -28,13 +26,17 @@ export default async function Page({
     run: single(query.run),
     baseline: single(query.baseline),
   };
-  // Saved runs are platform research data; a member compares none until their own runs can be.
-  const data = canReadSavedHistory(session.user.role)
-    ? await loadRequestedRuns([requested.run, requested.baseline])
-    : noSavedHistory();
+  // Saved runs are platform research data, so a member compares their enterprise's own live
+  // runs instead; the worker scopes both reads to their enterprise.
+  const model = canReadSavedHistory(session.user.role)
+    ? buildComparePage(
+        await loadRequestedRuns([requested.run, requested.baseline]),
+        requested,
+      )
+    : await loadLiveComparePage(requested);
   return (
     <ComparePageView
-      model={buildComparePage(data, requested)}
+      model={model}
       initialTab={compareTab(single(query.view))}
     />
   );

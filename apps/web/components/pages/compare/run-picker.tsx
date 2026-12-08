@@ -34,10 +34,7 @@ function RunMeta({
       >
         {storedAt ?? "Local artifact"}
       </span>
-      <StatusBadge
-        label={run.passed ? "Checks passed" : "Checks failed"}
-        tone={run.passed ? "success" : "danger"}
-      />
+      <StatusBadge label={run.outcome.label} tone={run.outcome.tone} />
     </div>
   );
 }

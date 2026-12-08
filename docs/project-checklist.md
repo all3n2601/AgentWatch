@@ -3648,8 +3648,8 @@ reviewed or merged). Operator steps and what a member can see:
   existing `javascript` job through `pnpm test:e2e` and must be confirmed on the PR).
 - [ ] Known web limits, listed in [enterprise accounts](enterprise-accounts.md#known-limits): a
   member's run page shows the run's own concurrency policy but not the operator's current policy
-  ("Not shown to enterprise accounts"; that route is admin-only); Compare is empty for
-  members (their own live runs cannot be compared yet); the admin enterprise page shows 10 recent
+  ("Not shown to enterprise accounts"; that route is admin-only); Compare shows a
+  member's own live runs since 2026-12-08 (see the entry at the end of this file); the admin enterprise page shows 10 recent
   runs and reads the enterprise list twice; Server Actions behind a proxy need
   `serverActions.allowedOrigins`; per-source login rate limiting is not built.
 - [x] The SDK `api_key` argument, the SDK download button (PR 3) and the enterprise Home (PR 4)
@@ -4774,3 +4774,13 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   (no network), and the submission guide's `verify_inference.py` re-run against a throwaway local worker. The
   TypeScript SDK has only types, no client, so it is unchanged. Not verified: PostgreSQL-backed SDK tests in that file
   (skipped without `AGENTWATCH_TEST_DATABASE_URL`).
+- [x] 2026-12-08: an enterprise member's Compare page compares two of their enterprise's own live runs
+  (`apps/web/lib/live-compare.ts`, `live-compare-load-core.ts`; the saved-run page and its worker access rules are
+  unchanged). The compatibility check covers what a live run records (task, model label, configuration digest, steps
+  recorded); a differing setting withholds every difference, an omitted model label is unknown, and an unfinished
+  step or run has no timing rather than 0. 15 new unit tests in `apps/web/tests/live-compare.test.ts` use synthetic
+  snapshots parsed through the live schema. Checked in a browser as the Acme Demo member against a local worker with
+  recorded SDK-example runs, at about 1280 px and 390 px (no horizontal overflow).
+- [ ] Not verified for member Compare: 768 px, 1440 px and 200% zoom, keyboard use and the run pickers' screen reader
+  labels, a Playwright spec (the existing `compare-runs.spec.ts` covers only saved runs), the concurrency policy each
+  live run ran under (not compared), and the Runs page selection (still saved runs only; members pick runs on Compare).

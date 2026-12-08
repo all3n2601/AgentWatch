@@ -229,9 +229,13 @@ function NoComparison({ model }: { model: ComparePageModel }) {
       <UnavailableState
         title="No runs available to compare"
         reason={
-          model.source === "restricted"
-            ? "Saved run history is project-level and not available to your account. Comparing your own recorded runs is not available yet."
-            : "Neither saved run history nor local artifacts returned a run. Record an experiment, then return here."
+          model.runsUnavailable
+            ? "Your recorded runs could not be listed right now; see the notice above, then reload."
+            : model.source === "live"
+              ? "Your enterprise has no recorded runs yet. Record two runs with the SDK, then return here."
+              : model.source === "restricted"
+                ? "Saved run history is project-level and not available to your account."
+                : "Neither saved run history nor local artifacts returned a run. Record an experiment, then return here."
         }
         action={
           <Button asChild variant="glass" size="pill">
@@ -261,9 +265,9 @@ function NoComparison({ model }: { model: ComparePageModel }) {
       }
       detail={
         <>
-          Pick a baseline and a candidate above. Compare runs of the same
-          workload kind; the page shows which settings differ. You can also find
-          runs on the Runs page and copy their IDs.
+          Pick a baseline and a candidate above. Compare runs of the same task
+          and model; the page shows which recorded settings differ. You can also
+          find runs on the Runs page and copy their IDs.
         </>
       }
       action={
