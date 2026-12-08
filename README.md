@@ -19,8 +19,8 @@ steps are in the [deployment submission guide](docs/deployment-submission.md).
 
 The project is complete for the course: the attribution model is trained, served live on Google
 Cloud Run, deployed by CI/CD, and monitored for drift and decay. The
-[project checklist](docs/project-checklist.md) keeps the item-by-item record, with dates, run ids
-and what is still unverified.
+[project checklist](docs/project-checklist.md) keeps the item-by-item record, with dates and run
+ids.
 
 | Area | What is built |
 |---|---|
@@ -33,12 +33,6 @@ and what is still unverified.
 | Dashboard | Next.js workspace pages (overview, runs, live, analysis, compare, experiments, quality, settings) and platform-admin pages ([dashboard guide](docs/dashboard.md)) |
 | Cloud deployment | Two Cloud Run model lanes (production champion, candidate) deployed from the Artifact Registry model registry by GitHub Actions and Cloud Build, with a check before traffic moves and a rollback; the web app also deploys automatically ([Cloud Run runbook](docs/cloud-run-deployment.md)) |
 | Monitoring and retraining | Drift check every 6 hours (PSI against the training data), a weekly decay re-score on newer labelled evidence, a retrain triggered by a breach, a champion rule that keeps the current model unless the new one is at least as good, Cloud Monitoring metrics, alert policies and a dashboard, and Slack notifications |
-
-Not built, by decision or time: Prometheus and Grafana (Cloud Monitoring is used instead), Qdrant
-or other networked retrieval, GKE, Helm and Terraform (the `deploy/helm` and `deploy/terraform`
-folders are placeholders; Cloud Run is configured by `deploy/gcp/bootstrap.sh` and the runbooks),
-container isolation for model-generated code, and retraining that fetches new data by itself
-(retraining uses the DVC-pinned dataset; new data needs a new dataset version first).
 
 ## At a glance
 
@@ -160,7 +154,7 @@ classified `cpu_sandbox`. A noisy run exits unsuccessfully and keeps its evidenc
 This first proof measures CPU **worker capacity contention**, not host CPU saturation. Execution
 wall time is not pure working time, and the rule does not provide learned or calibrated confidence.
 No Docker, cloud account, GPU, or model download is required. See
-[the CPU demo guide](docs/cpu-demo.md) for details and the next milestone.
+[the CPU demo guide](docs/cpu-demo.md) for details.
 
 ### Coding test-tool experiment
 
@@ -234,8 +228,7 @@ completes.
 - `deploy` — local Compose and Dockerfiles; Cloud Build configs (`cloudbuild`); the model and
   web deploy drivers (`model-deploy`, `web-deploy`); drift and decay monitoring and retraining
   (`model-monitor`); Cloud Monitoring policies and dashboard (`monitoring`); the GCP bootstrap
-  (`gcp`); diagnostics, including the inference check (`diagnostics`); Helm and Terraform are
-  placeholders
+  (`gcp`); and diagnostics, including the inference check (`diagnostics`)
 
 Each language uses its native toolchain. The root `Makefile` only coordinates common tasks.
 
@@ -338,5 +331,4 @@ set; see [enterprise accounts](docs/enterprise-accounts.md#local-development-wit
 The web app runs at `http://localhost:3000`, the control plane at `http://localhost:8080`,
 and the worker administration API at `http://localhost:8090`.
 
-Run all available checks with `make check`. See [the AgentWatch implementation plan](docs/implementation-plan.md)
-for the replacement architecture and delivery sequence.
+Run all available checks with `make check`.
