@@ -1,0 +1,144 @@
+name: Deploy web
+
+# Builds the web app's image and deploys it to the existing Cloud Run service `agentwatch-web`: a
+# new revision with no traffic, a check of its tagged URL, then traffic by revision name, a check
+# of the service URL, and a rollback to the previous revision if that check fails. A failed check
+# before the shift leaves traffic where it was. deploy/web-deploy/run.py holds all the decisions;
+# this file only supplies identity and reporting. docs/cloud-run-deployment.md#automatic-web-deploys
+# and docs/adr/0030-web-deploy-workflow.md describe it. It reuses the identity and the GitHub
+# variables of "Deploy model" (GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT,
+# GCP_PROJECT_ID, GCP_LOCATION) and needs no new secret.
+#
+# Runs:
+# - automatically for a push to main that changes what goes into the web image (the paths below).
+#   A push whose commit is already serving does nothing.
+# - by hand (workflow_dispatch) from main only, to `dry_run` (decide and report, change nothing) or
+#   to `force` a redeploy of the commit that is already serving.
+# - Re-running an earlier run of this workflow deploys that run's commit again, which is a rollback
+#   that rebuilds; `gcloud run services update-traffic` is the faster one (the runbook has both).
+on:
+  push:
+    branches: [main]
+    # What changes the web image: deploy/docker/web.Dockerfile copies package.json, the lock file,
+    # the workspace file, apps/web, packages/ui and packages/sdk-typescript, and the web build
+    # config is deploy/cloudbuild/web.yaml.
+    paths:
+      - "apps/web/**"
+      - "packages/ui/**"
+      - "packages/sdk-typescript/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
+      - "deploy/docker/web*"
+      - "deploy/cloudbuild/web*"
+      - "deploy/web-deploy/**"
+      - ".github/workflows/deploy-web.yaml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Decide and report only; change nothing and do not post to Slack
+        type: boolean
+        default: false
+      force:
+        description: Rebuild and redeploy even if this commit is already serving
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-web:
+    # A run from another ref would be refused by the GCP identity provider (it admits only
+    # refs/heads/main), so it is refused here first.
+    if: github.ref == 'refs/heads/main'
+    name: Deploy web
+    runs-on: ubuntu-latest
+    # The image build alone can take about 15 minutes.
+    timeout-minutes: 45
+    defaults:
+      run:
+        # bash with pipefail; no step echoes a secret, and none turns on command tracing
+        shell: bash
+    permissions:
+      contents: read
+      id-token: write # lets this job exchange its GitHub OIDC token for GCP access (no key file)
+    # One web deploy at a time; a second run waits instead of cancelling a deploy half way.
+    concurrency:
+      group: deploy-web
+      cancel-in-progress: false
+    env:
+      SEND_SLACK: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL != '' && inputs.dry_run != true }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      OUTPUT_DIR: .data/web-deploy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # The driver uses only the standard library; uv just supplies Python 3.13.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.1"
+          python-version: "3.13"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      # The step exits 1 when the deploy failed or was rolled back, and that fails the job; there is
+      # no continue-on-error. Inputs reach the script only through the environment.
+      - name: Deploy the web app
+        id: deploy
+        env:
+          COMMIT: ${{ github.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_LOCATION: ${{ vars.GCP_LOCATION }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          args=(--commit "$COMMIT" --output-dir "$OUTPUT_DIR")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          uv run --no-project --python 3.13 python deploy/web-deploy/run.py "${args[@]}"
+
+      - name: Add the result to the job summary
+        if: always() && hashFiles('.data/web-deploy/summary.md') != ''
+        run: cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the deploy record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-deploy-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            .data/web-deploy/result.json
+            .data/web-deploy/summary.md
+            .data/web-deploy/slack.json
+
+      - name: Alert Slack with the deploy outcome
+        if: always() && env.SEND_SLACK == 'true' && hashFiles('.data/web-deploy/slack.json') != ''
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: .data/web-deploy/slack.json
+
+      # The driver wrote nothing: authentication, setup or the driver itself broke before an
+      # outcome existed, or the job was cancelled or hit its timeout. The message names no command
+      # output.
+      - name: Alert Slack that the deploy broke before an outcome
+        if: (failure() || cancelled()) && env.SEND_SLACK == 'true' && hashFiles('.data/web-deploy/slack.json') == ''
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.AGENTWATCH_ALERT_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: AgentWatch web deploy failed or was cancelled before it reached an outcome (authentication, setup, the driver or a job timeout). Commit: ${{ github.sha }}. Run: ${{ env.RUN_URL }}"

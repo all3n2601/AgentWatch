@@ -11,7 +11,7 @@ the Go control plane, the agent runner and GPU model serving are not deployed.
 
 | Piece | Where |
 |---|---|
-| Web app | Cloud Run service `agentwatch-web`, image `agentwatch-images/web` |
+| Web app | Cloud Run service `agentwatch-web`, image `agentwatch-images/web`; built and deployed by hand on 2026-12-06 (revision `agentwatch-web-00003-t5t`), with an automatic deploy since added that has not yet run ([Automatic web deploys](#automatic-web-deploys)) |
 | Worker | Cloud Run service `agentwatch-worker`, image `agentwatch-images/worker` (public URL, every route but sign-in needs a bearer) |
 | Candidate worker | Cloud Run service `agentwatch-worker-candidate`, created by the automatic deploys below (live since 2026-12-07) |
 | Database | Cloud SQL `agentwatch-db` (PostgreSQL 16, `db-f1-micro`, 10 GB HDD), database `agentwatch` |
@@ -22,7 +22,9 @@ the Go control plane, the agent runner and GPU model serving are not deployed.
 
 ## Build
 
-Both builds run on Cloud Build, for linux/amd64, from a clean checkout:
+Both builds run on Cloud Build, for linux/amd64, from a clean checkout. These are the by-hand
+commands; the automatic deploys below run the same configs (the web build also tags the image with
+`_GIT_SHA`, which stays `manual` for a build by hand):
 
 ```sh
 P=agentwatch-512815
@@ -104,7 +106,9 @@ There is no command to reset the last admin's password when no admin session is 
 version from the registry into a worker image, deploys it to Cloud Run, checks it and reports the
 result. All decisions are in [`deploy/model-deploy/run.py`](../deploy/model-deploy/run.py)
 (`decide.py` picks the version, `smoke.py` runs the check); the workflow only supplies identity,
-secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md).
+secrets and reporting. The decision is in [ADR 0028](adr/0028-two-lane-model-deploy.md). The web
+app has its own workflow, [Automatic web deploys](#automatic-web-deploys) below; the rest of this
+section is the worker lanes.
 
 **Status.** Both lanes and the manual `rebuild` are verified live (2026-12-07); the first paragraph below is the candidate lane, the later ones the production lane and the rebuilds. Run
 [47784179033](https://github.com/all3n2601/AgentWatch/actions/runs/47784179033)
@@ -235,6 +239,122 @@ job summary says the check is then self-consistency only), and `verify_model.py`
 with `registration.json`. This is a consistency check, not an independent pin: whoever can write
 the registry version can write both sides.
 
+### Automatic web deploys
+
+[`.github/workflows/deploy-web.yaml`](../.github/workflows/deploy-web.yaml) deploys the web app to
+the existing `agentwatch-web` service the same way the model deploy treats a worker: a checked,
+no-traffic revision first, traffic by revision name, a second check, and a rollback by name. The
+decisions are in [`deploy/web-deploy/run.py`](../deploy/web-deploy/run.py) (the HTTP check is
+`probe.py`), and the decision record is [ADR 0030](adr/0030-web-deploy-workflow.md). It reuses the
+model deploy's identity (`agentwatch-model-deploy` through the workload identity pool, repository
+variables `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_PROJECT_ID` and
+`GCP_LOCATION`) and needs no new role, secret or variable; the Slack step uses the same webhook
+secret as the model deploy.
+
+**Status: this workflow has NOT run on GitHub.** It is covered by 107 unit tests with a stubbed
+`gcloud`, HTTP and clock, and `actionlint` is clean; nothing has been deployed by it, no GitHub run
+exists, and the Cloud Build step has never been given the new `_GIT_SHA` substitution. The live
+service `agentwatch-web` is still revision `agentwatch-web-00003-t5t` (built by hand on 2026-12-06),
+so it lacks everything merged since, the admin console and the logo included. The first run, a
+`dry_run` and then a real one, is the verification that is still owed.
+
+**What triggers it.**
+
+- Automatically, for a push to `main` that changes what goes into the web image: `apps/web/**`,
+  `packages/ui/**`, `packages/sdk-typescript/**` (the two workspace packages
+  `deploy/docker/web.Dockerfile` copies), `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json`,
+  `deploy/docker/web*`, `deploy/cloudbuild/web*`, `deploy/web-deploy/**` and the workflow file. A
+  test fails if a path the Dockerfile copies is missing from this list. A push whose commit is
+  already serving does nothing.
+- By hand (**Actions > Deploy web > Run workflow**, from `main` only): `dry_run` decides and
+  reports, builds and deploys nothing, and posts nothing to Slack; `force` rebuilds and redeploys
+  the commit that is already serving.
+
+**What it does.**
+
+1. Reads `agentwatch-web` and the `git-sha` label of the revision taking traffic. The requested
+   commit already serving (the first 12 characters match) is a `skipped` run unless `force` is set.
+   The service must exist: the driver never creates it.
+2. Builds the image with `deploy/cloudbuild/web.yaml` from the checked-out commit, staged in
+   `gs://<project>_cloudbuild/source` (named explicitly, as the model deploy does), tagged with the
+   12-character commit (`_GIT_SHA`), the build id and `latest`. The digest the build reports is
+   recorded and the revision is deployed by digest.
+3. Deploys a new revision of the existing service with `--no-traffic`, the tag `w-<12 hex>` and the
+   labels `git-sha` and `deploy-run`. Only the image and labels change, so the service's
+   environment variables, scaling and service account stay as they are. Its first run also turns
+   the service from "follow the latest revision" into "named revisions": `--no-traffic` pins the
+   previous revision, and from then on traffic only moves by name.
+4. Checks the tagged URL before traffic moves, up to 6 attempts 10 s apart for a revision that is
+   still starting. No credential and no worker call are needed:
+   - `GET /login` answers 200 and the page contains `AgentWatch`;
+   - `GET /` answers **307 to `/login`** (or `/login?next=...`, relative or on the same host; a
+     redirect to another host or path fails). The web app's default `AGENTWATCH_WEB_AUTH=required`
+     sends every unauthenticated visitor there ([`proxy.ts`](../apps/web/proxy.ts)); the driver
+     reads the live service's environment, and only a service that sets `AGENTWATCH_WEB_AUTH=off`
+     (local development only, never set here) is expected to answer 200 at `/`, with a note in the
+     result. Any other value is refused before the build, because the app throws at start-up on it.
+     `agentwatch-web` sets only `AGENTWATCH_API_URL` and `AGENTWATCH_WEB_PUBLIC_URL`, so 307 is
+     what is expected.
+   A failed check leaves traffic untouched and the run `failed`.
+5. Shifts 100% of traffic with `--to-revisions=<new revision>=100` (never `latest`) and checks the
+   service URL the same way. If that check fails, traffic goes back with
+   `--to-revisions=<previous revision>=100`, the run ends `rolled_back`, and the job fails. If
+   `update-traffic` reports an error, the driver reads the service back before deciding.
+6. Writes `result.json`, `summary.md` and `slack.json` (uploaded as the `web-deploy-<run id>`
+   artifact for 30 days, summary on the job page, Slack unless it was a dry run). The outputs name
+   the commit, outcome, revision, digest and run URL; the check never records a response body, and
+   text from `gcloud` is scrubbed of credential-shaped values.
+
+**Dispatch it.**
+
+```sh
+gh workflow run deploy-web.yaml --ref main -f dry_run=true     # decide and report only
+gh workflow run deploy-web.yaml --ref main                      # deploy the tip of main if it is not serving
+gh workflow run deploy-web.yaml --ref main -f force=true        # redeploy the commit that is serving
+gh run list --workflow deploy-web.yaml --limit 3
+gh run view <run id> --log                                      # then download the artifact web-deploy-<run id>
+```
+
+**Roll back.** Two ways, neither of which has been run:
+
+- Fast, no build: `gcloud run services update-traffic agentwatch-web --project=$P --region=$R
+  --to-revisions=<previous revision>=100`. The previous revision's name is in the failed run's
+  `result.json` (`previous_revision`) and in `gcloud run revisions list --service=agentwatch-web`;
+  revisions are kept, and their images are pinned by digest. The next push to `main` that changes
+  the web app deploys the new tip again, so revert the commit or fix forward as well.
+- Rebuild an earlier commit: re-run that commit's earlier run of **Deploy web** (**Actions > the
+  run > Re-run all jobs**). A re-run uses the original run's commit and workflow file, so it checks
+  the old commit out, builds it and deploys it through the same checks. A commit that never
+  triggered the workflow has no run to re-run.
+
+**Limits and unverified assumptions.**
+
+- Never run on GitHub or against `agentwatch-web`. Run the dry run first.
+- The flags of `gcloud run deploy` (`--image`, `--no-traffic`, `--tag`, `--update-labels`), of
+  `gcloud builds submit` and of `gcloud run services update-traffic` were checked against the
+  `--help` of Google Cloud SDK 590.0.1 on 2026-12-07 and against stubs, not against a run. That the
+  build's JSON report lists `results.images[].digest` is an assumption; if it does not, the
+  revision is deployed by the commit tag and the result says the digest is not recorded. That the
+  `git-sha` label appears on the revision (the check for "already serving" depends on it) is the
+  same mechanism as the model deploy's labels, which is verified live, but not for this service.
+- The live probe of 2026-12-07 (01:29 UTC on 2026-12-08) against the existing revision 00003
+  confirmed `/login` answers 200 with the page text and `/` answers 307 with the relative
+  `Location: /login`. The new code's behaviour was read from `proxy.ts`, not probed; the first dry
+  run does not probe a new revision, so the first real run is the first check of the new code.
+- The check covers the sign-in page and the auth gate only. It does not sign in, call the worker or
+  render a data page, so a broken worker connection or a page that fails after sign-in would pass
+  it. Settings > Stack and the pages that read the worker still need a signed-in look.
+- The service's own settings (the worker URL and its public URL) were set by hand and no
+  repository file holds them, so changing one is an owner `gcloud run services update`, not this
+  workflow.
+- Each deploy leaves a `w-<12 hex>` tag on its revision; tags are never removed. Cloud Run caps the
+  tags per service, so a long-lived service will need a cleanup step.
+- The web image is large (about 1.9 GB, `next start` from the full workspace) and its Cloud Build
+  time has not been measured by this workflow; the job's limit is 45 minutes and the build's 30.
+- Two pushes close together queue (one running, the newest waiting); a commit in between is not
+  deployed on its own. The deploy account's project-level `roles/run.admin` is as described for the
+  model deploy; this workflow does not narrow or widen it.
+
 ### One-time setup (the owner runs these; run against the real project on 2026-12-07)
 
 Replace the placeholders. It extends the [model CI setup](model-ci.md#one-time-gcp-setup-you-run-these-nothing-here-ran-against-a-real-project),
@@ -358,7 +478,8 @@ Role choices, and what is not verified:
   role is needed instead of `roles/run.developer` because the delete and `--allow-unauthenticated`
   (a service IAM policy) both need it on a new service. **Follow-up (still open after the passing run):**
   replace the project-level grant with a narrower role plus an
-  IAM condition on the resource name (the two worker services only).
+  IAM condition on the resource name (the two worker services and, since the web deploy workflow
+  uses the same account, `agentwatch-web`).
 - `roles/cloudbuild.builds.editor` submits the build. The IAM policy troubleshooter (2026-12-07,
   read-only, no build started) showed the account also lacked `serviceusage.services.use` and write
   access to the Cloud Build staging bucket, so step 1 grants `roles/serviceusage.serviceUsageConsumer`
@@ -1063,9 +1184,10 @@ unset CHECK_ID
   `blocks_promotion: false` and must not be served; the build refuses it.
 - The step-features-v5 pair from #146 was uploaded by hand to the registry on 2026-12-07 and
   `agentwatch-worker` now serves it; the candidate service still serves the step-features-v2 pair.
-  The images are built by hand; the workflow that builds them in CI
-  ([Automatic deploys](#automatic-deploys)) has deployed both lanes (2026-12-07), and nothing here
-  is a required check.
+  The worker images are built in CI by the model deploy ([Automatic deploys](#automatic-deploys);
+  both lanes ran on 2026-12-07). The web image was built by hand and has not been rebuilt since:
+  its workflow ([Automatic web deploys](#automatic-web-deploys)) has never run. Nothing here is a
+  required check.
 - The database is one zonal `db-f1-micro` instance with the default daily backup.
 
 ## Cost and teardown

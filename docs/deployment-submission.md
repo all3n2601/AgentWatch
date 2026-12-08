@@ -119,6 +119,17 @@ Read these before the table. None is hidden below.
   needs a real retrain). See row 3.3 and
   [how retraining and the deploy chain work](#how-retraining-and-the-deploy-chain-work).
 
+- **(k) The web app's deploy is automated in the repository but has never run.**
+  `.github/workflows/deploy-web.yaml` and `deploy/web-deploy/` bring `agentwatch-web` under the same
+  checked, reversible pattern as the workers ([ADR 0030](adr/0030-web-deploy-workflow.md),
+  [runbook](cloud-run-deployment.md#automatic-web-deploys)), so the web app is now covered by CI/CD
+  on paper. No GitHub run exists, and `agentwatch-web` still serves revision
+  `agentwatch-web-00003-t5t` (built by hand on 2026-12-06) without the admin console, logo and
+  fixes merged since. Verified so far: unit tests with a stubbed `gcloud`, HTTP and clock, and
+  `actionlint`. Not verified: the build's report of the image digest, the labels on this service,
+  the check against the new code, a rollback, and the job and build time limits. Its check covers
+  the sign-in page and the auth redirect only, not a signed-in page or the worker connection.
+
 ### Requirement map
 
 Status words: `done and verified live (date, run id)`, `done, not verified live`, `partly`,
@@ -128,9 +139,9 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 |---|---|---|---|
 | **3.1** State cloud vs edge and the provider and service | Cloud. GCP: Cloud Run (worker) plus Cloud Build, Artifact Registry, Cloud SQL, Secret Manager, Cloud Monitoring | [Summary above](#1-summary-and-requirement-map), [ADR 0027](adr/0027-cloud-run-demo-deployment.md), [Cloud Run runbook](cloud-run-deployment.md) | done and verified live (2026-12-07, candidate run 47784179033, production run 47909004663) |
 | **3.2a** Script pulls the latest model from the registry | `decide.py` picks the newest version in the lane's package; `deploy/cloudbuild/worker.yaml` downloads it and `verify_model.py` hash-checks it before building | `deploy/model-deploy/decide.py`, `deploy/cloudbuild/worker.yaml`, `deploy/cloudbuild/verify_model.py`, [two lanes](cloud-run-deployment.md#the-two-lanes) | done and verified live (2026-12-07, runs 47784179033 and 47909004663) |
-| **3.2b** Script deploys or updates the model on the service | `deploy-model.yaml` runs `run.py`: Cloud Build image, tagged no-traffic Cloud Run revision, check the revision, move traffic, check again, return traffic on failure | `.github/workflows/deploy-model.yaml`, `deploy/model-deploy/run.py`, [Automatic deploys](cloud-run-deployment.md#automatic-deploys) | done and verified live (2026-12-07, runs 47784179033 candidate, 47909004663 production, rebuilds 47926478669 and 47927476889). Not observed: a failed check after a traffic move and the return to the previous revision |
+| **3.2b** Script deploys or updates the model on the service | `deploy-model.yaml` runs `run.py`: Cloud Build image, tagged no-traffic Cloud Run revision, check the revision, move traffic, check again, return traffic on failure. `deploy-web.yaml` does the same for the web service with its own driver, checking the sign-in page and the auth redirect | `.github/workflows/deploy-model.yaml`, `deploy/model-deploy/run.py`, [Automatic deploys](cloud-run-deployment.md#automatic-deploys); the web app: `.github/workflows/deploy-web.yaml`, `deploy/web-deploy/run.py`, [Automatic web deploys](cloud-run-deployment.md#automatic-web-deploys) | Worker lanes: done and verified live (2026-12-07, runs 47784179033 candidate, 47909004663 production, rebuilds 47926478669 and 47927476889). Not observed: a failed check after a traffic move and the return to the previous revision. **Web app: done, not verified live.** `deploy-web.yaml` follows the same pattern for `agentwatch-web` (checked no-traffic revision, traffic by name, rollback by name) and has never run on GitHub (gap k) |
 | **3.2c** Script monitors and logs the deployment status | Job summary, `model-deploy-<lane>-<run id>` artifact (`result.json`, `summary.md`, `slack.json`), revision labels, Slack message, Cloud Logging | [Read a result](cloud-run-deployment.md#read-a-result) | done and verified live (2026-12-07, run 47941078179 wrote the artifacts and its Slack step succeeded) |
-| **3.3** Repository connection that redeploys on new model versions | Push to `main` touching model code starts `model.yaml`; its successful completion starts `deploy-model.yaml` through `workflow_run` | `.github/workflows/model.yaml`, `.github/workflows/deploy-model.yaml`, [What triggers it](cloud-run-deployment.md#what-triggers-it) | partly. Automatic deploy after the Model pipeline observed twice for pushes: pipeline run 47940367418 started Deploy model run 47941078179, and pipeline run 47948240221 (merge of #160) started 47949210766, both through `workflow_run`; each skipped both lanes (production: newest `m-a44672268ac2` already serving; candidate: pinned to `m-008af1ca3879`). Earlier `workflow_run` deploy runs for pull-request and non-`main` pipeline runs were skipped by design (47930950898, 47935111731). A new version deployed automatically through this chain has not happened. Redeploy after a retrain the monitor dispatched: found not firing (run 47941812469), fixed by #163, unverified live |
+| **3.3** Repository connection that redeploys on new model versions | Push to `main` touching model code starts `model.yaml`; its successful completion starts `deploy-model.yaml` through `workflow_run` | `.github/workflows/model.yaml`, `.github/workflows/deploy-model.yaml`, [What triggers it](cloud-run-deployment.md#what-triggers-it) | partly. Automatic deploy after the Model pipeline observed twice for pushes: pipeline run 47940367418 started Deploy model run 47941078179, and pipeline run 47948240221 (merge of #160) started 47949210766, both through `workflow_run`; each skipped both lanes (production: newest `m-a44672268ac2` already serving; candidate: pinned to `m-008af1ca3879`). Earlier `workflow_run` deploy runs for pull-request and non-`main` pipeline runs were skipped by design (47930950898, 47935111731). A new version deployed automatically through this chain has not happened. Redeploy after a retrain the monitor dispatched: found not firing (run 47941812469), fixed by #163, unverified live. **Web app:** a push to `main` that changes the web image starts `deploy-web.yaml` (path list in [Automatic web deploys](cloud-run-deployment.md#automatic-web-deploys)); it has never run, so that connection is configured and tested against stubs only (gap k) |
 | **3.4** Detailed replication steps: setup, running scripts, verifying with inference | Sections [3](#3-replicate-from-a-fresh-machine) and [4](#4-verify-the-deployment-with-inference) of this document | this file | partly. Written from the runbooks. The inference script (`verify_inference.py`, extracted from section 4) ran against the **deployed candidate service** on 2026-12-08: verified live (see [4.3](#43-what-i-ran-while-writing-this-guide-and-what-i-did-not)); the production form was not run. Nobody has followed the guide on a clean machine |
 | **5.1** Monitor decay and data shift over time | Input drift: scheduled `monitor-model.yaml`, PSI per input, Cloud Monitoring metrics. Decay: `decay_rescore.py` on newer labelled evidence | `.github/workflows/monitor-model.yaml`, `deploy/model-monitor/`, `pipelines/model/src/agentwatch_model/decay_rescore.py`, [Monitoring](cloud-run-deployment.md#monitoring), [ADR 0029](adr/0029-model-drift-monitoring.md) | partly. Drift: done and verified live on a synthetic feed (2026-12-07, runs 47941131784 and 47941597268). Decay: scheduled (Mondays 05:23 UTC, #162) and dispatched once as a dry run (run 47953630198, `no_new_evidence`); neither schedule (the 6-hourly drift check, the weekly decay check) is yet observed to have fired, and no real `ok` or `breach` decay verdict exists (gap c, [verification checks](#verification-checks-still-to-run)) |
 | **5.2** Detect data shift against the training distribution | Live feature rows binned by the worker (`POST /v1/live/drift`), compared with the model's training reference (`attribution-reference` package) by population stability index | `deploy/model-monitor/decide.py`, `pipelines/model/src/agentwatch_model/reference_stats.py`, `services/worker/src/agentwatch_worker/drift.py` | done and verified live on a synthetic feed (2026-12-07, runs 47941131784 `ok`, 47941597268 `breach`); not on real traffic (gaps f, g) |
@@ -138,7 +149,7 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **5.4** Automated retraining pipeline: pull data, train, validate, deploy if better, else keep | `model.yaml`: pull the pinned dataset, rebuild the split (hash-checked), train, calibrate, bias-check, reference stats, register; `deploy-model.yaml` deploys what was pushed | `.github/workflows/model.yaml`, `pipelines/model/run_pipeline.sh`, [Model CI](model-ci.md) | partly. Pipeline ran live (2026-12-07, runs 47941812469 and, on a push, 47948240221, both success). The champion rule (#160) read the real champion in run 47948240221 and promoted nothing because the CI model is not eligible; its promotion branch has not run (gap b). Not met: new data (gap a), a redeploy after the retrain verified live (gap j). Eligibility gates and the champion rule decide what is pushed to the champion package |
 | **5.5** Notifications when retraining triggers or a model deploys | Slack incoming webhook: drift verdict changes, retrain dispatched, deploy outcomes, pipeline verdict, failures | `deploy/model-monitor/alert.py`, `deploy/model-monitor/retrain.py`, `deploy/model-deploy/run.py`, [Slack alerts](model-ci.md#slack-alerts) | done and verified live for Slack (2026-12-07: "Alert Slack with the drift verdict" and "Tell Slack that retraining was dispatched" succeeded in run 47941597268; the deploy Slack step succeeded in run 47941078179). Email from the Cloud Monitoring alert policies: five policies exist with an email channel attached (2026-12-08), but none has ever fired, so delivery is unverified (gap d) |
 | **6.1** Deployment scripts | `deploy/model-deploy/{run,decide,smoke}.py`, `deploy/cloudbuild/{worker.yaml,web.yaml,verify_model.py}`, the workflow | listed in [section 6](#6-environment-configuration-files) | done and verified live (2026-12-07, runs 47784179033, 47909004663) |
-| **6.2** Connection between repository and deployment environment | Workflows with workload identity federation (no key file), restricted to this repository on `main` | `.github/workflows/{model,deploy-model,monitor-model}.yaml`, [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (as 3.3) |
+| **6.2** Connection between repository and deployment environment | Workflows with workload identity federation (no key file), restricted to this repository on `main` | `.github/workflows/{model,deploy-model,deploy-web,monitor-model}.yaml`, [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (as 3.3) |
 | **6.3** Monitoring and retraining scripts | `deploy/model-monitor/{run,decide,alert,registry,retrain,publish_metrics,decay}.py`, `redeploy-after-retrain.sh`, `drift-v1.toml`, `deploy/diagnostics/demo_drift.py` | [section 5](#5-monitoring-and-retraining-operations) | done and verified live on a synthetic feed (2026-12-07, runs 47941131784, 47941597268). `decay.py` ran in the decay dry run 47953630198; `redeploy-after-retrain.sh` (#163) has run only against a fake `gh` |
 | **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. The alert policies and the dashboard are committed as JSON in [`deploy/monitoring/`](../deploy/monitoring/README.md) (created from those files on 2026-12-08). Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is not scripted (gap h) |
 | **6.5** Logs and monitoring after deployment | Cloud Run request logs in Cloud Logging, job summaries and artifacts, revision labels, three custom metrics (`psi_max`, `breached_features`, `rows`), Slack | [Read a result](cloud-run-deployment.md#read-a-result), [Verdicts](cloud-run-deployment.md#verdicts) | partly. `rows` was read back from the Monitoring API (2026-12-07, run 47928714475); the metric-publish step succeeded in the later runs. The dashboard "AgentWatch model monitoring" exists (2026-12-08) but its drift charts show only demo and manual runs (gap e); five alert policies exist with an email channel attached, none has fired, delivery unverified (gap d) |
@@ -146,7 +157,7 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **8.1** Correctness and completeness, automated without manual intervention | Deploys, drift checks and the retrain dispatch run from workflows. The one-time IAM and secret setup is owner-run by hand | [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (gaps a, b, h) |
 | **8.2** Documentation and replication steps | This file, the runbooks and [`deploy/monitoring/README.md`](../deploy/monitoring/README.md) | this file | partly (as 3.4) |
 | **8.3** Edge optimisation | Not applicable: cloud deployment | n/a | not applicable |
-| **8.4** Automated CI/CD on new model versions | See 3.3 | see 3.3 | partly |
+| **8.4** Automated CI/CD on new model versions | See 3.3. The web app, which is not a model, also has a push-triggered, checked deploy (`deploy-web.yaml`), so no deployed service is left outside CI/CD by design | see 3.3 | partly (the web workflow has never run; gap k) |
 | **8.5** Logging and monitoring | See 6.5: logs, job summaries, custom metrics, a dashboard, five alert policies with an email channel | see 6.5 | partly (dashboard drift charts hold demo data only; alert delivery unverified) |
 | **8.6** Monitoring for decay or shift, automatic retrain and redeploy | See 5.1 to 5.4. After the dispatched retrain (run 47941812469) no Deploy model run started, found live; #163 now has the retrain job dispatch the deploy itself, unverified until the next real retrain (see [section 5](#how-retraining-and-the-deploy-chain-work)) | see 5.x | partly |
 | **8.7** Video demonstration | See 7 | see 7 | not done |
@@ -195,15 +206,35 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
                                                          +--> back to Model pipeline
 ```
 
+The web app has its own, separate deploy (it has never run, gap k):
+
+```text
+ push to main touching apps/web, packages/ui, packages/sdk-typescript, lock files,
+ the web Dockerfile or build config, deploy/web-deploy, or the workflow     manual dispatch
+        |                                                                   (dry_run, force)
+        v
+ +-------------- Deploy web (deploy-web.yaml, one job) ----------------------+
+ | read git-sha of the serving revision -> skip if it is this commit          |
+ | -> Cloud Build (web.yaml, tag = commit) -> deploy tagged revision, no      |
+ | traffic -> GET /login 200 + GET / 307 to /login on the tagged URL          |
+ | -> move traffic by revision name -> check the service URL -> roll back by  |
+ | name on failure -> job summary, artifact, Slack                            |
+ +-------------------------------+--------------------------------------------+
+                                 v
+                    Cloud Run  agentwatch-web  (existing service, never created)
+```
+
 Project `agentwatch-512815`, region `us-central1`. Services: `agentwatch-worker`,
-`agentwatch-worker-candidate`, `agentwatch-web` (the web app, not touched by model deploys). Cloud
+`agentwatch-worker-candidate`, `agentwatch-web` (the web app: still revision
+`agentwatch-web-00003-t5t` from the by-hand deploy of 2026-12-06; the model deploys never touch it
+and `deploy-web.yaml` has not yet deployed to it). Cloud
 SQL instance `agentwatch-db`. Docker repository `agentwatch-images`, models repository
 `agentwatch-models`. Identities (all keyless through the workload identity pool `github`):
-`agentwatch-model-ci` (push to the registry), `agentwatch-model-deploy` (build and deploy),
+`agentwatch-model-ci` (push to the registry), `agentwatch-model-deploy` (build and deploy, for the worker lanes and the web app),
 `agentwatch-model-monitor` (read services and the registry, write metrics); the services run as
 `agentwatch-run`. Decisions: [ADR 0013](adr/0013-model-ci-and-gcp-artifact-registry.md),
 [0027](adr/0027-cloud-run-demo-deployment.md), [0028](adr/0028-two-lane-model-deploy.md),
-[0029](adr/0029-model-drift-monitoring.md).
+[0029](adr/0029-model-drift-monitoring.md), [0030](adr/0030-web-deploy-workflow.md).
 
 ## 3 Replicate from a fresh machine
 
@@ -915,12 +946,13 @@ All paths exist in the repository at the time of writing.
 | [`deploy/docker/worker.Dockerfile`](../deploy/docker/worker.Dockerfile) (with `worker.Dockerfile.dockerignore`) | The worker image Cloud Run runs; the model pair is baked in; excludes `gha-creds-*.json` |
 | [`deploy/docker/web.Dockerfile`](../deploy/docker/web.Dockerfile) (with `web.Dockerfile.dockerignore`) | The web app image (`agentwatch-web`) |
 | [`deploy/cloudbuild/worker.yaml`](../deploy/cloudbuild/worker.yaml) | Cloud Build: fetch the model version from the registry, verify it, build the worker image for linux/amd64 |
-| [`deploy/cloudbuild/web.yaml`](../deploy/cloudbuild/web.yaml) | Cloud Build for the web image |
+| [`deploy/cloudbuild/web.yaml`](../deploy/cloudbuild/web.yaml) | Cloud Build for the web image; tags it with the build id, `latest` and `_GIT_SHA` (the commit, set by the web deploy) |
 | [`deploy/cloudbuild/verify_model.py`](../deploy/cloudbuild/verify_model.py) | Hash and lane checks that refuse to build a wrong or unpromoted-for-production pair |
 | [`deploy/compose/compose.yaml`](../deploy/compose/compose.yaml) | Local services: Postgres (default), and Ollama, vLLM, collectors behind profiles; `make infra-up` starts Postgres |
 | [`pipelines/model/Dockerfile`](../pipelines/model/Dockerfile) and [`run_pipeline.sh`](../pipelines/model/run_pipeline.sh) | The Model pipeline image and its end-to-end script |
 | [`.github/workflows/model.yaml`](../.github/workflows/model.yaml) | Train, validate, register, push to the registry, Slack |
 | [`.github/workflows/deploy-model.yaml`](../.github/workflows/deploy-model.yaml) | The two-lane deploy |
+| [`.github/workflows/deploy-web.yaml`](../.github/workflows/deploy-web.yaml) and [`deploy/web-deploy/`](../deploy/web-deploy/run.py) | The web app's checked, reversible deploy to `agentwatch-web`; never run on GitHub |
 | [`.github/workflows/monitor-model.yaml`](../.github/workflows/monitor-model.yaml) | The drift monitor and the retrain job |
 | [`.github/workflows/monitor-decay.yaml`](../.github/workflows/monitor-decay.yaml) | The weekly decay re-score and its retrain job |
 | [`deploy/monitoring/`](../deploy/monitoring/README.md) | Cloud Monitoring: five alert policies and the "AgentWatch model monitoring" dashboard as JSON, with the create, attach and verify commands (no recipient address or channel id) |
