@@ -491,11 +491,98 @@ export type DonutSlice = {
   tone: "danger" | "warning" | "success" | "neutral" | "info";
 };
 
+/**
+ * Where the ring sits. Its centre and radii are relative to its own box (left, top, width,
+ * height), and the total is drawn by a second pie series with the same box, so the total is at
+ * the ring's centre whatever size the chart is. Every placement names all six keys, so switching
+ * placements (the stacked chart's media query) replaces each one rather than merging two.
+ */
+type RingPlacement = {
+  left: number | string;
+  top: number | string;
+  width: string;
+  height: string;
+  center: [string, string];
+  /** Inner and outer radius, as percentages of half the box's shorter side. */
+  radius: [string, string];
+};
+
+/** Where the legend sits; `null` clears the opposite edge when a media query switches it. */
+type LegendPlacement = {
+  top: string | null;
+  bottom: number | null;
+  left: string;
+};
+
+/** Ring in the left half and the legend to its right; the ring shrinks if the box is narrow. */
+const SIDE_RING: RingPlacement = {
+  left: 0,
+  top: 0,
+  width: "52%",
+  height: "100%",
+  center: ["50%", "50%"],
+  radius: ["58%", "82%"],
+};
+const SIDE_LEGEND: LegendPlacement = {
+  top: "middle",
+  bottom: null,
+  left: "56%",
+};
+
+/** Ring in the top 72% and the legend under it, for a narrow, tall box. */
+const STACKED_RING: RingPlacement = {
+  left: 0,
+  top: 0,
+  width: "100%",
+  height: "72%",
+  center: ["50%", "50%"],
+  radius: ["46%", "64%"],
+};
+const STACKED_LEGEND: LegendPlacement = {
+  top: null,
+  bottom: 8,
+  left: "center",
+};
+
+/**
+ * Below this chart height the stacked legend would run across the ring (a fill cell is short
+ * when the page is not in its one-screen layout), so the stacked chart goes side by side.
+ */
+const STACKED_MIN_HEIGHT_PX = 280;
+
+/**
+ * Side by side for a short stacked chart. Its cell can be as narrow as the Health sidebar
+ * (about 270 px), so the ring takes a little less width to leave its longer legend room.
+ */
+const SHORT_STACKED_RING: RingPlacement = { ...SIDE_RING, width: "48%" };
+const SHORT_STACKED_LEGEND: LegendPlacement = { ...SIDE_LEGEND, left: "50%" };
+
+/**
+ * The total's font size. The ring's hole is sized by the chart, not the text, so a longer total
+ * is set smaller to stay inside the hole of the shortest ring the pages draw (112 px tall).
+ */
+function totalFontSizePx(total: number): number {
+  const digits = String(total).length;
+  if (digits <= 2) return 26;
+  if (digits === 3) return 22;
+  return 18;
+}
+
+/** The ring's series and the total in its hole, both in `place`. */
+function ringSeries(place: RingPlacement) {
+  const { radius, ...box } = place;
+  return [
+    { ...box, radius },
+    { ...box, radius: ["0%", radius[0]] },
+  ];
+}
+
 function donut(
   slices: readonly DonutSlice[],
   t: ChartTheme,
-  stacked: boolean,
-): EChartsCoreOption {
+  place: RingPlacement,
+  legendPlace: LegendPlacement,
+) {
   const b = base(t);
   const colour = {
     danger: t.danger,
@@ -506,46 +593,24 @@ function donut(
   } as const;
   const counts = new Map(slices.map((slice) => [slice.label, slice.value]));
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
-  // Side by side the ring is on the left and the legend beside it; stacked, the legend sits
-  // under the ring, for a narrow tall box.
-  const ringX = stacked ? "50%" : "26%";
-  const ringY = stacked ? "36%" : "50%";
+  const [ring, hole] = ringSeries(place);
+  const totalSizePx = totalFontSizePx(total);
   return {
     ...b,
     tooltip: { ...b.tooltip, trigger: "item" },
-    title: {
-      text: String(total),
-      subtext: "in total",
-      left: ringX,
-      top: stacked ? "28%" : "center",
-      textAlign: "center",
-      itemGap: 2,
-      textStyle: {
-        color: t.ink,
-        fontSize: 26,
-        fontWeight: 700,
-        fontFamily: t.fontFamily,
-      },
-      subtextStyle: {
-        color: t.inkMuted,
-        fontSize: 12,
-        fontFamily: t.fontFamily,
-      },
-    },
     legend: {
       ...pillLegend(t),
       orient: "vertical",
-      ...(stacked
-        ? { top: undefined, bottom: 8, left: "center" }
-        : { top: "middle", left: "56%" }),
+      ...legendPlace,
       itemGap: 12,
+      // Only the slices: the total's series has no legend entry.
+      data: slices.map((slice) => slice.label),
       formatter: (name: string) => `${name}   ${counts.get(name) ?? 0}`,
     },
     series: [
       {
         type: "pie",
-        radius: stacked ? ["46%", "64%"] : ["58%", "82%"],
-        center: [ringX, ringY],
+        ...ring,
         padAngle: 3,
         avoidLabelOverlap: true,
         label: { show: false },
@@ -563,6 +628,40 @@ function donut(
           emphasis: { itemStyle: glow(colour[slice.tone]) },
         })),
       },
+      {
+        // An invisible disc filling the hole, whose centred label is the total and its caption.
+        // A pie label at "center" is placed at the series' own centre, so it cannot drift from
+        // the ring the way a separately positioned title did.
+        type: "pie",
+        ...hole,
+        silent: true,
+        animation: false,
+        tooltip: { show: false },
+        emphasis: { disabled: true },
+        itemStyle: { color: "transparent" },
+        labelLine: { show: false },
+        label: {
+          show: true,
+          position: "center",
+          formatter: `{total|${total}}\n{caption|in total}`,
+          rich: {
+            total: {
+              color: t.ink,
+              fontSize: totalSizePx,
+              fontWeight: 700,
+              fontFamily: t.fontFamily,
+              lineHeight: totalSizePx + 2,
+            },
+            caption: {
+              color: t.inkMuted,
+              fontSize: 12,
+              fontFamily: t.fontFamily,
+              lineHeight: 14,
+            },
+          },
+        },
+        data: [{ name: "Total", value: 1 }],
+      },
     ],
   };
 }
@@ -572,15 +671,37 @@ export function donutOption(
   slices: readonly DonutSlice[],
   t: ChartTheme,
 ): EChartsCoreOption {
-  return donut(slices, t, false);
+  return donut(slices, t, SIDE_RING, SIDE_LEGEND);
 }
 
-/** The same ring with its legend underneath, for a narrow, tall box. */
+/**
+ * The same ring with its legend underneath, for a narrow, tall box. In a box too short for that,
+ * ECharts' media query puts the legend beside the ring instead, as `donutOption` does.
+ */
 export function stackedDonutOption(
   slices: readonly DonutSlice[],
   t: ChartTheme,
 ): EChartsCoreOption {
-  return donut(slices, t, true);
+  return {
+    ...donut(slices, t, STACKED_RING, STACKED_LEGEND),
+    media: [
+      // No query: the placement whenever no other entry matches, so a box that grows back
+      // past the threshold returns to the stacked layout.
+      {
+        option: {
+          legend: STACKED_LEGEND,
+          series: ringSeries(STACKED_RING),
+        },
+      },
+      {
+        query: { maxHeight: STACKED_MIN_HEIGHT_PX - 1 },
+        option: {
+          legend: SHORT_STACKED_LEGEND,
+          series: ringSeries(SHORT_STACKED_RING),
+        },
+      },
+    ],
+  };
 }
 
 /** Records stored per hour as a smooth line with a soft fill under it. */
