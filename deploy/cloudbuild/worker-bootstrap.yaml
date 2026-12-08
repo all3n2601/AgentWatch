@@ -1,0 +1,19 @@
+# Builds the first worker image of a NEW project, with no model pair, for linux/amd64. Only
+# deploy/gcp/bootstrap.sh uses it, to create `agentwatch-worker` before any model exists: the
+# production deploy lane never creates that service, and worker.yaml cannot run yet because the
+# registry of a new project holds no model version to fetch.
+#   gcloud builds submit --config deploy/cloudbuild/worker-bootstrap.yaml \
+#     --substitutions=_IMAGE=us-central1-docker.pkg.dev/<project>/agentwatch-images/worker .
+# The image has no ./model folder (it is git-ignored, so the upload leaves it out). The worker
+# then reports attribution model state `load_failed` and serves the rules verdict only, until the
+# deploy workflow replaces the revision with a champion built by worker.yaml.
+substitutions:
+  _IMAGE: ""
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"]
+    args: ["build", "-f", "deploy/docker/worker.Dockerfile", "-t", "$_IMAGE:$BUILD_ID", "-t", "$_IMAGE:bootstrap", "."]
+images: ["$_IMAGE:$BUILD_ID", "$_IMAGE:bootstrap"]
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -32,5 +32,5 @@ line-length = 100
 # its tests folder must resolve however the suite is selected, not only after it was collected.
 # The optimization records contract test (tests/contract) drives the agent with its test doubles.
 pythonpath = ["packages/attribution/tests", "services/agent/tests"]
-testpaths = ["packages/features/tests", "packages/attribution/tests", "services/worker/tests", "services/sandbox/tests", "services/agent/tests", "services/injectors/tests", "pipelines/data/tests", "pipelines/model/tests", "deploy/diagnostics/tests", "deploy/model-deploy/tests", "deploy/web-deploy/tests", "deploy/model-monitor/tests", "tests/contract"]
+testpaths = ["packages/features/tests", "packages/attribution/tests", "services/worker/tests", "services/sandbox/tests", "services/agent/tests", "services/injectors/tests", "pipelines/data/tests", "pipelines/model/tests", "deploy/diagnostics/tests", "deploy/gcp/tests", "deploy/model-deploy/tests", "deploy/web-deploy/tests", "deploy/model-monitor/tests", "tests/contract"]
 

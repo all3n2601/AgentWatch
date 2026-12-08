@@ -102,13 +102,16 @@ Read these before the table. None is hidden below.
   [47909004663](https://github.com/all3n2601/AgentWatch/actions/runs/47909004663), rebuild
   [47927476889](https://github.com/all3n2601/AgentWatch/actions/runs/47927476889)). Its drift
   reference exists, but no live traffic has reached it, so its real verdicts are `insufficient_data`.
-- **(h) The from-scratch bootstrap of a new GCP project is not scripted in the repository.** The
-  runbooks give the commands for the service accounts, workload identity, tokens and the candidate
-  database, but not for creating the Cloud SQL instance, the `agentwatch-images` repository, the
-  `agentwatch-run` service account, the base secrets or enabling the APIs. Those were created by
-  hand on 2026-12-06 ([ADR 0027](adr/0027-cloud-run-demo-deployment.md)). I did not write them from
-  memory. So replication means operating the existing project (path A in step 3), or following the
-  runbooks plus a manual bootstrap in your own project (path B), which nobody has done from zero.
+- **(h) The bootstrap script for a new GCP project is written, but has never run against a fresh
+  project.** [`deploy/gcp/bootstrap.sh`](../deploy/gcp/bootstrap.sh)
+  ([GCP project bootstrap](gcp-bootstrap.md)) creates the APIs, registries, service accounts and
+  roles, Cloud SQL, secrets, the first web and worker services, workload identity and the GitHub
+  variables and secrets, from a read-only discovery of `agentwatch-512815` on 2026-12-07 (the base
+  pieces there were created by hand on 2026-12-06, [ADR 0027](adr/0027-cloud-run-demo-deployment.md)).
+  It was checked only by a dry run, `shellcheck` and tests against fake `gcloud`, `gh`, `openssl`
+  and `curl`; its two REST calls and the build account's roles are unverified. So replication
+  means operating the existing project (path A in step 3), or running the bootstrap in your own
+  project (path B), which nobody has done from zero.
 - **(i) The video is not recorded.** Appendix A is the shot list.
 - **(j) An automatic redeploy of a new model version has not happened, and the redeploy after a
   retrain is fixed but unverified live.** The automatic Deploy model run after the Model pipeline
@@ -151,7 +154,7 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **6.1** Deployment scripts | `deploy/model-deploy/{run,decide,smoke}.py`, `deploy/cloudbuild/{worker.yaml,web.yaml,verify_model.py}`, the workflow | listed in [section 6](#6-environment-configuration-files) | done and verified live (2026-12-07, runs 47784179033, 47909004663) |
 | **6.2** Connection between repository and deployment environment | Workflows with workload identity federation (no key file), restricted to this repository on `main` | `.github/workflows/{model,deploy-model,deploy-web,monitor-model}.yaml`, [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (as 3.3) |
 | **6.3** Monitoring and retraining scripts | `deploy/model-monitor/{run,decide,alert,registry,retrain,publish_metrics,decay}.py`, `redeploy-after-retrain.sh`, `drift-v1.toml`, `deploy/diagnostics/demo_drift.py` | [section 5](#5-monitoring-and-retraining-operations) | done and verified live on a synthetic feed (2026-12-07, runs 47941131784, 47941597268). `decay.py` ran in the decay dry run 47953630198; `redeploy-after-retrain.sh` (#163) has run only against a fake `gh` |
-| **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. The alert policies and the dashboard are committed as JSON in [`deploy/monitoring/`](../deploy/monitoring/README.md) (created from those files on 2026-12-08). Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is not scripted (gap h) |
+| **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. The alert policies and the dashboard are committed as JSON in [`deploy/monitoring/`](../deploy/monitoring/README.md) (created from those files on 2026-12-08). Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is scripted in `deploy/gcp/bootstrap.sh`, which has never run against a fresh project (gap h) |
 | **6.5** Logs and monitoring after deployment | Cloud Run request logs in Cloud Logging, job summaries and artifacts, revision labels, three custom metrics (`psi_max`, `breached_features`, `rows`), Slack | [Read a result](cloud-run-deployment.md#read-a-result), [Verdicts](cloud-run-deployment.md#verdicts) | partly. `rows` was read back from the Monitoring API (2026-12-07, run 47928714475); the metric-publish step succeeded in the later runs. The dashboard "AgentWatch model monitoring" exists (2026-12-08) but its drift charts show only demo and manual runs (gap e); five alert policies exist with an email channel attached, none has fired, delivery unverified (gap d) |
 | **7** Video from a fresh machine, 5 to 10 minutes | [Appendix A](#appendix-video-outline) is the shot list | this file | not done |
 | **8.1** Correctness and completeness, automated without manual intervention | Deploys, drift checks and the retrain dispatch run from workflows. The one-time IAM and secret setup is owner-run by hand | [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (gaps a, b, h) |
@@ -241,8 +244,8 @@ SQL instance `agentwatch-db`. Docker repository `agentwatch-images`, models repo
 Two paths. **Path A (recommended, the one a grader can follow):** operate the existing deployment
 in `agentwatch-512815`. It needs the owner to give you access (below) and nothing else; the cloud
 work runs in GitHub Actions, so your machine needs only `git`, `gh` and, for verification,
-`gcloud`. **Path B:** stand it up in your own project. The runbooks cover most of it, not all of it
-(gap h), and nobody has done it from zero.
+`gcloud`. **Path B:** stand it up in your own project with the
+[bootstrap script](gcp-bootstrap.md), which has never run against a fresh project (gap h).
 
 None of the commands in this section were run on a clean machine by me. The workflow runs they
 trigger were run by the owner on 2026-12-07 (see the requirement map).
@@ -320,14 +323,24 @@ workload identity pool `github` with a condition that admits only this repositor
 `agentwatch-candidate-worker-service-token`; Cloud SQL `agentwatch-db` with databases `agentwatch`
 and `agentwatch_candidate`.
 
-For **path B**, follow in this order and replace the placeholders:
+For **path B**, run the [GCP project bootstrap](gcp-bootstrap.md) in bash, dry run first, with
+your own fork as `GITHUB_REPO` (stage 9 refuses to re-point a repository that already holds other
+values):
 
-1. Bootstrap by hand (not scripted, gap h): a project with billing; the Cloud Run, Cloud Build,
-   Artifact Registry, Secret Manager, Cloud SQL Admin, IAM Credentials and Cloud Monitoring APIs
-   (the list is inferred from what the workflows use, not tested); the Cloud SQL instance and
-   `agentwatch` database; the `agentwatch-images` Docker repository; the `agentwatch-run` service
-   account with `cloudsql.client` and `secretmanager.secretAccessor`; the secrets
-   `agentwatch-db-password` and `agentwatch-database-url`. The names and shapes are in the
+```sh
+DRY_RUN=true PROJECT_ID=<new-project-id> GITHUB_REPO=<you>/AgentWatch bash deploy/gcp/bootstrap.sh
+PROJECT_ID=<new-project-id> GITHUB_REPO=<you>/AgentWatch bash deploy/gcp/bootstrap.sh
+```
+
+It covers steps 1 to 5 below in one idempotent script (it has never run against a fresh project,
+gap h) and prints the remaining manual steps: the first Model pipeline run, the first candidate
+deploy, the first platform admin and the Slack webhook secret. The steps are kept here as the map
+from the script to the runbooks:
+
+1. The base pieces (bootstrap stages 1 to 7): a project with billing; the APIs; the Cloud SQL
+   instance and `agentwatch` database; the `agentwatch-images` Docker repository; the
+   `agentwatch-run` service account with `cloudsql.client` and `secretmanager.secretAccessor`; the
+   secrets `agentwatch-db-password` and `agentwatch-database-url`. The names and shapes are in the
    [runbook table](cloud-run-deployment.md) and [ADR 0027](adr/0027-cloud-run-demo-deployment.md).
 2. [Model CI one-time setup](model-ci.md#one-time-gcp-setup-you-run-these-nothing-here-ran-against-a-real-project):
    the models repository, `agentwatch-model-ci`, the workload identity pool and provider, and the
@@ -947,6 +960,7 @@ All paths exist in the repository at the time of writing.
 | [`deploy/docker/web.Dockerfile`](../deploy/docker/web.Dockerfile) (with `web.Dockerfile.dockerignore`) | The web app image (`agentwatch-web`) |
 | [`deploy/cloudbuild/worker.yaml`](../deploy/cloudbuild/worker.yaml) | Cloud Build: fetch the model version from the registry, verify it, build the worker image for linux/amd64 |
 | [`deploy/cloudbuild/web.yaml`](../deploy/cloudbuild/web.yaml) | Cloud Build for the web image; tags it with the build id, `latest` and `_GIT_SHA` (the commit, set by the web deploy) |
+| [`deploy/gcp/bootstrap.sh`](../deploy/gcp/bootstrap.sh) and [`deploy/cloudbuild/worker-bootstrap.yaml`](../deploy/cloudbuild/worker-bootstrap.yaml) | The whole environment in a new project, and the first worker image before any model exists ([GCP project bootstrap](gcp-bootstrap.md); never run against a fresh project) |
 | [`deploy/cloudbuild/verify_model.py`](../deploy/cloudbuild/verify_model.py) | Hash and lane checks that refuse to build a wrong or unpromoted-for-production pair |
 | [`deploy/compose/compose.yaml`](../deploy/compose/compose.yaml) | Local services: Postgres (default), and Ollama, vLLM, collectors behind profiles; `make infra-up` starts Postgres |
 | [`pipelines/model/Dockerfile`](../pipelines/model/Dockerfile) and [`run_pipeline.sh`](../pipelines/model/run_pipeline.sh) | The Model pipeline image and its end-to-end script |
@@ -960,8 +974,10 @@ All paths exist in the repository at the time of writing.
 | [`.env.example`](../.env.example) | Every local setting with placeholders; copy to `.env`, never overwrite an existing one |
 | [`deploy/helm/`](../deploy/helm/README.md), [`deploy/terraform/`](../deploy/terraform/README.md) | README placeholders only: no Kubernetes or Terraform is implemented |
 
-The Cloud Run services, secrets, service accounts and workload identity are configured by the
-`gcloud` commands in the runbooks, not by a declarative file ([gap h](#known-gaps-stated-first)).
+The Cloud Run services, secrets, service accounts and workload identity are configured by `gcloud`
+commands, not by a declarative file: for a new project by
+[`deploy/gcp/bootstrap.sh`](../deploy/gcp/bootstrap.sh) ([GCP project bootstrap](gcp-bootstrap.md),
+never run against a fresh project, [gap h](#known-gaps-stated-first)), otherwise by the runbooks.
 
 ## Appendix: video outline
 

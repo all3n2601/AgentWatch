@@ -2264,6 +2264,17 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   workflow with `dry_run=true`, then once for real, and record the run ids here.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
+  2026-12-07 (branch `feature/gcp-project-bootstrap`, not merged): `deploy/gcp/bootstrap.sh`
+  creates the Cloud Run environment in a new project in ten idempotent stages (APIs, registries,
+  service accounts and roles, Cloud SQL with generated passwords, secrets, the first web and worker
+  services, workload identity, GitHub variables and secrets, optional monitoring), from a read-only
+  discovery of `agentwatch-512815` ([GCP project bootstrap](gcp-bootstrap.md)). Verified locally
+  only: `bash -n`, `shellcheck` 0.11.0, a dry run with forbidding fakes (no `gcloud`/`gh` call),
+  and 19 tests against fake binaries (`deploy/gcp/tests/test_bootstrap.py`: refusals, stage order,
+  skip versus create, secrets never in argv or output). **Never run against a real fresh project**;
+  the Cloud SQL users REST call, the notification channel listing, the build account's roles and
+  the database ownership that `gcloud sql databases create` gives are unverified. GKE and GPU stay
+  open.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.
   2026-11-16 (A07, branch `feature/trace-redaction`, PR #95): live reasons and the new
   `redact` command's shared copies remove credentials, emails and host paths
