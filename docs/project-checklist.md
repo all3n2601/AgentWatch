@@ -1858,13 +1858,16 @@ attribution. If ML does not outperform rules, report that result rather than wea
 - [ ] Add operational metrics and repeated-bottleneck alerts.
 - [ ] Run bounded canary evaluations on isolated test capacity.
 - [ ] Monitor feature drift and known-label quality without presenting drift alone as accuracy loss.
-  2026-12-07 (branch `feature/model-drift-monitoring`, not merged; see the Milestone 7 item
-  "Monitor the serving model for input drift" for what was built and verified): input drift is
-  monitored by a scheduled workflow; live traffic has no labels, so no F1 is reported on it.
-  **The known-label quality half is wired but unexercised:** the decay re-score (#158) is scheduled
-  weekly by `monitor-decay.yaml` (branch `feature/schedule-decay-rescore`, not merged, never run) and
-  has produced only a local `no_new_evidence`, because no labelled evidence newer than the training
-  release exists (see the 2026-12-07 entry "decay re-score scheduled" below).
+  2026-12-07 (merged as #154; see the Milestone 7 item "Monitor the serving model for input drift"
+  for what was built and verified): input drift is monitored by a scheduled workflow; live traffic
+  has no labels, so no F1 is reported on it. Drift verdicts `ok` and `breach` were observed live
+  only on the candidate service with a labelled synthetic feed (2026-12-07, runs 47941131784 and
+  47941597268).
+  **The known-label quality half is wired and has been dry-run once, with no real verdict:** the
+  decay re-score (#158) is scheduled weekly by `monitor-decay.yaml` (merged as #162). Dry run
+  47953630198 on `main` succeeded and read `no_new_evidence`, because no labelled evidence newer
+  than the training release exists; the schedule is not yet observed to have fired (see the
+  2026-12-07/08 entries below).
 - [ ] Build Airflow retraining with versioned inputs and tracked output models.
 - [ ] Add CI promotion gates and rollback to a previous model.
   2026-11-15 (branch `feature/model-ci-cd`, not merged): `.github/workflows/model.yaml` runs the
@@ -1879,7 +1882,7 @@ attribution. If ML does not outperform rules, report that result rather than wea
   2026-12-07: a deploy path that can serve an earlier registry version exists in
   `.github/workflows/deploy-model.yaml` (a manual run with `version` pins production when that version is not the newest), but it is
   unverified and no champion exists to roll back to; see Milestone 7. This stays open.
-  2026-12-07 (branch `feature/champion-only-if-better`, not merged): the champion package no longer
+  2026-12-07 (branch `feature/champion-only-if-better`, merged as #160; first live run below): the champion package no longer
   takes every eligible model. `ci_report.champion_decision` applies `registry-v2`'s rule against the
   registry's current champion (the newest `attribution-champion` version, whose `registration.json`
   the workflow now downloads): promote only when no champion exists, or the model is a different one
@@ -1896,6 +1899,15 @@ attribution. If ML does not outperform rules, report that result rather than wea
   **Open follow-up:** the registry read is a second, shell implementation of
   `deploy/model-deploy/run.py` (`list_registry_versions`, `confirm_model_repository`) and
   `decide.newest`; move it into a tested Python `ci_report read-champion` command that reuses them.
+  2026-12-07/08 **champion rule: first live run.** #160 merged as `b2d8d1a8`. Model pipeline run
+  47948240221 (a push to `main`, the merge of #160) ran the new step against the real registry:
+  it read the current champion and reported `CHAMPION_MODE: found` (the real champion
+  `m-a44672268ac2`), and the decision step ran with `--current-champion`. The CI model is not
+  eligible today, so nothing was promoted and the run succeeded. This closes "the workflow has not
+  run on GitHub with this change" and "real `gcloud` has not run the read". **Still not
+  exercised:** the promotion branch (an eligible model on the same dataset and split as the
+  champion), and the `none`, `unknown` and `not_read` paths on GitHub; `gcloud`'s real error text
+  for a missing package. The item stays open.
 - [ ] Integrate Grafana/Alertmanager if they add operational value alongside the product dashboard.
 
 **Exit test:** A degraded candidate is rejected. Drift/canary failure triggers the intended workflow.
@@ -1996,6 +2008,20 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   hand, not through the pipeline's push; a failed check after a traffic move and the return to the
   previous revision; the Cloud Run tag-length limit; the missing-package error text. The item stays
   open for those.
+  2026-12-07/08 **automatic deploy after the Model pipeline observed.** Push-triggered Model
+  pipeline run 47940367418 started Deploy model run 47941078179 through `workflow_run`; pipeline
+  run 47948240221 (a push, the merge of #160) started 47949210766. Both deploy runs skipped both
+  lanes (production: the newest `m-a44672268ac2` is already serving; candidate: pinned to
+  `m-008af1ca3879`). Earlier `workflow_run` deploy runs for pull-request and non-`main` pipeline
+  runs were skipped by design (47930950898, 47935111731). This closes "an automatic run after the
+  'Model pipeline' workflow" and the `workflow_run` identity-condition question (the runs read the
+  registry and the services). **Still not verified:** an automatic deploy of a newly pushed model
+  version (nothing new has been pushed); the redeploy after a pipeline run a `GITHUB_TOKEN`
+  created (see the drift item: found not firing, fixed by #163, not run on GitHub); a failed
+  check after a traffic move and the return to the previous revision; the Cloud Run tag-length
+  limit; the missing-package error text. The candidate and production workers were rebuilt with
+  the drift route (runs 47926478669 and 47927476889); production serves the step-features-v5
+  champion `m-a44672268ac2` (deploy run 47909004663). The item stays open.
 - [ ] Monitor the serving model for input drift on a schedule, report it, and start retraining on a breach.
   2026-12-07 (branch `feature/model-drift-monitoring`, not merged; PR #154 draft;
   [ADR 0029](adr/0029-model-drift-monitoring.md), design
@@ -2091,8 +2117,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   request took about 48 ms per run (3.6 s for 74 runs) against the 20 s deadline. Rough edges: the
   401 message does not say the monitor's bearer must equal the worker's `AGENTWATCH_SERVICE_TOKEN`,
   and `summary.md` lists only 3 features.
-  2026-12-07 **redeploy half of the chain found not firing; fix in branch
-  `fix/retrain-redeploy-chain`, not merged, not run on GitHub.** A Model pipeline run created with a
+  2026-12-07 **redeploy half of the chain found not firing; fixed by #163 (merged as `418cc927`),
+  not run on GitHub.** A Model pipeline run created with a
   `GITHUB_TOKEN` (47941812469, event `workflow_dispatch`) succeeded and `deploy-model.yaml` did not
   run for it, whereas it ran after push-triggered pipeline runs (deploy 47941078179 after push run
   47940367418): GitHub does not fire `workflow_run` for runs created by `GITHUB_TOKEN`. The change
@@ -2109,7 +2135,8 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   only), `actionlint`. Unverified until the
   next real retrain: the job finding its run, the wait, both deploy dispatches with the job's token
   (`actions: write`), and the deploy run that follows.
-  **Still not verified:** a real `breach` and its Slack alert; the retrain job's wait and explicit
+  **Still not verified (as of this entry; the 2026-12-07/08 entries below record what has since
+  run):** a real `breach` and its Slack alert; the retrain job's wait and explicit
   deploy dispatches (above); the Cloud Monitoring alert policies (not created, their flags unverified); a
   dashboard (not built); a reference backfill command (not built); the schedule firing by itself (it
   had not fired when this was written); `download-artifact` when no lane produced an artifact (the
@@ -2119,8 +2146,9 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   reference's step population matches the completed-steps rule the endpoint counts. Open: a real
   `breach` through the retraining dispatch, the wait and the explicit redeploy dispatches, alert
   policies and a dashboard, backfill, the decay check and the demo.
-  2026-12-07 **decay re-score scheduled, not exercised** (branch `feature/schedule-decay-rescore`,
-  not merged; the re-score module itself merged as #158). New: `.github/workflows/monitor-decay.yaml`
+  2026-12-07 **decay re-score scheduled; first dry run below** (branch
+  `feature/schedule-decay-rescore`, merged as #162 as `10b08596`; the re-score module itself merged
+  as #158). New: `.github/workflows/monitor-decay.yaml`
   (weekly `23 5 * * 1` plus `workflow_dispatch` with `dry_run`, main only, the monitor service
   account with no added role), `deploy/model-monitor/decay.py` (serving version, contract and schema
   choice, verdict and exit-code check, metric, Slack text, retrain input), `retrain.py` extended
@@ -2141,6 +2169,72 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   recorded after the training release date (`steps-v1.7+53429e1e159d`), in task groups the champion
   never saw, with at least 1,000 labelled steps and the contract's per-class minimum, versioned in
   DVC. This item stays open.
+  2026-12-07 **breach demo run live on the candidate service (synthetic labelled runs, not real
+  traffic; the posting script is `deploy/diagnostics/demo_drift.py`, #158).** Baseline monitor run
+  47941131784 read `ok` (620 steps, 31 runs, max PSI 0.001, no alert). Shifted monitor run
+  47941597268 with `retrain_on_candidate=true` read `breach` (1,220 steps, 61 runs, 5 features
+  breaching, top PSI about 1.05 on queue, execution and duration seconds); the Slack alert was
+  sent; the retrain decision was `trigger=true` and `model.yaml` was dispatched with
+  `GITHUB_TOKEN` (Model pipeline run 47941812469, event `workflow_dispatch`, completed success).
+  **Found:** that run did not start Deploy model through `workflow_run` (GitHub does not fire it
+  for runs created by `GITHUB_TOKEN`); #163 (merged as `418cc927`) fixes it by having the drift
+  and the weekly decay `retrain` jobs wait for the dispatched pipeline run and then dispatch
+  Deploy model for the candidate then production lane with `automatic=true`; covered by tests with a
+  fake `gh` and workflow-reading tests, **not yet exercised on GitHub** (it needs a real retrain).
+  A production-lane breach has not been seen, and no breach on real traffic.
+  2026-12-07/08 **decay re-score: first dry run on GitHub.** Run 47953630198 (`monitor-decay.yaml`
+  dispatched once as a dry run on `main`, after #162 merged) succeeded: it signed in as the monitor
+  service account, read the serving model, downloaded the champion, pulled the public DVC data,
+  ran the decay re-score and uploaded `decay-verdict-dry-run`. Verdict `no_new_evidence` (no newer
+  labelled evidence exists); the retrain job was skipped. This closes "the workflow has not run on
+  GitHub", the workload-identity login, the package download and `make pull-dataset` in CI. **Still
+  not observed:** the Monday 05:23 UTC schedule firing (not yet observed), the metric write
+  (a dry run does not write), the previous-verdict lookup, Slack, and the retrain dispatch. A real
+  `ok` or `breach` decay verdict has never been produced and no decay metric has been published.
+  2026-12-07/08 **alert policies exist.** Four Cloud Monitoring alert policies (5xx rate and p95
+  latency for `agentwatch-worker` and `agentwatch-worker-candidate`) were created with
+  `gcloud monitoring policies create --policy-from-file` (the GA command group; the earlier runbook
+  text said `gcloud alpha ... --policy`, now corrected). Their thresholds are unmeasured
+  placeholders; the optional uptime checks were not created.
+  2026-12-08 **notification channel, drift alert policy and dashboard.** An email notification
+  channel "AgentWatch alerts" (enabled) was created through the Cloud Monitoring REST API
+  (`notificationChannels.create`; the `gcloud monitoring channels` commands need the beta
+  component, which is not installed) and attached to all policies with `gcloud monitoring policies
+  update ... --add-notification-channels` (confirmed with `gcloud monitoring policies list`: each
+  has one enabled channel). A fifth policy, "agentwatch production drift: features breaching"
+  (`custom.googleapis.com/agentwatch/drift/breached_features` above 0, production lane only, hourly
+  max alignment), was created. A Cloud Monitoring dashboard "AgentWatch model monitoring" (six
+  charts: drift `psi_max`, `breached_features` and `rows` by lane; request counts of both workers;
+  production request latency) was created. The configuration is committed in `deploy/monitoring/`
+  (the recipient address and channel id are not in the repository). **Not verified:** delivery, as
+  no alert has ever fired; the dashboard's drift charts show only the synthetic-demo and manual
+  monitor runs so far (the candidate-lane breach is demo data).
+  2026-12-08 **inference verified live on the candidate service.** `verify_inference.py` (extracted
+  from section 4 of `docs/deployment-submission.md`) ran against the deployed
+  `agentwatch-worker-candidate` with the platform service token read from Secret Manager into
+  `AGENTWATCH_API_KEY` (never printed): `caller: platform_service; model state:
+  ready_not_promoted; features: step-features-v2`; a recorded run (task
+  `submission-guide-synthetic`); three steps, each `model=predicted class=retrieval`, confidence
+  about 0.91 to 0.93, `missing_inputs=8`; `OK: the served model scored every step`. The production
+  service was not exercised this way (it would add a test run to the production demo database).
+  2026-12-08 **schedule not yet observed.** `monitor-model.yaml` has been on `main` since #154
+  (merged 2026-12-07 21:15 UTC), the cron is `17 */6 * * *`, and by 2026-12-08 00:50 UTC the 00:17
+  window had passed with no `schedule`-event run (every run so far is `workflow_dispatch`). GitHub
+  can delay or drop scheduled runs, so this is one missed window, not a conclusion. Check:
+  `gh run list --workflow monitor-model.yaml --event schedule`, and the same for
+  `monitor-decay.yaml` (Mondays 05:23 UTC).
+  **Merged 2026-12-07/08:** #155 manual rebuild, #157 docs, #158 decay module and synthetic demo
+  (Benoy), #159 logo, #160 champion rule, #161 submission guide, #162 weekly decay workflow, #163
+  redeploy chain.
+  **Open for this item:** a real `breach` (production lane or real traffic) through the retrain
+  dispatch, the wait and the explicit redeploy dispatches (#163 unverified live); the promotion
+  branch of the champion rule; the 6-hourly and the weekly decay schedule firing (not yet observed)
+  and a real decay verdict; delivery of an alert-policy email (none has fired); real data on the
+  dashboard's drift charts; retraining uses the DVC-pinned dataset (new data
+  needs a new dataset version recorded first); the shell registry read in `model.yaml` duplicates
+  the deploy driver's Python logic (move it into a tested `ci_report read-champion`); no bootstrap
+  commands for a brand-new GCP project (the Cloud SQL instance, `agentwatch-images`,
+  `agentwatch-run`, API enablement); the course video.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
 - [ ] Add secrets management, trace redaction, retention rules, and access control for shared use.
@@ -4231,6 +4325,18 @@ are unchanged.
   the worktree's git metadata is a Windows path in WSL; unrelated to these changes).
 - [ ] Not changed: one PR for the whole task, as the owner asked; the second real-run check's
   criterion stays as recorded in its README.
+
+### AgentWatch logo and web test flakiness — 2026-12-07
+
+- [x] The brand mark was replaced with the AgentWatch logo (#159, merged as `3cedbb1b`): an
+  open-ring AW mark shown as the icon in the top bar and the sign-in card, and as the favicon.
+  Checked at desktop width in the dark and the light theme. **Not checked:** mobile width, 200%
+  zoom, and the favicon in a real browser tab.
+- [ ] The web end-to-end suite has flaky tests (`apps/web/e2e/keyboard.spec.ts:94`,
+  `live-run-page.spec.ts:160`, `home-live.spec.ts:159` and `:458`) that fail intermittently on
+  unrelated changes; rerunning the failed job passes. Workaround: rerun. Open: a web-team
+  follow-up to make them deterministic.
+
 ### Platform-admin Overview — 2026-12-05
 
 Design: `docs/superpowers/specs/2026-12-05-admin-overview-design.md`. A new `/admin/overview` page,

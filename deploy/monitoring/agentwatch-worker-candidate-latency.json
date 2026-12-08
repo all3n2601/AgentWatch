@@ -1,0 +1,21 @@
+{
+  "displayName": "agentwatch-worker-candidate p95 latency",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "p95 request latency",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"agentwatch-worker-candidate\" AND metric.type=\"run.googleapis.com/request_latencies\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_PERCENTILE_95"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 5000,
+        "duration": "600s"
+      }
+    }
+  ]
+}

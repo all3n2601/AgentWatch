@@ -1,0 +1,29 @@
+{
+  "displayName": "agentwatch production drift: features breaching",
+  "combiner": "OR",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The scheduled drift check found at least one input feature past its breach threshold on the production lane. See the Monitor model workflow run and its drift-verdict artifact; thresholds are declared in deploy/model-monitor/drift-v1.toml."
+  },
+  "conditions": [
+    {
+      "displayName": "breached_features above 0 (production)",
+      "conditionThreshold": {
+        "filter": "metric.type=\"custom.googleapis.com/agentwatch/drift/breached_features\" AND resource.type=\"global\" AND metric.labels.lane=\"production\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_MAX"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "notificationChannels": []
+}
