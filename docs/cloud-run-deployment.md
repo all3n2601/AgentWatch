@@ -899,6 +899,14 @@ Role choices, and what is not verified:
 
 #### Service alert policies
 
+Cloud Run reserves `/healthz`: a request to it returns 404 from the platform front end and never
+reaches the service. Use `/readyz`. Verified on 2026-12-08 on `agentwatch-worker`,
+`agentwatch-worker-candidate` and `agentwatch-web` (`/healthz` answered 404 on all three; `/readyz`
+answered 200 on both workers). The worker app defines both routes, so `/healthz` is still correct
+locally and in Docker Compose. The web service redirects an unauthenticated `/readyz` and `/` to
+`/login` (307) and serves `/login` with 200, so a check on the web service should request `/login`
+and expect 200.
+
 **State (2026-12-08): five alert policies, an email notification channel and a dashboard exist;
 delivery is unverified.** The configuration is committed as files in
 [`deploy/monitoring/`](../deploy/monitoring/README.md) (its README has the full commands):
@@ -947,8 +955,8 @@ gcloud monitoring policies update <POLICY name> --project="${PROJECT_ID}" \
 **Optional, not created, unverified flags: an uptime check.** Step 6 below was not run; check each
 flag with `--help` and the
 [AlertPolicy reference](https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies)
-first. An uptime check polls `/healthz` (public on the worker, no bearer needed) from several
-regions, so a 5 minute period means a request every 1 to 2 minutes; that may keep the service from
+first. An uptime check polls `/readyz` (public on the worker, no bearer needed; not `/healthz`, which Cloud Run
+reserves and answers with 404 itself) from several regions, so a 5 minute period means a request every 1 to 2 minutes; that may keep the service from
 scaling to zero, which costs money and keeps instances warm, and it removes the cold start the
 latency policy would otherwise see. Skip it if that is not wanted. Run it for one service at a
 time (`SERVICE`), after setting `CHECK_ID` from the list output:
@@ -958,19 +966,19 @@ SERVICE=agentwatch-worker   # or agentwatch-worker-candidate
 POLICY_FILE=$(mktemp)
 URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
   --format='value(status.url)')
-gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
+gcloud monitoring uptime create "${SERVICE} readyz" --project="${PROJECT_ID}" \
   --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
-  --protocol=https --path=/healthz --period=5
+  --protocol=https --path=/readyz --period=5
 gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
   --format='table(name,displayName)'
 # Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
 : "${CHECK_ID:?set CHECK_ID first}"
 cat > "${POLICY_FILE}" <<JSON
 {
-  "displayName": "${SERVICE} healthz uptime",
+  "displayName": "${SERVICE} readyz uptime",
   "combiner": "OR",
   "conditions": [{
-    "displayName": "healthz check failing",
+    "displayName": "readyz check failing",
     "conditionThreshold": {
       "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.labels.check_id=\"${CHECK_ID}\" AND resource.type=\"uptime_url\"",
       "aggregations": [{
@@ -1036,6 +1044,10 @@ unset CHECK_ID
 
 ## Known limits
 
+- Cloud Run reserves `/healthz`: a request to it returns 404 from the platform front end and never
+  reaches the service. Use `/readyz` for checks of the workers, and `/login` (expect 200) for the web
+  service, whose `/readyz` and `/` redirect to `/login` (307). Verified on 2026-12-08 on
+  `agentwatch-worker`, `agentwatch-worker-candidate` and `agentwatch-web`.
 - The worker's `/docs` and `/openapi.json` are public (the API shape is visible; data is not).
 - The web image runs `next start` from the full workspace (about 1.9 GB), not a standalone build.
 - Scale to zero means a cold start of several seconds on the first request.

@@ -135,7 +135,7 @@ labelled evidence is recorded the check reports `no_new_evidence`, and that is i
 ### 6. Service status
 
 Cloud Monitoring alert policies for the two worker services (5xx rate, p95 latency) and an uptime
-check on `/healthz`, documented as owner-run `gcloud` commands in the runbook. The dashboard is NOT built (open)
+check on `/readyz` (Cloud Run reserves `/healthz`), documented as owner-run `gcloud` commands in the runbook. The dashboard is NOT built (open)
 (these are configuration, not code).
 
 ### 7. Demo
