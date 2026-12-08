@@ -558,10 +558,17 @@ const SHORT_STACKED_RING: RingPlacement = { ...SIDE_RING, width: "48%" };
 const SHORT_STACKED_LEGEND: LegendPlacement = { ...SIDE_LEGEND, left: "50%" };
 
 /**
+ * An empty ring is drawn shorter (72 px on Home), and its hole is too small for the number and
+ * the caption together, so it shows the zero alone, at this size.
+ */
+const EMPTY_TOTAL_FONT_SIZE_PX = 18;
+
+/**
  * The total's font size. The ring's hole is sized by the chart, not the text, so a longer total
- * is set smaller to stay inside the hole of the shortest ring the pages draw (112 px tall).
+ * is set smaller to stay inside the hole of the shortest ring that shows one (112 px tall).
  */
 function totalFontSizePx(total: number): number {
+  if (total === 0) return EMPTY_TOTAL_FONT_SIZE_PX;
   const digits = String(total).length;
   if (digits <= 2) return 26;
   if (digits === 3) return 22;
@@ -643,7 +650,8 @@ function donut(
         label: {
           show: true,
           position: "center",
-          formatter: `{total|${total}}\n{caption|in total}`,
+          formatter:
+            total === 0 ? "{total|0}" : `{total|${total}}\n{caption|in total}`,
           rich: {
             total: {
               color: t.ink,

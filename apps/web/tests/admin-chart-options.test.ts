@@ -360,6 +360,26 @@ test("a short stacked donut goes side by side, and its total follows the ring th
   assertTotalInHole(short.option.series[0], short.option.series[1]);
 });
 
+test("an empty ring shows the zero alone, smaller, so it fits the short empty-state ring", () => {
+  const empty = donutOption(
+    [
+      { label: "Completed", value: 0, tone: "success" },
+      { label: "Failed", value: 0, tone: "danger" },
+    ],
+    theme,
+  ) as Loose;
+  const one = donutOption(
+    [{ label: "Completed", value: 1, tone: "success" }],
+    theme,
+  ) as Loose;
+  const emptyLabel = empty.series[1].label;
+  // No caption line: in the 72 px empty-state ring the caption's ends would fall on the ring.
+  assert.equal(emptyLabel.formatter, "{total|0}");
+  assert.ok(
+    emptyLabel.rich.total.fontSize < one.series[1].label.rich.total.fontSize,
+  );
+});
+
 test("a longer total is set no larger than a shorter one, so four digits stay inside the hole", () => {
   const sizeFor = (value: number) =>
     (

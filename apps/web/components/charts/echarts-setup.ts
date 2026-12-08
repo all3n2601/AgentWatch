@@ -5,7 +5,6 @@ import {
   LegendComponent,
   MarkAreaComponent,
   MarkPointComponent,
-  TitleComponent,
   TooltipComponent,
   VisualMapComponent,
 } from "echarts/components";
@@ -22,7 +21,6 @@ echarts.use([
   LegendComponent,
   MarkAreaComponent,
   MarkPointComponent,
-  TitleComponent,
   TooltipComponent,
   VisualMapComponent,
   SVGRenderer,
