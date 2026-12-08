@@ -440,12 +440,14 @@ function RunActions({ run, role }: { run: RunSummary; role: string }) {
           Open {role}
         </Link>
       </Button>
-      <EvidenceDownload href={run.evidenceHref} file="results.json">
-        <Download aria-hidden />
-        {run.persisted
-          ? `Export ${role} evidence`
-          : `Export ${role} local artifact`}
-      </EvidenceDownload>
+      {run.evidenceHref !== null && (
+        <EvidenceDownload href={run.evidenceHref} file="results.json">
+          <Download aria-hidden />
+          {run.persisted
+            ? `Export ${role} evidence`
+            : `Export ${role} local artifact`}
+        </EvidenceDownload>
+      )}
     </div>
   );
 }

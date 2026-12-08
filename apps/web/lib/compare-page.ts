@@ -10,6 +10,7 @@ import { formatQuantity } from "./measurement-format";
 import type { Route } from "next";
 import { routes } from "./routes";
 import { relativeLengths } from "./segments";
+import type { Tone } from "./tone";
 import {
   compareConfiguration,
   configurationOf,
@@ -30,7 +31,9 @@ import {
  * How Compare names where its runs came from. Only "local" is the local-file fallback;
  * "restricted" means saved history does not apply to the account and nothing was read.
  */
-export function compareSource(source: DashboardData["source"]) {
+export function compareSource(source: ComparePageModel["source"]) {
+  if (source === "live")
+    return { label: "Your recorded runs", localFallback: false };
   if (source === "database")
     return { label: "Saved run history", localFallback: false };
   if (source === "restricted")
@@ -87,16 +90,19 @@ export type RunSlot =
   | { status: "not-found"; requestedId: string }
   | { status: "selected"; run: RunSummary };
 
+/** How a run ended, as a badge: saved runs by their checks, live runs by their state. */
+export type RunOutcome = { label: string; tone: Tone };
+
 export type RunSummary = {
   id: string;
-  kind: Experiment["kind"];
+  kind: Experiment["kind"] | "live";
   label: string;
-  /** Timezone-aware save time, when the run came from saved history. */
+  /** Timezone-aware save (saved runs) or record (live runs) time. */
   storedAt: string | null;
   persisted: boolean;
-  passed: boolean;
-  /** Evidence export for this run; local-fallback runs export the local artifact. */
-  evidenceHref: string;
+  outcome: RunOutcome;
+  /** Evidence export for this run; local-fallback runs export the local artifact. Null: none. */
+  evidenceHref: string | null;
 };
 
 /** One observed timing, candidate against baseline. */
@@ -120,7 +126,8 @@ export type StepTiming = {
   durationSeconds: number;
   queueSeconds: number;
   executionSeconds: number;
-  cpuSeconds: number;
+  /** Null when the step recorded no process CPU time (never 0). */
+  cpuSeconds: number | null;
   queueFraction: number;
 };
 
@@ -164,9 +171,12 @@ export type Comparison = {
 };
 
 export type ComparePageModel = {
-  source: DashboardData["source"];
+  /** "live": the viewer's own enterprise runs, compared by lib/live-compare.ts. */
+  source: DashboardData["source"] | "live";
   warnings: string[];
   loadedRuns: number;
+  /** The run list could not be read, which says nothing about whether there are runs. */
+  runsUnavailable?: boolean;
   candidateOptions: RunOption[];
   baselineOptions: RunOption[];
   candidate: RunSlot;
@@ -198,7 +208,9 @@ export function summarizeRun(run: Experiment): RunSummary {
     label: runLabel(run),
     storedAt: run.stored_at ?? null,
     persisted: run.persisted === true,
-    passed: run.checks.passed,
+    outcome: run.checks.passed
+      ? { label: "Checks passed", tone: "success" }
+      : { label: "Checks failed", tone: "danger" },
     evidenceHref: evidenceUrl(run),
   };
 }
@@ -491,7 +503,7 @@ export function interpretation(
   return `${observed} The recorded settings match. ${caveat}`;
 }
 
-const withoutDifference = <T extends TimingDelta>(delta: T): T => ({
+export const withoutDifference = <T extends TimingDelta>(delta: T): T => ({
   ...delta,
   deltaSeconds: null,
   ratio: null,

@@ -628,10 +628,26 @@ enterprise is a 404, exactly like an unknown id, and a forged `?enterprise=` is 
 |---|---|---|
 | Home | Their enterprise's recorded runs by model (see [Enterprise Home](#enterprise-home)) | The project overview; one enterprise's (or the unassigned) live Home with the selector or `?enterprise=` |
 | Runs, run page, Live | Their enterprise's live runs only; no saved history and no local artifact files | All runs; the selector in the top bar on Home, Runs and Live scopes to one enterprise or Unassigned |
-| Compare | Empty with a stated reason: saved history is project-level research data | Saved runs |
+| Compare | Two of their enterprise's own live runs, checked for the same task, model label, configuration digest and steps (see [Comparing runs](#comparing-runs)); saved history is project-level research data and is never offered | Saved runs |
 | Settings | Account (with Change password), SDK keys, SDK download, Workspace and Display preferences; no API URL, readiness or model | Connection and Insights too, no key manager or SDK tab (the admin can still call the download route) |
 | Experiments, Data quality, Controls, design system, assistant, insights, concurrency policy and GPU diagnostics | Not available: pages answer 404 and API routes 403, except that an SDK key can read the active concurrency policy (`GET /v1/policies/concurrency/{target}`, operator detail hidden) because an agent runner reads it before it starts | Available |
 | `/admin` | 404 | Enterprises, users, invites, resets, keys, audit log |
+
+### Comparing runs
+
+A member's Compare page (`/compare?run=UUID&baseline=UUID`) lists their enterprise's newest
+live runs in its pickers and reads each requested run through the live API, which scopes it to
+their enterprise: another enterprise's run answers "not found" exactly like an unknown id, and
+no other run is shown in its place. A failed read is a notice, not an empty list. A live run
+records its task, an optional model label, a configuration digest and its step timings; it has
+no baseline repeats, output checksum or recorded concurrency policy. So the compatibility check
+lists **Task**, **Model label**, **Configuration digest** and **Steps recorded**; a model label
+that either run omits is unknown, never a match. A differing setting suppresses every
+difference, ratio and headline, as for saved runs; matching settings show candidate minus
+baseline for total step time, worker queue delay, execution wall time and process CPU time,
+labelled observed, not causal. A step that has not finished, or a run still in progress, has no
+timings: those totals are "Not recorded", never zero. The concurrency policy each run ran under
+is not compared, and the task result is not measured (a live run records whether it finished).
 
 ## Known limits
 

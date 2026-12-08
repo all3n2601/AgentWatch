@@ -146,39 +146,63 @@ const SETTINGS: Setting[] = [
   { id: POLICY_CHECK_ID, label: "Concurrency policy", value: () => null },
 ];
 
-function checkSetting(
-  setting: Setting,
-  baseline: RecordedConfiguration,
-  candidate: RecordedConfiguration,
+/**
+ * One setting's check from the two runs' display values, null where a run does not record it.
+ * Unknown is never a match. Shared by the saved-run and live-run compatibility rules.
+ */
+export function checkValues(
+  id: string,
+  label: string,
+  base: { value: string | null; title?: string },
+  cand: { value: string | null; title?: string },
 ): CompatibilityCheck {
-  const base = setting.value(baseline);
-  const cand = setting.value(candidate);
-  const baseTitle = base === null ? undefined : setting.title?.(baseline);
-  const candTitle = cand === null ? undefined : setting.title?.(candidate);
+  const baseTitle = base.value === null ? undefined : base.title;
+  const candTitle = cand.value === null ? undefined : cand.title;
   const status: CheckStatus =
-    base === null || cand === null
+    base.value === null || cand.value === null
       ? "unknown"
-      : (baseTitle ?? base) === (candTitle ?? cand)
+      : (baseTitle ?? base.value) === (candTitle ?? cand.value)
         ? "same"
         : "differs";
   return {
-    id: setting.id,
-    label: setting.label,
-    baseline: base ?? NOT_RECORDED,
-    candidate: cand ?? NOT_RECORDED,
+    id,
+    label,
+    baseline: base.value ?? NOT_RECORDED,
+    candidate: cand.value ?? NOT_RECORDED,
     ...(baseTitle !== undefined && { baselineTitle: baseTitle }),
     ...(candTitle !== undefined && { candidateTitle: candTitle }),
     status,
   };
 }
 
+function checkSetting(
+  setting: Setting,
+  baseline: RecordedConfiguration,
+  candidate: RecordedConfiguration,
+): CompatibilityCheck {
+  const side = (config: RecordedConfiguration) => ({
+    value: setting.value(config),
+    title: setting.title?.(config),
+  });
+  return checkValues(
+    setting.id,
+    setting.label,
+    side(baseline),
+    side(candidate),
+  );
+}
+
 export function compareConfiguration(
   baseline: RecordedConfiguration,
   candidate: RecordedConfiguration,
 ): Compatibility {
-  const checks = SETTINGS.map((setting) =>
-    checkSetting(setting, baseline, candidate),
+  return summarizeChecks(
+    SETTINGS.map((setting) => checkSetting(setting, baseline, candidate)),
   );
+}
+
+/** The verdict over a set of checks: any difference blocks, any unknown leaves it unverified. */
+export function summarizeChecks(checks: CompatibilityCheck[]): Compatibility {
   const labels = (status: CheckStatus) =>
     checks.filter((check) => check.status === status).map((c) => c.label);
   const differing = labels("differs");
