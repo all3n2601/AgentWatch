@@ -112,7 +112,8 @@ Read these before the table. None is hidden below.
   and `curl`; its two REST calls and the build account's roles are unverified. So replication
   means operating the existing project (path A in step 3), or running the bootstrap in your own
   project (path B), which nobody has done from zero.
-- **(i) The video is not recorded.** Appendix A is the shot list.
+- **(i) The video is recorded:** [deployment video](https://youtu.be/uJSz93bnL6Y) (2026-12-08).
+  Appendix A is the shot list it followed.
 - **(j) An automatic redeploy of a new model version has not happened, and the redeploy after a
   retrain is fixed but unverified live.** The automatic Deploy model run after the Model pipeline
   was observed for pushes (runs 47941078179 and 47949210766, both lanes skipped because nothing new
@@ -145,7 +146,7 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **3.2b** Script deploys or updates the model on the service | `deploy-model.yaml` runs `run.py`: Cloud Build image, tagged no-traffic Cloud Run revision, check the revision, move traffic, check again, return traffic on failure. `deploy-web.yaml` does the same for the web service with its own driver, checking the sign-in page and the auth redirect | `.github/workflows/deploy-model.yaml`, `deploy/model-deploy/run.py`, [Automatic deploys](cloud-run-deployment.md#automatic-deploys); the web app: `.github/workflows/deploy-web.yaml`, `deploy/web-deploy/run.py`, [Automatic web deploys](cloud-run-deployment.md#automatic-web-deploys) | Worker lanes: done and verified live (2026-12-07, runs 47784179033 candidate, 47909004663 production, rebuilds 47926478669 and 47927476889). Not observed: a failed check after a traffic move and the return to the previous revision. **Web app: done, not verified live.** `deploy-web.yaml` follows the same pattern for `agentwatch-web` (checked no-traffic revision, traffic by name, rollback by name) and has never run on GitHub (gap k) |
 | **3.2c** Script monitors and logs the deployment status | Job summary, `model-deploy-<lane>-<run id>` artifact (`result.json`, `summary.md`, `slack.json`), revision labels, Slack message, Cloud Logging | [Read a result](cloud-run-deployment.md#read-a-result) | done and verified live (2026-12-07, run 47941078179 wrote the artifacts and its Slack step succeeded) |
 | **3.3** Repository connection that redeploys on new model versions | Push to `main` touching model code starts `model.yaml`; its successful completion starts `deploy-model.yaml` through `workflow_run` | `.github/workflows/model.yaml`, `.github/workflows/deploy-model.yaml`, [What triggers it](cloud-run-deployment.md#what-triggers-it) | partly. Automatic deploy after the Model pipeline observed twice for pushes: pipeline run 47940367418 started Deploy model run 47941078179, and pipeline run 47948240221 (merge of #160) started 47949210766, both through `workflow_run`; each skipped both lanes (production: newest `m-a44672268ac2` already serving; candidate: pinned to `m-008af1ca3879`). Earlier `workflow_run` deploy runs for pull-request and non-`main` pipeline runs were skipped by design (47930950898, 47935111731). A new version deployed automatically through this chain has not happened. Redeploy after a retrain the monitor dispatched: found not firing (run 47941812469), fixed by #163, unverified live. **Web app:** a push to `main` that changes the web image starts `deploy-web.yaml` (path list in [Automatic web deploys](cloud-run-deployment.md#automatic-web-deploys)); it has never run, so that connection is configured and tested against stubs only (gap k) |
-| **3.4** Detailed replication steps: setup, running scripts, verifying with inference | Sections [3](#3-replicate-from-a-fresh-machine) and [4](#4-verify-the-deployment-with-inference) of this document | this file | partly. Written from the runbooks. The inference script (`verify_inference.py`, extracted from section 4) ran against the **deployed candidate service** on 2026-12-08: verified live (see [4.3](#43-what-i-ran-while-writing-this-guide-and-what-i-did-not)); the production form was not run. Nobody has followed the guide on a clean machine |
+| **3.4** Detailed replication steps: setup, running scripts, verifying with inference | Sections [3](#3-replicate-from-a-fresh-machine) and [4](#4-verify-the-deployment-with-inference) of this document | this file | partly. Written from the runbooks. The inference script (`deploy/diagnostics/verify_inference.py`; earlier copied out of section 4) ran against the **deployed candidate service** on 2026-12-08: verified live (see [4.3](#43-what-i-ran-while-writing-this-guide-and-what-i-did-not)); the production form was not run. Path A was followed on a fresh `ubuntu:24.04` container for the [deployment video](https://youtu.be/uJSz93bnL6Y) (2026-12-08); path B has not been followed from zero |
 | **5.1** Monitor decay and data shift over time | Input drift: scheduled `monitor-model.yaml`, PSI per input, Cloud Monitoring metrics. Decay: `decay_rescore.py` on newer labelled evidence | `.github/workflows/monitor-model.yaml`, `deploy/model-monitor/`, `pipelines/model/src/agentwatch_model/decay_rescore.py`, [Monitoring](cloud-run-deployment.md#monitoring), [ADR 0029](adr/0029-model-drift-monitoring.md) | partly. Drift: done and verified live on a synthetic feed (2026-12-07, runs 47941131784 and 47941597268). Decay: scheduled (Mondays 05:23 UTC, #162) and dispatched once as a dry run (run 47953630198, `no_new_evidence`); neither schedule (the 6-hourly drift check, the weekly decay check) is yet observed to have fired, and no real `ok` or `breach` decay verdict exists (gap c, [verification checks](#verification-checks-still-to-run)) |
 | **5.2** Detect data shift against the training distribution | Live feature rows binned by the worker (`POST /v1/live/drift`), compared with the model's training reference (`attribution-reference` package) by population stability index | `deploy/model-monitor/decide.py`, `pipelines/model/src/agentwatch_model/reference_stats.py`, `services/worker/src/agentwatch_worker/drift.py` | done and verified live on a synthetic feed (2026-12-07, runs 47941131784 `ok`, 47941597268 `breach`); not on real traffic (gaps f, g) |
 | **5.3** Thresholds that trigger retraining | `drift-v1.toml` (PSI warn 0.10, breach 0.25, 3 breaching inputs, at least 500 steps from 10 runs); a production `breach` dispatches the Model pipeline. A decay `breach` (`decay-v1.toml`, 0.05 macro F1 drop) takes the same path through its own job in `monitor-decay.yaml` | `deploy/model-monitor/drift-v1.toml`, `deploy/model-monitor/retrain.py`, [Retraining](cloud-run-deployment.md#retraining) | partly. Drift trigger verified live from the candidate lane with `retrain_on_candidate` (2026-12-07, run 47941597268: retrain decision `trigger=true`, `model.yaml` dispatched, Model pipeline run 47941812469 completed success). The production-lane trigger has not fired (no traffic). The decay threshold is wired but has never judged a real verdict, so its trigger has not fired |
@@ -156,14 +157,14 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **6.3** Monitoring and retraining scripts | `deploy/model-monitor/{run,decide,alert,registry,retrain,publish_metrics,decay}.py`, `redeploy-after-retrain.sh`, `drift-v1.toml`, `deploy/diagnostics/demo_drift.py` | [section 5](#5-monitoring-and-retraining-operations) | done and verified live on a synthetic feed (2026-12-07, runs 47941131784, 47941597268). `decay.py` ran in the decay dry run 47953630198; `redeploy-after-retrain.sh` (#163) has run only against a fake `gh` |
 | **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. The alert policies and the dashboard are committed as JSON in [`deploy/monitoring/`](../deploy/monitoring/README.md) (created from those files on 2026-12-08). Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is scripted in `deploy/gcp/bootstrap.sh`, which has never run against a fresh project (gap h) |
 | **6.5** Logs and monitoring after deployment | Cloud Run request logs in Cloud Logging, job summaries and artifacts, revision labels, three custom metrics (`psi_max`, `breached_features`, `rows`), Slack | [Read a result](cloud-run-deployment.md#read-a-result), [Verdicts](cloud-run-deployment.md#verdicts) | partly. `rows` was read back from the Monitoring API (2026-12-07, run 47928714475); the metric-publish step succeeded in the later runs. The dashboard "AgentWatch model monitoring" exists (2026-12-08) but its drift charts show only demo and manual runs (gap e); five alert policies exist with an email channel attached, none has fired, delivery unverified (gap d) |
-| **7** Video from a fresh machine, 5 to 10 minutes | [Appendix A](#appendix-video-outline) is the shot list | this file | not done |
+| **7** Video from a fresh machine, 5 to 10 minutes | [Deployment video](https://youtu.be/uJSz93bnL6Y), following the [Appendix A](#appendix-video-outline) shot list | this file | done (2026-12-08): a fresh `ubuntu:24.04` container, path A of section 3, live runs 47989573167 (dry run), 47989711042 (candidate deploy), 47990746460 (drift check), and the inference check of section 4 against the candidate |
 | **8.1** Correctness and completeness, automated without manual intervention | Deploys, drift checks and the retrain dispatch run from workflows. The one-time IAM and secret setup is owner-run by hand | [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (gaps a, b, h) |
 | **8.2** Documentation and replication steps | This file, the runbooks and [`deploy/monitoring/README.md`](../deploy/monitoring/README.md) | this file | partly (as 3.4) |
 | **8.3** Edge optimisation | Not applicable: cloud deployment | n/a | not applicable |
 | **8.4** Automated CI/CD on new model versions | See 3.3. The web app, which is not a model, also has a push-triggered, checked deploy (`deploy-web.yaml`), so no deployed service is left outside CI/CD by design | see 3.3 | partly (the web workflow has never run; gap k) |
 | **8.5** Logging and monitoring | See 6.5: logs, job summaries, custom metrics, a dashboard, five alert policies with an email channel | see 6.5 | partly (dashboard drift charts hold demo data only; alert delivery unverified) |
 | **8.6** Monitoring for decay or shift, automatic retrain and redeploy | See 5.1 to 5.4. After the dispatched retrain (run 47941812469) no Deploy model run started, found live; #163 now has the retrain job dispatch the deploy itself, unverified until the next real retrain (see [section 5](#how-retraining-and-the-deploy-chain-work)) | see 5.x | partly |
-| **8.7** Video demonstration | See 7 | see 7 | not done |
+| **8.7** Video demonstration | See 7 | see 7 | done (see 7) |
 
 ## 2 Architecture in one picture
 
@@ -516,131 +517,10 @@ one run of three **synthetic** steps (task and model label `submission-guide-syn
 readings: a demonstration of the scoring path, not evidence and not a diagnosis), then polls
 `GET /v1/live/runs/{run_id}/attributions` until every step has a row.
 
-Save it as `verify_inference.py`. The bearer comes from the environment, never from the command line:
-
-```python
-"""Record one small synthetic run through the live API and print the model's attributions.
-
-    AGENTWATCH_API_URL=http://127.0.0.1:8090 python verify_inference.py
-
-Against a worker in `required` mode (every deployed worker), put the worker's service token in
-AGENTWATCH_API_KEY first; the SDK sends it as the bearer and never prints it.
-"""
-
-import os
-import sys
-import time
-from datetime import UTC, datetime
-from uuid import UUID, uuid4
-
-from agentwatch_sdk import LiveBatch, LiveClient, ResourceSample, RunChange, RunCreate, StepEvent
-from agentwatch_sdk.attribution import AttributionPage, ModelStatusView
-from agentwatch_sdk.live import ResourceRegistration
-
-TASK = "submission-guide-synthetic"  # marks the run as made up, never evidence
-CLOCK, RESOURCE, SERVICE = "guide-clock", "guide-cpu", "guide-service"
-STEPS, STEP_SECONDS, SAMPLES_PER_STEP = 3, 0.4, 4
-POLL_SECONDS, VISIBLE_TIMEOUT_SECONDS = 1.0, 30.0
-
-
-class GuideClient(LiveClient):
-    """The SDK client plus the two read routes it has no method for (same auth and size bounds)."""
-
-    def model_status(self) -> ModelStatusView:
-        return self._request("/v1/live/attribution/model", ModelStatusView)
-
-    def attributions(self, run_id: UUID, after: int = 0) -> AttributionPage:
-        return self._request(f"/v1/live/runs/{run_id}/attributions?after={after}&limit=50", AttributionPage)
-
-
-def step_event(run_id, step_id, trace, span, sequence, state, submitted, started=None, finished=None):
-    return StepEvent(
-        contract_version="live-contracts-v1", record_type="step_event", run_id=run_id,
-        task_id=TASK, event_id=uuid4(), step_id=step_id, step_type="tool", parent_step_id=None,
-        trace_id=trace, span_id=span, resource_id=RESOURCE, service_id=SERVICE, sequence=sequence,
-        state=state, observed_at=datetime.now(UTC), clock_id=CLOCK, submitted_tick_ns=submitted,
-        started_tick_ns=started, finished_tick_ns=finished, cpu_seconds=None, cpu_scope=None,
-        reason=None,
-    )
-
-
-def sample(run_id, metric, unit, tick, value):
-    return ResourceSample(
-        contract_version="live-contracts-v1", record_type="resource_sample", run_id=run_id,
-        task_id=TASK, sample_id=uuid4(), resource_id=RESOURCE, service_id=SERVICE,
-        resource_class="cpu_sandbox", observed_at=datetime.now(UTC), clock_id=CLOCK, tick_ns=tick,
-        metric=metric, unit=unit, value=value, availability="measured", reason=None,
-    )
-
-
-def record_run(client: GuideClient) -> UUID:
-    registration = RunCreate(
-        contract_version="live-contracts-v1", request_id=uuid4(), task_id=TASK,
-        configuration_digest="0" * 64, clock_ids=[CLOCK], model=TASK,
-        resources=[ResourceRegistration(resource_id=RESOURCE, service_id=SERVICE, resource_class="cpu_sandbox")],
-        sampling_interval_seconds=STEP_SECONDS / SAMPLES_PER_STEP,
-    )
-    run_id = client.create_run(registration).run_id
-    client.change_state(run_id, RunChange(change_id=uuid4(), expected_revision=0, state="running", reason=None))
-    origin = time.monotonic_ns()
-    now = lambda: time.monotonic_ns() - origin  # noqa: E731  one clock for every tick
-    for index in range(STEPS):
-        step_id, trace, span = f"guide-step-{index}", uuid4().hex, uuid4().hex[:16]
-        submitted = now()
-        client.ingest(run_id, LiveBatch(records=[step_event(run_id, step_id, trace, span, 0, "queued", submitted)]))
-        started = now()
-        client.ingest(run_id, LiveBatch(records=[step_event(run_id, step_id, trace, span, 1, "running", submitted, started)]))
-        readings = []
-        for reading in range(SAMPLES_PER_STEP):
-            time.sleep(STEP_SECONDS / SAMPLES_PER_STEP)
-            tick = now()
-            readings.append(sample(run_id, "cpu.psi.some.avg10.v1", "percent", tick, 5.0))
-            readings.append(sample(run_id, "cpu.cgroup.throttled_usec.v1", "microseconds", tick, 100.0 * (index * SAMPLES_PER_STEP + reading)))
-        finished = now()
-        client.ingest(run_id, LiveBatch(records=readings))
-        client.ingest(run_id, LiveBatch(records=[step_event(run_id, step_id, trace, span, 2, "completed", submitted, started, finished)]))
-    client.change_state(run_id, RunChange(change_id=uuid4(), expected_revision=1, state="completed", reason=None))
-    return run_id
-
-
-def main() -> int:
-    if not os.environ.get("AGENTWATCH_API_URL", "").strip():
-        print("Set AGENTWATCH_API_URL to the worker address.", file=sys.stderr)
-        return 2
-    client = GuideClient(timeout_seconds=60)  # reads AGENTWATCH_API_URL, and AGENTWATCH_API_KEY if set
-    identity = client.whoami()
-    status = client.model_status()
-    print(f"caller: {identity.kind}; model state: {status.state}; features: {status.feature_version}")
-    if status.identity is not None:
-        print(f"classifier sha256: {status.identity.classifier_sha256[:16]}...  not_promoted: {status.not_promoted}")
-    run_id = record_run(client)
-    print(f"recorded run {run_id} ({STEPS} synthetic steps)")
-    deadline, rows, cursor = time.monotonic() + VISIBLE_TIMEOUT_SECONDS, {}, 0
-    while len(rows) < STEPS and time.monotonic() < deadline:
-        page = client.attributions(run_id, cursor)
-        for item in page.attributions:
-            rows[item.record.step_id] = item
-            cursor = max(cursor, item.sequence)
-        if len(rows) < STEPS:
-            time.sleep(POLL_SECONDS)
-    for step_id, item in sorted(rows.items()):
-        model = item.record.model
-        print(
-            f"{step_id}: rules={item.record.rules.verdict} model={model.outcome} "
-            f"class={model.predicted_class} confidence={model.confidence} "
-            f"missing_inputs={len(item.record.missing_inputs)} state={model.state}"
-        )
-    predicted = [row for row in rows.values() if row.record.model.outcome in ("predicted", "abstained")]
-    if len(predicted) < STEPS:
-        print(f"FAILED: {len(predicted)} of {STEPS} steps have a model outcome", file=sys.stderr)
-        return 1
-    print("OK: the served model scored every step")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-```
+The script is [`deploy/diagnostics/verify_inference.py`](../deploy/diagnostics/verify_inference.py)
+(tests: `deploy/diagnostics/tests/test_verify_inference.py`). The bearer comes from the
+environment, never from the command line. Earlier versions of this guide carried the same script
+as a code block to save by hand; the runs in 4.3 used that copy.
 
 Run it against the deployed **candidate** service with the SDK installed on the fly (nothing is
 installed globally):
@@ -648,7 +528,7 @@ installed globally):
 ```sh
 export AGENTWATCH_API_URL="$URL"                     # from 4.1
 export AGENTWATCH_API_KEY="$TOKEN"                   # from 4.1; the SDK sends it as the bearer
-uv run --no-project --python 3.13 --with ./packages/sdk-python python verify_inference.py
+uv run --no-project --python 3.13 --with ./packages/sdk-python python deploy/diagnostics/verify_inference.py
 unset AGENTWATCH_API_KEY TOKEN
 ```
 
@@ -750,7 +630,7 @@ AGENTWATCH_MODEL_CALIBRATION_DIR="$PWD/.data/guide-pair/calibration" \
 uv run --package agentwatch-worker uvicorn agentwatch_worker.app:app --port 8092   # leave running
 # second terminal, repository root:
 AGENTWATCH_API_URL=http://127.0.0.1:8092 \
-  uv run --no-project --python 3.13 --with ./packages/sdk-python python verify_inference.py
+  uv run --no-project --python 3.13 --with ./packages/sdk-python python deploy/diagnostics/verify_inference.py
 # afterwards: stop the worker, then
 docker exec agentwatch-postgres-1 psql -U agentwatch -d postgres -c "DROP DATABASE agentwatch_guide"
 ```
@@ -997,7 +877,7 @@ section 4, and keep the terminal clear of `echo $TOKEN`.
 | 3:45 to 4:30 | Dry run, then start a real redeploy | `gh workflow run deploy-model.yaml --ref main -f lane=candidate -f dry_run=true`, `gh run watch`, show the job summary; then `gh workflow run deploy-model.yaml --ref main -f lane=candidate -f rebuild=true -f version=m-008af1ca3879` |
 | 4:30 to 5:30 | While it builds: the chain. Show the previous automatic chain | `gh run list --workflow model.yaml --limit 3`; `gh run list --workflow deploy-model.yaml --limit 3`; open run 47941078179's summary (two lanes `skipped`) |
 | 5:30 to 6:15 | Deploy result | `gh run watch <id> --exit-status`; job summary `deployed`; `gcloud run revisions list --service=agentwatch-worker-candidate --project=agentwatch-512815 --region=us-central1 --format='table(metadata.name,metadata.labels)'` |
-| 6:15 to 7:15 | Verify with inference | the token and `curl -K -` model status of 4.1 (expect `ready_not_promoted`), then `uv run --no-project --python 3.13 --with ./packages/sdk-python python verify_inference.py` (expect three `model=predicted` rows and `OK`) |
+| 6:15 to 7:15 | Verify with inference | the token and `curl -K -` model status of 4.1 (expect `ready_not_promoted`), then `uv run --no-project --python 3.13 --with ./packages/sdk-python python deploy/diagnostics/verify_inference.py` (expect three `model=predicted` rows and `OK`) |
 | 7:15 to 8:30 | Monitoring and the breach demo | `gh workflow run monitor-model.yaml --ref main -f lane=candidate -f dry_run=true`; show thresholds `cat deploy/model-monitor/drift-v1.toml`; run the baseline phase, monitor (`ok`), the shifted phase, monitor with `retrain_on_candidate=true` (`breach`); cut the waiting. Only if the 24 hour retrain cooldown is clear |
 | 8:30 to 9:15 | The Slack message and the retrain | show the Slack drift alert and the "retraining was dispatched" message; `gh run list --workflow model.yaml --limit 2` shows the new `workflow_dispatch` run |
 | 9:15 to 9:45 | Close | say plainly what is not done: retrains reproduce the pinned dataset, the champion rule's promotion branch never ran, the redeploy after a retrain (#163) is unverified live, no schedule run (drift or decay) has been observed yet and no real decay verdict exists, the five alert policies have an email channel but none has ever fired (delivery unverified), the dashboard's drift charts hold only demo data, drift shown on synthetic traffic only |
