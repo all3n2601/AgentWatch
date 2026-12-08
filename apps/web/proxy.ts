@@ -24,6 +24,10 @@ export function proxy(request: NextRequest) {
   // Overwrites any value the client sent, so the header can be trusted as the proxy's own.
   const headers = new Headers(request.headers);
   headers.set(NEXT_PATH_HEADER, decision.nextPath);
+  if (decision.kind === "rewrite")
+    return NextResponse.rewrite(new URL(decision.location, request.url), {
+      request: { headers },
+    });
   const response = NextResponse.next({ request: { headers } });
   if (decision.clearSessionCookie)
     response.cookies.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });

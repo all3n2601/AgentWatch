@@ -34,11 +34,12 @@ product.
   hand-built 00003) is replaced. An older commit is deployed when asked for: re-running an earlier
   run is a rollback that rebuilds.
 - **The check needs no credential and no worker.** `GET /login` must answer 200 with the page text
-  `AgentWatch`, and `GET /` must answer 307 to `/login` (relative, or absolute on the same host;
+  `AgentWatch`, `GET /` must answer 200 with the landing page (it carries a `data-landing`
+  marker), and `GET /runs` must answer 307 to `/login` (relative, or absolute on the same host;
   another host or path fails). The web app's default `AGENTWATCH_WEB_AUTH=required` produces that
   redirect for an unauthenticated visitor, and the live service sets no such variable, so
   `required` is what the driver expects. It reads the variable from the live service: `off`
-  expects 200 at `/` and records a warning; any other value is refused before the build, because
+  expects 200 at `/` and skips the `/runs` check, and records a warning; any other value is refused before the build, because
   the app throws at start-up on it. The probes follow no redirect, read at most 1 MB, carry no
   `Authorization` header or cookie, run only against an https Cloud Run address, and are retried up
   to 6 times 10 s apart for a revision that is still starting.

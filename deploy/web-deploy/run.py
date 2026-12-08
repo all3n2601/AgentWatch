@@ -258,7 +258,8 @@ def expected_auth_mode(service: dict) -> tuple[AuthMode, tuple[str, ...]]:
         if value == "off":
             warning = (
                 f"{SERVICE} runs with {AUTH_ENV_VAR}=off, so the root page was expected to answer "
-                "200 instead of redirecting to /login. Sign-in off is for local development only; "
+                "200 with the app instead of the landing page, and no page was expected to "
+                "redirect to /login. Sign-in off is for local development only; "
                 "remove it from the service."
             )
             return "off", (warning,)

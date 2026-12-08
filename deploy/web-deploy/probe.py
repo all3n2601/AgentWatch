@@ -5,9 +5,11 @@ failure is returned as a problem string and nothing raises. The checks need no c
 worker call:
 
 - `GET /login` answers HTTP 200 and its page names "AgentWatch";
-- `GET /` answers 307 to `/login` (or `/login?...`) when sign-in is required, which is the web
-  app's default (`AGENTWATCH_WEB_AUTH` unset or `required`), and HTTP 200 only when the service
-  runs with `AGENTWATCH_WEB_AUTH=off`.
+- when sign-in is required, which is the web app's default (`AGENTWATCH_WEB_AUTH` unset or
+  `required`), `GET /` answers HTTP 200 with the landing page (the proxy serves it to a visitor
+  without a session), and `GET /runs` answers 307 to `/login` (or `/login?...`), which shows the
+  rest of the app is guarded;
+- when the service runs with `AGENTWATCH_WEB_AUTH=off`, `GET /` answers HTTP 200.
 
 A problem names the failed check and the expected value, never the response body, a header value
 or an exception message, any of which could quote something sensitive.
@@ -26,7 +28,9 @@ AuthMode = Literal["required", "off"]
 
 LOGIN_PATH = "/login"
 ROOT_PATH = "/"
+GUARDED_PATH = "/runs"  # a page behind sign-in: the proxy redirects a visitor without a session
 LOGIN_MARKER = "AgentWatch"
+LANDING_MARKER = "data-landing"  # set on the landing page's <main>, so a 200 is the right page
 REDIRECT_STATUS = 307  # what NextResponse.redirect sends, and what proxy.ts uses
 REQUEST_TIMEOUT_SECONDS = 30.0  # a cold start of the Next.js server can take several seconds
 MAX_BODY_BYTES = 1_000_000
@@ -124,17 +128,27 @@ def check_web(
     root, failure = _get(fetch, base + ROOT_PATH, ROOT_PATH, timeout)
     if root is None:
         problems.append(failure)
-    elif auth_mode == "off":
-        if root.status != 200:
-            problems.append(
-                f"GET {ROOT_PATH} returned HTTP {root.status}, expected 200 (sign-in is off)"
-            )
-    elif root.status != REDIRECT_STATUS:
+    elif root.status != 200:
+        expected = "sign-in is off" if auth_mode == "off" else "the landing page"
+        problems.append(f"GET {ROOT_PATH} returned HTTP {root.status}, expected 200 ({expected})")
+    elif auth_mode == "required" and LANDING_MARKER not in root.body:
         problems.append(
-            f"GET {ROOT_PATH} returned HTTP {root.status}, expected {REDIRECT_STATUS} to {LOGIN_PATH}"
+            f"GET {ROOT_PATH} answered 200 but it is not the landing page "
+            "(sign-in may be off, or the wrong app is running)"
         )
-    elif not _redirects_to_login(root.location, base_url):
-        problems.append(f"GET {ROOT_PATH} redirected somewhere other than {LOGIN_PATH}")
+    if auth_mode == "off":
+        return problems
+
+    guarded, failure = _get(fetch, base + GUARDED_PATH, GUARDED_PATH, timeout)
+    if guarded is None:
+        problems.append(failure)
+    elif guarded.status != REDIRECT_STATUS:
+        problems.append(
+            f"GET {GUARDED_PATH} returned HTTP {guarded.status}, "
+            f"expected {REDIRECT_STATUS} to {LOGIN_PATH}"
+        )
+    elif not _redirects_to_login(guarded.location, base_url):
+        problems.append(f"GET {GUARDED_PATH} redirected somewhere other than {LOGIN_PATH}")
     return problems
 
 

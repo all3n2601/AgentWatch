@@ -44,8 +44,17 @@ test.describe("signed out", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Sign in" }),
     ).toBeVisible();
-    // The home page needs no `next`: signing in lands there anyway.
+  });
+
+  test("the root address shows the landing page, with sign-in one click away", async ({
+    page,
+  }) => {
     await page.goto("/");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: /See where your agent/ }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Sign in" }).first().click();
     await expect(page).toHaveURL(/\/login$/);
   });
 
@@ -454,8 +463,8 @@ test("a second browser signs up independently of the first", async ({
     browser,
     String(testInfo.project.use.baseURL),
   );
-  await other.goto("/");
-  await expect(other).toHaveURL(/\/login$/);
+  await other.goto("/runs");
+  await expect(other).toHaveURL(/\/login\?next=%2Fruns$/);
   await acceptInvite(other, await seedInvite(request, "second@acme.test"));
   await expect(
     other.getByRole("button", { name: "Account menu for second@acme.test" }),

@@ -219,7 +219,8 @@ The web app has its own, separate deploy (it has never run, gap k):
  +-------------- Deploy web (deploy-web.yaml, one job) ----------------------+
  | read git-sha of the serving revision -> skip if it is this commit          |
  | -> Cloud Build (web.yaml, tag = commit) -> deploy tagged revision, no      |
- | traffic -> GET /login 200 + GET / 307 to /login on the tagged URL          |
+ | traffic -> GET /login 200, GET / 200 (landing), GET /runs 307 to /login    |
+ | on the tagged URL                                                          |
  | -> move traffic by revision name -> check the service URL -> roll back by  |
  | name on failure -> job summary, artifact, Slack                            |
  +-------------------------------+--------------------------------------------+

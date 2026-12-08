@@ -10,14 +10,38 @@ test("a visitor without a cookie is sent to login with the page they wanted", ()
     decideProxy({ ...base, pathname: "/runs", search: "?run=abc" }),
     { kind: "redirect", location: "/login?next=%2Fruns%3Frun%3Dabc" },
   );
-  assert.deepEqual(decideProxy({ ...base, pathname: "/", search: "" }), {
-    kind: "redirect",
-    location: "/login",
-  });
 });
 
-test("the sign-in, invite and reset pages stay reachable without a cookie", () => {
-  for (const pathname of ["/login", "/accept-invite", "/reset-password"])
+test("a visitor without a cookie who asks for the root address is shown the landing page there", () => {
+  assert.deepEqual(decideProxy({ ...base, pathname: "/", search: "" }), {
+    kind: "rewrite",
+    location: "/welcome",
+    nextPath: "/",
+  });
+  // Only the root itself: a deeper page, or the root with a query, still follows the sign-in rule.
+  assert.equal(
+    decideProxy({ ...base, pathname: "/runs", search: "" }).kind,
+    "redirect",
+  );
+  // A signed-in visitor, and web auth off, keep the app at the root.
+  assert.equal(
+    decideProxy({ ...base, hasSessionCookie: true, pathname: "/", search: "" })
+      .kind,
+    "next",
+  );
+  assert.equal(
+    decideProxy({ ...base, mode: "off", pathname: "/", search: "" }).kind,
+    "next",
+  );
+});
+
+test("the landing, sign-in, invite and reset pages stay reachable without a cookie", () => {
+  for (const pathname of [
+    "/welcome",
+    "/login",
+    "/accept-invite",
+    "/reset-password",
+  ])
     assert.equal(
       decideProxy({ ...base, pathname, search: "?token=t" }).kind,
       "next",
@@ -26,7 +50,12 @@ test("the sign-in, invite and reset pages stay reachable without a cookie", () =
 });
 
 test("a path that only starts like a public page is not public", () => {
-  for (const pathname of ["/login/x", "/login.evil", "/accept-invites"])
+  for (const pathname of [
+    "/login/x",
+    "/login.evil",
+    "/accept-invites",
+    "/welcome/x",
+  ])
     assert.equal(
       decideProxy({ ...base, pathname, search: "" }).kind,
       "redirect",

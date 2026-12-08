@@ -4558,6 +4558,19 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   real figures, and the IAM grant, which the owner has not run (`gcloud projects add-iam-policy-binding
   agentwatch-512815 ... --role=roles/monitoring.viewer` for `agentwatch-run`). Live verification needs
   that grant and a web deploy. The Go control plane is not probed.
+- [ ] Landing page at the root address (2026-12-08, branch `feature/landing-page`, **implemented locally,
+  NOT deployed, Chromium only**): a visitor without a session who opens `/` sees an animated landing page
+  (the proxy serves `/welcome` there; the address stays `/`); a signed-in member and web auth off still get
+  the app. It shows a night or morning campus (follows the app theme) in four parallax layers with agents
+  walking and queueing, one run split into queue wait, execution and unmeasured time, a pinned
+  "follow one run" scene, the measurement principles and the first-run steps. The page is static, shows no
+  recorded data, and its chart is labelled as illustrative. Motion is CSS scroll-driven animation only
+  where supported and not reduced. Design: [ADR 0032](adr/0032-landing-page-at-the-root.md). The web deploy
+  check changed with it: `GET /` must answer 200 with the landing page and `GET /runs` the 307 to `/login`.
+  Verified by `tests/proxy.test.ts`, `deploy/web-deploy/tests` (121), `e2e/landing.spec.ts`, the landing
+  case in `e2e/auth-layout.spec.ts` (390, 768, 1280 and 200% zoom, dark and light, axe with no serious
+  finding) and a browser pass of the page at 1440 and 390 px. **Not verified:** Safari and Firefox, the
+  deployed page, and the first real run of the changed deploy check.
 - [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
   titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
   figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and

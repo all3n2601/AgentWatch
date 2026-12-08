@@ -50,7 +50,8 @@ SECRET = "ghp_" + "A1b2C3d4E5" * 3  # a credential-shaped value that must never 
 MUTATING = ("builds submit", "run deploy", "run services update-traffic")
 
 HEALTHY_LOGIN = FetchResponse(200, None, "<html><title>Sign in - AgentWatch</title></html>")
-HEALTHY_ROOT = FetchResponse(307, "/login", "/login")
+HEALTHY_ROOT = FetchResponse(200, None, "<html><main data-landing>Landing</main></html>")
+HEALTHY_GUARDED = FetchResponse(307, "/login", "/login")
 UNHEALTHY = FetchResponse(503, None, "Service Unavailable")
 
 
@@ -190,7 +191,11 @@ class FakeWeb:
 
 
 def healthy_web(base: str) -> dict:
-    return {f"{base}/login": [HEALTHY_LOGIN], f"{base}/": [HEALTHY_ROOT]}
+    return {
+        f"{base}/login": [HEALTHY_LOGIN],
+        f"{base}/": [HEALTHY_ROOT],
+        f"{base}/runs": [HEALTHY_GUARDED],
+    }
 
 
 def web_for(tagged: Mapping | None = None, service: Mapping | None = None) -> FakeWeb:
@@ -451,8 +456,10 @@ def test_the_tagged_revision_is_probed_before_traffic_moves_then_the_service():
     assert web.calls == [
         f"{TAGGED_URL}/login",
         f"{TAGGED_URL}/",
+        f"{TAGGED_URL}/runs",
         f"{SERVICE_URL}/login",
         f"{SERVICE_URL}/",
+        f"{SERVICE_URL}/runs",
     ]
 
 
@@ -462,6 +469,7 @@ def test_the_precheck_retries_a_revision_that_is_still_starting_then_succeeds():
     starting = {
         f"{TAGGED_URL}/login": [UNHEALTHY, UNHEALTHY, HEALTHY_LOGIN],
         f"{TAGGED_URL}/": [HEALTHY_ROOT],
+        f"{TAGGED_URL}/runs": [HEALTHY_GUARDED],
     }
     result = deploy_run(gcloud, web_for(tagged=starting), clock=clock)
     assert result.outcome == "deployed"
@@ -472,7 +480,11 @@ def test_the_precheck_retries_a_revision_that_is_still_starting_then_succeeds():
 def test_the_precheck_gives_up_after_six_attempts():
     gcloud = FakeGcloud()
     clock = Clock()
-    down = {f"{TAGGED_URL}/login": [UNHEALTHY], f"{TAGGED_URL}/": [UNHEALTHY]}
+    down = {
+        f"{TAGGED_URL}/login": [UNHEALTHY],
+        f"{TAGGED_URL}/": [UNHEALTHY],
+        f"{TAGGED_URL}/runs": [UNHEALTHY],
+    }
     result = deploy_run(gcloud, web_for(tagged=down), clock=clock)
     assert result.outcome == "failed"
     assert clock.sleeps == [10.0] * 5
@@ -485,6 +497,7 @@ def test_a_transport_error_is_a_problem_not_a_crash():
     down = {
         f"{TAGGED_URL}/login": [TimeoutError(f"secret {SECRET}")],
         f"{TAGGED_URL}/": [HEALTHY_ROOT],
+        f"{TAGGED_URL}/runs": [HEALTHY_GUARDED],
     }
     result = deploy_run(gcloud, web_for(tagged=down))
     assert result.outcome == "failed"
@@ -495,8 +508,19 @@ def test_a_transport_error_is_a_problem_not_a_crash():
 # ---- the checks themselves -------------------------------------------------------------------
 
 
-def check(login: FetchResponse, root: FetchResponse, mode="required") -> list[str]:
-    web = FakeWeb({f"{SERVICE_URL}/login": [login], f"{SERVICE_URL}/": [root]})
+def check(
+    login: FetchResponse,
+    root: FetchResponse,
+    mode="required",
+    guarded: FetchResponse = HEALTHY_GUARDED,
+) -> list[str]:
+    web = FakeWeb(
+        {
+            f"{SERVICE_URL}/login": [login],
+            f"{SERVICE_URL}/": [root],
+            f"{SERVICE_URL}/runs": [guarded],
+        }
+    )
     return probe.check_web(web, SERVICE_URL, mode)
 
 
@@ -530,7 +554,7 @@ def test_a_non_200_login_fails_the_check():
     ],
 )
 def test_a_redirect_to_another_place_fails_the_check(location):
-    problems = check(HEALTHY_LOGIN, FetchResponse(307, location, ""))
+    problems = check(HEALTHY_LOGIN, HEALTHY_ROOT, guarded=FetchResponse(307, location, ""))
     assert len(problems) == 1
     assert "somewhere other than /login" in problems[0]
 
@@ -545,18 +569,32 @@ def test_a_redirect_to_another_place_fails_the_check(location):
     ],
 )
 def test_a_redirect_to_login_on_the_same_host_passes(location):
-    assert check(HEALTHY_LOGIN, FetchResponse(307, location, "")) == []
+    assert check(HEALTHY_LOGIN, HEALTHY_ROOT, guarded=FetchResponse(307, location, "")) == []
 
 
 @pytest.mark.parametrize("status", [200, 301, 302, 308, 401, 500])
-def test_the_root_must_answer_307_when_sign_in_is_required(status):
-    problems = check(HEALTHY_LOGIN, FetchResponse(status, "/login", ""))
+def test_a_guarded_page_must_answer_307_when_sign_in_is_required(status):
+    problems = check(
+        HEALTHY_LOGIN, HEALTHY_ROOT, guarded=FetchResponse(status, "/login", "")
+    )
     assert problems and "expected 307" in problems[0]
+
+
+@pytest.mark.parametrize("status", [301, 307, 404, 500])
+def test_the_root_must_answer_200_when_sign_in_is_required(status):
+    problems = check(HEALTHY_LOGIN, FetchResponse(status, "/login", ""))
+    assert problems and "expected 200" in problems[0]
+
+
+def test_a_200_root_that_is_not_the_landing_page_fails_when_sign_in_is_required():
+    problems = check(HEALTHY_LOGIN, FetchResponse(200, None, "<html>AgentWatch home</html>"))
+    assert len(problems) == 1
+    assert "not the landing page" in problems[0]
 
 
 def test_when_sign_in_is_off_the_root_must_answer_200():
     assert check(HEALTHY_LOGIN, FetchResponse(200, None, "<html></html>"), mode="off") == []
-    assert check(HEALTHY_LOGIN, HEALTHY_ROOT, mode="off") != []
+    assert check(HEALTHY_LOGIN, FetchResponse(307, "/login", ""), mode="off") != []
 
 
 @pytest.mark.parametrize(
