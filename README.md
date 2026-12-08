@@ -6,15 +6,6 @@ sandboxes, or retrieval, and displays confidence and model-quality measurements.
 
 An eight-week DADS 7305 MLOps final project.
 
-## Deployment video
-
-[![AgentWatch deployment video: from a fresh machine to a live inference check on Google Cloud Run](docs/assets/deployment-video-thumbnail.png)](https://youtu.be/uJSz93bnL6Y)
-
-**[Watch the deployment video on YouTube](https://youtu.be/uJSz93bnL6Y)** (about 9 minutes): set up
-from an empty Ubuntu container, deploy the model to Google Cloud Run with the automated workflow,
-verify it with a live inference call, and watch the drift monitor catch shifted data. The written
-steps are in the [deployment submission guide](docs/deployment-submission.md).
-
 ## Project status
 
 The project is complete for the course: the attribution model is trained, served live on Google
@@ -101,8 +92,6 @@ and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md
 - [Implementation plan and migration backlog](docs/implementation-plan.md)
 - [Deployment submission guide](docs/deployment-submission.md): the Cloud Run model deployment,
   replication steps, inference check, monitoring and retraining
-- [Deployment video](https://youtu.be/uJSz93bnL6Y): the deployment from a fresh Ubuntu container,
-  with the deploy, a live inference check and the drift monitor (about 9 minutes)
 - [GCP project bootstrap](docs/gcp-bootstrap.md): one script that creates the deployment in a new
   Google Cloud project
 - [Data pipeline](pipelines/README.md), [model pipeline](docs/model-pipeline.md) and
