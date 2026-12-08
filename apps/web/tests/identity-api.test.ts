@@ -190,9 +190,14 @@ test("a request that outlives the timeout is unavailable", async () => {
   const { api } = clientReturning(
     (call) =>
       new Promise<Response>((_, reject) => {
-        (call.init.signal as AbortSignal).addEventListener("abort", () =>
-          reject(new DOMException("aborted", "TimeoutError")),
-        );
+        // AbortSignal.timeout's timer does not keep the process alive; hold a handle, as
+        // an open connection would, or the test can end before the abort ("event loop
+        // has already resolved") and cancel every later test in this file.
+        const connection = setInterval(() => {}, 1_000);
+        (call.init.signal as AbortSignal).addEventListener("abort", () => {
+          clearInterval(connection);
+          reject(new DOMException("aborted", "TimeoutError"));
+        });
       }),
     { timeoutMs: 20 },
   );
