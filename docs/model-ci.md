@@ -41,11 +41,13 @@ and the model's identity hash does not change. It is pushed only when the model 
 the same `m-<12 hex>` version and with the same rule: a version that already exists is immutable
 and is skipped. A run from before the reference existed pushes the model packages only.
 
-**Today no model is eligible** (contract gates do not pass, as no overhead or latency evidence
-is declared and dataset v1 cannot pass the unseen-tasks or held-out-method gates, and the bias
-check fails on test), so only `attribution-candidate` fills and Slack reports "not eligible" with the reasons.
+**Today the model this pipeline produces is not eligible** (contract gates do not pass, as no
+overhead or latency evidence is declared and dataset v1 cannot pass the unseen-tasks or
+held-out-method gates, and the bias check fails on test), so a CI run fills only
+`attribution-candidate` and Slack reports "not eligible" with the reasons. The one champion
+version, `m-a44672268ac2`, was uploaded to `attribution-champion` by hand.
 
-**Promotion rule (new, 2026-12-07; it has not run on GitHub yet).** MLflow's database does not
+**Promotion rule (2026-12-07, #160; read live once, promotion branch not exercised).** MLflow's database does not
 outlive a CI run, so the workflow reads the champion from the registry instead. Before the
 decision it signs in to GCP and takes the newest version of `attribution-champion` by creation
 time (the rule the [deploy workflow](cloud-run-deployment.md#automatic-deploys) uses to pick what
@@ -74,6 +76,14 @@ as the workflow artifact `model-champion-compared-<run id>` (its own artifact so
 `model-pipeline-<run id>` layout is unchanged). Slack says a model "would be promoted" unless the
 push succeeded.
 
+**First live run.** Model pipeline run
+[47948240221](https://github.com/all3n2601/AgentWatch/actions/runs/47948240221) (a push to `main`,
+the merge of #160): the new step read the registry's current champion and reported
+`CHAMPION_MODE: found` (the real champion `m-a44672268ac2`), and the decision step ran with
+`--current-champion`. The CI model is not eligible today, so nothing was promoted and the run
+succeeded. **Not exercised on GitHub:** the promotion branch (an eligible model on the same dataset
+and split as the champion), and the `none`, `unknown` and `not_read` paths.
+
 Open: the registry read is a second, shell implementation of what
 `deploy/model-deploy/run.py` (`list_registry_versions`, `confirm_model_repository`) and
 `decide.newest` already do in Python. Moving it into a tested `ci_report read-champion` command
@@ -87,8 +97,8 @@ as the one to serve, and a manual rollback to an earlier version pins it
 leaves the newest champion version as "the champion" for this comparison. The serving champion
 `m-a44672268ac2` was uploaded by hand on step-features-v5, dataset `steps-v1.7+53429e1e159d`; a CI
 model trained on another dataset or split is not comparable with it and does not replace it.
-Not yet verified: the missing-package error text from a real registry, and a CI run that reads and
-compares against a real champion.
+Not yet verified: the missing-package error text from a real registry, and a CI run that promotes
+an eligible model against a real champion (the read itself ran live, above).
 
 ## One-time GCP setup (you run these; nothing here ran against a real project)
 
@@ -171,8 +181,12 @@ credentials.
   same-second tie-break). Its first version was **not** verified: it never created the download
   destination, which real `gcloud artifacts generic download` requires, so a found champion would
   always have read as unknown; the fix and its regression test came afterwards, and the fake models
-  that rule rather than proving it. Real `gcloud` has not run this step, the workflow has **not**
-  run on GitHub, the champion read has **not** been run against a real registry, and the GCP push
-  and Slack delivery have **not** been exercised against a real project or webhook.
+  that rule rather than proving it. Live (2026-12-07/08): the step ran with real `gcloud` in
+  run 47948240221 and read the real champion (`CHAMPION_MODE: found`); that run promoted nothing.
+  **Not run on GitHub:** the promotion branch (an eligible model on the same dataset and split as
+  the champion) and the `none`, `unknown` and `not_read` paths. The missing-package error text from
+  a real registry is unverified. A push to the real registry by this workflow ran earlier (the
+  reference push of run 47920813687); the Model pipeline's own Slack verdict message is not
+  separately recorded here as delivered.
 - The repository's required checks (`javascript`, `python`, `go`, `infrastructure`) are
   unchanged; this workflow is not required, so a failure here does not block merging.

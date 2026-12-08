@@ -22,7 +22,9 @@ to a GCP registry, and notifies on failures.
   moves files and calls `gcloud` and the Slack action.
 
 **Consequences.** MLflow's database is rebuilt in each CI run, so the champion-versus-previous
-comparison is not applied across runs and a rollback is choosing an earlier version in the
-champion package. A persisted registry or a champion pointer file is open work. Docker
+comparison was not applied across runs at the time of this decision; since #160 (2026-12-07) the
+workflow reads the registry's current champion and promotes only an eligible model that is at least
+as good ([model CI](../model-ci.md#what-gets-pushed)). A rollback is choosing an earlier version in
+the champion package. A persisted registry or a champion pointer file is open work. Docker
 (Artifact Registry's other format) was not chosen because the artifact is a set of model
 files, not an image. The workflow is not a required check, so it does not block merges.

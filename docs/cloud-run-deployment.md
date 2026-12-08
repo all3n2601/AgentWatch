@@ -135,14 +135,28 @@ loader loads it as step-features-v5 with 57 inputs. A production dry run,
 and the previous revision kept. The model reached the registry by hand, not by a Model pipeline
 push, so the chain from pipeline to registry to deploy is still not shown end to end.
 
-**Not observed:** an automatic run after the "Model pipeline" workflow (every live run was a manual
-dispatch on `main`).
+**Automatic run after the "Model pipeline" workflow: observed (2026-12-07/08).** Push-triggered
+pipeline run [47940367418](https://github.com/all3n2601/AgentWatch/actions/runs/47940367418)
+started Deploy model run
+[47941078179](https://github.com/all3n2601/AgentWatch/actions/runs/47941078179) through
+`workflow_run`, and pipeline run
+[47948240221](https://github.com/all3n2601/AgentWatch/actions/runs/47948240221) (a push, the merge
+of #160) started [47949210766](https://github.com/all3n2601/AgentWatch/actions/runs/47949210766).
+Both runs skipped both lanes: production because the newest version `m-a44672268ac2` is already
+serving, the candidate because it is pinned to `m-008af1ca3879`. Earlier `workflow_run` deploy runs
+for pull-request and non-`main` pipeline runs were skipped by design (47930950898, 47935111731).
+**Not observed:** an automatic run that deploys a new version (nothing new has been pushed), and an
+automatic deploy after a pipeline run that a `GITHUB_TOKEN` created, which does not trigger
+`workflow_run` ([Retraining](#retraining), fixed by #163, unverified on GitHub).
 
 ### What triggers it
 
 - Automatically, both lanes, when a "Model pipeline" run finished successfully on `main` from a push
-  or a manual run. A pull-request run, a run on another branch and a failed run never deploy. A
-  pipeline run that pushed nothing new resolves to the version already serving and does nothing.
+  or a manual run. A pull-request run, a run on another branch and a failed run never deploy (the
+  deploy run starts and skips, as runs 47930950898 and 47935111731 did). A pipeline run that pushed
+  nothing new resolves to the version already serving and does nothing (runs 47941078179 and
+  47949210766). A pipeline run created with a `GITHUB_TOKEN` does not start it at all; see
+  [Retraining](#retraining).
 - By hand (**Actions > Deploy model > Run workflow**), one lane, from `main` only. Inputs: `lane`
   (`candidate` or `production`), `version` (a registry version name, `m-<12 hex>`; empty means the
   newest), `dry_run`, `unpin` and `rebuild`.
@@ -306,7 +320,8 @@ Notes on the setup:
 
 - The attribute condition printed in step 2 must name this repository and `refs/heads/main`. For a
   `workflow_run` run GitHub sets the job's ref to the default branch, so the condition should admit
-  it; that has not been observed (every live run so far was a manual dispatch on `main`).
+  it; the `workflow_run` deploy runs 47941078179 and 47949210766 read the registry and the
+  services (their skip reasons say so), so it did.
 - **The candidate database must be owned by its user.** The worker migrates the empty database at
   start-up and creates tables in its `public` schema. A database made with `gcloud sql databases
   create` is owned by `postgres`, and on PostgreSQL 16 (this instance) an ordinary user has no
@@ -456,8 +471,9 @@ deploy it succeeds.
   (run 47909004663), and the manual `rebuild` on both lanes (runs 47926478669 and 47927476889).
 - Unverified: the exact Cloud Run tag-length limit (the driver enforces a conservative 46
   characters for service name plus tag; the live tag was 14 characters); the text of the
-  missing-package error; an automatic deploy after the Model pipeline workflow; a failed check after
-  a traffic move and the return to the previous revision.
+  missing-package error; an automatic deploy that deploys a new version after the Model pipeline
+  workflow (the automatic run itself was observed, and skipped); a failed check after a traffic
+  move and the return to the previous revision.
 - Production traffic moves only after a check, but the check proves the model identity and state, not
   prediction quality; promotion gates are unchanged and nothing here promotes a model.
 
@@ -473,18 +489,30 @@ declared, versioned [`drift-v1.toml`](../deploy/model-monitor/drift-v1.toml).
 
 **Status (2026-12-07).** The workflow has run on `main` after #154 merged and the owner ran the
 setup below: four dry runs and one real run, all recorded under
-[Live results on 2026-12-07](#live-results-on-2026-12-07). Every verdict so far is `no_reference`
-or `insufficient_data`; **no real drift measurement and no `breach` has been observed**, and no
-traffic has reached either worker. The schedule has not fired on its own yet. The code is also
-covered by unit tests with a stubbed `gcloud`, worker call and Monitoring call, and `actionlint`.
-Not observed: the schedule, a `breach` and its Slack alert, the retrain dispatch and what it
-triggers, and the three alert policies (not created). The weekly
-[decay re-score](#weekly-decay-re-score) below is a separate workflow that has never run and is
-not part of this status.
+[Live results on 2026-12-07](#live-results-on-2026-12-07). The real runs on real traffic read
+`no_reference` or `insufficient_data`, because no traffic has reached either worker. **The
+`ok` and `breach` verdicts were observed only on the candidate service with a labelled synthetic
+feed** (baseline `ok`, run 47941131784; shifted `breach`, run 47941597268, with a Slack alert and a
+retrain dispatch), not on real traffic. **The schedule is not yet observed**:
+the cron is `17 */6 * * *` and `monitor-model.yaml` has been on `main` since #154 merged (2026-12-07
+21:15 UTC), but by 2026-12-08 00:50 UTC the 00:17 window had passed with no `schedule`-event run
+(every run so far is a `workflow_dispatch`). GitHub can delay or drop scheduled runs, so this is one
+missed window, not a conclusion; check with `gh run list --workflow monitor-model.yaml --event
+schedule`. The code is also covered by unit tests with a stubbed `gcloud`, worker call and
+Monitoring call, and `actionlint`. Not observed: the schedule, a production-lane `breach`, the
+previous-verdict artifact download after a real verdict, the redeploy that should follow a retrain
+(#163, not run on GitHub), and the delivery of any alert-policy notification (five policies exist
+with an email channel attached; none has ever fired). The weekly
+[decay re-score](#weekly-decay-re-score) below is a separate workflow, dispatched once as a dry
+run, and is not part of this status.
 
-**Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** One of the metrics
-(`rows`) exists with a point per lane, and nothing displays it; the alert policies below are still
-only configuration to run.
+**Dashboard: built, mostly empty of real data.** The Cloud Monitoring dashboard "AgentWatch model
+monitoring" (id `67046d96-fe69-4764-b324-ebea67d62933`) has six charts: drift `psi_max`,
+`breached_features` and `rows` by lane, the request counts of both workers, and the production
+request latency. Its drift charts show only the synthetic-demo runs and the manual monitor runs so
+far; the candidate-lane `breach` in them is demo data. The definition is committed in
+[`deploy/monitoring/`](../deploy/monitoring/README.md). Five alert policies exist with an email
+channel attached; delivery is unverified ([Service alert policies](#service-alert-policies)).
 
 ### Live results on 2026-12-07
 
@@ -520,6 +548,17 @@ What ran, in order (Actions runs of `monitor-model.yaml`, `workflow_dispatch` on
   two lane artifacts and put each in its own subdirectory; its decision for each lane was
   `trigger=false` (only a breach retrains). Both lanes' real runs read the serving model version from
   the revision's `model-version` label, so a service-level `roles/run.viewer` was enough for that.
+- **Breach demo on the candidate service (synthetic labelled runs; not real traffic).** Baseline
+  monitor run [47941131784](https://github.com/all3n2601/AgentWatch/actions/runs/47941131784):
+  `ok` (620 steps, 31 runs, max PSI 0.001, no alert). Shifted monitor run
+  [47941597268](https://github.com/all3n2601/AgentWatch/actions/runs/47941597268) with
+  `retrain_on_candidate=true`: `breach` (1,220 steps, 61 runs, 5 features breaching, top PSI about
+  1.05 on queue, execution and duration seconds). The Slack alert was sent, the retrain decision
+  was `trigger=true`, and `model.yaml` was dispatched with `GITHUB_TOKEN`: Model pipeline run
+  [47941812469](https://github.com/all3n2601/AgentWatch/actions/runs/47941812469)
+  (`workflow_dispatch`) completed success. **Found:** that run did not start Deploy model through
+  `workflow_run`, because GitHub does not fire it for runs a `GITHUB_TOKEN` creates; fixed by #163
+  ([Retraining](#retraining)), not yet exercised on GitHub.
 
 The training references:
 
@@ -646,7 +685,8 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
 - **What it starts:** `gh workflow run model.yaml --ref main` (main only, no inputs). **The
   pipeline retrains from the pinned dataset, so until new data is versioned it reproduces the same
   model; what is automated is the trigger path, not an improved model.** The pipeline's own gates
-  decide whether a model is eligible and pushed to the registry, and the existing
+  and the [champion rule](model-ci.md#what-gets-pushed) (#160) decide whether a model is eligible
+  and pushed to the champion package, and the existing
   [deploy workflow](../.github/workflows/deploy-model.yaml) deploys only what it pushed. Nothing in
   the monitor promotes a model.
 - **How the redeploy follows (the chain, and why the explicit dispatch exists):** breach, retrain,
@@ -655,8 +695,8 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
   trigger. This was found on 2026-12-07: a pipeline run dispatched with a `GITHUB_TOKEN`
   (47941812469, event `workflow_dispatch`) succeeded and no deploy run followed, while the deploy
   workflow did run after push-triggered pipeline runs (deploy run 47941078179 after push run
-  47940367418). The weekly decay workflow's `retrain` job dispatches `model.yaml` the same way, so
-  it had the same defect. Each of the two `retrain` jobs (the drift monitor's and the decay
+  47940367418, and 47949210766 after 47948240221). The weekly decay workflow's `retrain` job
+  dispatches `model.yaml` the same way, so it has the same defect and the same fix. Each of the two `retrain` jobs (the drift monitor's and the decay
   workflow's, which use the same script and differ only in the word "drift" or "decay" in the
   end-of-chain Slack message) therefore finishes the chain itself
   ([`redeploy-after-retrain.sh`](../deploy/model-monitor/redeploy-after-retrain.sh)): after the
@@ -684,19 +724,24 @@ through its own job in the [weekly decay workflow](#weekly-decay-re-score), unde
 - **Limits:** a dispatch made by hand outside this workflow also starts the cooldown, by design. The
   Model pipeline workflow's own concurrency group (`model-pipeline-<ref>`, cancelling only
   pull-request runs) still serialises its runs.
-- **Status: the job has run once and never dispatched.** In the real run
+- **Status: the dispatch ran live (candidate lane, synthetic feed); the redeploy fix has not.** In
+  the real run
   [47928714475](https://github.com/all3n2601/AgentWatch/actions/runs/47928714475) the `retrain` job
   downloaded the two lane verdicts, decided `trigger=false` for both (neither lane breached) and kept
-  the decision as an artifact. Tested otherwise: the decision (unit tests over the run list and
-  verdict files, no network), the previous-verdict lookup and the decide step against stubbed `gh`,
-  the wait and redeploy dispatch against a fake `gh` (success dispatches candidate then production;
-  a failed or cancelled run, a run that never appears, a timeout and a failed dispatch are covered,
-  as is a transient `gh` error), and `actionlint` on the workflows. A Model pipeline run created
-  with a `GITHUB_TOKEN` (47941812469) did **not** trigger the deploy workflow, which is the defect
-  the chain above fixes. **The fix has not run on GitHub**: whether the
-  job finds its run, waits and dispatches the two deploys is unverified until the next real retrain
-  (a breach, or a manual run of the monitor), and so is `download-artifact` with a pattern when no
-  lane produced an artifact. No real breach has been observed.
+  the decision as an artifact. In run
+  [47941597268](https://github.com/all3n2601/AgentWatch/actions/runs/47941597268) (a candidate
+  `breach` with `retrain_on_candidate=true`, [Live results](#live-results-on-2026-12-07)) it decided
+  `trigger=true` and dispatched `model.yaml` with `GITHUB_TOKEN` (Model pipeline run 47941812469,
+  `workflow_dispatch`, completed success). That run did **not** trigger the deploy workflow, which
+  is the defect the chain above fixes (#163, merged as `418cc927`). Tested otherwise: the decision
+  (unit tests over the run list and verdict files, no network), the previous-verdict lookup and
+  the decide step against stubbed `gh`, the wait and redeploy dispatch against a fake `gh` (success
+  dispatches candidate then production; a failed or cancelled run, a run that never appears, a
+  timeout and a failed dispatch are covered, as is a transient `gh` error), tests that read the
+  workflows, and `actionlint`. **The fix has not run on GitHub**: whether the job finds its run,
+  waits and dispatches the two deploys is unverified until the next real retrain (a breach, or a
+  manual run of the monitor), and so is `download-artifact` with a pattern when no lane produced an
+  artifact. A production-lane `breach` has not been observed.
 
 ### Weekly decay re-score
 
@@ -712,14 +757,19 @@ failure there cannot hold back a drift check. The glue it needs is
 [`deploy/model-monitor/decay.py`](../deploy/model-monitor/decay.py), and the retrain decision is the
 drift monitor's `retrain.py`.
 
-**Status: scheduled, never run, never exercised.** It cannot run before it is merged to `main`.
-The re-score has run only on a developer machine, on the champion `m-a44672268ac2` with the public
-DVC dataset, and read `no_new_evidence`: **no newer labelled evidence exists**. No `ok` and no
-`breach` has ever been produced, so the metric, the Slack message, the previous-verdict lookup, the
-breach artifact and the retrain dispatch of this workflow are unit-tested only (stubbed `gcloud`,
-`gh` and Monitoring), plus `actionlint`. Not observed on GitHub or in GCP: the schedule, the
-workload-identity login of this workflow, the package download, the `make pull-dataset` step in CI,
-the metric write, and every path below that needs a measured verdict.
+**Status: scheduled (merged in #162), dispatched once as a dry run; the schedule is not yet
+observed and no real verdict exists.** The dry run, run
+[47953630198](https://github.com/all3n2601/AgentWatch/actions/runs/47953630198) on `main`,
+succeeded: it signed in as the monitor service account, read the serving model, downloaded the
+champion `m-a44672268ac2`, pulled the public DVC data, ran the decay re-score and uploaded
+`decay-verdict-dry-run`. The verdict was `no_new_evidence`: **no newer labelled evidence exists**.
+The retrain job was skipped. The schedule (Monday 05:23 UTC) is not yet observed to have fired
+(`gh run list --workflow monitor-decay.yaml --event schedule`). No `ok` and no
+`breach` has ever been produced and no decay metric has been published, so the metric write, the
+Slack message, the previous-verdict lookup, the breach artifact and the retrain dispatch of this
+workflow are unit-tested only (stubbed `gcloud`, `gh` and Monitoring), plus `actionlint`. Not
+observed on GitHub or in GCP: the schedule, the metric write (a dry run does not write), and every
+path below that needs a measured verdict.
 
 What it does, weekly (`23 5 * * 1`, UTC; GitHub may delay a scheduled run) and by hand (**Actions >
 Monitor model decay > Run workflow**, `main` only; input `dry_run`):
@@ -786,8 +836,8 @@ a dry run uploads `decay-verdict-dry-run` instead, which is never read as state 
 retrain. `decay-retrain-decision` keeps the retrain decision. `slack.json` is never uploaded.
 
 **Dry run.** `gh workflow run monitor-decay.yaml --ref main -f dry_run=true` does everything
-except the metric write, Slack and the retrain, and records no state. Run it once after merging to
-see the first real `no_new_evidence` in CI.
+except the metric write, Slack and the retrain, and records no state. Run once on 2026-12-07/08
+(run 47953630198, `no_new_evidence`).
 
 ### One-time setup for the monitor (the owner ran these on 2026-12-07)
 
@@ -849,87 +899,73 @@ Role choices, and what is not verified:
 
 #### Service alert policies
 
-Three policies for each worker service (5xx rate, p95 request latency, and an optional uptime check
-on `/healthz`). They are configuration, not code, and **not run and not verified**: the `gcloud`
-command groups and flags below are written from memory of the Cloud Monitoring CLI and the
-AlertPolicy JSON, and the thresholds are **placeholders chosen without measurement**, not tuned
-values (the services scale to zero and a cold start takes several seconds, so the latency threshold
-in particular may alert on cold starts). Check each command with `--help` and the
-[AlertPolicy reference](https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies)
-before running it; `gcloud alpha monitoring policies create` may be `gcloud monitoring policies
-create` in a current `gcloud` (unverified), and `--policy` (an inline JSON string) is the part I am
-least sure of, with `--policy-from-file=FILE` the alternative.
+**State (2026-12-08): five alert policies, an email notification channel and a dashboard exist;
+delivery is unverified.** The configuration is committed as files in
+[`deploy/monitoring/`](../deploy/monitoring/README.md) (its README has the full commands):
+
+- Four service policies, created with `gcloud monitoring policies create --policy-from-file` (the
+  GA command group; an earlier version of this page said `gcloud alpha monitoring policies create
+  --policy`, which is not what was used): 5xx rate and p95 request latency for each of
+  `agentwatch-worker` and `agentwatch-worker-candidate`. Their thresholds are **placeholders chosen
+  without measurement**, not tuned values (the services scale to zero and a cold start takes
+  several seconds, so the latency threshold in particular may alert on cold starts).
+- A fifth policy, "agentwatch production drift: features breaching": the custom metric
+  `custom.googleapis.com/agentwatch/drift/breached_features` above 0 on the production lane, hourly
+  max alignment. It has never fired.
+- An email channel named "AgentWatch alerts" (enabled), attached to all five policies (confirmed
+  with `gcloud monitoring policies list`: each has one enabled channel). **No alert has ever fired,
+  so delivery to the recipient is unverified.** The recipient address is not in the repository.
+- The dashboard "AgentWatch model monitoring" ([Monitoring](#monitoring)).
+- The optional uptime checks (step 6 below) were **not created**; its flags are unverified.
 
 ```sh
-# A notification channel must exist first. Email is shown; Slack needs an OAuth step in the console.
-# Set NOTIFY_EMAIL in your shell before this block; each guard stops the paste if its value is unset.
-# (unverified flags)
 : "${PROJECT_ID:?set PROJECT_ID first}" "${LOCATION:?set LOCATION first}"
-: "${NOTIFY_EMAIL:?set NOTIFY_EMAIL first}"
-gcloud beta monitoring channels create --project="${PROJECT_ID}" --display-name="AgentWatch alerts" \
-  --type=email --channel-labels=email_address="${NOTIFY_EMAIL}"
-gcloud beta monitoring channels list --project="${PROJECT_ID}" --format='value(name)'
-# Set CHANNEL to the full name printed above (projects/.../notificationChannels/ID), then continue.
-: "${CHANNEL:?set CHANNEL first}"
 
-for SERVICE in agentwatch-worker agentwatch-worker-candidate; do
-  # 4. 5xx request rate above 0.02 per second for 5 minutes (placeholder threshold)
-  POLICY=$(cat <<JSON
-{
-  "displayName": "${SERVICE} 5xx rate",
-  "combiner": "OR",
-  "conditions": [{
-    "displayName": "5xx responses",
-    "conditionThreshold": {
-      "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
-      "aggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_RATE"}],
-      "comparison": "COMPARISON_GT",
-      "thresholdValue": 0.02,
-      "duration": "300s"
-    }
-  }]
-}
-JSON
-)
-  gcloud alpha monitoring policies create --project="${PROJECT_ID}" \
-    --notification-channels="${CHANNEL}" --policy="${POLICY}"
+# Run live on 2026-12-08: the five policies and the dashboard, from the committed files
+for FILE in agentwatch-worker-5xx agentwatch-worker-latency agentwatch-worker-candidate-5xx \
+  agentwatch-worker-candidate-latency drift-policy; do
+  gcloud monitoring policies create --project="${PROJECT_ID}" \
+    --policy-from-file="deploy/monitoring/${FILE}.json"
+done
+gcloud monitoring dashboards create --project="${PROJECT_ID}" \
+  --config-from-file=deploy/monitoring/dashboard.json
+```
 
-  # 5. p95 request latency above 5000 ms for 10 minutes (placeholder threshold)
-  POLICY=$(cat <<JSON
-{
-  "displayName": "${SERVICE} p95 latency",
-  "combiner": "OR",
-  "conditions": [{
-    "displayName": "p95 request latency",
-    "conditionThreshold": {
-      "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\" AND metric.type=\"run.googleapis.com/request_latencies\"",
-      "aggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_PERCENTILE_95"}],
-      "comparison": "COMPARISON_GT",
-      "thresholdValue": 5000,
-      "duration": "600s"
-    }
-  }]
-}
-JSON
-)
-  gcloud alpha monitoring policies create --project="${PROJECT_ID}" \
-    --notification-channels="${CHANNEL}" --policy="${POLICY}"
+**The notification channel, as it was done.** The `gcloud monitoring channels` commands need the
+`beta` component, which was not installed, so the channel was created through the REST API
+(`notificationChannels.create`; the snippet in the
+[`deploy/monitoring` README](../deploy/monitoring/README.md#commands) reads the access token from
+`gcloud` without printing it). It was then attached to each policy with a command that was
+verified live:
 
-  # 6. OPTIONAL: an uptime check on /healthz (public on the worker, no bearer needed) and a policy
-  #    on it. Uptime checks poll from several regions, so a 5 minute period means a request every
-  #    1 to 2 minutes; that may keep the service from scaling to zero, which costs money and keeps
-  #    instances warm, and it removes the cold start the latency policy would otherwise see. Skip
-  #    this step if that is not wanted. (unverified flags)
-  URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
-    --format='value(status.url)')
-  gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
-    --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
-    --protocol=https --path=/healthz --period=5
-  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-    --format='table(name,displayName)'
-  # Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
-  : "${CHECK_ID:?set CHECK_ID first}"
-  POLICY=$(cat <<JSON
+```sh
+gcloud monitoring policies list --project="${PROJECT_ID}" --format='value(name,displayName)'
+gcloud monitoring policies update <POLICY name> --project="${PROJECT_ID}" \
+  --add-notification-channels=<CHANNEL name, projects/.../notificationChannels/ID>
+```
+
+**Optional, not created, unverified flags: an uptime check.** Step 6 below was not run; check each
+flag with `--help` and the
+[AlertPolicy reference](https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies)
+first. An uptime check polls `/healthz` (public on the worker, no bearer needed) from several
+regions, so a 5 minute period means a request every 1 to 2 minutes; that may keep the service from
+scaling to zero, which costs money and keeps instances warm, and it removes the cold start the
+latency policy would otherwise see. Skip it if that is not wanted. Run it for one service at a
+time (`SERVICE`), after setting `CHECK_ID` from the list output:
+
+```sh
+SERVICE=agentwatch-worker   # or agentwatch-worker-candidate
+POLICY_FILE=$(mktemp)
+URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
+  --format='value(status.url)')
+gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
+  --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
+  --protocol=https --path=/healthz --period=5
+gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
+  --format='table(name,displayName)'
+# Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
+: "${CHECK_ID:?set CHECK_ID first}"
+cat > "${POLICY_FILE}" <<JSON
 {
   "displayName": "${SERVICE} healthz uptime",
   "combiner": "OR",
@@ -950,29 +986,29 @@ JSON
   }]
 }
 JSON
-)
-  gcloud alpha monitoring policies create --project="${PROJECT_ID}" \
-    --notification-channels="${CHANNEL}" --policy="${POLICY}"
-done
+gcloud monitoring policies create --project="${PROJECT_ID}" --policy-from-file="${POLICY_FILE}"
+rm -f "${POLICY_FILE}"
+unset CHECK_ID
 ```
-
-Step 6 needs a `CHECK_ID` for each worker's own uptime check, so run the loop one service at a time
-(change the `for` line to name one service); it stops at the `CHECK_ID` guard until you set the
-value, then run the rest from that line on. Unset `CHECK_ID` before the next service.
 
 ### Limits and unverified assumptions
 
 - Observed on 2026-12-07 ([Live results](#live-results-on-2026-12-07)): the manual workflow, the
-  monitor identity, the Monitoring write of `rows`, the previous-verdict lookup's listing step and
-  the retrain job's decision when nothing breached. **Not observed:** the schedule firing by itself,
-  a real `breach` and its Slack alert, the retrain job's wait and its explicit deploy dispatches
-  (the job's token cannot trigger the deploy through `workflow_run`; the fix has not run on
-  GitHub), the previous-verdict artifact download (no earlier real
-  verdict existed), `download-artifact` when no lane produced an artifact, the three alert policies
-  (not created; their flags unverified), a dashboard (not built), the drift endpoint under real
-  traffic volume, and whether the training reference's step population matches the endpoint's
-  completed-steps rule. The decay re-score is scheduled by its own workflow, which has never run
-  (see [Weekly decay re-score](#weekly-decay-re-score)); the synthetic demo script is separate.
+  monitor identity, the Monitoring write of `rows`, the previous-verdict lookup's listing step, the
+  retrain job's decision when nothing breached, and, on the candidate service with a synthetic feed,
+  an `ok`, a `breach`, its Slack alert and the retrain dispatch. **Not observed:** the schedule
+  firing by itself, a breach on real traffic or on the production lane, the retrain job's wait and
+  its explicit deploy dispatches (the job's token cannot trigger the deploy through `workflow_run`;
+  the fix, #163, has not run on GitHub), the previous-verdict artifact download after a real
+  verdict, `download-artifact` when no lane produced an artifact, the delivery of any alert-policy
+  notification (five policies exist with an email channel attached; none has ever fired), real
+  data on the dashboard's drift charts (they show only synthetic-demo and manual runs), the drift
+  endpoint under real traffic volume, and whether the training reference's step population matches
+  the endpoint's completed-steps rule. **Check:** `gh run list --workflow monitor-model.yaml
+  --event schedule` (and `--workflow monitor-decay.yaml`) shows whether a scheduled run has ever
+  fired. The decay re-score is scheduled by its own workflow, dispatched
+  once as a dry run (see [Weekly decay re-score](#weekly-decay-re-score)); the synthetic demo
+  script is separate.
 - The scheduled check reads at most 200 runs of the last 24 hours; a read that hit that limit or the
   worker's deadline is marked truncated in the verdict.
 - A check wakes both workers every 6 hours (a cold start of several seconds each) and reads the
@@ -985,7 +1021,7 @@ value, then run the rest from that line on. Unset `CHECK_ID` before the next ser
 - Small rough edges: the worker's 401 message does not say that the monitor's bearer must equal its
   `AGENTWATCH_SERVICE_TOKEN`, and `summary.md` lists only 3 features.
 - Weekly decay re-scoring (the design's section 5) is not part of this workflow; it is the separate
-  [`monitor-decay.yaml`](#weekly-decay-re-score), scheduled and unexercised.
+  [`monitor-decay.yaml`](#weekly-decay-re-score), scheduled, dry-run once, no real verdict.
 
 ## Verified on 2026-12-06
 
