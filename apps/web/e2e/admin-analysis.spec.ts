@@ -269,7 +269,7 @@ test("Health has two sections, Enterprises and Our stack, that link to each othe
   await expect(page).toHaveURL(/\/admin\/health$/);
 });
 
-test("Our stack shows the measured checks and lists Google Cloud as not connected", async ({
+test("Our stack shows the measured checks and says Google Cloud is not connected off Cloud Run", async ({
   page,
 }) => {
   await signInAsAdmin(page);
@@ -290,9 +290,14 @@ test("Our stack shows the measured checks and lists Google Cloud as not connecte
   ).toBeVisible();
 
   const cloud = page.getByRole("region", { name: "Google Cloud" });
-  await expect(cloud).toContainText("Not connected yet");
+  // The e2e server is not on Cloud Run (no K_SERVICE), so no Cloud Monitoring read is attempted and
+  // nothing is shown as healthy or as zero.
+  await expect(cloud).toContainText("Not connected");
   await expect(cloud).toContainText("Cloud Run services");
   await expect(cloud).toContainText("Cloud SQL database");
+  await expect(cloud).toContainText(
+    "Not connected: not running on Google Cloud",
+  );
   // The existing server-load views still follow the checks.
   await expect(page.getByText(/This is volume, not strain/)).toBeVisible();
 });

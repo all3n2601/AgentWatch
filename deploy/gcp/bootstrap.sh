@@ -517,6 +517,9 @@ stage_accounts() {
   # The services' own identity: the database connector and the secrets they mount.
   ensure_binding project "${PROJECT_ID}" roles/cloudsql.client "${run_sa}"
   ensure_binding project "${PROJECT_ID}" roles/secretmanager.secretAccessor "${run_sa}"
+  # The web service reads Cloud Monitoring (the admin "Our stack" page, ADR 0031) as this account;
+  # roles/monitoring.viewer is read-only and holds monitoring.timeSeries.list.
+  ensure_binding project "${PROJECT_ID}" roles/monitoring.viewer "${run_sa}"
   # Model CI only writes model versions.
   ensure_binding repository "${MODEL_REPOSITORY}" roles/artifactregistry.writer "${ci_sa}"
   # The deploy account (docs/cloud-run-deployment.md, one-time setup step 1).

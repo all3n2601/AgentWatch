@@ -4522,9 +4522,23 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   without the worker's body is "Answering with an error" and the database "Unknown". Verified by
   `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` and `e2e/admin-analysis.spec.ts`;
   not yet checked against a deployed `run.app` worker.
-- [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
-  no figures. They need a read-only Cloud Monitoring service account, a server route, declared
-  thresholds and an ADR. The Go control plane is not probed.
+- [ ] Google Cloud metrics on Our stack (2026-12-08, branch `feature/stack-cloud-monitoring`, **implemented
+  locally, NOT verified live**): the "Google Cloud" panel now reads Cloud Monitoring
+  (`projects.timeSeries.list`, last 15 minutes, one 900 s alignment period) with the Cloud Run metadata
+  server's token, for `agentwatch-web`, `agentwatch-worker`, `agentwatch-worker-candidate` (requests, 5xx
+  count, latency / CPU / memory 95th percentile, peak active and idle instances) and Cloud SQL
+  `agentwatch-db` (mean CPU, memory, disk, peak connections). States are distinct: figures, no data in
+  the last 15 minutes (not zero), permission denied (HTTP 403, names `roles/monitoring.viewer`),
+  unavailable (timeout, error, malformed body), and not connected off Cloud Run. No threshold is applied.
+  Design: [ADR 0031](adr/0031-cloud-monitoring-over-rest-for-our-stack.md); operator steps in
+  [Cloud Run deployment](cloud-run-deployment.md#google-cloud-metrics-on-the-our-stack-page). Verified by
+  `tests/gcp-monitoring.test.ts`, `tests/cloud-stack-view.test.ts`, `tests/admin-stack-health.test.ts` (fake
+  `fetch`, no network), the updated `e2e/admin-analysis.spec.ts` (off-Cloud-Run state) and
+  `deploy/gcp/tests/test_bootstrap.py` (the new binding). **Not verified:** any call against real Cloud
+  Monitoring (the aggregation pairs and filter functions are from the API reference), the layout with
+  real figures, and the IAM grant, which the owner has not run (`gcloud projects add-iam-policy-binding
+  agentwatch-512815 ... --role=roles/monitoring.viewer` for `agentwatch-run`). Live verification needs
+  that grant and a web deploy. The Go control plane is not probed.
 - [x] Every admin page shares one density (2026-12-06), scaled down to the owner's reference: 24 px page
   titles and 14 px subtitles, 40 px controls, 32 px quick filters, underlined tabs, smaller summary
   figures and panel titles. It is opt-in (`compact` on `PageHeader`, `PanelHeader`, `FilterSelect` and
