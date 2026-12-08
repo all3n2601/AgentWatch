@@ -1923,8 +1923,9 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   services refuse anonymous requests (401, or a redirect to `/login`); the worker serves model
   `m-008af1ca3879` as not promoted; an admin signed in through the worker. Not verified: a
   signed-in browser session, a live run recorded into the deployment, or a scored prediction on
-  it. The Go control plane, agent runner and GPU serving are not containerized; the images are
-  built by hand, not CI.
+  it. The Go control plane, agent runner and GPU serving are not containerized. The images were
+  built by hand; the worker images are now built in CI by the model deploy (see the next item), and
+  the web image by the web deploy workflow, which has not run (see the web deploy item below).
 - [ ] Automate the model deploy from the registry to Cloud Run, in two lanes, with a check before
   traffic moves and a rollback.
   2026-12-07 (branch `feature/model-deploy-workflow`, not merged): `.github/workflows/deploy-model.yaml`
@@ -2235,6 +2236,32 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   the deploy driver's Python logic (move it into a tested `ci_report read-champion`); no bootstrap
   commands for a brand-new GCP project (the Cloud SQL instance, `agentwatch-images`,
   `agentwatch-run`, API enablement); the course video.
+- [ ] Automate the web app's deploy to Cloud Run with a check before traffic moves and a rollback.
+  2026-12-07 (branch `feature/deploy-web-workflow`, not merged, not run): the web service
+  `agentwatch-web` had only ever been deployed by hand (revision `agentwatch-web-00003-t5t`,
+  2026-12-06), so it lacks the admin console, logo and fixes merged since.
+  `.github/workflows/deploy-web.yaml` and the driver `deploy/web-deploy/` (`run.py`, `probe.py`)
+  build the image with `deploy/cloudbuild/web.yaml` (now also tagged `_GIT_SHA`, the 12-character
+  commit), deploy a new revision of the existing service with `--no-traffic` and a `w-<12 hex>`
+  tag, check the tagged URL (`GET /login` 200 containing `AgentWatch`; `GET /` 307 to `/login`,
+  because the live service sets no `AGENTWATCH_WEB_AUTH` and so runs the default `required`),
+  shift traffic by revision name, check the service URL and roll back by revision name on failure.
+  A push to `main` touching `apps/web`, `packages/ui`, `packages/sdk-typescript`, the lock and
+  workspace files, the web Dockerfile and build config, the driver or the workflow starts it;
+  `dry_run` and `force` are dispatch inputs ([runbook](cloud-run-deployment.md#automatic-web-deploys),
+  [ADR 0030](adr/0030-web-deploy-workflow.md)). Verified: `uv run pytest deploy/web-deploy/tests
+  deploy/model-deploy/tests deploy/model-monitor/tests` (all pass; the web driver's tests use a
+  stubbed `gcloud`, HTTP and clock, one loopback server for the real fetch, and no sleeps), a
+  mutation check (inverting the rollback condition, and five other changes, each fail a test),
+  `ruff` and `actionlint` clean, and the gcloud flags against `--help` of SDK 590.0.1; a read-only
+  `gcloud run services describe` and an unauthenticated GET of the existing revision on 2026-12-07
+  (env names only: `AGENTWATCH_API_URL`, `AGENTWATCH_WEB_PUBLIC_URL`; `/login` 200, `/` 307 to
+  the relative `/login`). **Not verified, so this stays open:** any GitHub run (dry run, deploy,
+  skip, force), the build report's image digest and the revision labels on this service, the check
+  against the new code, a rollback, the 45-minute job and 30-minute build limits for the roughly
+  1.9 GB image, and a signed-in browser session on the redeployed app. The check covers the
+  sign-in page and the auth redirect, not a signed-in page or the worker connection. Run the
+  workflow with `dry_run=true`, then once for real, and record the run ids here.
 - [ ] Add Helm deployment, resource requests/limits, readiness checks, and service configuration.
 - [ ] Implement GCP/GKE infrastructure, GPU quota/access, and artifact storage as needed.
   2026-12-07 (branch `feature/gcp-project-bootstrap`, not merged): `deploy/gcp/bootstrap.sh`
@@ -4488,6 +4515,13 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   also active on `/admin/load` (a path in `alsoActiveUnder` was ignored for non-exact items). Verified
   by `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` (850 of 850 unit tests) and new
   steps in `e2e/admin-analysis.spec.ts`; the scripted worker now answers `/healthz` and `/readyz`.
+- [x] Our stack probes only the worker's `/readyz` (2026-12-08): Cloud Run reserves `/healthz` and answers
+  404 from its front end, so the earlier `/healthz` probe would always have shown a deployed worker as
+  down. One request now feeds both rows (the API "Answering" on a 200 or the worker's own 503, with
+  "reports itself not ready"; the database "Reachable" or "Not reachable"); a platform 404 or a 503
+  without the worker's body is "Answering with an error" and the database "Unknown". Verified by
+  `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` and `e2e/admin-analysis.spec.ts`;
+  not yet checked against a deployed `run.app` worker.
 - [ ] Not built: Google Cloud metrics (Cloud Run and Cloud SQL) are listed as "Not connected yet" with
   no figures. They need a read-only Cloud Monitoring service account, a server route, declared
   thresholds and an ADR. The Go control plane is not probed.

@@ -278,7 +278,7 @@ test("Our stack shows the measured checks and lists Google Cloud as not connecte
   const checks = page.getByRole("region", { name: "Service checks" });
   const api = checks.getByRole("listitem").filter({ hasText: "Ingestion API" });
   await expect(api).toContainText("Answering");
-  await expect(api).toContainText(/\/healthz answered in \d+ ms/);
+  await expect(api).toContainText(/\/readyz answered in \d+ ms/);
   await expect(
     checks.getByRole("listitem").filter({ hasText: "Database" }),
   ).toContainText("Reachable");
@@ -310,6 +310,12 @@ test("when the worker's database is unreachable Our stack says so and the page s
     .filter({ hasText: "Database" });
   await expect(database).toContainText("Not reachable");
   await expect(database).toContainText("/readyz answered 503");
+  await expect(
+    page
+      .getByRole("region", { name: "Service checks" })
+      .getByRole("listitem")
+      .filter({ hasText: /^Ingestion API/ }),
+  ).toContainText("reports itself not ready");
   await expect(
     page.getByText(
       "The ingestion API is answering but cannot reach its database.",
