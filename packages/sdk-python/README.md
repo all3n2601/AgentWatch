@@ -28,9 +28,15 @@ export AGENTWATCH_API_KEY=aw_live_...        # never commit this
 ```python
 from agentwatch_sdk import LiveClient
 
-client = LiveClient("https://agentwatch.example.com")  # reads AGENTWATCH_API_KEY
-client = LiveClient("https://agentwatch.example.com", api_key=key)  # the argument wins
+client = LiveClient()  # reads AGENTWATCH_API_URL and AGENTWATCH_API_KEY
+client = LiveClient("https://agentwatch.example.com", api_key=key)  # the arguments win
 ```
+
+- The worker address is the `base_url` argument, else `AGENTWATCH_API_URL`. There is no default:
+  with neither (a blank variable counts as unset) `LiveClient()` raises `ValueError`. It must be
+  an `http` or `https` address, optionally with a path, and without a username, password, query
+  or fragment; a bad value raises `ValueError` without repeating the text. Existing
+  `LiveClient("https://...")` calls are unchanged.
 
 - With neither the argument nor a non-empty `AGENTWATCH_API_KEY`, no `Authorization` header is
   sent. A worker in the default `required` mode then answers `401`.

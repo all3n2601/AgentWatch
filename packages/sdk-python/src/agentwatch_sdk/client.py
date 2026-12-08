@@ -40,6 +40,7 @@ from agentwatch_sdk.policy import (
 MAX_RESPONSE_BYTES = 8_388_608
 RUN_STATES = frozenset(get_args(State))
 API_KEY_VARIABLE = "AGENTWATCH_API_KEY"
+API_URL_VARIABLE = "AGENTWATCH_API_URL"
 # Visible ASCII only: a space, control character or non-ASCII byte in a header value is either
 # rejected by the HTTP stack or lets a pasted newline smuggle in a second header.
 MAX_API_KEY_CHARACTERS = 512
@@ -136,25 +137,78 @@ def resolve_api_key(api_key: str | None = None) -> str | None:
     return None
 
 
+def _checked_base_url(base_url: object, source: str) -> str:
+    """The URL as given, or ValueError naming `source`; the value is never echoed.
+
+    It may carry a secret (userinfo, a token in the query), so the message describes the rule
+    that failed without quoting any part of the text, and the parser's own error is dropped.
+    """
+    problem = ValueError(
+        f"{source} must be an http(s) URL such as https://host[:port][/path], with no username, "
+        "password, query or fragment"
+    )
+    if (
+        type(base_url) is not str
+        or not base_url.isprintable()
+        or any(character.isspace() for character in base_url)
+        or "?" in base_url
+        or "#" in base_url
+    ):
+        raise problem
+    try:
+        parts = urlsplit(base_url)
+        port = parts.port
+    except ValueError:
+        raise problem from None
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.netloc
+        or port == 0
+    ):
+        raise problem
+    return base_url
+
+
+def resolve_base_url(base_url: str | None = None) -> str:
+    """`base_url`, else a non-blank `AGENTWATCH_API_URL`, else ValueError; no trailing slash.
+
+    A blank variable counts as unset and surrounding whitespace (a newline copied from a file)
+    is trimmed. There is no default address: the SDK talks to a self-hosted worker.
+    """
+    if base_url is not None:
+        return _checked_base_url(base_url, "base_url").rstrip("/")
+    from_environment = os.environ.get(API_URL_VARIABLE, "").strip()
+    if from_environment:
+        return _checked_base_url(from_environment, API_URL_VARIABLE).rstrip("/")
+    raise ValueError(f"no worker URL: pass base_url or set {API_URL_VARIABLE}")
+
+
 class LiveClient:
     """timeout_seconds bounds socket inactivity, not total request elapsed time.
 
     A peer continuously delivering small chunks can take longer. Response bytes are bounded;
     orchestration that needs a total deadline must enforce one outside this synchronous client.
 
+    The worker address is `base_url`, else `AGENTWATCH_API_URL` (a blank variable counts as unset);
+    with neither, construction raises ValueError. Either must be an http(s) URL without userinfo,
+    query or fragment.
+
     The API key is `api_key`, else `AGENTWATCH_API_KEY` (an empty variable counts as unset), read
     once at construction; with neither, no Authorization header is sent. It is sent as a bearer
     token only to `base_url`, never forwarded across a redirect, and kept out of `repr`.
     """
 
-    def __init__(self, base_url: str, timeout_seconds: float = 10, api_key: str | None = None):
+    def __init__(
+        self, base_url: str | None = None, timeout_seconds: float = 10, api_key: str | None = None
+    ):
         if (
             isinstance(timeout_seconds, bool)
             or not math.isfinite(timeout_seconds)
             or timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be finite and positive")
-        self.base_url = base_url.rstrip("/")
+        self.base_url = resolve_base_url(base_url)
         self.timeout_seconds = timeout_seconds
         self._api_key = resolve_api_key(api_key)
 

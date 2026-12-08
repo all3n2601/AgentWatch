@@ -4656,3 +4656,9 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
 - [ ] Not measured: the page against a real worker with many enterprises (e2e uses the scripted
   fixture); the chart is weekly because the analysis is weekly, so there is no daily view.
 - [ ] Still open: CI and review of the Overview work, now on main as #144.
+- [x] 2026-12-07: `LiveClient()` reads the worker address from `AGENTWATCH_API_URL` when `base_url` is not passed
+  (the argument wins; no default; blank counts as unset) and refuses a URL that is not http(s) or that carries a
+  username, password, query or fragment, without echoing it; tests in `services/worker/tests/test_sdk_client.py`
+  (no network), and the submission guide's `verify_inference.py` re-run against a throwaway local worker. The
+  TypeScript SDK has only types, no client, so it is unchanged. Not verified: PostgreSQL-backed SDK tests in that file
+  (skipped without `AGENTWATCH_TEST_DATABASE_URL`).
