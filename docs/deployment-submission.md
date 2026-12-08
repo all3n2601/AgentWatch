@@ -590,11 +590,10 @@ def record_run(client: GuideClient) -> UUID:
 
 
 def main() -> int:
-    base_url = os.environ.get("AGENTWATCH_API_URL")
-    if not base_url:
+    if not os.environ.get("AGENTWATCH_API_URL", "").strip():
         print("Set AGENTWATCH_API_URL to the worker address.", file=sys.stderr)
         return 2
-    client = GuideClient(base_url, timeout_seconds=60)  # reads AGENTWATCH_API_KEY if set
+    client = GuideClient(timeout_seconds=60)  # reads AGENTWATCH_API_URL, and AGENTWATCH_API_KEY if set
     identity = client.whoami()
     status = client.model_status()
     print(f"caller: {identity.kind}; model state: {status.state}; features: {status.feature_version}")
@@ -683,6 +682,12 @@ Run locally by me (2026-12-07, macOS, no cloud call made by the commands below):
   state: ready_promoted; features: step-features-v5`, three rows with `model=predicted` (classes `none` and `retrieval`, confidences
   about 0.70 to 0.96, 42 to 46 of the model's inputs missing for these timing-only synthetic steps)
   and `OK: the served model scored every step`.
+- After the script was simplified to `GuideClient(timeout_seconds=60)`, which reads
+  `AGENTWATCH_API_URL` itself, I extracted it again the same way and ran it once against a new
+  throwaway database and local worker (same champion pair, port 8093, open mode, no key): the same
+  `caller`, three `model=predicted` rows and `OK` lines; with the variable unset it printed
+  `Set AGENTWATCH_API_URL to the worker address.` and exited 2. The runs with a key and with a
+  wrong token were not repeated after that edit; the unit tests cover key handling.
 - The `curl -K -` and the `python3 -c` token patterns against that local worker: both returned the
   model status. A wrong bearer returned 401, which shows the header reaches the server and is
   checked even in open mode.
