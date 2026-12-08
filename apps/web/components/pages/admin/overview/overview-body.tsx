@@ -8,8 +8,8 @@ import { SectionUnavailable } from "./section-unavailable";
 import { ShareOfRuns, WeeklyRunsChart } from "./weekly-runs";
 
 /**
- * The overview's cards in the mockup's order: one summary panel, attention beside activity, then
- * the chart beside the shares. Each card decides for itself between its content and its
+ * The overview's cards in the mockup's order: one summary panel, attention beside activity (each
+ * as tall as its own content), then the chart beside the shares. Each card decides for itself between its content and its
  * unavailable state, so one failed read never hides the others.
  */
 export function OverviewBody({
@@ -42,7 +42,7 @@ export function OverviewBody({
       ) : (
         healthDown?.("The platform summary")
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         <NeedsAttention items={view?.attention ?? null}>
           {healthDown?.("The enterprises needing attention")}
         </NeedsAttention>

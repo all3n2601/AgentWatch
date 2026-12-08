@@ -57,3 +57,40 @@ test("the feed keeps the order and the detail it was given", () => {
   );
   assert.equal(items[0].detail, "members refused, runs kept");
 });
+
+test("a profile write reads as a sentence, with its sections as words", () => {
+  const [created, updated] = activityView(
+    [
+      event({
+        action: "enterprise.profile_created",
+        detail: 'sections: ["company","infrastructure","limits"]',
+      }),
+      event({
+        action: "enterprise.profile_updated",
+        detail: 'sections: ["people"]',
+      }),
+    ],
+    NOW,
+  );
+  assert.equal(created.sentence, "Created an enterprise profile");
+  assert.equal(created.detail, "Sections: company, infrastructure, limits");
+  assert.equal(updated.sentence, "Updated an enterprise profile");
+  assert.equal(updated.detail, "Sections: people");
+});
+
+test("a profile detail in an unexpected shape, and other actions' detail, are kept as written", () => {
+  const [odd, empty, other] = activityView(
+    [
+      event({
+        action: "enterprise.profile_created",
+        detail: "sections: [not json]",
+      }),
+      event({ action: "enterprise.profile_created", detail: "sections: []" }),
+      event({ action: "key.created", detail: 'sections: ["company"]' }),
+    ],
+    NOW,
+  );
+  assert.equal(odd.detail, "sections: [not json]");
+  assert.equal(empty.detail, "sections: []");
+  assert.equal(other.detail, 'sections: ["company"]');
+});

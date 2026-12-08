@@ -9,6 +9,8 @@ import {
   SummaryPanel,
 } from "../list/summary-parts";
 import { HEALTH_TONES, type HealthTone } from "@/lib/admin-analysis-schema";
+import { TONE_DOT } from "@/components/ui/status-badge";
+import { HEALTH_TONE } from "@/lib/customer-health-view";
 
 /** Short words for each tone in a sentence; the full labels live in the Customer health view. */
 const TONE_WORDS: Record<HealthTone, string> = {
@@ -48,7 +50,7 @@ function ChangeChip({
   );
 }
 
-/** One glass panel, four cells: runs, enterprises, people and what needs attention. */
+/** One glass panel, three cells: runs, enterprises and people. What needs attention is listed below it. */
 export function OverviewSummaryFigures({
   summary,
 }: {
@@ -58,9 +60,20 @@ export function OverviewSummaryFigures({
     summary.enterpriseCount === 0
       ? null
       : summary.recordingThisWeek / summary.enterpriseCount;
-  const toReview = summary.tones.help + summary.tones.watch;
+  // Only the states that have an enterprise in them: a row of zeros is noise, and the total
+  // above already says how many enterprises there are.
+  const toneChips = [
+    ...HEALTH_TONES.filter((tone) => summary.tones[tone] > 0).map((tone) => ({
+      label: TONE_WORDS[tone],
+      value: summary.tones[tone],
+      swatch: TONE_DOT[HEALTH_TONE[tone]],
+    })),
+    ...(summary.suspended > 0
+      ? [{ label: "Suspended", value: summary.suspended, swatch: "bg-line" }]
+      : []),
+  ];
   return (
-    <SummaryPanel label="Platform summary" columns={4} density="compact">
+    <SummaryPanel label="Platform summary" columns={3} density="compact">
       <SummaryCell title="Runs recorded" aside="this week">
         <div className="flex items-center gap-3">
           <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">
@@ -99,12 +112,7 @@ export function OverviewSummaryFigures({
             style={{ width: `${(recordingShare ?? 0) * 100}%` }}
           />
         </div>
-        <p className="text-[13px] text-ink-muted">
-          {HEALTH_TONES.map(
-            (tone) => `${TONE_WORDS[tone]} ${formatCount(summary.tones[tone])}`,
-          ).join(" · ")}
-          {` · Suspended ${formatCount(summary.suspended)}`}
-        </p>
+        <Legend items={toneChips} />
       </SummaryCell>
       <SummaryCell
         title="People"
@@ -130,19 +138,6 @@ export function OverviewSummaryFigures({
             },
           ]}
         />
-      </SummaryCell>
-      <SummaryCell title="Needs attention" aside="open items">
-        <div className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">
-            {formatCount(toReview)}
-          </span>
-          <span className="text-[13px] text-ink-muted">
-            {toReview === 1 ? "enterprise to review" : "enterprises to review"}
-          </span>
-        </div>
-        <p className="text-[13px] text-ink-muted">
-          Listed below, with a link to each one.
-        </p>
       </SummaryCell>
     </SummaryPanel>
   );

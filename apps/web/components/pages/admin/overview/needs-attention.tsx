@@ -31,12 +31,19 @@ export function NeedsAttention({
         title="Needs attention"
         titleId="overview-attention-heading"
         actions={
-          <Link
-            href={ADMIN_PATHS.health}
-            className="text-sm font-medium text-ink underline underline-offset-2"
-          >
-            See all customer health
-          </Link>
+          <span className="flex items-baseline gap-3">
+            {items && items.length > 0 && (
+              <span className="text-sm text-ink-muted tabular-nums">
+                {items.length} open
+              </span>
+            )}
+            <Link
+              href={ADMIN_PATHS.health}
+              className="text-sm font-medium text-ink underline underline-offset-2"
+            >
+              See all customer health
+            </Link>
+          </span>
         }
       />
       {children ??

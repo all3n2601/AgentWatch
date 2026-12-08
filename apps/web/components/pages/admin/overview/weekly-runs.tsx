@@ -154,6 +154,14 @@ export function ShareOfRuns({
 }) {
   const empty =
     weekly && (weekly.series.length === 0 || weekly.totalRuns === 0);
+  // A share of exactly 0 is listed in one sentence instead of a bar; a share that could not be
+  // worked out (null) is not zero, so it keeps its row. The index keeps each colour as drawn.
+  const rows = (weekly?.series ?? []).map((series, index) => ({
+    series,
+    index,
+  }));
+  const quiet = rows.filter(({ series }) => series.share === 0);
+  const shown = rows.filter(({ series }) => series.share !== 0);
   return (
     <GlassPanel
       as="section"
@@ -172,7 +180,7 @@ export function ShareOfRuns({
           ) : (
             <>
               <ul className="space-y-3">
-                {weekly.series.map((series, index) => (
+                {shown.map(({ series, index }) => (
                   <li key={series.id}>
                     <div className="flex items-baseline justify-between gap-2 text-sm text-ink">
                       <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -197,6 +205,12 @@ export function ShareOfRuns({
                   </li>
                 ))}
               </ul>
+              {quiet.length > 0 && (
+                <p className="mt-3 text-[13px] text-ink-muted">
+                  {listNames(quiet.map(({ series }) => series.name))} recorded
+                  no runs in these weeks.
+                </p>
+              )}
               <p className="mt-3 text-[13px] text-ink-muted">
                 Share of the runs recorded in these weeks. It says where runs
                 came from, not how they ended.
@@ -205,4 +219,10 @@ export function ShareOfRuns({
           )))}
     </GlassPanel>
   );
+}
+
+/** "A", "A and B", "A, B and C". */
+function listNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
