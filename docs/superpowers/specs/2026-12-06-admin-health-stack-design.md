@@ -26,8 +26,13 @@ All measured by the web server when the page loads, bounded to 3 seconds each, i
 
 | Check | Source | Meaning |
 | --- | --- | --- |
-| Ingestion API | `GET /healthz` of the worker | The process answers. Elapsed time is measured on a monotonic clock from the web server, so it includes the network between them. |
-| Database | `GET /readyz` of the worker | The worker can reach PostgreSQL. A 503 is "Not reachable"; if the API did not answer, the database is "Unknown", never "Reachable". |
+| Ingestion API | `GET /readyz` of the worker | The process answers: a 200, or the worker's own 503 `{"detail": "Database unavailable"}` (shown as "Answering", with "reports itself not ready"). Any other status, such as a platform 404, or another body is "Answering with an error"; no answer is "Not answering". Elapsed time is measured on a monotonic clock from the web server, so it includes the network between them. |
+| Database | `GET /readyz` of the worker (the same request) | The worker can reach PostgreSQL. The worker's 503 is "Not reachable"; if the API did not answer or answered something else, the database is "Unknown", never "Reachable". |
+
+One request serves both rows. It first used `/healthz` for the API row, but Cloud Run reserves that
+path and answers 404 from its front end for every service (found 2026-12-08), so the page would
+always have shown a deployed worker as down. `/readyz` reaches the worker on Cloud Run. A 503 counts
+as the database being down only with the worker's own body, since Cloud Run also answers 503 itself.
 | Last report received | `totals.last_minute` of the server-load read | Shown, not judged: no limit has been declared for how long a quiet spell may last. |
 
 A failed server-load read says "not known" and is never shown as "no report". The checks still
@@ -51,5 +56,5 @@ Also not built: probing the Go control plane (`/healthz`), which the web app has
 
 `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts`, and in `e2e/admin-analysis.spec.ts`
 the section links, the measured checks, the not-connected list and the database-unreachable state
-(the scripted worker answers `/healthz` and `/readyz`, and `POST /__control/database-down` makes
+(the scripted worker answers `/readyz`, and `POST /__control/database-down` makes
 `/readyz` answer 503).
