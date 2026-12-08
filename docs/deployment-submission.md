@@ -74,13 +74,23 @@ Read these before the table. None is hidden below.
   (signed in as the monitor service account, read the serving model, downloaded the champion,
   pulled the public DVC data, ran the re-score and uploaded `decay-verdict-dry-run`). The verdict
   was `no_new_evidence` (no newer labelled evidence exists) and the retrain job was skipped. The
-  schedule itself had not fired yet; an `ok` or `breach` decay verdict has never been produced and
-  no decay metric has been published. Live traffic has no labels, so no F1 is reported on it.
-- **(d) Alert policies notify no one.** Four Cloud Monitoring alert policies exist (5xx rate and
-  p95 latency, each for `agentwatch-worker` and `agentwatch-worker-candidate`). Their thresholds are
-  unmeasured placeholders, no notification channel is attached, and the optional uptime checks were
-  not created. Slack is the only notification path that has run.
-- **(e) There is no Cloud Monitoring dashboard.** Metrics exist; nothing displays them.
+  schedule itself is not yet observed to have fired; an `ok` or `breach` decay verdict has never
+  been produced and no decay metric has been published. Live traffic has no labels, so no F1 is
+  reported on it.
+- **(d) Alert policies have an email channel, but delivery is unverified.** Five Cloud Monitoring
+  alert policies exist: 5xx rate and p95 latency for each of `agentwatch-worker` and
+  `agentwatch-worker-candidate` (thresholds are unmeasured placeholders), and "agentwatch production
+  drift: features breaching" (`breached_features` above 0 on the production lane). An email channel
+  "AgentWatch alerts" was created on 2026-12-08 through the Cloud Monitoring REST API and attached to
+  all five (confirmed with `gcloud monitoring policies list`: each has one enabled channel). **No
+  alert has ever fired, so no notification has been delivered**; the optional uptime checks were
+  not created. Slack is the only notification path that has run. The configuration is in
+  [`deploy/monitoring/`](../deploy/monitoring/README.md).
+- **(e) The Cloud Monitoring dashboard exists, but its drift charts hold only demo data.** The
+  dashboard "AgentWatch model monitoring" (six charts: drift `psi_max`, `breached_features` and
+  `rows` by lane; request counts of both workers; production request latency) was created on
+  2026-12-08. Its drift charts show only the synthetic-demo and manual monitor runs so far; the
+  candidate-lane `breach` in them is demo data.
 - **(f) Drift detection was exercised end to end only on the candidate service with a labelled
   synthetic feed**, not on real traffic: baseline `ok` (run
   [47941131784](https://github.com/all3n2601/AgentWatch/actions/runs/47941131784)), then `breach`
@@ -121,23 +131,23 @@ Status words: `done and verified live (date, run id)`, `done, not verified live`
 | **3.2b** Script deploys or updates the model on the service | `deploy-model.yaml` runs `run.py`: Cloud Build image, tagged no-traffic Cloud Run revision, check the revision, move traffic, check again, return traffic on failure | `.github/workflows/deploy-model.yaml`, `deploy/model-deploy/run.py`, [Automatic deploys](cloud-run-deployment.md#automatic-deploys) | done and verified live (2026-12-07, runs 47784179033 candidate, 47909004663 production, rebuilds 47926478669 and 47927476889). Not observed: a failed check after a traffic move and the return to the previous revision |
 | **3.2c** Script monitors and logs the deployment status | Job summary, `model-deploy-<lane>-<run id>` artifact (`result.json`, `summary.md`, `slack.json`), revision labels, Slack message, Cloud Logging | [Read a result](cloud-run-deployment.md#read-a-result) | done and verified live (2026-12-07, run 47941078179 wrote the artifacts and its Slack step succeeded) |
 | **3.3** Repository connection that redeploys on new model versions | Push to `main` touching model code starts `model.yaml`; its successful completion starts `deploy-model.yaml` through `workflow_run` | `.github/workflows/model.yaml`, `.github/workflows/deploy-model.yaml`, [What triggers it](cloud-run-deployment.md#what-triggers-it) | partly. Automatic deploy after the Model pipeline observed twice for pushes: pipeline run 47940367418 started Deploy model run 47941078179, and pipeline run 47948240221 (merge of #160) started 47949210766, both through `workflow_run`; each skipped both lanes (production: newest `m-a44672268ac2` already serving; candidate: pinned to `m-008af1ca3879`). Earlier `workflow_run` deploy runs for pull-request and non-`main` pipeline runs were skipped by design (47930950898, 47935111731). A new version deployed automatically through this chain has not happened. Redeploy after a retrain the monitor dispatched: found not firing (run 47941812469), fixed by #163, unverified live |
-| **3.4** Detailed replication steps: setup, running scripts, verifying with inference | Sections [3](#3-replicate-from-a-fresh-machine) and [4](#4-verify-the-deployment-with-inference) of this document | this file | partly. Written from the runbooks. The inference script ran against a local worker only; nobody has followed it on a clean machine, and I did not run the cloud form |
-| **5.1** Monitor decay and data shift over time | Input drift: scheduled `monitor-model.yaml`, PSI per input, Cloud Monitoring metrics. Decay: `decay_rescore.py` on newer labelled evidence | `.github/workflows/monitor-model.yaml`, `deploy/model-monitor/`, `pipelines/model/src/agentwatch_model/decay_rescore.py`, [Monitoring](cloud-run-deployment.md#monitoring), [ADR 0029](adr/0029-model-drift-monitoring.md) | partly. Drift: done and verified live on a synthetic feed (2026-12-07, runs 47941131784 and 47941597268). Decay: scheduled (Mondays 05:23 UTC, #162) and dispatched once as a dry run (run 47953630198, `no_new_evidence`); the schedule has not fired and no real `ok` or `breach` verdict exists (gap c) |
+| **3.4** Detailed replication steps: setup, running scripts, verifying with inference | Sections [3](#3-replicate-from-a-fresh-machine) and [4](#4-verify-the-deployment-with-inference) of this document | this file | partly. Written from the runbooks. The inference script (`verify_inference.py`, extracted from section 4) ran against the **deployed candidate service** on 2026-12-08: verified live (see [4.3](#43-what-i-ran-while-writing-this-guide-and-what-i-did-not)); the production form was not run. Nobody has followed the guide on a clean machine |
+| **5.1** Monitor decay and data shift over time | Input drift: scheduled `monitor-model.yaml`, PSI per input, Cloud Monitoring metrics. Decay: `decay_rescore.py` on newer labelled evidence | `.github/workflows/monitor-model.yaml`, `deploy/model-monitor/`, `pipelines/model/src/agentwatch_model/decay_rescore.py`, [Monitoring](cloud-run-deployment.md#monitoring), [ADR 0029](adr/0029-model-drift-monitoring.md) | partly. Drift: done and verified live on a synthetic feed (2026-12-07, runs 47941131784 and 47941597268). Decay: scheduled (Mondays 05:23 UTC, #162) and dispatched once as a dry run (run 47953630198, `no_new_evidence`); neither schedule (the 6-hourly drift check, the weekly decay check) is yet observed to have fired, and no real `ok` or `breach` decay verdict exists (gap c, [verification checks](#verification-checks-still-to-run)) |
 | **5.2** Detect data shift against the training distribution | Live feature rows binned by the worker (`POST /v1/live/drift`), compared with the model's training reference (`attribution-reference` package) by population stability index | `deploy/model-monitor/decide.py`, `pipelines/model/src/agentwatch_model/reference_stats.py`, `services/worker/src/agentwatch_worker/drift.py` | done and verified live on a synthetic feed (2026-12-07, runs 47941131784 `ok`, 47941597268 `breach`); not on real traffic (gaps f, g) |
 | **5.3** Thresholds that trigger retraining | `drift-v1.toml` (PSI warn 0.10, breach 0.25, 3 breaching inputs, at least 500 steps from 10 runs); a production `breach` dispatches the Model pipeline. A decay `breach` (`decay-v1.toml`, 0.05 macro F1 drop) takes the same path through its own job in `monitor-decay.yaml` | `deploy/model-monitor/drift-v1.toml`, `deploy/model-monitor/retrain.py`, [Retraining](cloud-run-deployment.md#retraining) | partly. Drift trigger verified live from the candidate lane with `retrain_on_candidate` (2026-12-07, run 47941597268: retrain decision `trigger=true`, `model.yaml` dispatched, Model pipeline run 47941812469 completed success). The production-lane trigger has not fired (no traffic). The decay threshold is wired but has never judged a real verdict, so its trigger has not fired |
 | **5.4** Automated retraining pipeline: pull data, train, validate, deploy if better, else keep | `model.yaml`: pull the pinned dataset, rebuild the split (hash-checked), train, calibrate, bias-check, reference stats, register; `deploy-model.yaml` deploys what was pushed | `.github/workflows/model.yaml`, `pipelines/model/run_pipeline.sh`, [Model CI](model-ci.md) | partly. Pipeline ran live (2026-12-07, runs 47941812469 and, on a push, 47948240221, both success). The champion rule (#160) read the real champion in run 47948240221 and promoted nothing because the CI model is not eligible; its promotion branch has not run (gap b). Not met: new data (gap a), a redeploy after the retrain verified live (gap j). Eligibility gates and the champion rule decide what is pushed to the champion package |
-| **5.5** Notifications when retraining triggers or a model deploys | Slack incoming webhook: drift verdict changes, retrain dispatched, deploy outcomes, pipeline verdict, failures | `deploy/model-monitor/alert.py`, `deploy/model-monitor/retrain.py`, `deploy/model-deploy/run.py`, [Slack alerts](model-ci.md#slack-alerts) | done and verified live for Slack (2026-12-07: "Alert Slack with the drift verdict" and "Tell Slack that retraining was dispatched" succeeded in run 47941597268; the deploy Slack step succeeded in run 47941078179). Email and notifications from the Cloud Monitoring alert policies: not done, the policies exist but no channel is attached (gap d) |
+| **5.5** Notifications when retraining triggers or a model deploys | Slack incoming webhook: drift verdict changes, retrain dispatched, deploy outcomes, pipeline verdict, failures | `deploy/model-monitor/alert.py`, `deploy/model-monitor/retrain.py`, `deploy/model-deploy/run.py`, [Slack alerts](model-ci.md#slack-alerts) | done and verified live for Slack (2026-12-07: "Alert Slack with the drift verdict" and "Tell Slack that retraining was dispatched" succeeded in run 47941597268; the deploy Slack step succeeded in run 47941078179). Email from the Cloud Monitoring alert policies: five policies exist with an email channel attached (2026-12-08), but none has ever fired, so delivery is unverified (gap d) |
 | **6.1** Deployment scripts | `deploy/model-deploy/{run,decide,smoke}.py`, `deploy/cloudbuild/{worker.yaml,web.yaml,verify_model.py}`, the workflow | listed in [section 6](#6-environment-configuration-files) | done and verified live (2026-12-07, runs 47784179033, 47909004663) |
 | **6.2** Connection between repository and deployment environment | Workflows with workload identity federation (no key file), restricted to this repository on `main` | `.github/workflows/{model,deploy-model,monitor-model}.yaml`, [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (as 3.3) |
 | **6.3** Monitoring and retraining scripts | `deploy/model-monitor/{run,decide,alert,registry,retrain,publish_metrics,decay}.py`, `redeploy-after-retrain.sh`, `drift-v1.toml`, `deploy/diagnostics/demo_drift.py` | [section 5](#5-monitoring-and-retraining-operations) | done and verified live on a synthetic feed (2026-12-07, runs 47941131784, 47941597268). `decay.py` ran in the decay dry run 47953630198; `redeploy-after-retrain.sh` (#163) has run only against a fake `gh` |
-| **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is not scripted (gap h) |
-| **6.5** Logs and monitoring after deployment | Cloud Run request logs in Cloud Logging, job summaries and artifacts, revision labels, three custom metrics (`psi_max`, `breached_features`, `rows`), Slack | [Read a result](cloud-run-deployment.md#read-a-result), [Verdicts](cloud-run-deployment.md#verdicts) | partly. `rows` was read back from the Monitoring API (2026-12-07, run 47928714475); the metric-publish step succeeded in the later runs. No dashboard (gap e); four alert policies exist but notify nobody (gap d) |
+| **6.4** Environment configuration files | Dockerfiles, Cloud Build configs, Compose file, `.env.example`, workflows. No Kubernetes or Terraform | [section 6](#6-environment-configuration-files) | partly. The alert policies and the dashboard are committed as JSON in [`deploy/monitoring/`](../deploy/monitoring/README.md) (created from those files on 2026-12-08). Cloud Run is configured by `gcloud` commands in the runbooks, not by a declarative file, and the project bootstrap is not scripted (gap h) |
+| **6.5** Logs and monitoring after deployment | Cloud Run request logs in Cloud Logging, job summaries and artifacts, revision labels, three custom metrics (`psi_max`, `breached_features`, `rows`), Slack | [Read a result](cloud-run-deployment.md#read-a-result), [Verdicts](cloud-run-deployment.md#verdicts) | partly. `rows` was read back from the Monitoring API (2026-12-07, run 47928714475); the metric-publish step succeeded in the later runs. The dashboard "AgentWatch model monitoring" exists (2026-12-08) but its drift charts show only demo and manual runs (gap e); five alert policies exist with an email channel attached, none has fired, delivery unverified (gap d) |
 | **7** Video from a fresh machine, 5 to 10 minutes | [Appendix A](#appendix-video-outline) is the shot list | this file | not done |
 | **8.1** Correctness and completeness, automated without manual intervention | Deploys, drift checks and the retrain dispatch run from workflows. The one-time IAM and secret setup is owner-run by hand | [one-time setup](cloud-run-deployment.md#one-time-setup-the-owner-runs-these-run-against-the-real-project-on-2026-12-07) | partly (gaps a, b, h) |
-| **8.2** Documentation and replication steps | This file and the runbooks | this file | partly (as 3.4) |
+| **8.2** Documentation and replication steps | This file, the runbooks and [`deploy/monitoring/README.md`](../deploy/monitoring/README.md) | this file | partly (as 3.4) |
 | **8.3** Edge optimisation | Not applicable: cloud deployment | n/a | not applicable |
 | **8.4** Automated CI/CD on new model versions | See 3.3 | see 3.3 | partly |
-| **8.5** Logging and monitoring | See 6.5 | see 6.5 | partly |
+| **8.5** Logging and monitoring | See 6.5: logs, job summaries, custom metrics, a dashboard, five alert policies with an email channel | see 6.5 | partly (dashboard drift charts hold demo data only; alert delivery unverified) |
 | **8.6** Monitoring for decay or shift, automatic retrain and redeploy | See 5.1 to 5.4. After the dispatched retrain (run 47941812469) no Deploy model run started, found live; #163 now has the retrain job dispatch the deploy itself, unverified until the next real retrain (see [section 5](#how-retraining-and-the-deploy-chain-work)) | see 5.x | partly |
 | **8.7** Video demonstration | See 7 | see 7 | not done |
 
@@ -620,8 +630,8 @@ whose last line reads `AgentWatchAuthError: HTTP Error 401` (each service has it
 403 means the credential is not a platform principal.
 
 **The same call against the production worker** is the same two exports with
-`agentwatch-worker`'s URL and `agentwatch-worker-service-token`; it expects `ready_promoted`. I did
-not run it, and I advise against it for the reason above.
+`agentwatch-worker`'s URL and `agentwatch-worker-service-token`; it expects `ready_promoted`. It
+was not run, and I advise against it for the reason above.
 
 ### 4.3 What I ran while writing this guide, and what I did not
 
@@ -651,13 +661,21 @@ Run locally by me (2026-12-07, macOS, no cloud call made by the commands below):
   verdict artifacts of runs 47941131784, 47941597268 and 47941078179.
 - The local database was dropped and the worker stopped afterwards.
 
-**Not run by me:** every command against Cloud Run, Secret Manager, Artifact Registry or Cloud
-Monitoring (the secret fetch, `gcloud run services describe`, the deployed-service form of the
-script); any `gh workflow run`; step 1 and step 2 on a clean machine; the path B setup; the decay
-re-score; the synthetic demo phases. The deployed-service form is the same script with the Cloud
-Run URL and a bearer token. **A scored prediction read back from a deployed service is not in any
-recorded run** (the runbook lists it as unverified); the deploy check proves identity and state, not
-prediction quality.
+**Run live against the deployed candidate service (2026-12-08, after this guide was first
+written).** The script of 4.2, extracted from this document, ran against `agentwatch-worker-candidate`
+with the platform service token read from Secret Manager into `AGENTWATCH_API_KEY` (never printed).
+Output: `caller: platform_service; model state: ready_not_promoted; features: step-features-v2`; a
+recorded run (task `submission-guide-synthetic`); three steps, each `model=predicted class=retrieval`
+with confidence about 0.91 to 0.93 and `missing_inputs=8`; final line `OK: the served model scored
+every step`. So a scored prediction was read back from a deployed service, on the candidate. The
+**production** service was deliberately not exercised this way: it would add a test run to the
+production demo database. The run stays in the candidate database (there is no delete). The predicted
+class of made-up readings says nothing about any real system, and a prediction on synthetic steps is
+not evidence of prediction quality.
+
+**Not run by me in the first draft, and still not run:** step 1 and step 2 on a clean machine; the
+path B setup; the production form of the script. I did not post the synthetic demo phases myself
+(section 5 names the runs that did).
 
 ### 4.4 Local rehearsal of the same script (optional, free)
 
@@ -702,8 +720,9 @@ worse, and an uncontrolled comparison does not say why.
 
 ### How the 6-hourly monitor works
 
-`monitor-model.yaml` runs at minute 17 of every sixth hour (UTC; GitHub may delay it) for both
-lanes, and by hand. Per lane: read the model version from the label `model-version` of the Cloud
+`monitor-model.yaml` is scheduled at minute 17 of every sixth hour (UTC; GitHub may delay it) for
+both lanes, and runs by hand. **The schedule is not yet observed to have fired** (see
+[verification checks](#verification-checks-still-to-run)); every run so far was dispatched by hand. Per lane: read the model version from the label `model-version` of the Cloud
 Run revision that takes traffic; download that version's training reference from the
 `attribution-reference` package; ask the lane's worker to count its live steps of the last 24 hours
 into the reference's bins (`POST /v1/live/drift`, platform token, counting only); compute a PSI per
@@ -745,7 +764,7 @@ Declared before any live evaluation and not tuned; a change is a new file with a
 The decay rule, `decay-v1.toml` (breach when the re-scored macro F1 is more than 0.05 below the
 registered test F1, judged only with at least 1000 labelled steps from 3 experiments of task groups
 the model never saw), runs weekly from `monitor-decay.yaml` (Mondays 05:23 UTC). It has been
-dispatched once as a dry run (run 47953630198, `no_new_evidence`); the schedule had not fired and
+dispatched once as a dry run (run 47953630198, `no_new_evidence`); the schedule is not yet observed to have fired and
 no real verdict exists (gap c).
 
 ### Run it by hand
@@ -859,6 +878,22 @@ verdicts by `deploy/model-monitor/alert.py`, the retrain dispatch by
 Fixed fallback messages say a job broke before an outcome. A dry run posts none. Without the secret
 the workflows run and post nothing.
 
+### Verification checks still to run
+
+These are open, not failures. Each check names the command that settles it.
+
+- **The 6-hourly schedule has not been observed.** `monitor-model.yaml` is on `main` since #154
+  (merged 2026-12-07 21:15 UTC) and its cron is `17 */6 * * *`. By 2026-12-08 00:50 UTC the 00:17
+  window had passed with no `schedule`-event run; every run so far is a `workflow_dispatch`.
+  GitHub can delay or drop scheduled runs, so this is one missed window, not a conclusion. Check:
+  `gh run list --workflow monitor-model.yaml --event schedule`.
+- **The weekly decay schedule (Mondays 05:23 UTC) has not fired either.** Check:
+  `gh run list --workflow monitor-decay.yaml --event schedule`.
+- **Alert delivery.** Five alert policies have an email channel attached; none has ever fired, so no
+  notification has been seen to arrive.
+- **The redeploy after a retrain (#163)** and **the champion rule's promotion branch** need a real
+  retrain and an eligible model (gaps b and j).
+
 ### Troubleshooting notes
 
 - The web end-to-end suite has flaky tests (`keyboard.spec.ts:94`, `live-run-page.spec.ts:160`,
@@ -883,6 +918,7 @@ All paths exist in the repository at the time of writing.
 | [`.github/workflows/deploy-model.yaml`](../.github/workflows/deploy-model.yaml) | The two-lane deploy |
 | [`.github/workflows/monitor-model.yaml`](../.github/workflows/monitor-model.yaml) | The drift monitor and the retrain job |
 | [`.github/workflows/monitor-decay.yaml`](../.github/workflows/monitor-decay.yaml) | The weekly decay re-score and its retrain job |
+| [`deploy/monitoring/`](../deploy/monitoring/README.md) | Cloud Monitoring: five alert policies and the "AgentWatch model monitoring" dashboard as JSON, with the create, attach and verify commands (no recipient address or channel id) |
 | [`deploy/model-monitor/drift-v1.toml`](../deploy/model-monitor/drift-v1.toml) | Declared drift thresholds |
 | [`.env.example`](../.env.example) | Every local setting with placeholders; copy to `.env`, never overwrite an existing one |
 | [`deploy/helm/`](../deploy/helm/README.md), [`deploy/terraform/`](../deploy/terraform/README.md) | README placeholders only: no Kubernetes or Terraform is implemented |
@@ -910,7 +946,7 @@ section 4, and keep the terminal clear of `echo $TOKEN`.
 | 6:15 to 7:15 | Verify with inference | the token and `curl -K -` model status of 4.1 (expect `ready_not_promoted`), then `uv run --no-project --python 3.13 --with ./packages/sdk-python python verify_inference.py` (expect three `model=predicted` rows and `OK`) |
 | 7:15 to 8:30 | Monitoring and the breach demo | `gh workflow run monitor-model.yaml --ref main -f lane=candidate -f dry_run=true`; show thresholds `cat deploy/model-monitor/drift-v1.toml`; run the baseline phase, monitor (`ok`), the shifted phase, monitor with `retrain_on_candidate=true` (`breach`); cut the waiting. Only if the 24 hour retrain cooldown is clear |
 | 8:30 to 9:15 | The Slack message and the retrain | show the Slack drift alert and the "retraining was dispatched" message; `gh run list --workflow model.yaml --limit 2` shows the new `workflow_dispatch` run |
-| 9:15 to 9:45 | Close | say plainly what is not done: retrains reproduce the pinned dataset, the champion rule's promotion branch never ran, the redeploy after a retrain (#163) is unverified live, the decay schedule has not fired and no real decay verdict exists, the four alert policies notify nobody, no dashboard, drift shown on synthetic traffic only |
+| 9:15 to 9:45 | Close | say plainly what is not done: retrains reproduce the pinned dataset, the champion rule's promotion branch never ran, the redeploy after a retrain (#163) is unverified live, no schedule run (drift or decay) has been observed yet and no real decay verdict exists, the five alert policies have an email channel but none has ever fired (delivery unverified), the dashboard's drift charts hold only demo data, drift shown on synthetic traffic only |
 
 If the cooldown or the shared project prevents a live breach on camera, show the recorded runs
 47941131784 and 47941597268 and say they are recordings of the earlier run.

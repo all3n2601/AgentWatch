@@ -1866,8 +1866,8 @@ attribution. If ML does not outperform rules, report that result rather than wea
   **The known-label quality half is wired and has been dry-run once, with no real verdict:** the
   decay re-score (#158) is scheduled weekly by `monitor-decay.yaml` (merged as #162). Dry run
   47953630198 on `main` succeeded and read `no_new_evidence`, because no labelled evidence newer
-  than the training release exists; the schedule had not fired (see the 2026-12-07/08 entries
-  below).
+  than the training release exists; the schedule is not yet observed to have fired (see the
+  2026-12-07/08 entries below).
 - [ ] Build Airflow retraining with versioned inputs and tracked output models.
 - [ ] Add CI promotion gates and rollback to a previous model.
   2026-11-15 (branch `feature/model-ci-cd`, not merged): `.github/workflows/model.yaml` runs the
@@ -2188,22 +2188,49 @@ Retraining reproduces evaluation, promotion updates the served version, and roll
   ran the decay re-score and uploaded `decay-verdict-dry-run`. Verdict `no_new_evidence` (no newer
   labelled evidence exists); the retrain job was skipped. This closes "the workflow has not run on
   GitHub", the workload-identity login, the package download and `make pull-dataset` in CI. **Still
-  not observed:** the Monday 05:23 UTC schedule firing (it had not fired yet), the metric write
+  not observed:** the Monday 05:23 UTC schedule firing (not yet observed), the metric write
   (a dry run does not write), the previous-verdict lookup, Slack, and the retrain dispatch. A real
   `ok` or `breach` decay verdict has never been produced and no decay metric has been published.
-  2026-12-07/08 **alert policies exist; they notify nobody.** Four Cloud Monitoring alert policies
-  exist (5xx rate and p95 latency for `agentwatch-worker` and `agentwatch-worker-candidate`),
-  created with `gcloud monitoring policies create --policy-from-file` (the GA command group; the
-  earlier runbook text said `gcloud alpha ... --policy`, now corrected). Thresholds are unmeasured
-  placeholders. **No notification channel is attached**, so they alert nobody; the optional uptime
-  checks were not created; no dashboard exists.
+  2026-12-07/08 **alert policies exist.** Four Cloud Monitoring alert policies (5xx rate and p95
+  latency for `agentwatch-worker` and `agentwatch-worker-candidate`) were created with
+  `gcloud monitoring policies create --policy-from-file` (the GA command group; the earlier runbook
+  text said `gcloud alpha ... --policy`, now corrected). Their thresholds are unmeasured
+  placeholders; the optional uptime checks were not created.
+  2026-12-08 **notification channel, drift alert policy and dashboard.** An email notification
+  channel "AgentWatch alerts" (enabled) was created through the Cloud Monitoring REST API
+  (`notificationChannels.create`; the `gcloud monitoring channels` commands need the beta
+  component, which is not installed) and attached to all policies with `gcloud monitoring policies
+  update ... --add-notification-channels` (confirmed with `gcloud monitoring policies list`: each
+  has one enabled channel). A fifth policy, "agentwatch production drift: features breaching"
+  (`custom.googleapis.com/agentwatch/drift/breached_features` above 0, production lane only, hourly
+  max alignment), was created. A Cloud Monitoring dashboard "AgentWatch model monitoring" (six
+  charts: drift `psi_max`, `breached_features` and `rows` by lane; request counts of both workers;
+  production request latency) was created. The configuration is committed in `deploy/monitoring/`
+  (the recipient address and channel id are not in the repository). **Not verified:** delivery, as
+  no alert has ever fired; the dashboard's drift charts show only the synthetic-demo and manual
+  monitor runs so far (the candidate-lane breach is demo data).
+  2026-12-08 **inference verified live on the candidate service.** `verify_inference.py` (extracted
+  from section 4 of `docs/deployment-submission.md`) ran against the deployed
+  `agentwatch-worker-candidate` with the platform service token read from Secret Manager into
+  `AGENTWATCH_API_KEY` (never printed): `caller: platform_service; model state:
+  ready_not_promoted; features: step-features-v2`; a recorded run (task
+  `submission-guide-synthetic`); three steps, each `model=predicted class=retrieval`, confidence
+  about 0.91 to 0.93, `missing_inputs=8`; `OK: the served model scored every step`. The production
+  service was not exercised this way (it would add a test run to the production demo database).
+  2026-12-08 **schedule not yet observed.** `monitor-model.yaml` has been on `main` since #154
+  (merged 2026-12-07 21:15 UTC), the cron is `17 */6 * * *`, and by 2026-12-08 00:50 UTC the 00:17
+  window had passed with no `schedule`-event run (every run so far is `workflow_dispatch`). GitHub
+  can delay or drop scheduled runs, so this is one missed window, not a conclusion. Check:
+  `gh run list --workflow monitor-model.yaml --event schedule`, and the same for
+  `monitor-decay.yaml` (Mondays 05:23 UTC).
   **Merged 2026-12-07/08:** #155 manual rebuild, #157 docs, #158 decay module and synthetic demo
   (Benoy), #159 logo, #160 champion rule, #161 submission guide, #162 weekly decay workflow, #163
   redeploy chain.
   **Open for this item:** a real `breach` (production lane or real traffic) through the retrain
   dispatch, the wait and the explicit redeploy dispatches (#163 unverified live); the promotion
-  branch of the champion rule; the decay schedule firing and a real decay verdict; a notification
-  channel for the alert policies; a dashboard; retraining uses the DVC-pinned dataset (new data
+  branch of the champion rule; the 6-hourly and the weekly decay schedule firing (not yet observed)
+  and a real decay verdict; delivery of an alert-policy email (none has fired); real data on the
+  dashboard's drift charts; retraining uses the DVC-pinned dataset (new data
   needs a new dataset version recorded first); the shell registry read in `model.yaml` duplicates
   the deploy driver's Python logic (move it into a tested `ci_report read-champion`); no bootstrap
   commands for a brand-new GCP project (the Cloud SQL instance, `agentwatch-images`,

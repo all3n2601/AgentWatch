@@ -108,8 +108,17 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   pattern worked and decided `trigger=false`. The first two dry runs failed for 2 to 3 minutes of IAM
   propagation after the binding was created. Not yet observed: the schedule firing by itself, a
   breach on real traffic, the previous-verdict artifact download after a real verdict,
-  `download-artifact` when no lane produced an artifact, any notification from the alert policies
-  (four exist since then; no notification channel is attached) and a dashboard (not built).
+  `download-artifact` when no lane produced an artifact, and the delivery of any alert-policy
+  notification. Since then (2026-12-08) five Cloud Monitoring alert policies exist (the four
+  service policies and one on the production lane's `breached_features`), an email channel is
+  attached to all five, and a dashboard "AgentWatch model monitoring" exists; none of the policies
+  has ever fired, so delivery is unverified, and the dashboard's drift charts show only demo and
+  manual runs. The configuration is in `deploy/monitoring/`.
+- The schedule is not yet observed: `monitor-model.yaml` has been on `main` since #154 (merged
+  2026-12-07 21:15 UTC) and by 2026-12-08 00:50 UTC the 00:17 window had passed with no
+  `schedule`-event run (all runs so far are `workflow_dispatch`). GitHub can delay or drop
+  scheduled runs, so this is one missed window, not a conclusion
+  (`gh run list --workflow monitor-model.yaml --event schedule`).
 - **Breach demo, live (2026-12-07, candidate service, synthetic labelled runs from
   `deploy/diagnostics/demo_drift.py`, not real traffic).** Baseline monitor run 47941131784 read
   `ok` (620 steps, 31 runs, max PSI 0.001, no alert). Shifted monitor run 47941597268 with
@@ -152,7 +161,7 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   monitor service account, read the serving model, downloaded the champion, pulled the public DVC
   data, ran the re-score, uploaded `decay-verdict-dry-run`) and read `no_new_evidence`, because no
   labelled evidence newer than the training release exists; the retrain job was skipped. The
-  schedule had not fired, no `ok` or `breach` decay verdict has been produced and no decay metric
+  schedule (Mondays 05:23 UTC) is not yet observed to have fired, no `ok` or `breach` decay verdict has been produced and no decay metric
   has been published, so the "model performance" half of monitoring is wired and exercised only as
   a dry run, not measured.
 - A run with one red lane gives the other lane no previous state, so its next run may repeat an

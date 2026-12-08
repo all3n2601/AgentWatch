@@ -493,17 +493,26 @@ setup below: four dry runs and one real run, all recorded under
 `no_reference` or `insufficient_data`, because no traffic has reached either worker. **The
 `ok` and `breach` verdicts were observed only on the candidate service with a labelled synthetic
 feed** (baseline `ok`, run 47941131784; shifted `breach`, run 47941597268, with a Slack alert and a
-retrain dispatch), not on real traffic. The schedule has not fired on its own yet. The code is also
-covered by unit tests with a stubbed `gcloud`, worker call and Monitoring call, and `actionlint`.
-Not observed: the schedule, a production-lane `breach`, the previous-verdict artifact download
-after a real verdict, the redeploy that should follow a retrain (#163, not run on GitHub), and
-any notification from the four alert policies (they exist, with no channel). The weekly
+retrain dispatch), not on real traffic. **The schedule is not yet observed**:
+the cron is `17 */6 * * *` and `monitor-model.yaml` has been on `main` since #154 merged (2026-12-07
+21:15 UTC), but by 2026-12-08 00:50 UTC the 00:17 window had passed with no `schedule`-event run
+(every run so far is a `workflow_dispatch`). GitHub can delay or drop scheduled runs, so this is one
+missed window, not a conclusion; check with `gh run list --workflow monitor-model.yaml --event
+schedule`. The code is also covered by unit tests with a stubbed `gcloud`, worker call and
+Monitoring call, and `actionlint`. Not observed: the schedule, a production-lane `breach`, the
+previous-verdict artifact download after a real verdict, the redeploy that should follow a retrain
+(#163, not run on GitHub), and the delivery of any alert-policy notification (five policies exist
+with an email channel attached; none has ever fired). The weekly
 [decay re-score](#weekly-decay-re-score) below is a separate workflow, dispatched once as a dry
 run, and is not part of this status.
 
-**Open: a Cloud Monitoring dashboard of the three drift metrics is not built.** The metrics exist
-with a point per lane, and nothing displays them. Four alert policies exist, but they notify nobody
-([Service alert policies](#service-alert-policies)).
+**Dashboard: built, mostly empty of real data.** The Cloud Monitoring dashboard "AgentWatch model
+monitoring" (id `67046d96-fe69-4764-b324-ebea67d62933`) has six charts: drift `psi_max`,
+`breached_features` and `rows` by lane, the request counts of both workers, and the production
+request latency. Its drift charts show only the synthetic-demo runs and the manual monitor runs so
+far; the candidate-lane `breach` in them is demo data. The definition is committed in
+[`deploy/monitoring/`](../deploy/monitoring/README.md). Five alert policies exist with an email
+channel attached; delivery is unverified ([Service alert policies](#service-alert-policies)).
 
 ### Live results on 2026-12-07
 
@@ -748,13 +757,14 @@ failure there cannot hold back a drift check. The glue it needs is
 [`deploy/model-monitor/decay.py`](../deploy/model-monitor/decay.py), and the retrain decision is the
 drift monitor's `retrain.py`.
 
-**Status: scheduled (merged in #162), dispatched once as a dry run; the schedule had not fired and
-no real verdict exists.** The dry run, run
+**Status: scheduled (merged in #162), dispatched once as a dry run; the schedule is not yet
+observed and no real verdict exists.** The dry run, run
 [47953630198](https://github.com/all3n2601/AgentWatch/actions/runs/47953630198) on `main`,
 succeeded: it signed in as the monitor service account, read the serving model, downloaded the
 champion `m-a44672268ac2`, pulled the public DVC data, ran the decay re-score and uploaded
 `decay-verdict-dry-run`. The verdict was `no_new_evidence`: **no newer labelled evidence exists**.
-The retrain job was skipped. The schedule (Monday 05:23 UTC) had not fired yet. No `ok` and no
+The retrain job was skipped. The schedule (Monday 05:23 UTC) is not yet observed to have fired
+(`gh run list --workflow monitor-decay.yaml --event schedule`). No `ok` and no
 `breach` has ever been produced and no decay metric has been published, so the metric write, the
 Slack message, the previous-verdict lookup, the breach artifact and the retrain dispatch of this
 workflow are unit-tested only (stubbed `gcloud`, `gh` and Monitoring), plus `actionlint`. Not
@@ -889,78 +899,73 @@ Role choices, and what is not verified:
 
 #### Service alert policies
 
-**State (2026-12-07/08): four policies exist and notify nobody.** The 5xx rate and the p95 request
-latency policy exist for each of `agentwatch-worker` and `agentwatch-worker-candidate`, created
-with `gcloud monitoring policies create --policy-from-file` (the GA command group; an earlier
-version of this page said `gcloud alpha monitoring policies create --policy`, which is not what was
-used). **No notification channel is attached, so an alert fires into the console and tells
-nobody.** The thresholds are **placeholders chosen without measurement**, not tuned values (the
-services scale to zero and a cold start takes several seconds, so the latency threshold in
-particular may alert on cold starts). The optional uptime checks (step 6) were **not created** and
-no dashboard exists. The block below is the policy creation without a channel. The channel
-commands after it, and the optional step 6 flags, were **not run** and are unverified; check them
-with `--help` and the
-[AlertPolicy reference](https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies)
-first.
+**State (2026-12-08): five alert policies, an email notification channel and a dashboard exist;
+delivery is unverified.** The configuration is committed as files in
+[`deploy/monitoring/`](../deploy/monitoring/README.md) (its README has the full commands):
+
+- Four service policies, created with `gcloud monitoring policies create --policy-from-file` (the
+  GA command group; an earlier version of this page said `gcloud alpha monitoring policies create
+  --policy`, which is not what was used): 5xx rate and p95 request latency for each of
+  `agentwatch-worker` and `agentwatch-worker-candidate`. Their thresholds are **placeholders chosen
+  without measurement**, not tuned values (the services scale to zero and a cold start takes
+  several seconds, so the latency threshold in particular may alert on cold starts).
+- A fifth policy, "agentwatch production drift: features breaching": the custom metric
+  `custom.googleapis.com/agentwatch/drift/breached_features` above 0 on the production lane, hourly
+  max alignment. It has never fired.
+- An email channel named "AgentWatch alerts" (enabled), attached to all five policies (confirmed
+  with `gcloud monitoring policies list`: each has one enabled channel). **No alert has ever fired,
+  so delivery to the recipient is unverified.** The recipient address is not in the repository.
+- The dashboard "AgentWatch model monitoring" ([Monitoring](#monitoring)).
+- The optional uptime checks (step 6 below) were **not created**; its flags are unverified.
 
 ```sh
 : "${PROJECT_ID:?set PROJECT_ID first}" "${LOCATION:?set LOCATION first}"
+
+# Run live on 2026-12-08: the five policies and the dashboard, from the committed files
+for FILE in agentwatch-worker-5xx agentwatch-worker-latency agentwatch-worker-candidate-5xx \
+  agentwatch-worker-candidate-latency drift-policy; do
+  gcloud monitoring policies create --project="${PROJECT_ID}" \
+    --policy-from-file="deploy/monitoring/${FILE}.json"
+done
+gcloud monitoring dashboards create --project="${PROJECT_ID}" \
+  --config-from-file=deploy/monitoring/dashboard.json
+```
+
+**The notification channel, as it was done.** The `gcloud monitoring channels` commands need the
+`beta` component, which was not installed, so the channel was created through the REST API
+(`notificationChannels.create`; the snippet in the
+[`deploy/monitoring` README](../deploy/monitoring/README.md#commands) reads the access token from
+`gcloud` without printing it). It was then attached to each policy with a command that was
+verified live:
+
+```sh
+gcloud monitoring policies list --project="${PROJECT_ID}" --format='value(name,displayName)'
+gcloud monitoring policies update <POLICY name> --project="${PROJECT_ID}" \
+  --add-notification-channels=<CHANNEL name, projects/.../notificationChannels/ID>
+```
+
+**Optional, not created, unverified flags: an uptime check.** Step 6 below was not run; check each
+flag with `--help` and the
+[AlertPolicy reference](https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies)
+first. An uptime check polls `/healthz` (public on the worker, no bearer needed) from several
+regions, so a 5 minute period means a request every 1 to 2 minutes; that may keep the service from
+scaling to zero, which costs money and keeps instances warm, and it removes the cold start the
+latency policy would otherwise see. Skip it if that is not wanted. Run it for one service at a
+time (`SERVICE`), after setting `CHECK_ID` from the list output:
+
+```sh
+SERVICE=agentwatch-worker   # or agentwatch-worker-candidate
 POLICY_FILE=$(mktemp)
-
-for SERVICE in agentwatch-worker agentwatch-worker-candidate; do
-  # 4. 5xx request rate above 0.02 per second for 5 minutes (placeholder threshold)
-  cat > "${POLICY_FILE}" <<JSON
-{
-  "displayName": "${SERVICE} 5xx rate",
-  "combiner": "OR",
-  "conditions": [{
-    "displayName": "5xx responses",
-    "conditionThreshold": {
-      "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
-      "aggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_RATE"}],
-      "comparison": "COMPARISON_GT",
-      "thresholdValue": 0.02,
-      "duration": "300s"
-    }
-  }]
-}
-JSON
-  gcloud monitoring policies create --project="${PROJECT_ID}" --policy-from-file="${POLICY_FILE}"
-
-  # 5. p95 request latency above 5000 ms for 10 minutes (placeholder threshold)
-  cat > "${POLICY_FILE}" <<JSON
-{
-  "displayName": "${SERVICE} p95 latency",
-  "combiner": "OR",
-  "conditions": [{
-    "displayName": "p95 request latency",
-    "conditionThreshold": {
-      "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\" AND metric.type=\"run.googleapis.com/request_latencies\"",
-      "aggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_PERCENTILE_95"}],
-      "comparison": "COMPARISON_GT",
-      "thresholdValue": 5000,
-      "duration": "600s"
-    }
-  }]
-}
-JSON
-  gcloud monitoring policies create --project="${PROJECT_ID}" --policy-from-file="${POLICY_FILE}"
-
-  # 6. OPTIONAL, NOT CREATED, UNVERIFIED FLAGS: an uptime check on /healthz (public on the worker,
-  #    no bearer needed) and a policy on it. Uptime checks poll from several regions, so a 5 minute
-  #    period means a request every 1 to 2 minutes; that may keep the service from scaling to zero,
-  #    which costs money and keeps instances warm, and it removes the cold start the latency policy
-  #    would otherwise see. Skip this step if that is not wanted.
-  URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
-    --format='value(status.url)')
-  gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
-    --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
-    --protocol=https --path=/healthz --period=5
-  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-    --format='table(name,displayName)'
-  # Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
-  : "${CHECK_ID:?set CHECK_ID first}"
-  cat > "${POLICY_FILE}" <<JSON
+URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${LOCATION}" \
+  --format='value(status.url)')
+gcloud monitoring uptime create "${SERVICE} healthz" --project="${PROJECT_ID}" \
+  --resource-type=uptime-url --resource-labels="host=${URL#https://},project_id=${PROJECT_ID}" \
+  --protocol=https --path=/healthz --period=5
+gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
+  --format='table(name,displayName)'
+# Set CHECK_ID to the id after /uptimeCheckConfigs/ for this check, then continue.
+: "${CHECK_ID:?set CHECK_ID first}"
+cat > "${POLICY_FILE}" <<JSON
 {
   "displayName": "${SERVICE} healthz uptime",
   "combiner": "OR",
@@ -981,29 +986,9 @@ JSON
   }]
 }
 JSON
-  gcloud monitoring policies create --project="${PROJECT_ID}" --policy-from-file="${POLICY_FILE}"
-done
+gcloud monitoring policies create --project="${PROJECT_ID}" --policy-from-file="${POLICY_FILE}"
 rm -f "${POLICY_FILE}"
-```
-
-Step 6 needs a `CHECK_ID` for each worker's own uptime check, so run the loop one service at a time
-(change the `for` line to name one service); it stops at the `CHECK_ID` guard until you set the
-value, then run the rest from that line on. Unset `CHECK_ID` before the next service. Skip step 6
-entirely to reproduce what exists today (the four policies of steps 4 and 5).
-
-**Attach a notification channel (not done, unverified).** The policies above carry no channel. To
-make them alert someone, create a channel and add it to each policy. The commands below were
-**not run**; the flags are written from memory, so check them with `--help`. Email is shown; Slack
-needs an OAuth step in the console.
-
-```sh
-: "${NOTIFY_EMAIL:?set NOTIFY_EMAIL first}"
-gcloud beta monitoring channels create --project="${PROJECT_ID}" --display-name="AgentWatch alerts" \
-  --type=email --channel-labels=email_address="${NOTIFY_EMAIL}"
-gcloud beta monitoring channels list --project="${PROJECT_ID}" --format='value(name)'
-# Then add the channel (projects/.../notificationChannels/ID) to each policy, for example:
-#   gcloud monitoring policies list --project="${PROJECT_ID}" --format='value(name,displayName)'
-#   gcloud monitoring policies update <policy name> --add-notification-channels=<channel name>
+unset CHECK_ID
 ```
 
 ### Limits and unverified assumptions
@@ -1015,10 +1000,13 @@ gcloud beta monitoring channels list --project="${PROJECT_ID}" --format='value(n
   firing by itself, a breach on real traffic or on the production lane, the retrain job's wait and
   its explicit deploy dispatches (the job's token cannot trigger the deploy through `workflow_run`;
   the fix, #163, has not run on GitHub), the previous-verdict artifact download after a real
-  verdict, `download-artifact` when no lane produced an artifact, any notification from the four
-  alert policies (they exist; no channel is attached), a dashboard (not built), the drift endpoint
-  under real traffic volume, and whether the training reference's step population matches the
-  endpoint's completed-steps rule. The decay re-score is scheduled by its own workflow, dispatched
+  verdict, `download-artifact` when no lane produced an artifact, the delivery of any alert-policy
+  notification (five policies exist with an email channel attached; none has ever fired), real
+  data on the dashboard's drift charts (they show only synthetic-demo and manual runs), the drift
+  endpoint under real traffic volume, and whether the training reference's step population matches
+  the endpoint's completed-steps rule. **Check:** `gh run list --workflow monitor-model.yaml
+  --event schedule` (and `--workflow monitor-decay.yaml`) shows whether a scheduled run has ever
+  fired. The decay re-score is scheduled by its own workflow, dispatched
   once as a dry run (see [Weekly decay re-score](#weekly-decay-re-score)); the synthetic demo
   script is separate.
 - The scheduled check reads at most 200 runs of the last 24 hours; a read that hit that limit or the

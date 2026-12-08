@@ -1,0 +1,21 @@
+{
+  "displayName": "agentwatch-worker 5xx rate",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "5xx responses",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"agentwatch-worker\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_RATE"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0.02,
+        "duration": "300s"
+      }
+    }
+  ]
+}
