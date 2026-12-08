@@ -106,22 +106,31 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   `custom.googleapis.com/agentwatch/drift/rows` (GAUGE/DOUBLE, one point per lane, confirmed through
   the Monitoring API); no Slack message was sent; the `retrain` job's `download-artifact` with a
   pattern worked and decided `trigger=false`. The first two dry runs failed for 2 to 3 minutes of IAM
-  propagation after the binding was created. Not yet observed: the schedule firing by itself, a real
-  breach and its Slack alert, the previous-verdict artifact download (no earlier real verdict
-  existed), `download-artifact` when no lane produced an artifact, the three alert policies (not
-  created; their `gcloud` commands in the runbook are unverified) and a dashboard (not built).
-- The drift endpoint has been tested only against the isolated test database, not against Cloud
-  SQL volume.
-- No real breach has been seen. A Model pipeline run created with a `GITHUB_TOKEN` (47941812469,
-  2026-12-07) did not trigger the deploy workflow, because GitHub does not fire `workflow_run` for
-  runs a workflow's own token creates. So the `retrain` job (of the drift monitor, and of the weekly
+  propagation after the binding was created. Not yet observed: the schedule firing by itself, a
+  breach on real traffic, the previous-verdict artifact download after a real verdict,
+  `download-artifact` when no lane produced an artifact, any notification from the alert policies
+  (four exist since then; no notification channel is attached) and a dashboard (not built).
+- **Breach demo, live (2026-12-07, candidate service, synthetic labelled runs from
+  `deploy/diagnostics/demo_drift.py`, not real traffic).** Baseline monitor run 47941131784 read
+  `ok` (620 steps, 31 runs, max PSI 0.001, no alert). Shifted monitor run 47941597268 with
+  `retrain_on_candidate=true` read `breach` (1,220 steps, 61 runs, 5 features breaching, top PSI
+  about 1.05 on queue, execution and duration seconds), sent the Slack alert, decided
+  `trigger=true` and dispatched `model.yaml` with `GITHUB_TOKEN` (Model pipeline run 47941812469,
+  `workflow_dispatch`, completed success). A production-lane `breach` has not been seen.
+- The drift endpoint has been tested only against the isolated test database and the synthetic
+  demo volume above, not against real traffic on Cloud SQL.
+- Found by that demo: the pipeline run created with a `GITHUB_TOKEN` (47941812469) did not trigger
+  the deploy workflow, because GitHub does not fire `workflow_run` for runs a workflow's own token
+  creates (the push-triggered runs 47940367418 and 47948240221 did start deploy runs 47941078179 and
+  47949210766). So the `retrain` job (of the drift monitor, and of the weekly
   decay workflow, which dispatches the pipeline the same way) does not rely on that trigger: after
   dispatching the pipeline it finds the run, waits for it (at most 50 minutes) and, only if it
   succeeded, dispatches the deploy workflow for each lane with `automatic=true`, which decides like
   an automatic run (a rollback pin is respected, never cleared). The cost is a retrain job that
   holds its concurrency group and a runner for the wait; the alternative, a token that is allowed to
-  trigger workflows, would add a long-lived secret. That wait and dispatch are tested against a fake
-  `gh` only and have not run on GitHub.
+  trigger workflows, would add a long-lived secret. That wait and dispatch (#163, merged as
+  `418cc927`) are tested against a fake `gh` and by tests that read the workflows, and have not run
+  on GitHub; they need a real retrain.
 - A reference exists only for a model pushed after this change. There is no backfill command: a
   version that already exists is skipped on a rerun. The candidate's reference `m-008af1ca3879` was
   pushed by the Model pipeline after #154 merged (run 47920813687); the champion's was built from the
@@ -138,10 +147,14 @@ has run on GitHub or GCP when it was written; what ran live afterwards is record
   report `insufficient_data` until traffic exists.
 - Whether the training reference's step population matches the completed-steps rule is not
   confirmed.
-- The decay check is scheduled weekly (see the decay paragraph under Decision) but has never
-  produced a verdict other than a local `no_new_evidence`, because no labelled evidence newer than
-  the training release exists; the "model performance" half of monitoring is therefore wired and
-  unexercised, not measured. A synthetic-traffic demo of the drift verdicts is a separate change.
+- The decay check is scheduled weekly (`monitor-decay.yaml`, #162; see the decay paragraph under
+  Decision). It was dispatched once as a dry run on `main` (run 47953630198: signed in as the
+  monitor service account, read the serving model, downloaded the champion, pulled the public DVC
+  data, ran the re-score, uploaded `decay-verdict-dry-run`) and read `no_new_evidence`, because no
+  labelled evidence newer than the training release exists; the retrain job was skipped. The
+  schedule had not fired, no `ok` or `breach` decay verdict has been produced and no decay metric
+  has been published, so the "model performance" half of monitoring is wired and exercised only as
+  a dry run, not measured.
 - A run with one red lane gives the other lane no previous state, so its next run may repeat an
   alert. Both lanes breaching in the same minute can dispatch the pipeline twice, which the
   pipeline's concurrency group runs once and queues once.

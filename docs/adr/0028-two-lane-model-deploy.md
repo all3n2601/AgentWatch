@@ -23,9 +23,12 @@ exist.**
 - **The pointer is "newest in the package".** The registry has no champion pointer (the open item
   in [model CI](../model-ci.md)), so each lane deploys the version with the latest creation time in
   its package, ties broken by name. Versions are immutable and named by identity hash, so creation
-  time is deterministic and needs no state outside the registry. It is not a quality ranking: a
-  newer eligible model is deployed because it passed the gates when it was pushed, not because it
-  was compared with the serving one, and the MLflow comparison does not persist across CI runs.
+  time is deterministic and needs no state outside the registry. It is not a quality ranking: the
+  deploy driver does not compare models. A newer champion version is deployed because the Model
+  pipeline admitted it to the package, which since #160 (2026-12-07) means it passed the gates and
+  is at least as good as the champion it was compared with at push time
+  ([model CI](../model-ci.md#what-gets-pushed)); before #160 the comparison did not persist across
+  CI runs.
 - **What is serving is read from Cloud Run.** The driver reads the labels of the revision that
   takes traffic (`model-package`, `model-version`, `deploy-run`, `pinned`), so an automatic run for
   a version already serving does nothing. A no-traffic revision that failed its check never counts
@@ -75,10 +78,15 @@ exist.**
 - **Deploy identity.** A separate service account on the existing workload-identity pool with its
   `main`-only condition; the owner runs the IAM steps ([runbook](../cloud-run-deployment.md#automatic-deploys)).
 
-**Consequences.** The candidate lane has run against Cloud Run (2026-12-07: a deploy, then a skip as
-already serving; [runbook](../cloud-run-deployment.md#automatic-deploys)). The production lane runs
-only against a stubbed `gcloud` in tests and is **unverified against a real champion**, and the
-missing-package error text is an assumption checked only against stubs. A deploy rebuilds the image (up to about half an hour), and only when the model version changes, so a worker code change reaches a running service only through a manual run with `rebuild`, which redeploys the serving version (not yet run live). Two runs for
+**Consequences.** Both lanes have run against Cloud Run (2026-12-07: the candidate lane deployed
+and then skipped as already serving, run 47784179033; the production lane deployed the hand-uploaded
+champion `m-a44672268ac2`, run 47909004663;
+[runbook](../cloud-run-deployment.md#automatic-deploys)). The automatic start after the Model
+pipeline was observed for pushes (`workflow_run`: runs 47941078179 and 47949210766, both lanes
+skipped because nothing new existed); a deploy of a newly pushed version through it has not
+happened, and a pipeline run created with a `GITHUB_TOKEN` does not trigger it at all (found live,
+fixed by explicit dispatches in #163, unverified on GitHub; see [ADR 0029](0029-model-drift-monitoring.md)).
+The missing-package error text is an assumption checked only against stubs. A deploy rebuilds the image (up to about half an hour), and only when the model version changes, so a worker code change reaches a running service only through a manual run with `rebuild`, which redeploys the serving version (run live on both lanes: 47926478669 and 47927476889). Two runs for
 one lane never overlap, and a manual run queued behind a running one can be replaced by a newer
 queued run for the same lane. The deploy service account holds `roles/run.admin` at project level because the
 driver deletes a failed first service and `--allow-unauthenticated` sets an IAM policy. That lets it
