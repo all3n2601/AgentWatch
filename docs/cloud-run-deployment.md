@@ -2,6 +2,9 @@
 
 For the course submission (requirement map, replication from a fresh machine, inference check),
 start at the [deployment submission guide](deployment-submission.md); this page is its runbook.
+To create the whole environment in a **new** project, use the
+[GCP project bootstrap](gcp-bootstrap.md) (`deploy/gcp/bootstrap.sh`; written, never run against a
+fresh project); the sections below remain the reference for each piece.
 
 The web app and the ingestion worker run on Google Cloud Run in project `agentwatch-512815`
 (`us-central1`), with PostgreSQL on Cloud SQL. This is a **demo** deployment: one small database,
@@ -1031,4 +1034,5 @@ gcloud run services delete agentwatch-worker --project=$P --region=$R
 gcloud sql instances delete agentwatch-db --project=$P
 ```
 
-Deleting the instance deletes the run history and every account in it.
+Deleting the instance deletes the run history and every account in it. For a project made with
+the [bootstrap](gcp-bootstrap.md#cost-and-teardown), deleting the whole project is simpler.
