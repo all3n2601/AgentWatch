@@ -31,6 +31,28 @@ test("an admin opens the overview from the sidebar and follows an enterprise tha
   await expect(page).toHaveURL(/\/admin\/enterprises\//);
 });
 
+test("the summary lists only the states that have enterprises, and quiet enterprises go in one sentence", async ({
+  page,
+}) => {
+  await signInAsAdmin(page);
+  await page.goto("/admin/overview");
+
+  const summary = page.getByRole("region", { name: "Platform summary" });
+  await expect(summary).toContainText("Need help");
+  // No row of zeros, and what needs attention is the list below, not a fourth cell.
+  await expect(summary).not.toContainText(/Healthy 0|Suspended 0/);
+  await expect(
+    summary.getByRole("heading", { name: "Needs attention" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Needs attention" }),
+  ).toContainText(/\d+ open/);
+
+  const shares = page.getByRole("region", { name: "Share of runs" });
+  await expect(shares).toContainText("Cedar Works");
+  await expect(shares).toContainText("recorded no runs in these weeks");
+});
+
 test("the weekly chart has a table that carries every value and no unassigned card is shown", async ({
   page,
 }) => {

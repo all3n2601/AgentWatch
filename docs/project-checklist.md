@@ -4541,6 +4541,16 @@ Design: `docs/superpowers/specs/2026-12-05-admin-users-and-keys-design.md`. Stac
   without the worker's body is "Answering with an error" and the database "Unknown". Verified by
   `tests/stack-probe.test.ts`, `tests/admin-stack-health.test.ts` and `e2e/admin-analysis.spec.ts`;
   not yet checked against a deployed `run.app` worker.
+- [x] Admin Overview tidied (2026-12-08, branch `feature/tidy-admin-overview`): the summary is three cells
+  (the fourth, "Needs attention", repeated the list below it, which now shows its count); the Enterprises
+  cell lists only the health states that have an enterprise, as a legend with the tone's colour, and
+  "Suspended" only when it is above 0; "Share of runs" names enterprises with a share of exactly 0 in one
+  sentence instead of bars (a share that could not be worked out keeps its row); the two top cards are as
+  tall as their own content; and the audit feed reads `enterprise.profile_created` / `_updated` as
+  sentences with their sections as words (any other action and any detail in an unexpected shape keep
+  the worker's text). Verified by `tests/admin-activity-view.test.ts`, `e2e/admin-overview.spec.ts` (6),
+  the admin layout and accessibility case at 390, 768, 1280 and 200% zoom, and a browser pass at 1440 px;
+  no measurement, query or data source changed.
 - [ ] Google Cloud metrics on Our stack (2026-12-08, branch `feature/stack-cloud-monitoring`, **implemented
   locally, NOT verified live**): the "Google Cloud" panel now reads Cloud Monitoring
   (`projects.timeSeries.list`, last 15 minutes, one 900 s alignment period) with the Cloud Run metadata
