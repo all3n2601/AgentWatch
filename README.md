@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/agentwatch-wordmark-dark.svg">
+    <img src="apps/web/public/brand/agentwatch-wordmark-light.svg" alt="AgentWatch" width="320">
+  </picture>
+</p>
+
 # AgentWatch
 
 AgentWatch is a resource-class bottleneck profiler for agentic systems. It estimates how much
@@ -5,6 +12,14 @@ of each agent step was working versus waiting, attributes contention to GPU infe
 sandboxes, or retrieval, and displays confidence and model-quality measurements.
 
 An eight-week DADS 7305 MLOps final project.
+
+> **Award:** AgentWatch won **2nd place at Expo Day**.
+
+<p align="center">
+  <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="860">
+</p>
+
+<p align="center"><sub>The deployed web app on Google Cloud Run (captured 2026-12-10).</sub></p>
 
 ## Project status
 
@@ -64,6 +79,19 @@ mindmap
         Drift and decay monitoring
         Retraining on a breach
 ```
+
+## Architecture
+
+<a href="docs/architecture.png"><img src="docs/architecture.png" alt="AgentWatch architecture: measure, store and attribute, show, learn, deploy and monitor" width="100%"></a>
+
+Solid boxes are built; grey dashed boxes are stubs or placeholders. Click the image for full size.
+
+## Evidence from the project
+
+| Dataset pipeline (Airflow) | Attribution model, November submission |
+|---|---|
+| <img src="docs/images/airflow-gantt-2026-10-24.png" alt="Airflow run of the agentwatch_dataset DAG: acquire, build, validate, split, version, push, summarize" width="420"> | <img src="docs/images/model-submission/confusion-selected.png" alt="Confusion matrix of the selected model on the test split" width="420"> |
+| One manual run of the `agentwatch_dataset` DAG; `push` is skipped by design ([pipelines](pipelines/README.md)). | The model selected for the 2026-11-15 submission (`training-v3+71c4dd58`), not the current champion; see the [model submission](docs/model-submission.md) and [model pipeline](docs/model-pipeline.md). |
 
 ## Live deployment on Google Cloud
 
