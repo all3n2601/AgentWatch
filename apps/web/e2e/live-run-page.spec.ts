@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 import { servePolicy } from "./audit";
 import {
   advanceRun,
@@ -169,6 +175,19 @@ test("polling pauses while the page is hidden and reads at once when it is shown
       snapshot(runId, { steps: [running], records: [queued, running] }),
     ]),
   );
+  // The fixture API logs a read when it arrives, which can be after the test counts: a read
+  // the browser started just before the page was hidden is still on its way through the web
+  // server. Track the browser's own reads so the count is taken once none is in flight.
+  const readsInFlight = new Set<Request>();
+  const isRead = (sent: Request) =>
+    new URL(sent.url()).pathname === `/api/live/runs/${runId}`;
+  page.on("request", (sent) => {
+    if (isRead(sent)) readsInFlight.add(sent);
+  });
+  const settled = (sent: Request) => readsInFlight.delete(sent);
+  page.on("requestfinished", settled);
+  page.on("requestfailed", settled);
+
   await page.goto(`/runs/${runId}?tab=status`);
   await expect(connection(page)).toContainText("Connected");
   await page.clock.runFor(POLL_MS);
@@ -177,6 +196,7 @@ test("polling pauses while the page is hidden and reads at once when it is shown
     .toBeGreaterThanOrEqual(2);
 
   await setHidden(page, true);
+  await expect.poll(() => readsInFlight.size).toBe(0);
   // The read that was already scheduled finds the page hidden and does not run.
   const hiddenFrom = (await snapshotRequests(request, runId)).length;
   await page.clock.runFor(POLL_MS * 10);
