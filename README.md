@@ -1,140 +1,300 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/agentwatch-wordmark-dark.svg">
+  <img src="apps/web/public/brand/agentwatch-wordmark-light.svg" alt="AgentWatch" width="340">
+</picture>
+
+### 🥈 2nd Place · Expo Day, DADS 7305 MLOps, December 2026
+
+**When an AI agent step is slow, AgentWatch tells you whether it was working or waiting, and what it waited on:**
+**the GPU, a CPU sandbox, or retrieval.** Every step gets a verdict with calibrated confidence, and the
+model abstains when the evidence is too thin to answer.
+
+[![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](services/worker)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](apps/web)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](services/worker)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)](services/worker/src/agentwatch_worker/migrations)
+[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-spans%20per%20step-425CC7?logo=opentelemetry&logoColor=white)](services/agent)
+[![LightGBM + MLflow](https://img.shields.io/badge/LightGBM%20%2B%20MLflow-0194E2?logo=mlflow&logoColor=white)](docs/model-pipeline.md)
+[![Airflow + DVC](https://img.shields.io/badge/Airflow%20%2B%20DVC-017CEE?logo=apacheairflow&logoColor=white)](pipelines/README.md)
+[![Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](docs/cloud-run-deployment.md)
+[![Held-out macro F1](https://img.shields.io/badge/held--out%20macro%20F1-0.92%20vs%200.21%20rules-5fd63d)](#results)
+[![2nd place](https://img.shields.io/badge/%F0%9F%A5%88%202nd%20place-Expo%20Day-6b7280)](#award)
+
+**[Watch the deployment video](https://youtu.be/uJSz93bnL6Y)** &nbsp;·&nbsp;
+**[Open the live app](https://agentwatch-web-wpszzd7ura-uc.a.run.app)** &nbsp;·&nbsp;
+**[Run it locally](#run-it-locally)**
+
+<img src="docs/images/readme/hero.gif" alt="AgentWatch in 20 seconds: a run_tests step grows from 1.4 s to 9.7 s; is it working or waiting, and waiting on the GPU, a CPU sandbox or retrieval? Guess wrong and you order more GPUs. AgentWatch answers that question for every step." width="880">
+
+</div>
+
+---
+
+## Award
+
+AgentWatch, an eight-week final project for the DADS 7305 MLOps course, won **2nd place at Expo
+Day** in December 2026.
+
+---
+
+## The problem
+
+An AI agent runs many steps: model calls, tool calls such as running tests in a sandbox, and
+retrieval. When one step is slow, the step's timer cannot tell you why. It might be doing real
+work, or it might be **waiting**: queued behind another request on the GPU, stuck for a CPU
+sandbox worker, or blocked on retrieval.
+
+A wrong guess means the wrong fix. Teams buy more GPUs when the CPU sandbox was the bottleneck,
+or tune prompts when the agent was waiting in a queue the whole time.
+
+**AgentWatch measures first, then attributes.** For every agent step:
+
+1. **Measure.** An OpenTelemetry span for the step, plus CPU pressure and cgroup counters every
+   250 ms, vLLM request timing and GPU readings where available.
+2. **Attribute.** A LightGBM classifier names the resource the step waited on (`inference`,
+   `cpu_sandbox`, `retrieval` or `none`), and a regressor estimates how much of the step's time
+   was excess waiting. Threshold rules run beside it as the baseline.
+3. **Know when not to answer.** Confidence is temperature-calibrated. Below the threshold the
+   model abstains instead of guessing.
+4. **Show the evidence.** The dashboard keeps measured queue delay, execution wall time, CPU time
+   and estimated waiting apart, and never fills a missing reading with zero.
+
+## Results
+
+Every number below comes from the **held-out test split**: 16,266 steps from **five coding tasks
+the model never trained on**. These tasks were declared test before any of them was recorded, and
+nothing was tuned or rerun after the results were read
+([evaluation record](docs/model-evaluation/2026-12-06-step-features-v5-split-v10/README.md)).
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/agentwatch-wordmark-dark.svg">
-    <img src="apps/web/public/brand/agentwatch-wordmark-light.svg" alt="AgentWatch" width="320">
-  </picture>
+  <img src="docs/images/readme/results.jpg" alt="On tasks it had never seen: the AgentWatch model scores 0.92 macro F1 against 0.21 for simple threshold rules, more than four times the rules' score, and answers within 2.6 seconds for 95 of every 100 steps" width="760">
 </p>
 
-# AgentWatch
+| Measure (held-out tasks) | AgentWatch model | Threshold rules |
+| :--- | ---: | ---: |
+| Macro F1 across the four classes | **0.919** | 0.212 |
+| Macro F1 on 357 mixed-contention steps (more than one resource contended) | **0.508** | 0.026 |
+| Clean steps correctly left alone (4,899 clean steps) | **99.98%** | |
+| Calibration error (top-label ECE) | **0.0062** | |
+| Steps where the model abstained | **0.26%** | |
+| Excess-waiting estimate, mean absolute error (share of step time) | **0.065** | |
+| Time to a verdict after a step ends, p95 over 203 steps | **2.54 s** | |
 
-AgentWatch is a resource-class bottleneck profiler for agentic systems. It estimates how much
-of each agent step was working versus waiting, attributes contention to GPU inference, CPU
-sandboxes, or retrieval, and displays confidence and model-quality measurements.
+Macro F1 is 0.916 after calibration, with abstentions counted as misses; the per-class figures
+below use that calibrated scoring over 16,191 scored steps.
 
-An eight-week DADS 7305 MLOps final project.
+| Class | Recall | Precision | F1 |
+| :--- | ---: | ---: | ---: |
+| `inference` (GPU model server) | 0.879 | 1.000 | **0.936** |
+| `retrieval` | 0.979 | 0.867 | **0.920** |
+| `cpu_sandbox` | 0.871 | 0.780 | **0.823** |
+| `none` (not waiting) | 0.983 | 0.991 | **0.987** |
 
-> **Award:** AgentWatch won **2nd place at Expo Day**.
+The production champion `m-a44672268ac2` (step-features-v5, 57 inputs) passed **all 11
+promotion gates**, declared before evaluation: gain over the rules, gain on mixed contention,
+two clean-run false-alarm limits, excess-latency error, calibration, abstention, unseen tasks, a
+held-out injection method, instrumentation overhead and attribution latency. It also passed the
+separate bias check (worst slice disparity 0.058, no slice flagged).
+
+**What it does not prove.** These are observed results under injected contention, not causal
+claims. On the 12 overload replays copied to the live demo, the model flagged the CPU and
+retrieval runs correctly and raised no false alarms on clean runs, but it missed the GPU-inference
+overload in all 3 runs. GPU readings were measured on one team laptop
+([GPU measurement record](docs/gpu-measurement-access.md)).
+
+## See it in action
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-home.jpg" alt="Home page: Qwen3 1.7B performance across 10,231 recorded runs, run outcomes 10,218 passed and 13 failed, call types and excess-wait labels"><br>
+      <b>Home.</b> 10,231 recorded runs of the Qwen3 1.7B agent: outcomes, call types and
+      excess-wait labels by resource.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-run.jpg" alt="Run diagnosis: model-call-1 waited longest, 12.40 s in queue; steps ranked by queue delay with queue versus execution for the selected step"><br>
+      <b>Diagnosis.</b> Steps ranked by measured queue delay. Here the slowest model call spent
+      12.40 s in queue and 2.12 s executing.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-run-resources.jpg" alt="Resources tab: CPU pressure, CPU throttled per sample, CPU stall per sample and runner cgroup CPU charts on the step timeline"><br>
+      <b>Resources.</b> CPU pressure, throttling and cgroup CPU samples on the same clock as the
+      step timeline.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-run-attribution.jpg" alt="Attribution tab: the serving model, rules against model per step, and step evidence with verdicts and measured timings"><br>
+      <b>Attribution.</b> The serving model, the rules verdict and the model verdict for each step,
+      with the evidence behind them. A missing model output reads "unavailable", never a guess.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-experiments.jpg" alt="Experiments: mixed contention shows the largest observed impact, 6.1 times clean, across 807 experiments; condition impact for CPU, retrieval, inference and mixed"><br>
+      <b>Experiments.</b> 807 controlled experiments. Mixed contention showed the largest observed
+      slowdown: a median 6.1× its own clean replay.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-quality.jpg" alt="Data quality: quality gate passed, 0 blocking anomalies, telemetry coverage split into present, missed step and no samples"><br>
+      <b>Data quality.</b> Telemetry coverage per step. "Missed" and "no samples" stay distinct
+      from a measured zero.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-analysis.jpg" alt="Analysis: 497 of 9,807 runs were unusually slow; 94% of the 4,172 seconds of extra time was the model working"><br>
+      <b>Analysis.</b> 497 of 9,807 runs were unusually slow, and 94% of their extra time was the
+      model working, not waiting.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/readme/dashboard-live.jpg" alt="Live runs: recent runs from the live API, run status, feed closed, and final step totals for queue delay and execution wall time"><br>
+      <b>Live runs.</b> Runs reported to the live API as they happen, with queue delay and
+      execution time totals and a check for late evidence.
+    </td>
+  </tr>
+</table>
 
 <p align="center">
-  <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="860">
+  <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="880"><br>
+  <sub>Dashboard captures: 2026-12-07, over the team's recorded run history. Landing page: the deployed
+  app on Google Cloud Run, 2026-12-10.</sub>
 </p>
 
-<p align="center"><sub>The deployed web app on Google Cloud Run (captured 2026-12-10).</sub></p>
+## How it works
 
-## Project status
-
-The project is complete for the course: the attribution model is trained, served live on Google
-Cloud Run, deployed by CI/CD, and monitored for drift and decay. The
-[project checklist](docs/project-checklist.md) keeps the item-by-item record, with dates and run
-ids.
-
-| Area | What is built |
-|---|---|
-| Measurement | OpenTelemetry spans for every agent step; Linux CPU pressure and cgroup counters every 250 ms; vLLM request timing and NVML/DCGM GPU readings where available ([GPU measurement record](docs/gpu-measurement-access.md)); retrieval timing for the in-process BM25 index |
-| Agent and workloads | A Qwen3 tool-calling coding agent, and bounded CPU, inference, retrieval and mixed-contention injectors ([injectors](services/injectors/README.md)) |
-| Ingestion and history | A FastAPI worker with PostgreSQL: live runs, step events and resource samples ([live ingestion](docs/live-ingestion.md)), saved run history, enterprise accounts and sign-in ([enterprise accounts](docs/enterprise-accounts.md)) |
-| Data pipeline | Airflow DAG with TFDV validation, DVC versioning, leakage-safe splits, bias slices and Slack alerts ([pipelines](pipelines/README.md)) |
-| Learned attribution | LightGBM classifier and excess-latency regressor tracked in MLflow, temperature-scaled confidence with abstention, compared with the rule baseline. The production champion `m-a44672268ac2` (step-features-v5) scored test macro F1 0.919 on task groups it never trained on ([model pipeline](docs/model-pipeline.md)) |
-| Live scoring | Every completed live step gets the rules verdict and the model's prediction or abstention, served by `GET /v1/live/runs/{run_id}/attributions` ([attribution serving](docs/attribution-serving.md)) |
-| Dashboard | Next.js workspace pages (overview, runs, live, analysis, compare, experiments, quality, settings) and platform-admin pages ([dashboard guide](docs/dashboard.md)) |
-| Cloud deployment | Two Cloud Run model lanes (production champion, candidate) deployed from the Artifact Registry model registry by GitHub Actions and Cloud Build, with a check before traffic moves and a rollback; the web app also deploys automatically ([Cloud Run runbook](docs/cloud-run-deployment.md)) |
-| Monitoring and retraining | Drift check every 6 hours (PSI against the training data), a weekly decay re-score on newer labelled evidence, a retrain triggered by a breach, a champion rule that keeps the current model unless the new one is at least as good, Cloud Monitoring metrics, alert policies and a dashboard, and Slack notifications |
-
-## At a glance
-
-When an AI agent step is slow, AgentWatch tells you whether it was doing real work or
-waiting, and which resource it waited on: the GPU, a CPU sandbox, or retrieval.
+**One agent step, from measurement to verdict:**
 
 ```mermaid
-mindmap
-  root((AgentWatch))
-    The problem
-      A slow agent step: real work or waiting?
-      A wrong guess means the wrong fix
-        Buying GPUs when the CPU is the bottleneck
-    Answers for every step
-      How much of the time was waiting?
-      Which resource: GPU, CPU sandbox or retrieval?
-      How sure is the answer?
-    Who it helps
-      Platform engineers
-      AI engineers
-      Head of platform, who pays
-    Built
-      Measure
-        OpenTelemetry spans per step
-        CPU samples every 250 ms
-        vLLM and GPU readings
-        Qwen3 tool-calling agent
-      Store and show
-        FastAPI + PostgreSQL live runs
-        Next.js dashboard and admin pages
-      Learn
-        Rule baseline
-        Airflow + DVC + TFDV dataset pipeline
-        LightGBM + MLflow, calibrated
-      Serve and operate
-        Live scoring of every step
-        Cloud Run, two model lanes
-        Drift and decay monitoring
-        Retraining on a breach
+flowchart LR
+    A["Agent step<br/>model call · tool · retrieval"] --> B["OpenTelemetry span<br/>+ CPU / GPU samples every 250 ms"]
+    B --> C["Live ingestion API<br/>FastAPI + PostgreSQL"]
+    C --> D{"Rules + LightGBM<br/>calibrated"}
+    D -->|confident| E["Waited on: inference ·<br/>cpu_sandbox · retrieval · none<br/>+ excess-wait estimate"]
+    D -->|low confidence| F["Abstain"]
+    E --> G["Dashboard and<br/>attribution API"]
+    F --> G
 ```
 
-## Architecture
+**The model's lifecycle, from experiments to production and back:**
+
+```mermaid
+flowchart LR
+    R["Controlled experiments<br/>clean + injected contention"] --> P["Airflow DAG<br/>TFDV gate · DVC · split by task"]
+    P --> T["LightGBM + MLflow<br/>calibration · bias check"]
+    T --> G{"11 promotion gates<br/>declared in advance"}
+    G -->|all pass| AR["Artifact Registry<br/>candidate · champion"]
+    G -->|any fail| K["Kept, blocked<br/>from promotion"]
+    AR --> CR["Cloud Run, two lanes<br/>check before traffic · rollback"]
+    CR --> M["Drift every 6 h<br/>decay check weekly"]
+    M -->|breach| T
+```
 
 <a href="docs/architecture.png"><img src="docs/architecture.png" alt="AgentWatch architecture: measure, store and attribute, show, learn, deploy and monitor" width="100%"></a>
 
-Solid boxes are built; grey dashed boxes are stubs or placeholders. Click the image for full size.
+<sub>The full architecture. Solid boxes are built; grey dashed boxes are stubs or placeholders. Click
+for full size.</sub>
 
-## Evidence from the project
+| Part | Choice |
+| :--- | :--- |
+| Agent | Qwen3 1.7B tool-calling coding agent (Ollama or vLLM), tool allowlist and argument validation |
+| Measurement | OpenTelemetry spans; Linux PSI and cgroup v2 CPU counters every 250 ms; vLLM request timing; NVML/DCGM GPU readings; BM25 retrieval timing |
+| Contention | Bounded CPU, inference, retrieval and mixed injectors on designated test capacity |
+| Ingestion and history | FastAPI worker, PostgreSQL with ordered migrations, atomic and idempotent live ingestion, enterprise accounts and SDK keys |
+| Data pipeline | Airflow DAG, TFDV schema gate, DVC versioning, task-grouped leakage-safe splits, bias slices, Slack alerts |
+| Model | LightGBM classifier and excess-latency regressor, temperature scaling with abstention, MLflow tracking and registry |
+| Dashboard | Next.js 16, React 19, Tailwind CSS, shadcn/ui, Recharts |
+| Cloud | Cloud Run (worker in two lanes, web), Cloud SQL, Artifact Registry, Cloud Build, Secret Manager, Cloud Monitoring |
+| CI/CD | GitHub Actions: `javascript`, `python`, `go` and `infrastructure` checks; model pipeline, model deploy, web deploy, drift and decay monitors |
 
-| Dataset pipeline (Airflow) | Attribution model, November submission |
-|---|---|
-| <img src="docs/images/airflow-gantt-2026-10-24.png" alt="Airflow run of the agentwatch_dataset DAG: acquire, build, validate, split, version, push, summarize" width="420"> | <img src="docs/images/model-submission/confusion-selected.png" alt="Confusion matrix of the selected model on the test split" width="420"> |
-| One manual run of the `agentwatch_dataset` DAG; `push` is skipped by design ([pipelines](pipelines/README.md)). | The model selected for the 2026-11-15 submission (`training-v3+71c4dd58`), not the current champion; see the [model submission](docs/model-submission.md) and [model pipeline](docs/model-pipeline.md). |
+## What makes it different
+
+**Missing is never zero.** A step with no host sample is marked "missed" or "no samples", not
+0%. Unavailable GPU or CPU telemetry is reported as unavailable; no telemetry is synthesized to
+fill a chart.
+
+**Waiting is kept apart from working.** Measured queue delay, execution wall time, process CPU
+time, estimated excess waiting and resource saturation are separate numbers. Worker-capacity
+contention alone is never reported as host CPU saturation.
+
+**Tested on tasks it never saw.** Splits are grouped by task, so no test task appears in training
+or validation. Injection logs and labels never reach the features.
+
+**Thresholds before results.** Every promotion gate, overhead limit and alert threshold is
+declared in a versioned contract before the evaluation runs. Failed and inconclusive evidence is
+kept, not rerun until it passes.
+
+**It can say "I don't know".** Calibrated confidence with an abstention threshold: 0.26% of
+held-out steps abstained, at most 2.5% in any scope.
+
+**A model ships only when it is at least as good.** The champion rule keeps the current model
+unless a new one passes every gate and scores at least as well on the same split; a failed
+pre-traffic check rolls the deploy back.
+
+## Built for the MLOps brief
+
+| Requirement | Where |
+| :--- | :--- |
+| Data acquisition and pipeline orchestration | Airflow DAG `agentwatch_dataset` in [`pipelines/orchestration`](pipelines/README.md) |
+| Data validation and schema | TFDV gate against `steps-v1.7.pbtxt` ([data card](docs/data-card.md)) |
+| Data versioning | DVC (`data/datasets.dvc`, `data/evidence.dvc`) with a GCS remote |
+| Bias detection | Slice report in the DAG and `bias_check` before registration ([model bias](docs/model-bias.md)) |
+| Training, tuning and experiment tracking | [`pipelines/model`](docs/model-training.md), MLflow |
+| Model validation and calibration | [Evaluation contract](docs/evaluation-contract.md), [model calibration](docs/model-calibration.md) |
+| Model registry | MLflow registry locally; Artifact Registry `agentwatch-models` in the cloud |
+| CI/CD for the model | [Model CI](docs/model-ci.md): pipeline on merge, then a deploy of each lane |
+| Deployment | [Cloud Run runbook](docs/cloud-run-deployment.md), [submission guide](docs/deployment-submission.md) |
+| Monitoring, drift and decay | [ADR 0029](docs/adr/0029-model-drift-monitoring.md), `deploy/model-monitor/`, Cloud Monitoring |
+| Retraining on a breach and notifications | `deploy/model-monitor/retrain.py`, Slack alerts |
+| Replication on a new project | [GCP bootstrap](docs/gcp-bootstrap.md) (`deploy/gcp/bootstrap.sh`) |
+
+## By the numbers
+
+| Number | What it measures |
+| ---: | :--- |
+| **111,256** | labelled agent steps in the current dataset release (`steps-v1.7`) |
+| **1,134** | recorded experiments in the DVC evidence store |
+| **16,266** | held-out test steps from 5 tasks the model never trained on |
+| **11 / 11** | promotion gates passed by the production champion |
+| **0.92 vs 0.21** | held-out macro F1, model against threshold rules |
+| **2.54 s** | p95 time from a step ending to its verdict |
+| **250 ms** | resource sampling interval |
+| **6 h** | input-drift check interval (PSI against the training data) |
+| **2** | Cloud Run model lanes, production champion and candidate |
+| **4,534** | Python test functions, plus 1,222 TypeScript tests |
+| **34** | architecture decision records in [`docs/adr`](docs/adr) |
+| **165** | merged pull requests |
 
 ## Live deployment on Google Cloud
 
 - **Serving:** the worker runs on Cloud Run as `agentwatch-worker` (the production champion) and
   `agentwatch-worker-candidate` (the candidate lane). The model files come from the
   `agentwatch-models` Artifact Registry repository and are hash-checked before each build.
+- **Web app:** `agentwatch-web` on Cloud Run, deployed automatically with a check before traffic
+  moves and a rollback. The **Our stack** page shows Cloud Run and Cloud SQL health.
 - **CI/CD:** a merge to `main` that changes the model pipeline runs the Model pipeline workflow;
   when it succeeds, the Deploy model workflow deploys each lane's newest version
   ([model CI](docs/model-ci.md)).
+- **Monitoring:** an input-drift check every 6 hours (verified live on a synthetic feed, with a
+  retrain triggered from the candidate lane), and a weekly decay re-score on newer labelled
+  evidence (scheduled; its one dry run found no newer evidence yet).
 - **Verify it yourself:** section 4 of the [submission guide](docs/deployment-submission.md) calls
   the deployed endpoint and reads back the model's predictions with
   [`deploy/diagnostics/verify_inference.py`](deploy/diagnostics/verify_inference.py).
 - **New project:** [GCP project bootstrap](docs/gcp-bootstrap.md) creates the environment in a new
   Google Cloud project with `deploy/gcp/bootstrap.sh`.
 
-## Contributing
+The [project checklist](docs/project-checklist.md) keeps the item-by-item record, with dates and
+run ids, including what is still unverified.
 
-See [the contributor guide](CONTRIBUTING.md) for setup, branch naming, verification,
-and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md).
-
-## Project documents
-
-- [Project completion and testing checklist](docs/project-checklist.md)
-- [Problem statement and project plan](docs/problem-statement-and-plan.md)
-- [Feature plan](docs/feature-plan.md)
-- [Implementation plan and migration backlog](docs/implementation-plan.md)
-- [Deployment submission guide](docs/deployment-submission.md): the Cloud Run model deployment,
-  replication steps, inference check, monitoring and retraining
-- [GCP project bootstrap](docs/gcp-bootstrap.md): one script that creates the deployment in a new
-  Google Cloud project
-- [Data pipeline](pipelines/README.md), [model pipeline](docs/model-pipeline.md) and
-  [model CI](docs/model-ci.md)
-
-Stack: an OpenTelemetry-instrumented Python agent, resource sampling, LightGBM, MLflow, FastAPI,
-PostgreSQL, Airflow, DVC, TFDV, Next.js, Google Cloud Run, Artifact Registry, Cloud Build and
-Cloud Monitoring. Evaluation compares learned attribution against threshold rules using
-reproducible contention experiments.
-
-## Local development
+## Run it locally
 
 The repository also runs locally: the CPU and coding experiments, the dashboard, the worker with
 PostgreSQL, and a local LLM. The dashboard's pages, filters and measurement definitions are in
 [the dashboard guide](docs/dashboard.md).
+
 
 ### Local LLM with tool support
 
@@ -349,3 +509,28 @@ The web app runs at `http://localhost:3000`, the control plane at `http://localh
 and the worker administration API at `http://localhost:8090`.
 
 Run all available checks with `make check`.
+
+## Contributing
+
+See [the contributor guide](CONTRIBUTING.md) for setup, branch naming, verification,
+and PR review requirements. Coding agents must also follow [AGENTS.md](AGENTS.md).
+
+## Project documents
+
+- [Project completion and testing checklist](docs/project-checklist.md)
+- [Problem statement and project plan](docs/problem-statement-and-plan.md)
+- [Feature plan](docs/feature-plan.md)
+- [Implementation plan and migration backlog](docs/implementation-plan.md)
+- [Deployment submission guide](docs/deployment-submission.md): the Cloud Run model deployment,
+  replication steps, inference check, monitoring and retraining
+- [GCP project bootstrap](docs/gcp-bootstrap.md): one script that creates the deployment in a new
+  Google Cloud project
+- [Data pipeline](pipelines/README.md), [model pipeline](docs/model-pipeline.md) and
+  [model CI](docs/model-ci.md)
+
+Stack: an OpenTelemetry-instrumented Python agent, resource sampling, LightGBM, MLflow, FastAPI,
+PostgreSQL, Airflow, DVC, TFDV, Next.js, Google Cloud Run, Artifact Registry, Cloud Build and
+Cloud Monitoring. Evaluation compares learned attribution against threshold rules using
+reproducible contention experiments.
+
+<sub>AgentWatch is the eight-week DADS 7305 MLOps final project of a six-person team. 🥈 2nd place, Expo Day, December 2026.</sub>
