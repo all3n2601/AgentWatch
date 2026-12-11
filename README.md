@@ -199,6 +199,12 @@ flowchart LR
     M -->|breach| T
 ```
 
+<p align="center">
+  <img src="docs/images/airflow-gantt-2026-10-24.png" alt="Airflow Gantt chart of the agentwatch_dataset DAG: acquire, build, validate, split, version, push, summarize" width="880"><br>
+  <sub>The <code>agentwatch_dataset</code> DAG in Airflow: one manual run on 2026-10-24. Its
+  <code>push</code> step was skipped by design (<a href="pipelines/README.md">data pipeline</a>).</sub>
+</p>
+
 <a href="docs/architecture.png"><img src="docs/architecture.png" alt="AgentWatch architecture: measure, store and attribute, show, learn, deploy and monitor" width="100%"></a>
 
 <sub>The full architecture. Solid boxes are built; grey dashed boxes are stubs or placeholders. Click
