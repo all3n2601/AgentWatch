@@ -26,6 +26,10 @@ model abstains when the evidence is too thin to answer.
 **[Open the live app](https://agentwatch-web-wpszzd7ura-uc.a.run.app)** &nbsp;·&nbsp;
 **[Run it locally](#run-it-locally)**
 
+<img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="880">
+
+<sub>The deployed app on Google Cloud Run (captured 2026-12-10).</sub>
+
 <img src="docs/images/readme/hero.gif" alt="AgentWatch in 20 seconds: a run_tests step grows from 1.4 s to 9.7 s; is it working or waiting, and waiting on the GPU, a CPU sandbox or retrieval? Guess wrong and you order more GPUs. AgentWatch answers that question for every step." width="880">
 
 </div>
@@ -158,9 +162,7 @@ overload in all 3 runs. GPU readings were measured on one team laptop
 </table>
 
 <p align="center">
-  <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="880"><br>
-  <sub>Dashboard captures: 2026-12-07, over the team's recorded run history. Landing page: the deployed
-  app on Google Cloud Run, 2026-12-10.</sub>
+  <sub>Dashboard captures: 2026-12-07, over the team's recorded run history.</sub>
 </p>
 
 ## How it works
