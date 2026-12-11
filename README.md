@@ -22,11 +22,13 @@ model abstains when the evidence is too thin to answer.
 [![Held-out macro F1](https://img.shields.io/badge/held--out%20macro%20F1-0.92%20vs%200.21%20rules-5fd63d)](#results)
 [![2nd place](https://img.shields.io/badge/%F0%9F%A5%88%202nd%20place-Expo%20Day-6b7280)](#award)
 
+### [▶ Demo video](https://youtu.be/UrM1SdEJCzM)
+
 <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="880">
 
 <sub>The deployed app on Google Cloud Run (captured 2026-12-10).</sub>
 
-<img src="docs/images/readme/hero.gif" alt="AgentWatch in 20 seconds: a run_tests step grows from 1.4 s to 9.7 s; is it working or waiting, and waiting on the GPU, a CPU sandbox or retrieval? Guess wrong and you order more GPUs. AgentWatch answers that question for every step." width="880">
+<a href="https://youtu.be/UrM1SdEJCzM"><img src="docs/images/readme/hero.gif" alt="AgentWatch in 20 seconds: a run_tests step grows from 1.4 s to 9.7 s; is it working or waiting, and waiting on the GPU, a CPU sandbox or retrieval? Guess wrong and you order more GPUs. AgentWatch answers that question for every step." width="880"></a>
 
 </div>
 
