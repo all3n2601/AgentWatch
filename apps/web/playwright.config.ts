@@ -53,6 +53,13 @@ export default defineConfig({
   workers: 1,
   // A failure is reported, never retried into a pass.
   retries: 0,
+  // How long an assertion waits for the page to reach the expected state. A client-side
+  // navigation commits its address only when the next page's server render arrives, and on
+  // the CI runner that render of a workspace page can take several seconds: the same specs
+  // run 3 to 13 times slower there than on a developer laptop, and `toHaveURL` after a link
+  // or model choice failed at Playwright's default of 5 s with the old address still shown.
+  // The assertions are unchanged; only the wait for them is longer.
+  expect: { timeout: 15_000 },
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   // Reduced motion keeps entrance animations out of the screenshots, accessibility scans and
