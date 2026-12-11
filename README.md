@@ -92,14 +92,9 @@ below use that calibrated scoring over 16,191 scored steps.
 | `cpu_sandbox` | 0.871 | 0.780 | **0.823** |
 | `none` (not waiting) | 0.983 | 0.991 | **0.987** |
 
-| Champion model, held-out test | Threshold rules, same steps |
+| Champion model, held-out test | Dataset pipeline in Airflow |
 | :---: | :---: |
-| <img src="docs/images/readme/confusion-champion.png" alt="Confusion matrix of the champion on the held-out test split: none 98%, cpu_sandbox 88%, inference 89%, retrieval 98% correct" width="420"> | <img src="docs/images/readme/confusion-rules.png" alt="Confusion matrix of the threshold rules on the same steps: almost every contended step is labelled none, and no inference or retrieval step is caught" width="420"> |
-| 232 of 13,624 `none` steps flagged by mistake; 133 contended steps missed as `none`. | The rules label almost everything `none` and never catch inference or retrieval. |
-
-<sub>Test predictions of the champion before calibration (macro F1 0.919), from the
-[split-v10 evaluation](docs/model-evaluation/2026-12-06-step-features-v5-split-v10/README.md);
-rows are the true label, each row's percentages sum to 100%.</sub>
+| <img src="docs/images/readme/confusion-champion.png" alt="Confusion matrix of the champion on the held-out test split: none 98%, cpu_sandbox 88%, inference 89%, retrieval 98% correct" width="420"> | <img src="docs/images/airflow-gantt-2026-10-24.png" alt="Airflow Gantt chart of the agentwatch_dataset DAG: acquire, build, validate, split, version, push, summarize" width="420"> |
 
 The production champion `m-a44672268ac2` (step-features-v5, 57 inputs) passed **all 11
 promotion gates**, declared before evaluation: gain over the rules, gain on mixed contention,
@@ -198,12 +193,6 @@ flowchart LR
     CR --> M["Drift every 6 h<br/>decay check weekly"]
     M -->|breach| T
 ```
-
-<p align="center">
-  <img src="docs/images/airflow-gantt-2026-10-24.png" alt="Airflow Gantt chart of the agentwatch_dataset DAG: acquire, build, validate, split, version, push, summarize" width="880"><br>
-  <sub>The <code>agentwatch_dataset</code> DAG in Airflow: one manual run on 2026-10-24. Its
-  <code>push</code> step was skipped by design (<a href="pipelines/README.md">data pipeline</a>).</sub>
-</p>
 
 <a href="docs/architecture.png"><img src="docs/architecture.png" alt="AgentWatch architecture: measure, store and attribute, show, learn, deploy and monitor" width="100%"></a>
 
