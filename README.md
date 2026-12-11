@@ -22,10 +22,6 @@ model abstains when the evidence is too thin to answer.
 [![Held-out macro F1](https://img.shields.io/badge/held--out%20macro%20F1-0.92%20vs%200.21%20rules-5fd63d)](#results)
 [![2nd place](https://img.shields.io/badge/%F0%9F%A5%88%202nd%20place-Expo%20Day-6b7280)](#award)
 
-**[Watch the deployment video](https://youtu.be/uJSz93bnL6Y)** &nbsp;·&nbsp;
-**[Open the live app](https://agentwatch-web-wpszzd7ura-uc.a.run.app)** &nbsp;·&nbsp;
-**[Run it locally](#run-it-locally)**
-
 <img src="docs/images/readme/landing.png" alt="The AgentWatch landing page: See where your agent's time actually goes" width="880">
 
 <sub>The deployed app on Google Cloud Run (captured 2026-12-10).</sub>
@@ -95,6 +91,15 @@ below use that calibrated scoring over 16,191 scored steps.
 | `retrieval` | 0.979 | 0.867 | **0.920** |
 | `cpu_sandbox` | 0.871 | 0.780 | **0.823** |
 | `none` (not waiting) | 0.983 | 0.991 | **0.987** |
+
+| Champion model, held-out test | Threshold rules, same steps |
+| :---: | :---: |
+| <img src="docs/images/readme/confusion-champion.png" alt="Confusion matrix of the champion on the held-out test split: none 98%, cpu_sandbox 88%, inference 89%, retrieval 98% correct" width="420"> | <img src="docs/images/readme/confusion-rules.png" alt="Confusion matrix of the threshold rules on the same steps: almost every contended step is labelled none, and no inference or retrieval step is caught" width="420"> |
+| 232 of 13,624 `none` steps flagged by mistake; 133 contended steps missed as `none`. | The rules label almost everything `none` and never catch inference or retrieval. |
+
+<sub>Test predictions of the champion before calibration (macro F1 0.919), from the
+[split-v10 evaluation](docs/model-evaluation/2026-12-06-step-features-v5-split-v10/README.md);
+rows are the true label, each row's percentages sum to 100%.</sub>
 
 The production champion `m-a44672268ac2` (step-features-v5, 57 inputs) passed **all 11
 promotion gates**, declared before evaluation: gain over the rules, gain on mixed contention,
