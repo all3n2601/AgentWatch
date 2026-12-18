@@ -39,6 +39,12 @@ model abstains when the evidence is too thin to answer.
 AgentWatch, an eight-week final project for the DADS 7305 MLOps course, won **2nd place at Expo
 Day** in December 2026.
 
+<p align="center">
+  <img src="docs/images/readme/expo-poster.jpg" alt="The AgentWatch expo flyer: Your AI agent is slow. Is it working, or waiting? How it helps you, what AgentWatch offers (SDK, Analysis, Compare, Experiments), and QR codes to try it live or watch the demo" width="520">
+</p>
+
+<p align="center"><sub>The flyer handed out at our Expo Day booth.</sub></p>
+
 ---
 
 ## The problem
